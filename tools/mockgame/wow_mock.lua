@@ -38,6 +38,10 @@ function GetMaxPlayerLevel() return 60 end
 function UnitIsAFK() return state.afk end
 function InCombatLockdown() return state.combat end
 function IsInInstance() return state.instanceType ~= "none", state.instanceType end
+function GetRealZoneText() return "Elwynn Forest" end
+function UnitIsVisible() return true end
+function UnitGUID(unit) if unit == "player" then return "Player-0" end end
+function time() return 1000000 end
 function IsInRaid() return state.raidGroup end
 function IsInGroup() return state.raidGroup end
 function IsShiftKeyDown() return state.shift == true end
@@ -196,7 +200,7 @@ local methods = {}
 local function noop() end
 for _, method in ipairs({ "SetMovable", "SetClampedToScreen", "RegisterForDrag", "StartMoving", "StopMovingOrSizing",
     "SetBackdrop", "SetBackdropBorderColor", "SetJustifyH", "SetShadowColor", "SetShadowOffset", "AddLine", "AddDoubleLine",
-    "RegisterForClicks", "SetHighlightTexture", "SetTexCoord", "SetTextHeight" }) do methods[method] = noop end
+    "RegisterForClicks", "SetHighlightTexture", "SetTexCoord", "SetTextHeight", "SetBlendMode", "SetColorTexture", "SetSnapToPixelGrid", "SetTexelSnappingBias" }) do methods[method] = noop end
 function methods:SetScript(name, fn) self.scripts[name] = fn end
 function methods:GetScript(name) return self.scripts[name] end
 function methods:HookScript(name, fn)
@@ -339,8 +343,9 @@ ui.IsEnabled = enabled
 function ui:Enable() self.enabled = true end
 function ui:Disable() self.enabled = false end
 function ui:GetNumLines() return self.numLines or 1 end
-function ui:GetStringWidth() return #(self.text or '') * 6 end
-function ui:GetStringHeight() local text = self.text or ''; local _, lines = text:gsub('\n', ''); return 14 * (lines + 1) end
+-- Text measures are base methods: money widgets lay out by string width outside the settings window too.
+function methods:GetStringWidth() return #tostring(self.text or '') * 6 end
+function methods:GetStringHeight() local text = tostring(self.text or ''); local _, lines = text:gsub('\n', ''); return 14 * (lines + 1) end
 function ui:HasFocus() return self.focus == true end
 function ui:SetFocus() self.focus = true; if self.scripts.OnEditFocusGained then CallIn(self.scripts.OnEditFocusGained, self) end end
 function ui:ClearFocus()
@@ -365,6 +370,7 @@ function ui:GetAttribute(name) local attributes = self.attributes; return attrib
 function ui:Click(button) if self.scripts.OnClick and enabled(self) then CallIn(self.scripts.OnClick, self, button or 'LeftButton') end end
 -- Animation groups (the patch notes pip's blink): played and stopped, never animated. Unknown methods error.
 local animation = { SetFromAlpha = noop, SetToAlpha = noop, SetDuration = noop, SetSmoothing = noop,
+    SetDegrees = noop,
     SetFlipBookRows = noop, SetFlipBookColumns = noop, SetFlipBookFrames = noop }
 animation.__index = animation
 local animationGroup = { SetLooping = noop }

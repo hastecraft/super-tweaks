@@ -118,13 +118,13 @@ function S.FontFlags(p)
 end
 
 -- An amount as the Numbers setting writes it: 12.3k from 10,000 up, 12,345 or 12345. An amount the game hides from
--- addons can't be rounded or compared; the game's own formatters write it. secret: whether it's hidden, when the
--- caller knows.
+-- addons can't be rounded or compared; the game's own formatters write it (see ns.ShortSecret). secret: whether it's
+-- hidden, when the caller knows.
 function S:Amount(amount, secret)
     local mode = self.db.profile.numbers
     if secret == nil then secret = IsSecret(amount) end
     if secret then
-        local format = mode == "SHORT" and AbbreviateNumbers or mode == "GROUPED" and BreakUpLargeNumbers
+        local format = mode == "SHORT" and AbbreviateNumbers and ns.ShortSecret or mode == "GROUPED" and BreakUpLargeNumbers
         if format then return format(amount) end
         return amount
     end
@@ -201,9 +201,10 @@ local function HostPlate(now)
     hostFrame = now
     if host and now - hostChecked < S.HOST_EVERY and host:IsVisible() then return host end
     hostChecked, host = now, nil
-    if not (C_NamePlate and C_NamePlate.GetNamePlates) then return nil end
     local bestLevel, bestShown, bestIndex
-    for _, plate in ipairs(C_NamePlate.GetNamePlates()) do
+    -- Every nameplate shown since numbers went on nameplates has a watcher (see S:WatchPlates): asking the game for
+    -- them would make a table each time.
+    for plate in pairs(watchers) do
         if plate:IsVisible() then
             local level, shown, index = plate:GetFrameLevel(), shownOrder[plate] or 0, PlateIndex(plate)
             if not host or level < bestLevel or (level == bestLevel and (shown < bestShown
@@ -983,6 +984,28 @@ end
 -- a target under 20%, say). Whether it is is asked a moment later, once the game has caught up. When one of the
 -- abilities above is used and no alert is known to be its own, the oldest alert whose ability couldn't be told goes.
 S.USED_CHECK, S.VANISH = 0.2, 0.15
+-- The spells cast and not yet asked about, in the order cast: one timer callback serves every cast.
+local castNames, castFirst, castLast = {}, 1, 0
+local function CastCheck()
+    local name = castNames[castFirst]
+    if not name then return end
+    castNames[castFirst] = nil
+    if castFirst == castLast then castFirst, castLast = 1, 0 else castFirst = castFirst + 1 end
+    local isReactive = Reactive()[name] == true
+    if isReactive then wasLit[name] = Usable(name) == true end
+    if not Used(name) then return end
+    local now, own, unmatched = GetTime(), false, nil
+    for _, f in ipairs(live) do
+        if not f.vanishAt then
+            if f.spell == name then
+                f.vanishAt, own = now + S.VANISH, true
+            elseif f.unmatched and not unmatched then
+                unmatched = f
+            end
+        end
+    end
+    if isReactive and not own and unmatched then unmatched.vanishAt = now + S.VANISH end
+end
 function S:OnCast(spellID)
     if IsSecret(spellID) then return end
     local alert
@@ -993,22 +1016,9 @@ function S:OnCast(spellID)
     if not alert then return self.events:UnregisterEvent("UNIT_SPELLCAST_SUCCEEDED") end
     local name = SpellName(spellID)
     if not name then return end
-    C_Timer.After(self.USED_CHECK, function()
-        local isReactive = Reactive()[name] == true
-        if isReactive then wasLit[name] = Usable(name) == true end
-        if not Used(name) then return end
-        local now, own, unmatched = GetTime(), false, nil
-        for _, f in ipairs(live) do
-            if not f.vanishAt then
-                if f.spell == name then
-                    f.vanishAt, own = now + self.VANISH, true
-                elseif f.unmatched and not unmatched then
-                    unmatched = f
-                end
-            end
-        end
-        if isReactive and not own and unmatched then unmatched.vanishAt = now + self.VANISH end
-    end)
+    castLast = castLast + 1
+    castNames[castLast] = name
+    C_Timer.After(self.USED_CHECK, CastCheck)
 end
 
 function S:OnGameCombatText(kind)
@@ -1184,6 +1194,8 @@ function S:UpdateEvents()
         Register(general, "COMBO_TARGET_CHANGED") -- WoW Forever only; Register skips events a client doesn't have
         self:ReadComboPoints()
     end
+    -- Your target's scroll area starts over with each target (see S:OnEnemy).
+    if p.enemyMode == "AREA" then Register(general, "PLAYER_TARGET_CHANGED") end
     if p.skills then Register(general, "CHAT_MSG_SKILL") end
     -- Spell alerts still up go once their spell is used, as when they showed (see S:Alert).
     if p.reactiveHide then
@@ -1226,7 +1238,13 @@ function S:OnEvent(event, ...)
     if event == "NAME_PLATE_UNIT_REMOVED" then return self:OnPlateRemoved(...) end
     if event == "UNIT_HEALTH" then return self:CheckLowHealth() end
     if event == "UNIT_POWER_UPDATE" then return self:OnPower(select(2, ...)) end
-    if event == "PLAYER_TARGET_CHANGED" or event == "COMBO_TARGET_CHANGED" then return self:ReadComboPoints() end
+    if event == "PLAYER_TARGET_CHANGED" or event == "COMBO_TARGET_CHANGED" then
+        -- Another target: whether its hits count in the scroll area is asked again (see S:OnEnemy).
+        local lane = event == "PLAYER_TARGET_CHANGED" and self.lanes.outgoing
+        if lane then lane.hostile = nil end
+        if self.db.profile.comboPoints then self:ReadComboPoints() end
+        return
+    end
     if event == "CHAT_MSG_SKILL" then return self:OnSkill(...) end
     if event == "UNIT_SPELLCAST_SUCCEEDED" then return self:OnCast(select(3, ...)) end
     if event == "PLAYER_REGEN_DISABLED" then
@@ -1549,7 +1567,7 @@ function S:SampleArea(key, n)
         local lane = self:Lane(key)
         local plate = p.enemyMode == "NAMEPLATE" and C_NamePlate and C_NamePlate.GetNamePlateForUnit("target")
         if plate then lane = self:PlateLane(plate) end
-        local color = n == 3 and p.enemyCritColor or n == 2 and SCHOOLS[16] or p.enemyColor
+        local color = n == 3 and p.enemyCritColor or n == 2 and p.schoolColors and SCHOOLS[16] or p.enemyColor
         return self:Show(lane, color, n == 3 and "crit" or nil, "%s", self:Amount(n == 3 and 2480 or n == 2 and 615 or 870))
     end
     local lane = self:Lane(key)
@@ -1699,8 +1717,7 @@ function S.info.preview(frame)
         v.plate = W.Panel(frame, 64, 8)
         v.plate:SetPoint("CENTER", 62, -18)
         v.fill = W.Fill(v.plate, { 0.8, 0.15, 0.1, 1 })
-        v.fill:SetPoint("TOPLEFT", 1, -1)
-        v.fill:SetPoint("BOTTOMLEFT", 1, 1)
+        W.Inside(v.fill, v.plate, "TOPLEFT", "BOTTOMLEFT")
         v.fill:SetWidth(44)
         for i in ipairs(PREVIEW) do
             v.texts[i] = frame:CreateFontString(nil, "OVERLAY")
@@ -1991,8 +2008,7 @@ function S:DrawLivePreview(stage, w, h, focus)
         stage.hstCombatLive = v
         v.plate = W.Panel(stage, 64, 8)
         local fill = W.Fill(v.plate, { 0.8, 0.15, 0.1, 1 })
-        fill:SetPoint("TOPLEFT", 1, -1)
-        fill:SetPoint("BOTTOMLEFT", 1, 1)
+        W.Inside(fill, v.plate, "TOPLEFT", "BOTTOMLEFT")
         fill:SetWidth(44)
         v.caption = W.Caption(stage, "")
         v.caption:SetWidth(160)

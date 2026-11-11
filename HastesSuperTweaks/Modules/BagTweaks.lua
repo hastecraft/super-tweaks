@@ -41,7 +41,7 @@ ns.Configure(B, {
                 reset = { type = "execute", name = "Reset position", order = 4, desc = "Puts the bags back where the game opens them.",
                     func = function() local p = m.db.profile; p.x, p.y = false, false; m:Apply() end },
                 note = { type = "description", order = 5, name = "Turn on Use Combined Inventory Bags in the game's "
-                    .. "Options > Controls to use the combined bags." },
+                    .. "options to use the combined bags." },
             }, { disabled = noCombined }),
             slots = ns.Section("Free slots", 2, {
                 freeSlots = option("toggle", "freeSlots", "Count only usable slots", 1,
@@ -83,8 +83,7 @@ function B.info.preview(frame)
             local slot = W.Slot(v.bags, nil, 20)
             slot:SetPoint("TOPLEFT", 9 + (i - 1) % 5 * 27, -22 - math.floor((i - 1) / 5) * 26)
             slot.icon = slot:CreateTexture(nil, "ARTWORK")
-            slot.icon:SetPoint("TOPLEFT", 1, -1)
-            slot.icon:SetPoint("BOTTOMRIGHT", -1, 1)
+            W.Inside(slot.icon, slot)
             slot.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
             v.slots[i] = slot.icon
         end

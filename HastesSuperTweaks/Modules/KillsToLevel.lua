@@ -34,7 +34,7 @@ function K.info.preview(frame)
         local bar = W.Panel(v.scene, 150, 10)
         bar:SetPoint("BOTTOM")
         v.fill = W.Fill(bar, { 0.58, 0, 0.55, 1 }, "ARTWORK")
-        v.fill:SetPoint("TOPLEFT", 1, -1); v.fill:SetPoint("BOTTOMLEFT", 1, 1)
+        W.Inside(v.fill, bar, "TOPLEFT", "BOTTOMLEFT")
         v.gain = W.Text(v.scene, "GameFontNormalSmall", { 0.6, 0.6, 1 })
         v.gain:SetText("+250 XP")
         W.Column(frame, { v.scene })
@@ -220,5 +220,5 @@ function K:OnListen()
     self.noXP = ns.AtMaxLevel()
     if self.hooked then return end
     self.hooked = true
-    C_Timer.After(0, function() ns.HookUnitTooltip(function(tip, data, unit) self:OnTooltip(tip, data, unit) end) end)
+    C_Timer.After(0, function() ns.HookUnitTooltip(self, function(tip, data, unit) self:OnTooltip(tip, data, unit) end) end)
 end

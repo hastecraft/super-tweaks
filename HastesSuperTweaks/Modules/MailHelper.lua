@@ -162,12 +162,14 @@ local function Scope(me) return me.realm .. "|" .. (me.faction or "") end
 function M:AddRecent(name)
     local me = self:Me()
     if not me or type(name) ~= "string" then return end
-    name = name:match("^%s*(.-)%s*$")
+    name = ns.Trim(name)
     if name == "" then return end
-    for _, alt in ipairs(self:Alts()) do if alt.name:lower() == name:lower() then return end end
+    -- "First Surname" and "First-Surname" are the same character.
+    local key = ns.NameKey(name)
+    for _, alt in ipairs(self:Alts()) do if ns.NameKey(alt.name) == key then return end end
     local scope = Scope(me)
     local list = self.db.global.recent[scope] or {}
-    for i = #list, 1, -1 do if list[i]:lower() == name:lower() then table.remove(list, i) end end
+    for i = #list, 1, -1 do if ns.NameKey(list[i]) == key then table.remove(list, i) end end
     table.insert(list, 1, name)
     while #list > self.RECENT do table.remove(list) end
     self.db.global.recent[scope] = list
@@ -341,5 +343,9 @@ ns.Listen(M, { "PLAYER_ENTERING_WORLD", "PLAYER_LEVEL_UP", "MAIL_SHOW", "MAIL_IN
             self.sending = nil
         end
     end)
-function M:OnListen() self:UpdateButton() end
-function M:OnUnlisten() self.sending = nil; self:UpdateButton() end
+-- Whether you're at a mailbox is read again, as MAIL_SHOW and MAIL_CLOSED went unheard while it was off.
+function M:OnListen()
+    self.atMailbox = MailFrame and MailFrame:IsShown() or false
+    self:UpdateButton()
+end
+function M:OnUnlisten() self.sending, self.atMailbox = nil, false; self:UpdateButton() end

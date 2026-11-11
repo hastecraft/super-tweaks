@@ -2,7 +2,7 @@
 ## Title: Haste's Super Tweaks
 ## Notes: Opinionated and highly optimized quality-of-life tweaks for WoW Forever in one neat package. /hst opens settings.
 ## Author: Haste
-## Version: 3.4.1
+## Version: 3.10.1
 ## SavedVariables: HastesSuperTweaksDB
 ## OptionalDeps: EllesmereUI, SharedMedia, SharedMedia_Inter, LibSharedMedia-3.0, Questie, Blizzard_PTRFeedback
 ## IconTexture: Interface\AddOns\HastesSuperTweaks\Art\Logo
@@ -59,10 +59,29 @@ Modules\MailHelper.lua
 Modules\MailGuard.lua
 Modules\BagTweaks.lua
 Modules\BagCleaner.lua
+Modules\BankHelper.lua
+Modules\SuperAuctionHouse\Feature.lua
+Modules\SuperAuctionHouse\Prices.lua
+Modules\SuperAuctionHouse\Tooltip.lua
+Modules\SuperAuctionHouse\Net.lua
+Modules\SuperAuctionHouse\Search.lua
+Modules\SuperAuctionHouse\Kit.lua
+Modules\SuperAuctionHouse\Scan.lua
+Modules\SuperAuctionHouse\Share.lua
+Modules\SuperAuctionHouse\Buy.lua
+Modules\SuperAuctionHouse\Shopping.lua
+Modules\SuperAuctionHouse\Selling.lua
+Modules\SuperAuctionHouse\Auctions.lua
+Modules\SuperAuctionHouse\History.lua
+Modules\SuperAuctionHouse\Window.lua
+Modules\SuperAuctionHouse\Crafting.lua
+Modules\SuperAuctionHouse\Compat.lua
 Modules\Appearances.lua
 Modules\Restock.lua
 Modules\Trainer.lua
 Modules\LegacyTracker.lua
+Modules\InstanceTracker.lua
+Modules\InstanceTrackerWindow.lua
 Modules\QuestRewards.lua
 Modules\QuestTracker.lua
 Modules\QuestItemButton.lua
@@ -70,6 +89,7 @@ Modules\QuestSounds.lua
 Modules\ChatFilter.lua
 Modules\GroupFinderWhispers.lua
 Modules\BattlegroundAlerts.lua
+Modules\FactionTracker.lua
 Modules\NameplateMarkers.lua
 Modules\NameplateComboPoints.lua
 Modules\ErrorFilter.lua

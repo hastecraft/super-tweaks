@@ -125,6 +125,8 @@ state.roster[100] = { name = 'Thrall-TestRealm', rank = 'Officer', note = 'Main 
 state.quests = {}
 for i = 1, 20 do state.quests[i] = { questID = 700 + i, title = 'Quest ' .. i, reward = 500 + 10 * i } end
 Enable({ 'FastLoot', 'LootWindow', 'ConsumableMacros', 'SpellRanks' }, true)
+-- On in its own section only: it answers the target and mouseover events other sections send to every frame.
+Enable({ 'FactionTracker' }, false)
 Dispatch('PLAYER_ENTERING_WORLD', true, false)
 AdvanceTime(10)
 local X, T, K = mod('XPTracker'), mod('Tooltip'), mod('KillsToLevel')
@@ -159,6 +161,39 @@ Section('XP Tracker', function()
 end)
 -- The XP bar's ticker would run in every later scenario that lets time pass; those measure other tweaks.
 HST:SetFeatureEnabled('XPTracker', false)
+
+Section('Instance Tracker', function()
+    state.money, state.groupSize = 50000, 5
+    -- The party's members, with GUIDs as the game gives them.
+    for i = 1, 4 do UNITS['party' .. i] = { guid = 'Player-' .. (20 + i), player = true, class = 'MAGE' } end
+    Measure('Instance Tracker: XP gain outside an instance', 100, function()
+        state.xp = state.xp + 10; Send('InstanceTracker', 'PLAYER_XP_UPDATE', 'player')
+    end)
+    state.instanceType, state.instanceName, state.instanceID = 'party', 'The Deadmines', 36
+    Send('InstanceTracker', 'PLAYER_ENTERING_WORLD', false, false)
+    Measure('Instance Tracker: XP gain inside an instance', 100, function()
+        state.xp = state.xp + 10; Send('InstanceTracker', 'PLAYER_XP_UPDATE', 'player')
+    end)
+    Measure('Instance Tracker: a kill message', 100, function()
+        Send('InstanceTracker', 'CHAT_MSG_COMBAT_XP_GAIN', Chat('Defias Pillager dies, you gain 120 experience.'))
+    end)
+    Measure('Instance Tracker: a loot message', 100, function()
+        Send('InstanceTracker', 'CHAT_MSG_LOOT', Chat('You receive loot: |cff1eff00|Hitem:2169::::::::30:::::|h[Buzzer Blade]|h|r.'))
+    end)
+    Measure('Instance Tracker: a reputation message', 100, function()
+        Send('InstanceTracker', 'CHAT_MSG_COMBAT_FACTION_CHANGE', Chat('Reputation with Stormwind increased by 15.'))
+    end)
+    Measure('Instance Tracker: money changed', 100, function()
+        state.money = state.money + 50; Send('InstanceTracker', 'PLAYER_MONEY')
+    end)
+    Measure('Instance Tracker: group roster update (5 players)', 100, function() Send('InstanceTracker', 'GROUP_ROSTER_UPDATE') end)
+    Measure('Instance Tracker: target changed, instance ID unknown', 100, function() Send('InstanceTracker', 'PLAYER_TARGET_CHANGED') end)
+    state.instanceType, state.instanceName, state.instanceID = 'none', nil, nil
+    Send('InstanceTracker', 'PLAYER_ENTERING_WORLD', false, false)
+    Measure('Instance Tracker: zone change outside an instance', 100, function() Send('InstanceTracker', 'ZONE_CHANGED_NEW_AREA') end)
+    state.groupSize = 0
+    for i = 1, 4 do UNITS['party' .. i] = nil end
+end)
 
 local tip = GameTooltip
 -- The game redrawing its tooltip for a unit: cleared, filled in (the post-call hooks), shown.
@@ -626,8 +661,11 @@ end)
 Section('Campfire Helper', function()
     -- On a whole second, so its once-a-second countdown ticks land the same way whatever ran before.
     AdvanceTime(math.ceil(GetTime()) - GetTime())
-    local UPDATED, ADDED, REMOVED = { updatedAuraInstanceIDs = { 7 } }, { addedAuras = { {} } }, { removedAuraInstanceIDs = { 8 } }
+    local UPDATED, ADDED = { updatedAuraInstanceIDs = { 7 } }, { addedAuras = { { auraInstanceID = 7, spellId = 774 } } }
     local LOST = { removedAuraInstanceIDs = { 103 } }
+    -- A camp aura gained or lost, as the game names it.
+    local function Gained(aura) Send('CampfireHelper', 'UNIT_AURA', 'player', { addedAuras = { aura } }) end
+    local function Lost(...) Send('CampfireHelper', 'UNIT_AURA', 'player', { removedAuraInstanceIDs = { ... } }) end
     Measure('Campfire Helper: aura refreshed, none gained or lost', 300, function() Send('CampfireHelper', 'UNIT_AURA', 'player', UPDATED) end)
     Measure('Campfire Helper: aura gained, not a camp one', 300, function() Send('CampfireHelper', 'UNIT_AURA', 'player', ADDED) end)
     Measure('Campfire Helper: a spell cast, not a campfire', 300, function()
@@ -645,11 +683,11 @@ Section('Campfire Helper', function()
         benefits.expirationTime = ends
         PLAYER_AURAS[1229741], PLAYER_BUFFS[1] = benefits, benefits
         for i = 1, 3 do buffs[i].expirationTime = ends; PLAYER_BUFFS[i + 1] = buffs[i] end
-        Send('CampfireHelper', 'UNIT_AURA', 'player', ADDED); AdvanceTime(1)
+        Gained(benefits); AdvanceTime(1)
         PLAYER_BUFFS[4] = nil
         Send('CampfireHelper', 'UNIT_AURA', 'player', LOST)
         PLAYER_AURAS[1229741] = nil; wipe(PLAYER_BUFFS)
-        Send('CampfireHelper', 'UNIT_AURA', 'player', REMOVED)
+        Lost(benefits.auraInstanceID, 101, 102)
         benefits.auraInstanceID = benefits.auraInstanceID + 10
     end)
     -- Near a campfire, sitting the minute out (the campfire's text changes every second), then walking away.
@@ -657,12 +695,12 @@ Section('Campfire Helper', function()
     local welcome = { auraInstanceID = 300, spellId = 1289723, name = 'Welcoming Campfire', duration = 60 }
     Measure('Campfire Helper: near a fire, sit a minute (+60 s), walk away', 10, function()
         PLAYER_AURAS[1283391] = nearby
-        Send('CampfireHelper', 'UNIT_AURA', 'player', ADDED)
+        Gained(nearby)
         welcome.expirationTime = GetTime() + 60
         PLAYER_AURAS[1289723] = welcome
-        Send('CampfireHelper', 'UNIT_AURA', 'player', ADDED); AdvanceTime(60)
+        Gained(welcome); AdvanceTime(60)
         PLAYER_AURAS[1289723], PLAYER_AURAS[1283391] = nil, nil
-        Send('CampfireHelper', 'UNIT_AURA', 'player', REMOVED)
+        Lost(welcome.auraInstanceID, nearby.auraInstanceID)
         nearby.auraInstanceID, welcome.auraInstanceID = nearby.auraInstanceID + 1, welcome.auraInstanceID + 1
     end)
     Measure('Campfire Helper: campfire lit (+0.2 s)', 20, function()
@@ -761,6 +799,40 @@ Section('Quest Marks & Rare Alerts', function()
     N.questSource = 'game'
     for i = 1, 8 do gone('nameplate' .. i); PLATES['nameplate' .. i], UNITS['nameplate' .. i] = nil, nil end
     C_NamePlate.GetNamePlates = listPlates
+end)
+
+-- Faction Tracker out in the world: nameplates showing, the mouseover, and a zone change.
+Section('Faction Tracker', function()
+    local P = mod('FactionTracker')
+    Enable({ 'FactionTracker' }, true)
+    local guid = 'Player-4372-00ABCDEF'
+    UNITS.nameplate1 = { guid = 'Creature-0-4372-0-12-40-00002A1', player = false }
+    UNITS.nameplate2 = { guid = guid, player = true, class = 'ROGUE' }
+    local function show(unit) Send('FactionTracker', 'NAME_PLATE_UNIT_ADDED', unit) end
+    show('nameplate2')
+    local zone = P.zone
+    Measure('Faction Tracker: nameplate of a mob', 300, function() show('nameplate1') end)
+    Measure('Faction Tracker: nameplate of a player counted today', 300, function() show('nameplate2') end)
+    -- Forgotten before each run, so each raises the count and the text on screen is set again.
+    Measure('Faction Tracker: nameplate of a new player', 300, function()
+        zone.seen[guid] = nil
+        show('nameplate2')
+    end)
+    Measure('Faction Tracker: mouseover of a player counted today', 300, function()
+        Send('FactionTracker', 'UPDATE_MOUSEOVER_UNIT')
+    end)
+    -- A mob whose target is a player: the player counts as seen.
+    UNITS.nameplate3 = { guid = 'Creature-0-4372-0-12-40-00002A2', player = false }
+    UNITS.nameplate3target = UNITS.nameplate2
+    Measure('Faction Tracker: nameplate of a mob fighting a player counted today', 300, function() show('nameplate3') end)
+    Measure('Faction Tracker: a mob turned to a player counted today', 300, function()
+        Send('FactionTracker', 'UNIT_TARGET', 'nameplate3')
+    end)
+    UNITS.nameplate3, UNITS.nameplate3target = nil, nil
+    Measure('Faction Tracker: a new area of the same zone', 100, function() Send('FactionTracker', 'ZONE_CHANGED_NEW_AREA') end)
+    P:Reset()
+    Enable({ 'FactionTracker' }, false)
+    UNITS.nameplate1, UNITS.nameplate2 = nil, nil
 end)
 
 -- Better World Refresh with a refresh waiting ten minutes: its one-second tick reads the time left and, refreshing by
@@ -1357,6 +1429,60 @@ Section('Bag Cleaner (64 slots, 20 quests)', function()
 end)
 '''
 
+BANK_HELPER_MOCKS = BAG_CLEANER_MOCKS + r'''
+PERMISSIVE_FRAMES = true -- the list uses the widget library's buttons
+C_Container.GetContainerItemID = function(bag, slot) local info = bag == 0 and BAGS[slot]; return info and info.itemID or nil end
+-- The bank: the Classic Era layout (bag -1 with 24 slots), and the counts of items kept in it.
+BANK_FREE = 24
+local freeSlots = C_Container.GetContainerNumFreeSlots
+C_Container.GetContainerNumFreeSlots = function(bag) if bag == -1 then return BANK_FREE, 0 end; return freeSlots(bag) end
+BANKED = {}
+C_Item.GetItemCount = function(id, bank) return (ITEM_COUNTS[id] or 0) + (bank and BANKED[id] or 0) end
+C_Container.UseContainerItem = function(bag, slot) BAGS[slot] = nil end
+BankFrame = CreateFrame('Frame', 'BankFrame', UIParent)
+BankFrame:Hide()
+function IsModifiedClick() return false end
+function HandleModifiedItemClick() end
+'''
+
+BANK_HELPER = r'''
+local H = HST:GetModule('BankHelper')
+Only({ 'BankHelper' })
+state.class, state.level = 'WARRIOR', 30
+ITEMS[101] = { name = 'Stringy Wolf Meat', class = 7, sub = 8, price = 4 }
+ITEMS[103] = { name = 'Linen Cloth', class = 7, sub = 5, price = 13 }
+ITEMS[110] = { name = 'Tough Jerky', class = 0, sub = 5, price = 1, level = 1 }
+ITEMS[120] = { name = 'Greater Healing Potion', class = 0, sub = 1, price = 50, level = 35 }
+ITEMS[125] = { name = 'Ornate Mithril Breastplate', class = 4, sub = 4, price = 100, level = 36, equipLoc = 'INVTYPE_CHEST', quality = 2 }
+ITEMS[127] = { name = 'Lesser Magic Wand', class = 2, sub = 19, price = 60, level = 5, equipLoc = 'INVTYPE_RANGEDRIGHT', quality = 2 }
+ITEMS[130] = { name = 'Hearthstone', class = 15, sub = 0, price = 0 }
+ITEMS[140] = { name = 'Pattern: Red Linen Robe', class = 9, sub = 2, price = 20 }
+BANKED[103] = 60
+local kinds = { 101, 103, 110, 120, 125, 127, 130, 140 }
+BAG_SIZE = 64
+local function fill() for slot = 1, 64 do BAGS[slot] = BAGS[slot] or Slot(kinds[slot % #kinds + 1], slot % 7 + 1) end end
+fill()
+state.quests = {}
+for i = 1, 20 do state.quests[i] = { questID = 900 + i }; OBJECTIVES[900 + i] = { { type = 'item', text = 'Quest Thing ' .. i .. ': 1/8' } } end
+local function bagEvent() Send('BankHelper', 'BAG_UPDATE_DELAYED'); AdvanceTime(H.DELAY) end
+Section('Bank Helper (64 slots, 20 quests)', function()
+    Send('BankHelper', 'BANKFRAME_OPENED')
+    assert(H.frame and H.frame:IsShown() and #H.frame.rows > 0, 'the list is up')
+    Measure('Bank helper: bag event at the bank, items unchanged', 100, bagEvent)
+    Measure('Bank helper: one stack banked by a click, and the bag event after', 20, function()
+        Script(H.frame.rows[1], 'OnClick', 'LeftButton')
+        bagEvent()
+        fill(); bagEvent()
+    end)
+    Measure('Bank helper: bank closed and opened', 20, function()
+        Send('BankHelper', 'BANKFRAME_CLOSED')
+        Send('BankHelper', 'BANKFRAME_OPENED')
+    end)
+    Send('BankHelper', 'BANKFRAME_CLOSED')
+    Measure('Bank helper: bag event away from the bank', 100, function() Send('BankHelper', 'BAG_UPDATE_DELAYED') end)
+end)
+'''
+
 BREATH = r'''
 Only({ 'BreathMeter' })
 local B = HST:GetModule('BreathMeter')
@@ -1432,6 +1558,69 @@ end)
 '''
 
 
+SUPER_AH_MOCKS = TOOLTIP_MOCKS + r'''
+C_AuctionHouse = { SendBrowseQuery = function() end }
+Enum.TooltipDataType.Item = 0
+function GetServerTime() return 1800000000 end
+ITEM_INFO = { 'Peacebloom', 'link', 1, 5, 1, 'Trade', 'Herb', 20, '', 1, 4, 7, 0, 0, 0 }
+C_Item = { GetItemInfo = function() return unpack(ITEM_INFO) end, GetDetailedItemLevelInfo = function() return 5 end,
+    GetItemInfoInstant = function() return 2589, 'Trade', 'Cloth', '', 132889, 7, 5 end }
+function IsShiftKeyDown() return false end
+debugprofilestop = debugprofilestop or function() return GetTime() * 1000 end
+'''
+
+SUPER_AH = r'''
+-- The base of a pull request that adds this tweak doesn't have it.
+local S = HST:GetModule('SuperAuctionHouse', true)
+if not S then return end
+Only({ 'SuperAuctionHouse' })
+local fill = POSTCALLS[Enum.TooltipDataType.Item]
+local data, unknown = { id = 2447 }, { id = 2448 }
+Section('Super Auction House: item tooltips', function()
+    Only({})
+    Measure('Item tooltip: tweak off (hook already installed by an earlier enable)', 300, function() fill(GameTooltip, data) end)
+    Only({ 'SuperAuctionHouse' })
+    S.Prices.Record(2447, 12345, 20)
+    RunTimers()
+    Measure('Item tooltip: redraw of the same item', 300, function() fill(GameTooltip, data) end)
+    Measure('Item tooltip: item with no saved price, redraw', 300, function() fill(GameTooltip, unknown) end)
+    Measure('Item tooltip: first draw after prices changed', 100, function()
+        S.Tooltip.Forget()
+        fill(GameTooltip, data)
+    end)
+    S.db.profile.tipMean, S.db.profile.tipAge = true, true
+    S:Apply()
+    Measure('Item tooltip: every line on, redraw', 300, function() fill(GameTooltip, data) end)
+end)
+
+-- History reads auction mail as the inbox changes: a mailbox of sale letters over a long history.
+Section('Super Auction House: auction mail', function()
+    local letters = {}
+    for i = 1, 20 do letters[i] = { 'Linen Cloth', 'Buyer' .. i, 1000 + i } end
+    function GetInboxNumItems() return #letters end
+    function GetInboxHeaderInfo(i)
+        return nil, nil, 'Auction House', 'Auction successful: Linen Cloth', letters[i][3], 0, 29.5, 0, true, false,
+            true, false, false, 0, nil
+    end
+    function GetInboxInvoiceInfo(i)
+        return 'seller', letters[i][1], letters[i][2], letters[i][3], 0, 100, 50, 0, 0, 0, 1, false
+    end
+    function GetInboxText() end
+    AUCTION_SOLD_MAIL_SUBJECT = 'Auction successful: %s'
+    local book = {}
+    for i = 1, 5000 do book[i] = { k = 'sold', t = 1700000000 + i * 60, n = 'Old Item', i = 1, q = 1, g = 10, c = 'Haste' } end
+    S.db.global.ledger.TestRealm = book
+    S.History.MailOpened()
+    RunTimers()
+    S.History.MailClosed()
+    Measure('Mailbox opened: 20 auction letters already read, 5000 older records', 50, function()
+        S.History.MailOpened()
+        RunTimers()
+        S.History.MailClosed()
+    end)
+end)
+'''
+
 def runtime(prelude, scenario, start=True, measure_load=False):
     """Loads the addon on these mocks and runs a scenario script; a failure is reported, and the other runtimes go on."""
     quiet = "print = function(...) io.stderr:write(table.concat({ ... }, '\\t'), '\\n') end\n" if JSON else ''
@@ -1465,9 +1654,11 @@ def main():
     runtime(full, STARTUP_SETTINGS, start=False, measure_load=True)
     runtime(mock('bags_mocks.lua'), BAGS)
     runtime(mock('automation_mocks.lua') + mock('clutter_mocks.lua') + BAG_CLEANER_MOCKS, BAG_CLEANER)
+    runtime(mock('automation_mocks.lua') + mock('clutter_mocks.lua') + BANK_HELPER_MOCKS, BANK_HELPER)
     runtime(BREATH_MOCKS, BREATH)
     runtime(SWING_MOCKS, SWING)
     runtime(DRUID_MOCKS, DRUID)
+    runtime(SUPER_AH_MOCKS, SUPER_AH)
     if JSON:
         json.dump(REPORT.results, sys.stdout, indent=1)
         print()

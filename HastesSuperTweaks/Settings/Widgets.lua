@@ -282,23 +282,6 @@ function W.Fill(parent, color, layer, sublevel)
     return t
 end
 
--- One-unit border inside the frame's edges; returns a setter for its color, and its edges.
-function W.Border(frame, color, layer)
-    local edges = {}
-    local function edge(a, b, horizontal)
-        local t = frame:CreateTexture(nil, layer or "BORDER")
-        t.hstFlat = true
-        t:SetPoint(a); t:SetPoint(b)
-        if horizontal then t:SetHeight(1) else t:SetWidth(1) end
-        edges[#edges + 1] = t
-    end
-    edge("TOPLEFT", "TOPRIGHT", true); edge("BOTTOMLEFT", "BOTTOMRIGHT", true)
-    edge("TOPLEFT", "BOTTOMLEFT"); edge("TOPRIGHT", "BOTTOMRIGHT")
-    local function set(c) for _, t in ipairs(edges) do W.Paint(t, c) end end
-    set(color or C.border)
-    return set, edges
-end
-
 function W.Text(parent, font, color, justify)
     local fs = parent:CreateFontString(nil, "OVERLAY", font or "GameFontHighlight")
     if color then W.Paint(fs, color) end
@@ -310,7 +293,7 @@ end
 function W.FadeLine(parent, color, alpha)
     local line = parent:CreateTexture(nil, "ARTWORK")
     line:SetColorTexture(1, 1, 1, 1)
-    line:SetHeight(1)
+    W.Line(line)
     line.hstFade = alpha or 0.8
     W.Paint(line, color or C.line)
     return line
@@ -359,9 +342,23 @@ local TURNS = {
     UP = function(l, r, t, b) return r, t, l, t, r, b, l, b end,
 }
 
+-- The screen's height in pixels, read once and again after the interface's scale or the display changes: that also
+-- fits everything again (W.FitIcons), listened to once anything is fitted.
+local screenHeight, refit
 local function ScreenHeight()
+    if screenHeight then return screenHeight end
+    if not refit then
+        refit = CreateFrame("Frame")
+        refit:RegisterEvent("UI_SCALE_CHANGED")
+        refit:RegisterEvent("DISPLAY_SIZE_CHANGED")
+        refit:SetScript("OnEvent", function() screenHeight = nil; W.FitIcons() end)
+    end
     local _, height = GetPhysicalScreenSize()
-    return height
+    if height and height > 0 then
+        screenHeight = height
+        return height
+    end
+    return 768 -- not known yet (the game is still starting): a unit is a pixel until it is, and that fits again
 end
 
 -- screen: the screen's height, when the caller read it for a pass over many textures.
@@ -391,9 +388,6 @@ function W.FitIcons()
     local screen = ScreenHeight()
     for t in pairs(icons) do t:Fit(screen) end
 end
--- Fitted again when the interface's scale or the display changes, listened to once there's anything to fit.
-local refit
-
 -- A pixel-exact texture, fitted again when its parent shows (one OnShow hook per parent) and, with `sized`, when its
 -- parent changes size. Set its fields (hstParent, the frame it was made on: these are never moved to another), then
 -- Fit it.
@@ -408,15 +402,11 @@ local function FitSized(parent)
     local shapes, screen, width, height = parent.hstShapes, ScreenHeight(), parent:GetWidth(), parent:GetHeight()
     for i = 1, #shapes do shapes[i]:Fit(screen, width, height) end
 end
+-- Has W.FitIcons fit a texture again.
+local function Listed(t) icons[t] = true end
 local function Track(t, sized)
     local parent = t.hstParent
-    if not refit then
-        refit = CreateFrame("Frame")
-        refit:RegisterEvent("UI_SCALE_CHANGED")
-        refit:RegisterEvent("DISPLAY_SIZE_CHANGED")
-        refit:SetScript("OnEvent", W.FitIcons)
-    end
-    icons[t] = true
+    Listed(t)
     local list = parent.hstIcons
     if not list then
         list = {}
@@ -436,6 +426,99 @@ local function Track(t, sized)
     return t
 end
 
+-- A unit in whole screen pixels (at least one) at a region's scale, as a ring's stroke is; nil when the region is
+-- fitted to this scale already. Asked for one region (after its window took another scale), only the scale is checked:
+-- the display changing fits every region, with the screen's height (W.FitIcons).
+local function Hairline(t, screen)
+    local scale = t:GetEffectiveScale()
+    if scale == t.fitScale and (not screen or screen == t.fitScreen) then return end
+    screen = screen or ScreenHeight()
+    t.fitScale, t.fitScreen = scale, screen
+    local px = 768 / screen / scale -- units per screen pixel here
+    return math.max(1, math.floor(1 / px + 0.5)) * px
+end
+
+local function FitLine(t, screen)
+    local thick = Hairline(t, screen)
+    if not thick then return end
+    if t.vertical then t:SetWidth(thick) else t:SetHeight(thick) end
+end
+
+-- Makes a texture a hairline: a unit high, or with `vertical` a unit wide, drawn a whole number of screen pixels thick
+-- at any UI scale, so every rule in a window comes out the same. Its points are the caller's. Fitted here and by
+-- W.FitIcons, not each time its frame shows: windows shown in play have rules, and showing one costs nothing more.
+function W.Line(t, vertical)
+    t.vertical, t.Fit = vertical, FitLine
+    Listed(t)
+    t:Fit()
+    return t
+end
+
+local function FitBorder(top, screen)
+    local thick = Hairline(top, screen)
+    if not thick then return end
+    local edges = top.hstEdges
+    top:SetHeight(thick); edges[2]:SetHeight(thick)
+    edges[3]:SetWidth(thick); edges[4]:SetWidth(thick)
+end
+
+-- A border a unit wide inside the frame's edges, in whole screen pixels as a line is (W.Line); returns a setter for
+-- its color, and its edges (top, bottom, left, right). The sides run between the top and bottom edges, so their inner
+-- corners are the corners of the space inside: W.Inside puts a region there.
+function W.Border(frame, color, layer)
+    layer = layer or "BORDER"
+    local top, bottom = frame:CreateTexture(nil, layer), frame:CreateTexture(nil, layer)
+    local left, right = frame:CreateTexture(nil, layer), frame:CreateTexture(nil, layer)
+    top:SetPoint("TOPLEFT"); top:SetPoint("TOPRIGHT")
+    bottom:SetPoint("BOTTOMLEFT"); bottom:SetPoint("BOTTOMRIGHT")
+    left:SetPoint("TOPLEFT", top, "BOTTOMLEFT"); left:SetPoint("BOTTOMLEFT", bottom, "TOPLEFT")
+    right:SetPoint("TOPRIGHT", top, "BOTTOMRIGHT"); right:SetPoint("BOTTOMRIGHT", bottom, "TOPRIGHT")
+    local edges = { top, bottom, left, right }
+    for i = 1, 4 do edges[i].hstFlat = true end
+    local function set(c) for i = 1, 4 do W.Paint(edges[i], c) end end
+    set(color or C.border)
+    frame.hstBorder = edges
+    top.hstEdges, top.Fit = edges, FitBorder
+    Listed(top)
+    top:Fit()
+    return set, edges
+end
+
+-- Fits a frame's border again, after the frame took another scale.
+function W.FitBorder(frame) frame.hstBorder[1]:Fit() end
+
+local function FitInside(region, screen)
+    local thick = Hairline(region, screen)
+    if not thick then return end
+    local frame = region.hstInside
+    region:SetPoint("TOPLEFT", frame, "TOPLEFT", thick, -thick)
+    region:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -thick, thick)
+end
+
+-- Pins a region's corners to the inside of a frame's border, so the two meet at any UI scale: W.Inside(icon, slot)
+-- fills the inside, W.Inside(head, window, "TOPLEFT", "TOPRIGHT") runs along its top. A frame with a box for a border
+-- (W.Box: no edges to pin to until it shows, and a ring in a round theme) can only be filled: the region is kept a
+-- border's width in from its sides.
+local INSIDE = {
+    TOPLEFT = { 3, "TOPRIGHT" }, BOTTOMLEFT = { 3, "BOTTOMRIGHT" },
+    TOPRIGHT = { 4, "TOPLEFT" }, BOTTOMRIGHT = { 4, "BOTTOMLEFT" },
+}
+function W.Inside(region, frame, a, b)
+    local edges = frame.hstBorder
+    if not edges then
+        region.hstInside, region.Fit = frame, FitInside
+        Listed(region)
+        return region:Fit()
+    end
+    if not a then a, b = "TOPLEFT", "BOTTOMRIGHT" end
+    local to = INSIDE[a]
+    region:SetPoint(a, edges[to[1]], to[2])
+    if b then
+        to = INSIDE[b]
+        region:SetPoint(b, edges[to[1]], to[2])
+    end
+end
+
 local function Icon(parent, atlas, big, size, color, layer, sublevel)
     local t = parent:CreateTexture(nil, layer or "ARTWORK", nil, sublevel)
     t:SetSnapToPixelGrid(true)
@@ -446,8 +529,12 @@ end
 
 -- A pixel-exact icon from `path` (an Art file with a <path>Sizes atlas beside it: Chevron, GitHub, Heart, Logo).
 -- Not for icons other addons may crop with SetTexCoord (minimap buttons): they would show a strip of the atlas.
+-- The white full-size art of an icon whose own file is colored: the logo's is the addon list's icon, in gold, and a
+-- tint over gold comes out as neither color.
+local BIG = { [ART .. "Logo"] = ART .. "LogoTint" }
+
 function W.PixelIcon(parent, path, size, color, layer, sublevel)
-    local t = Icon(parent, path .. "Sizes", path, size, color, layer, sublevel)
+    local t = Icon(parent, path .. "Sizes", BIG[path] or path, size, color, layer, sublevel)
     t:Fit()
     return t
 end
@@ -870,7 +957,7 @@ local function NewRow(parent, kind)
     c.divider = W.Fill(c, C.divider, "BORDER")
     c.divider:SetPoint("TOPLEFT", 0, 0)
     c.divider:SetPoint("TOPRIGHT", 0, 0)
-    c.divider:SetHeight(1)
+    W.Line(c.divider)
     return c
 end
 
@@ -1839,6 +1926,154 @@ function W.Icon(parent, texture, size, layer)
     return icon
 end
 
+-- Money as digits with a coin texture after each: "47 [g] 21 [s] 14 [c]". Coins in text can't be sized or placed on
+-- WoW Forever (the client draws them at the font's height, below the digits' middle), so these are textures, as tall
+-- as the digits and centered on them. The frame is as wide as what it shows, so it anchors like a font string.
+-- Zero coins are left out ("1g 50c"); copper alone shows for nothing at all. SetMoney(copper, prefix, suffix) puts
+-- text before ("+", "Materials: ") and after (" a day"); SetMoney(nil) shows nothing. SetColor paints it all, and
+-- SetFont(path, height, flags) / SetShadowOffset follow the font string calls. W.SetMoneyLetters(true) draws every
+-- one as letters instead ("47g 21s 14c", as ns.Money writes it), the settings window's "Money as letters".
+local COINS = { "Interface\\MoneyFrame\\UI-GoldIcon", "Interface\\MoneyFrame\\UI-SilverIcon", "Interface\\MoneyFrame\\UI-CopperIcon" }
+local COIN_GAP, GROUP_GAP = 1, 4
+local moneyLetters = false
+local moneyTexts = setmetatable({}, { __mode = "k" })
+-- Digit widths by font, shared by every widget: "47" is as wide under one bag slot as under the next.
+local MONEY_WIDTHS = {}
+function W.SetMoneyLetters(on)
+    on = on == true
+    if moneyLetters == on then return end
+    moneyLetters = on
+    for f in pairs(moneyTexts) do
+        if f.copper ~= false then f:SetMoney(f.copper, f.shownPrefix, f.shownSuffix) end
+    end
+end
+function W.MoneyText(parent, font, color)
+    local f = CreateFrame("Frame", nil, parent)
+    moneyTexts[f] = true
+    local digits, coins, texts = {}, {}, {}
+    for i = 1, 5 do
+        local fs = f:CreateFontString(nil, "OVERLAY", font or "GameFontHighlight")
+        fs:SetJustifyH("RIGHT")
+        if color then W.Paint(fs, color) end
+        texts[i] = fs
+        if i <= 3 then
+            local coin = f:CreateTexture(nil, "ARTWORK")
+            coin:SetTexture(COINS[i])
+            digits[i], coins[i] = fs, coin
+        end
+    end
+    local before, after = texts[4], texts[5]
+    -- Every piece remembers what it shows and where, so a redraw only touches what changed: a price under a bag slot
+    -- changes with every bag event, and the texts' widths are measured once per text.
+    local amounts, shown, textAt, widthAt, visible, xAt = { 0, 0, 0 }, {}, {}, {}, {}, {}
+    local size, lift, widths
+    local function Fit()
+        local path, height, flags = digits[1]:GetFont()
+        height = height or 12
+        local key = (path or "") .. ":" .. height .. ":" .. (flags or "")
+        widths = MONEY_WIDTHS[key]
+        if not widths then widths = {}; MONEY_WIDTHS[key] = widths end
+        size, lift = math.floor(height * 0.9 + 0.5), math.floor(height * 0.1 + 0.5)
+        for i = 1, 3 do coins[i]:SetSize(size, size) end
+        f:SetHeight(height)
+        wipe(textAt) -- measured and placed again on the next SetMoney
+        wipe(xAt)
+        f.copper = false
+    end
+    Fit()
+    f:SetWidth(1)
+    local function Place(i, region, x, y)
+        if xAt[i] ~= x then
+            xAt[i] = x
+            region:SetPoint("RIGHT", f, "RIGHT", -x, y or 0)
+        end
+    end
+    local function Text(i, text)
+        if textAt[i] ~= text then
+            textAt[i] = text
+            texts[i]:SetText(text)
+            local width = widths[text]
+            if not width then
+                width = math.ceil(texts[i]:GetStringWidth())
+                -- Amounts under 1000 are few; prefixes, suffixes and big gold are measured each time they change.
+                if type(text) == "number" and text < 1000 then widths[text] = width end
+            end
+            widthAt[i] = width
+        end
+        return widthAt[i]
+    end
+    local function Shown(i, region, on)
+        if visible[i] ~= on then
+            visible[i] = on
+            region:SetShown(on)
+        end
+    end
+    function f:SetMoney(copper, prefix, suffix)
+        if copper ~= nil then copper = math.floor(copper) end
+        if prefix == "" then prefix = nil end
+        if suffix == "" then suffix = nil end
+        if self.copper == copper and self.shownPrefix == prefix and self.shownSuffix == suffix
+            and self.letters == moneyLetters then return end
+        self.copper, self.shownPrefix, self.shownSuffix, self.letters = copper, prefix, suffix, moneyLetters
+        local x = 0
+        if moneyLetters then
+            for i = 1, 3 do
+                Shown(i, digits[i], false)
+                Shown(i + 5, coins[i], false)
+            end
+            Shown(5, after, false)
+            Place(4, before, 0)
+            x = Text(4, (prefix or "") .. (copper and ns.Money(copper) or "") .. (suffix or ""))
+            Shown(4, before, true)
+        else
+            -- Laid out from the right edge, so a hidden coin leaves no gap.
+            Shown(5, after, suffix ~= nil)
+            if suffix then
+                Place(5, after, 0)
+                x = Text(5, suffix)
+            end
+            if copper then
+                amounts[1], amounts[2], amounts[3] = math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100
+                shown[1], shown[2], shown[3] = amounts[1] > 0, amounts[2] > 0, amounts[3] > 0 or copper == 0
+            else
+                shown[1], shown[2], shown[3] = false, false, false
+            end
+            for i = 3, 1, -1 do
+                Shown(i, digits[i], shown[i])
+                Shown(i + 5, coins[i], shown[i])
+                if shown[i] then
+                    if x > 0 then x = x + GROUP_GAP end
+                    Place(i + 5, coins[i], x, lift)
+                    x = x + size + COIN_GAP
+                    Place(i, digits[i], x)
+                    x = x + Text(i, amounts[i])
+                end
+            end
+            Shown(4, before, prefix ~= nil)
+            if prefix then
+                Place(4, before, x)
+                x = x + Text(4, prefix)
+            end
+        end
+        x = math.max(1, x)
+        if self.shownWidth ~= x then
+            self.shownWidth = x
+            self:SetWidth(x)
+        end
+    end
+    function f:SetColor(paint)
+        for i = 1, 5 do W.Paint(texts[i], paint) end
+    end
+    function f:SetFont(path, height, flags)
+        for i = 1, 5 do ns.SetFont(texts[i], path, height, flags) end
+        Fit()
+    end
+    function f:SetShadowOffset(dx, dy)
+        for i = 1, 5 do texts[i]:SetShadowOffset(dx, dy) end
+    end
+    return f
+end
+
 -- The ready-check mark: a green check for accepted, a red cross for declined.
 function W.Mark(parent, accepted, size)
     return W.Icon(parent, accepted and "Interface\\RaidFrame\\ReadyCheck-Ready" or "Interface\\RaidFrame\\ReadyCheck-NotReady",
@@ -1853,8 +2088,7 @@ function W.Slot(parent, texture, size)
     W.Border(slot, { 0.28, 0.28, 0.28, 1 })
     if texture then
         slot.icon = slot:CreateTexture(nil, "ARTWORK")
-        slot.icon:SetPoint("TOPLEFT", 1, -1)
-        slot.icon:SetPoint("BOTTOMRIGHT", -1, 1)
+        W.Inside(slot.icon, slot)
         slot.icon:SetTexture(texture)
         slot.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
     end

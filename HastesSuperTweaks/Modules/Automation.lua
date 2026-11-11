@@ -215,8 +215,7 @@ function G.info.preview(frame)
         v.map = W.Panel(row, 94, 62)
         v.map:SetPoint("RIGHT")
         local land = v.map:CreateTexture(nil, "ARTWORK")
-        land:SetPoint("TOPLEFT", 1, -1)
-        land:SetPoint("BOTTOMRIGHT", -1, 1)
+        W.Inside(land, v.map)
         land:SetColorTexture(1, 1, 1, 1)
         land:SetGradient("VERTICAL", CreateColor(0.13, 0.19, 0.10, 1), CreateColor(0.29, 0.31, 0.19, 1))
         -- Flight points (x, y, kind); the dotted route runs through the first three.
@@ -312,8 +311,12 @@ Settings(S, { delay = 5, anyone = true, friends = false, guild = false, communit
     }
 end)
 
--- Whether to accept a summon from this player.
+-- Whether to accept a summon from this player. One the game warns about with a dialog of its own (out of the starting
+-- area, into a scenario) is left for you to answer.
 function S:Accepts(who)
+    local info = C_SummonInfo
+    if info.IsSummonSkippingStartExperience and info.IsSummonSkippingStartExperience() then return false end
+    if info.GetSummonReason and Enum.SummonReason and info.GetSummonReason() == Enum.SummonReason.Scenario then return false end
     local p = self.db.profile
     return p.anyone or ns.IsFrom(who, nil, p.friends, p.guild, p.communities)
 end
@@ -506,14 +509,16 @@ function P:OnUnlisten() self.death = (self.death or 0) + 1 end
 local J = HST:NewFeature("SellJunk", {
     name = "Sell Junk Automatically", category = "loot", order = 3, enabledByDefault = false,
     summary = "Sells your grey items at vendors.", examples = { "summary", "keepGear" },
-    description = "Sells your grey items whenever you visit a vendor. Hold Shift to skip.",
+    description = "Sells your grey items whenever you visit a vendor. Those a quest needs or an equipment set holds "
+        .. "stay. Hold Shift to skip.",
 })
 ns.SellJunk = J
 Settings(J,{ summary = true, keepGear = false, skipConfirm = false }, function(m) return {
     summary = Toggle(m, "summary", "Say what was sold", 1),
     keepGear = Toggle(m, "keepGear", "Keep grey weapons and armor", 2),
     skipConfirm = Toggle(m, "skipConfirm", "Sell All Junk without asking", 3,
-        "The vendor's own Sell All Junk button sells right away, without asking you to confirm."),
+        "The vendor's own Sell All Junk button sells right away, without asking you to confirm. It still asks "
+            .. "when it would sell an item Sell Junk keeps."),
 } end)
 
 J.info.pagePreview = false -- its preview shows in the tweak list, not on its settings page
@@ -551,7 +556,7 @@ function J.info.preview(frame)
             total = total + item[2]
         end
     end
-    v.line:SetText(W.Chat(string.format("Sold %d junk items for %s.", #sold, Money(total))))
+    v.line:SetText(W.Chat(string.format("Sold %d junk %s for %s.", #sold, #sold == 1 and "item" or "items", Money(total))))
     W.Column(frame, { v.bag, 10, v.line })
     for _, icon in pairs(v.icons) do icon:SetAlpha(1) end
     local finish = 0.6 + #sold * 0.4
@@ -572,7 +577,8 @@ end
 -- total, count, link, reason }). Optional: PrepareSale(), run once before a scan, for work every slot shares: it
 -- answers whether the seller is ready (false waits a little for data still loading) and a context, which the scan
 -- hands SalePrice as a fourth argument; Keeps(itemID), true for items no seller may sell; Limit(), the most items it
--- sells in one visit.
+-- sells in one visit. A SalePrice that keeps an item because its data is still loading sets saleWaiting, which waits
+-- the same way.
 ---------------------------------------------------------------------------
 local Sale = { sellers = {}, step = 0.1 }
 ns.VendorSale = Sale
@@ -596,12 +602,14 @@ function Sale:Leads(seller)
     return false
 end
 
--- Whether a selling module that's on keeps this item from every seller.
+-- Whether a selling module keeps this item from every seller (a Never sell list holds whether its module is on or not),
+-- or Restock at Vendors would buy it back (see R:Keeps).
 function Sale:Kept(itemID)
     for _, seller in ipairs(self.sellers) do
-        if seller.Keeps and seller:IsEnabled() and seller:Keeps(itemID) then return true end
+        if seller.Keeps and seller:Keeps(itemID) then return true end
     end
-    return false
+    local restock = ns.Restock
+    return restock ~= nil and restock:Keeps(itemID)
 end
 
 -- Shared item-instance protections. Scans check bag exclusion once per bag; actions check it again below.
@@ -645,6 +653,10 @@ function Sale:Find()
                 end
             end
         end
+    end
+    -- A seller that reads its facts for the first item that needs them (Sell Junk) only then learns they're loading.
+    for _, seller in ipairs(active) do
+        if seller.saleWaiting then waiting, seller.saleWaiting = true, nil end
     end
     local eligible = {}
     for _, seller in ipairs(active) do
@@ -779,14 +791,38 @@ function Sale:Listen(seller)
     function seller:OnUnlisten() Sale:Left() end
 end
 
--- Grey items, keeping grey weapons and armor when asked (the sale has checked the slot: see Sale:SlotAllowed).
+-- Grey items, keeping grey weapons and armor when asked (the sale has checked the slot: see Sale:SlotAllowed), and
+-- what Sell Clutter keeps whether it's on or not: items in an equipment set, named by a quest in your log, or that a
+-- RestedXP guide needs. Its facts are read once a grey item would sell: fresh for each scan of the bags, or as Sell
+-- Clutter read them for that scan when it's on. While your quests are still loading (right after logging in), what
+-- they need can't be told: grey items stay, and the scan waits for the quests as Sell Clutter's does.
 local GetInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
 local IsEquippable = C_Item and C_Item.IsEquippableItem or IsEquippableItem
+function J:PrepareSale()
+    self.freshFacts, self.saleWaiting = true, nil
+    return true
+end
 function J:SalePrice(info)
     local itemID = info.itemID
     if info.quality ~= 0 or self.db.profile.keepGear and IsEquippable and IsEquippable(itemID) then return nil end
-    local price = select(11, GetInfo(itemID)) or 0
-    return price > 0 and price or nil
+    local name, _, _, _, _, _, _, _, _, _, price = GetInfo(itemID)
+    if not name or (price or 0) <= 0 then return nil end
+    local clutter = ns.SellClutter
+    if clutter then
+        local ctx
+        if self.freshFacts and not clutter:IsEnabled() then
+            ctx = select(2, clutter:PrepareSale()) -- fresh facts, and the quests the game hasn't loaded asked for
+        else
+            ctx = clutter:Context()
+        end
+        self.freshFacts = nil
+        if not ctx.complete then
+            self.saleWaiting = true
+            return nil
+        end
+        if ctx.sets[itemID] or clutter:QuestNeeds(itemID, name, ctx) then return nil end
+    end
+    return price
 end
 function J:Sold(sold)
     if not self.db.profile.summary then return end
@@ -803,6 +839,19 @@ local function IsJunkConfirmation(dialog)
     return type(data) == "table" and (data.callback == MerchantFrame_OnSellAllJunkButtonConfirmed
         or (SELL_ALL_JUNK_ITEMS_POPUP ~= nil and data.text == SELL_ALL_JUNK_ITEMS_POPUP))
 end
+-- Whether the game's Sell All Junk would sell a grey item Sell Junk keeps (a Never sell item, grey gear when kept): its
+-- confirmation is then left up. Bags the game leaves out of junk sales don't count.
+local function KeepsJunk()
+    for bag = 0, Sale.LastBag() do
+        if not Sale.Excluded(bag) then
+            for slot = 1, C_Container.GetContainerNumSlots(bag) do
+                local info = C_Container.GetContainerItemInfo(bag, slot)
+                if info and info.quality == 0 and not info.hasNoValue and not Sale:Price(J, info, bag, slot) then return true end
+            end
+        end
+    end
+    return false
+end
 function J:OnListen()
     if self.sellAllHooked or not (MerchantFrame_OnSellAllJunkButtonClicked and StaticPopup_ForEachShownDialog
         and C_MerchantFrame and C_MerchantFrame.SellAllJunkItems) then return end
@@ -811,7 +860,7 @@ function J:OnListen()
         if not (J:IsEnabled() and J.db.profile.skipConfirm) then return end
         local shown
         StaticPopup_ForEachShownDialog(function(dialog) if IsJunkConfirmation(dialog) then shown = dialog end end)
-        if not shown then return end
+        if not shown or KeepsJunk() then return end
         StaticPopup_Hide("GENERIC_CONFIRMATION", shown.data)
         C_MerchantFrame.SellAllJunkItems()
     end)
@@ -847,6 +896,7 @@ function A.info.preview(frame)
         v = { slots = {} }
         frame.hstGear = v
         local panel = W.Panel(frame, 150, 50)
+        v.panel = panel
         for i, item in ipairs(WORN) do
             local slot = W.Slot(panel, "Interface\\Icons\\" .. item[1], 26)
             slot:SetPoint("TOPLEFT", 11 + (i - 1) * 34, -8)
@@ -858,9 +908,11 @@ function A.info.preview(frame)
             slot.bar:SetPoint("LEFT", track, "LEFT")
             v.slots[i] = slot
         end
-        v.line = W.ChatLine(frame, "Repaired for " .. Money(14250) .. ".")
-        W.Column(frame, { panel, 10, v.line })
+        v.line = W.ChatLine(frame, "")
     end
+    -- Written each time, in the money style of the moment, and laid out by its height.
+    v.line:SetText(W.Chat("Repaired for " .. Money(14250) .. "."))
+    W.Column(frame, { v.panel, 10, v.line })
     local summary = A.db.profile.summary
     local shownMended
     W.Loop(frame, 5, function(t)

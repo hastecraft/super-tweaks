@@ -2,6 +2,175 @@
 
 Generated from `HastesSuperTweaks/PatchNotes.lua` by `tools/changelog.py`; don't edit it by hand. The same notes show in game: click the version beside the settings window's title.
 
+## 3.10.1 (2026-11-11)
+
+### Bug Fixes
+
+- Super Auction House: with the window open, your Hearthstone and other items that can't be auctioned can be used from your bags.
+
+## 3.10.0 (2026-11-11)
+
+### New Features
+
+- Faction Tracker: Players in Nearby Fights. Players that the mobs and enemies near you are fighting are counted too, without their nameplate showing.
+
+### Changes
+
+- Faction Tracker: nothing is counted or shown while you're on a flight path.
+- Instance Tracker: on WoW Forever, going back into an instance alive starts a new run, so a reset instance or another wing isn't added to the run before it. A corpse run back continues the run.
+- Auto Accept Summons: summons the game asks you to confirm with a warning are left to you.
+- Sell Clutter Automatically: on WoW Forever, clutter is kept while a quest header in your quest log is collapsed, as on Classic Era.
+
+### Bug Fixes
+
+- Settings window: the previews of Train All, Repair Automatically and Restock at Vendors no longer raise an error.
+- Settings window: the search leaves out settings of a hidden section.
+- Super Auction House: the Selling list fills in by itself when the game is slow to load your bag items.
+- Super Auction House: no more error after posting the last of an item.
+- Super Auction House: "Ask before posting at a low price" also asks about auctions with only a starting bid.
+- Super Auction House: a material several tracked recipes need is searched for with the full amount.
+- Sell Clutter Automatically: a bound item the game hasn't loaded yet is kept.
+- Game Settings: a backup keeps your own value of a setting this tweak is holding.
+- Hide Quest Tracker: turning on "In combat" during a fight no longer leaves the tracker in the wrong state.
+- Instance Tracker: a level-up no longer counts XP twice, and group members aren't left out of a run.
+- Instance Tracker: a level-up and large amounts of gold fit in their columns, and the instance filter resets when its instance has no runs left.
+
+## 3.9.0 (2026-11-10)
+
+### New Features
+
+- Super Auction House: Shared Prices. Name a character from each of your game accounts in "Share prices with these characters", on both accounts. While both are online, the prices one of them saves are saved by the other too, a full scan included.
+- Faction Tracker: Right-Click Reset. Right-click the count on screen, out of combat, to start that zone's count over.
+- Faction Tracker: Hide in Cities and Inns. The count on screen hides in cities and inns. Turn off "Hide in cities and inns" to keep it.
+
+## 3.8.0 (2026-11-09)
+
+### Faction Tracker
+
+Counts the Alliance and Horde players you come across in each zone. The count for the zone you're in shows on screen, and chat can say it when you enter. /hst factions lists every zone. It starts off: turn it on under Group & PvP.
+
+### Changes
+
+- Borders and dividers are a whole number of screen pixels thick at any UI scale: XP Tracker, Better Breath Meter, Druid Mana in Forms, Campfire Helper, Better World Refresh, Quest Item Button, Sell Clutter's bag marks, the Loot Window, Guild Message Popup, Bank Helper, Instance Tracker, Super Auction House and the settings window.
+- Border size settings count screen pixels when EllesmereUI is loaded, as its own borders do.
+- Super Auction House: materials keep the copper in their prices. Only gear posts in whole silver.
+- Super Auction House: a set undercut of half an item's price or more undercuts by 1 copper instead (1 silver for gear).
+- Instance Tracker: deleting runs or clearing the history no longer lowers the hour's and day's counts.
+- Instance Tracker: its open window repaints once a second during a run, not on every kill, loot and coin.
+- Sell Junk Automatically: right after you log in, waits for your quests to load before selling grey items.
+- Bag Cleaner: no longer offers materials Sell Clutter never sells.
+
+### Bug Fixes
+
+- Settings window: the logo keeps the theme's color at large sizes.
+- Settings window: a profile with a long run of spaces in its name, a file path or a word list no longer freezes the game.
+- Settings window: an item list holding something that isn't an item no longer breaks its page.
+- Super Auction House: confirming "Post at X?" posts only the item, price and quantity it asked about.
+- Super Auction House: a shopping list's result count leaves out the rows for what wasn't found.
+- Super Auction House: another addon's search no longer replaces your shopping list of the same name.
+- Super Auction House: deleting a realm's prices no longer leaves a copy of them behind.
+- Instance Tracker: a reset instance is told apart once you target or mouse over a mob in it, and going back into the same one later isn't another entry.
+- Better Scrolling Combat Text: the death of a friendly target no longer shows a damage number.
+- Better Tooltips: item and spell IDs show as soon as you choose a profile with them on.
+- Quest Marks & Rare Alerts: no more Lua error when the game hides a nameplate's state from addons.
+- Chat Spam Filter: choosing a profile with no muted guilds no longer forgets the members of guilds your other profiles mute.
+- Mail Expiry & Alt List: recognizes your characters typed as First-Surname on WoW Forever.
+
+## 3.7.0 (2026-11-09)
+
+### New Features
+
+- Quest Reward Value: marks the reward that sells for the most in the quest log too.
+
+### Changes
+
+- Better Breath Meter, Campfire Helper, Guild Message Popup and Quest Marks & Rare Alerts: "Play a sound" plays on the Master channel, so you hear it with sound effects off.
+- Better Scrolling Combat Text: hidden numbers in dungeons and raids are shortened like the rest (12.3k, 1.2m).
+- Better Tooltips: the health text in dungeons and raids is shortened like the rest.
+- Sell Junk Automatically: keeps grey items a quest needs or an equipment set holds.
+- Sell Clutter Automatically: items on your Restock list are kept.
+- Sell Clutter Automatically: Always sell items in an equipment set, or that a RestedXP guide needs, are kept.
+- Bag Cleaner: keeps gear Sell Clutter keeps for its look.
+- Bag Cleaner and Bank Helper: items a RestedXP guide needs are kept only while "Keep what its guides will need" is on.
+- Super Auction House: asks before cancelling an auction you clicked.
+- Super Auction House: alt-right-click buys show the price rise and ask for the typed quantity, as Shopping does.
+- Super Auction House: History names your characters by their whole name on WoW Forever.
+- Bag Tweaks: the combined bags description points to the game's options, where WoW Forever moved the setting.
+
+### Bug Fixes
+
+- Settings window: "Money as letters (1g 1s 1c)" now covers every amount: the Loot Window, tooltips, chat lines, previews and Super Auction House's price boxes.
+- Better Scrolling Combat Text: no more Lua error at login when the character's own profile is picked as it loads.
+- Better Scrolling Combat Text: the sample hits use school colors only when "Color spells by school" is on.
+- Sell Junk Automatically: keeps your Never sell items while Sell Clutter is off.
+- Sell Junk Automatically: "Sell All Junk without asking" leaves the game's confirmation up when the button would sell an item Sell Junk keeps.
+- Sell Clutter Automatically: the preview lists the items sold when "List every item sold" is on.
+- Sell Clutter Automatically and Sell Junk Automatically: the previews say "1 item", not "1 items".
+- Bag Cleaner: waits for quest data before offering anything to delete.
+- Bank Helper: waits for quest data before listing items.
+- Super Auction House: "Auction listings" off now leaves prices off the rows in its own window too.
+- Super Auction House: no longer posts with a buyout equal to the starting bid.
+- Super Auction House: its keys are let go while the game's auction window is up.
+- Super Auction House: tooltip prices worked out before an item loaded are no longer kept.
+- Super Auction House: "Show favorites you have none of" and "Key for Cancel Next" apply as soon as you change them.
+- Appearance Collector: tooltips only mark the looks "Which looks" asks for.
+- Campfire Helper: tooltip times match the countdown on screen.
+- Campfire Helper: uses a font or bar texture another addon registers after login.
+- Combo Points on Nameplates: empty points show while the game hides the count.
+- Quest Marks & Rare Alerts: the preview follows the quest marker settings.
+- Aura Sounds: Play sample plays the sound you chose.
+- Auto-Decline Shared Quests: the chat line names the whole character.
+- Instance Tracker: group members who share a first name are both recorded.
+- Loot Window: "Vendor price" and "Most items at once" apply to the lines already listed.
+- Quest XP in Quest Log: the reward on hover is written as the title writes it.
+- XP Tracker: the tweak list preview follows the bar's orientation, fill direction, spark and decimals.
+- Mail Expiry & Alt List: turned off at the mailbox, it no longer reads mail expiry away from it.
+
+## 3.6.0 (2026-11-09)
+
+### Instance Tracker
+
+Records each dungeon and raid run: how long it took, the XP, gold, kills, deaths, reputation and loot it gave, and who came along. Its window shows your runs, totals per instance, a run's details and how many instances you've entered against the hourly and daily limits. /hit opens it.
+
+### Bank Helper
+
+At the bank, a list beside the bank window of what in your bags you could put away: crafting materials, gear and recipes you can't use, food and potions above your level, and items you already keep in the bank. Click one to bank it, or Bank all.
+
+### New Features
+
+- Settings window: "Money as letters (1g 1s 1c)" shows every price as letters instead of coin icons.
+
+### Changes
+
+- Money in chat, tooltips and dialogs is written as 47g 21s 14c.
+
+### Bug Fixes
+
+- Super Auction House: prices draw with real coin icons again, lined up with the amounts.
+- Super Auction House: posting no longer fails with "Internal auction error" on WoW Forever; prices post in whole silver.
+- Super Auction House: Current prices stops loading for an item with no auctions.
+- Bag Cleaner: prices under slots draw with real coin icons again.
+
+## 3.5.2 (2026-11-08)
+
+### Bug Fixes
+
+- Super Auction House: buying an item out works again.
+- Super Auction House: the coin icons in prices line up with the amounts.
+- Campfire Helper: no more error when hovering its icon in combat.
+
+## 3.5.1 (2026-11-08)
+
+### Bug Fixes
+
+- Super Auction House: sales and purchases no longer show twice in History, and ones already doubled are merged.
+
+## 3.5.0 (2026-11-07)
+
+### Super Auction House
+
+Opens its own window at the auction house, with shopping lists, a selling screen that undercuts for you and a history of your sales and purchases. Scan the auction house to see prices on item tooltips anywhere.
+
 ## 3.4.1 (2026-11-06)
 
 ### Bug Fixes

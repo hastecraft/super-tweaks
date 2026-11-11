@@ -31,6 +31,7 @@ local QUALITY_NAMES = { grey = "Grey", white = "White", green = "Green" }
 local QUALITY_ORDER = { "grey", "white", "green" }
 -- Item classes that aren't clutter however cheap: bags, ammo, quivers, quest items and keys.
 local NEVER_CLASS = { [1] = true, [6] = true, [11] = true, [12] = true, [13] = true }
+local TRADE_GOODS = 7
 -- Bag changes come in bursts; the window updates once, this long after the first.
 B.DELAY = 0.1
 -- After a delete the next item moves under the mouse, and a double-click's second click would delete that too.
@@ -67,16 +68,15 @@ local function Dress(f, clickable)
         slot:Hide()
         slot.visible = false
         local edges = ns.CreateEdges(slot, "BORDER")
+        slot.icon = slot:CreateTexture(nil, "BORDER")
+        edges.inside = slot.icon
         edges:Layout(slot, 1)
         edges:SetColor(0, 0, 0, 1)
         edges:SetShown(true)
-        slot.icon = slot:CreateTexture(nil, "BORDER")
-        slot.icon:SetPoint("TOPLEFT", 1, -1)
-        slot.icon:SetPoint("BOTTOMRIGHT", -1, 1)
         slot.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
         slot.count = slot:CreateFontString(nil, "OVERLAY")
         slot.count:SetPoint("BOTTOMRIGHT", -2, 2)
-        slot.price = slot:CreateFontString(nil, "OVERLAY")
+        slot.price = ns.Widgets.MoneyText(slot, "GameFontHighlightSmall")
         slot.price:SetPoint("TOP", slot, "BOTTOM", 0, -3)
         f.slots[i] = slot
     end
@@ -138,11 +138,11 @@ local function Layout(f, p)
     end
     for _, slot in ipairs(f.slots) do
         slot:SetSize(p.size, p.size)
-        for _, text in ipairs({ slot.count, slot.price }) do
-            ns.SetFont(text, font, p.fontSize, flags)
-            text:SetShadowOffset(shadow, -shadow)
-        end
-        slot.shownWorth = nil -- its coin is sized to the text
+        ns.SetFont(slot.count, font, p.fontSize, flags)
+        slot.count:SetShadowOffset(shadow, -shadow)
+        slot.price:SetFont(font, p.fontSize, flags)
+        slot.price:SetShadowOffset(shadow, -shadow)
+        slot.shownWorth = nil -- its coins are sized to the text
     end
     f:SetSize(f.width, f.height)
     f.shownFree = nil
@@ -173,7 +173,7 @@ local function ShowSlot(slot, p, icon, count, worth)
     end
     if slot.shownWorth ~= worth then
         slot.shownWorth = worth
-        slot.price:SetText(Money(worth, p.fontSize))
+        slot.price:SetMoney(worth)
     end
     if slot.shownPrices ~= p.prices then
         slot.shownPrices = p.prices
@@ -247,7 +247,7 @@ function B:Worth(info, bag, slot, ctx)
     if not info.quality then return nil, "Still loading" end
     if info.quality > QUALITY[p.quality] then return nil, "Above your Highest quality" end
     if p.keep[itemID] then return nil, "On your Never delete list" end
-    local name, _, _, _, _, _, _, _, _, _, price, classID = ItemInfo(itemID)
+    local name, _, _, _, _, _, _, _, equipLoc, _, price, classID, subclassID = ItemInfo(itemID)
     if not name then
         self.loading = true
         if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(itemID) end
@@ -259,6 +259,16 @@ function B:Worth(info, bag, slot, ctx)
     if quest and (quest.isQuestItem or quest.questID) then return nil, "Quest item" end
     local why = ns.SellClutter:MustKeep(itemID, name, ctx)
     if why then return nil, why end
+    -- Materials Sell Clutter doesn't know as clutter (enchanting materials, elementals, gems; on Classic Era, any it
+    -- doesn't know by ID) are never sold, and which professions use them can't be told: they aren't deleted either.
+    if classID == TRADE_GOODS and ns.SellClutter:KindOf(itemID, classID, subclassID, equipLoc) == false then
+        return nil, "A material Sell Clutter never sells"
+    end
+    -- Gear Sell Clutter keeps for its look ("Keep new appearances") isn't deleted either.
+    local look = ns.SellClutter:KeepsLook(itemID, info.hyperlink)
+    if look then
+        return nil, look == "alt" and "A look another of your characters can learn" or "A look you haven't collected"
+    end
     return price * (info.stackCount or 1)
 end
 
@@ -413,6 +423,7 @@ function B:Queue(delay)
     C_Timer.After(delay or self.DELAY, self.refresh)
 end
 
+B.LOAD_TRIES = 10
 function B:Refresh()
     self.queued = false
     if not (self:IsEnabled() and self.frame) then return end
@@ -422,10 +433,11 @@ function B:Refresh()
     if listing then self:Scan() else picked = 0 end
     self:Watch(listing)
     self:Draw()
-    -- An item the game hadn't loaded yet.
+    -- An item the game hadn't loaded yet. It may never load: this stops asking after a few tries, until your bags change.
     if self.loading then
         self.loading = nil
-        self:Queue(1)
+        self.loadTries = (self.loadTries or 0) + 1
+        if self.loadTries <= self.LOAD_TRIES then self:Queue(1) end
     end
 end
 B.refresh = function() B:Refresh() end
@@ -459,8 +471,10 @@ function B:Delete(slot, pick)
     local bag, itemSlot, itemID, worth, link = pick.bag, pick.slot, pick.itemID, pick.worth, pick.link
     local count = pick.count
     local info = C_Container.GetContainerItemInfo(bag, itemSlot)
+    -- As in B:Scan, nothing goes while what your quests need can't all be read.
+    local ctx = ns.SellClutter:Context(true)
     if not (info and info.itemID == itemID and (info.stackCount or 1) == count and info.hyperlink == link)
-        or not self:Worth(info, bag, itemSlot, ns.SellClutter:Context(true)) then
+        or not ctx.complete or ctx.hidden or not self:Worth(info, bag, itemSlot, ctx) then
         return self:Queue()
     end
     C_Container.PickupContainerItem(bag, itemSlot)
@@ -532,6 +546,8 @@ ns.Listen(B, { "BAG_UPDATE_DELAYED", "PLAYER_ENTERING_WORLD" }, function(self, e
     if event == "PLAYER_ENTERING_WORLD" then self.inWorld = true end
     if event == "QUEST_LOG_UPDATE" or event == "QUEST_DATA_LOAD_RESULT" then
         self.fresh, self.questsPending = true, nil
+    else
+        self.loadTries = 0 -- your bags changed: an item that hadn't loaded is asked for again
     end
     self:Queue()
 end)
@@ -552,7 +568,7 @@ function B:OnListen()
 end
 
 function B:OnUnlisten()
-    self.watching, self.queued, self.fresh = nil, nil, nil
+    self.watching, self.queued, self.fresh, self.loadTries = nil, nil, nil, nil
     self:UpdateEditMode(false)
     picked = 0
     if self.frame then

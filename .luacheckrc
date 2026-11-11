@@ -4,7 +4,7 @@
 std = "lua51"
 max_line_length = false
 codes = true
-exclude_files = { "HastesSuperTweaks/Libs/", "tools/", ".release/" }
+exclude_files = { "HastesSuperTweaks/Libs/", "tools/", ".release/", ".claude/", "reviews/" }
 
 -- Also left alone, as this code's style uses them on purpose: unused arguments of callbacks with fixed signatures (212),
 -- the addon name from `local ADDON, ns = ...` (211/ADDON), shadowed names such as self in nested callbacks (43x),
@@ -23,4 +23,9 @@ globals = {
     "HastesSuperTweaks_RefreshWorld",            -- Better World Refresh's key binding (Bindings.xml)
     "DAMAGE_TEXT_FONT",                          -- Better Scrolling Combat Text sets the game's world text font
     "StaticPopupDialogs",                        -- the settings window's confirmation dialogs
+    "Auctionator",                               -- Super Auction House answers the price API other addons read
+    "HastesSuperTweaks_OpenSuperAuctionHouse",   -- Super Auction House's key binding (Bindings.xml)
+    "SLASH_HSTSUPERAH1",                         -- Super Auction House's /ah
+    "SLASH_HSTINSTANCES1",                       -- Instance Tracker's /hit
+    "SlashCmdList",                              -- where the game looks for /ah's and /hit's functions
 }

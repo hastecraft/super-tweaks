@@ -80,6 +80,15 @@ local function Hidden(chain, info)
     end
 end
 
+-- Whether a setting, a section it's in or its page is hidden: a hidden section hides its settings on the page whatever
+-- they say themselves, and the search goes by the same.
+local function HiddenAnywhere(chain, info)
+    for i = #chain, 1, -1 do
+        if Resolve(chain[i].hidden, info) then return true end
+    end
+    return false
+end
+
 -- Whether a setting's `hidden` (its own, or a section's it's in) is decided as settings change, by a function, rather
 -- than fixed: such a setting is built anyway, and shown or hidden as its page is refreshed.
 local function HidesLater(chain)
@@ -504,7 +513,7 @@ local function NoteCard(parent, note)
     card.SetBorderColor = function(color) box:SetRim(color) end
     -- The rule runs between a round box's corners.
     local rule = W.Fill(card, C.accent, "ARTWORK")
-    rule:SetHeight(1)
+    W.Line(rule)
     local function placeRule()
         local x = W.theme.round and INNER.radius or 1
         rule:SetPoint("TOPLEFT", x, -1)
@@ -596,7 +605,7 @@ function Build.release(parent, o)
     c.rule = W.Fill(c, C.divider, "BORDER")
     c.rule:SetPoint("TOPLEFT", left, -RELEASE_HEAD)
     c.rule:SetPoint("TOPRIGHT", -CARD_PAD, -RELEASE_HEAD)
-    c.rule:SetHeight(1)
+    W.Line(c.rule)
     local head = CreateFrame("Button", nil, c)
     head:SetPoint("TOPLEFT")
     head:SetPoint("TOPRIGHT")
@@ -664,7 +673,7 @@ function Build.release(parent, o)
                 local section = { head = W.Text(body, "GameFontNormalSmall", C.header), lines = {} }
                 section.head:SetText(kind.name:upper())
                 section.rule = W.Fill(body, C.divider, "BORDER")
-                section.rule:SetHeight(1)
+                W.Line(section.rule)
                 for i, note in ipairs(list) do section.lines[i] = NoteLine(body, note) end
                 body.sections[#body.sections + 1] = section
             end
@@ -797,8 +806,7 @@ function Build.items(parent, o, chain, info, gate)
         W.Fill(s, C.pane):SetAllPoints()
         s.SetBorderColor = W.Border(s, C.line)
         s.icon = s:CreateTexture(nil, "ARTWORK")
-        s.icon:SetPoint("TOPLEFT", 1, -1)
-        s.icon:SetPoint("BOTTOMRIGHT", -1, 1)
+        W.Inside(s.icon, s)
         s.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
         s.plus = W.Text(s, "GameFontNormalLarge", C.header, "CENTER")
         s.plus:SetPoint("CENTER", 0, 1)
@@ -855,7 +863,13 @@ function Build.items(parent, o, chain, info, gate)
         box:SetAlpha(self.off and 0.5 or 1)
         local list, columns = self.list, self.columns
         wipe(list)
-        for itemID in pairs(o.get(info) or {}) do list[#list + 1] = itemID end
+        -- An imported profile can hold any key: only item IDs are items (and numbers sort together).
+        local items = o.get(info)
+        if items then
+            for itemID in pairs(items) do
+                if type(itemID) == "number" then list[#list + 1] = itemID end
+            end
+        end
         table.sort(list)
         self.offset = math.min(self.offset, math.max(0, math.ceil((#list + 1) / columns) - rows))
         -- The + slot leads the first row; the items follow it.
@@ -1042,7 +1056,7 @@ local function ButtonBar(parent)
     local bar = CreateFrame("Frame", nil, parent)
     bar.buttons = {}
     bar.divider = W.Fill(bar, C.divider, "BORDER")
-    bar.divider:SetPoint("TOPLEFT"); bar.divider:SetPoint("TOPRIGHT"); bar.divider:SetHeight(1)
+    bar.divider:SetPoint("TOPLEFT"); bar.divider:SetPoint("TOPRIGHT"); W.Line(bar.divider)
     function bar:Layout(width)
         local x, y = 0, 8
         for _, b in ipairs(self.buttons) do
@@ -1394,7 +1408,7 @@ function P:Create()
     self:CreateSidebar(f)
     local main = CreateFrame("Frame", nil, f)
     main:SetPoint("TOPLEFT", self.sidebar, "TOPRIGHT")
-    main:SetPoint("BOTTOMRIGHT", -1, 1)
+    W.Inside(main, f, "BOTTOMRIGHT")
     self:CreateOverview(main)
     self:CreatePageView(main)
     -- Resize grip: drag to resize, right-click for the default size.
@@ -1533,12 +1547,11 @@ end
 function P:CreateTitleBar(f)
     local bar = CreateFrame("Frame", nil, f)
     self.titleBar = bar
-    bar:SetPoint("TOPLEFT", 1, -1)
-    bar:SetPoint("TOPRIGHT", -1, -1)
+    W.Inside(bar, f, "TOPLEFT", "TOPRIGHT")
     bar:SetHeight(TITLE)
     W.Fill(bar, C.titlebar):SetAllPoints()
     local rule = W.Fill(bar, C.border, "BORDER")
-    rule:SetPoint("BOTTOMLEFT"); rule:SetPoint("BOTTOMRIGHT"); rule:SetHeight(1)
+    rule:SetPoint("BOTTOMLEFT"); rule:SetPoint("BOTTOMRIGHT"); W.Line(rule)
     bar:EnableMouse(true)
     bar:RegisterForDrag("LeftButton")
     bar:SetScript("OnDragStart", function() f:StartMoving() end)
@@ -1653,12 +1666,12 @@ end
 function P:CreateSidebar(f)
     local sidebar = CreateFrame("Frame", nil, f)
     self.sidebar = sidebar
-    sidebar:SetPoint("TOPLEFT", 1, -TITLE - 1)
-    sidebar:SetPoint("BOTTOMLEFT", 1, 1)
+    sidebar:SetPoint("TOPLEFT", self.titleBar, "BOTTOMLEFT")
+    W.Inside(sidebar, f, "BOTTOMLEFT")
     sidebar:SetWidth(SIDEBAR)
     W.Fill(sidebar, C.sidebar):SetAllPoints()
     local edge = W.Fill(sidebar, C.border, "BORDER")
-    edge:SetPoint("TOPRIGHT"); edge:SetPoint("BOTTOMRIGHT"); edge:SetWidth(1)
+    edge:SetPoint("TOPRIGHT"); edge:SetPoint("BOTTOMRIGHT"); W.Line(edge, true)
     self:CreateSearch(sidebar)
     -- Profiles and About as small chips, pinned to the bottom.
     local bottom = CreateFrame("Frame", nil, sidebar)
@@ -1791,7 +1804,7 @@ function P:CreateCpuGraph(bottom)
     graph:SetPoint("TOPRIGHT", 0, -(CPU_HEAD + CPU_GAP))
     graph:SetHeight(CPU_GRAPH)
     local floor = W.Fill(graph, C.divider, "BORDER")
-    floor:SetPoint("BOTTOMLEFT"); floor:SetPoint("BOTTOMRIGHT"); floor:SetHeight(1)
+    floor:SetPoint("BOTTOMLEFT"); floor:SetPoint("BOTTOMRIGHT"); W.Line(floor)
     cpu.bars, cpu.samples, cpu.head, cpu.ms = {}, {}, 1, 0
     for i = 1, CPU_BARS do
         local bar = W.Fill(graph, C.accent, "ARTWORK")
@@ -2806,7 +2819,7 @@ function P:CreatePageView(main)
     header.notesDot:Hide()
     -- Tabs for the pages, chips for a page's sub-pages, and the preview's show/hide.
     header.rule = W.Fill(view, C.border, "BORDER")
-    header.rule:SetHeight(1)
+    W.Line(header.rule)
     header.previewToggle = TextButton(view, "Hide preview", "GameFontNormalSmall")
     header.previewToggle:SetScript("OnClick", function()
         local state = State()
@@ -2818,8 +2831,7 @@ function P:CreatePageView(main)
     local live = W.Card(view)
     self.live = live
     live.area = CreateFrame("Frame", nil, live)
-    live.area:SetPoint("TOPLEFT", 1, -1)
-    live.area:SetPoint("BOTTOMRIGHT", -1, 1)
+    W.Inside(live.area, live)
     if live.area.SetClipsChildren then live.area:SetClipsChildren(true) end
     W.Box(live.area, C.well, nil, { radius = W.BOX_RADIUS - 1 })
     live:Hide()
@@ -3599,7 +3611,7 @@ end
 
 -- Runs a search. again: the same search laid out anew (the window was resized).
 function P:Search(text, again)
-    local query = (text or ""):lower():match("^%s*(.-)%s*$")
+    local query = ns.Trim((text or ""):lower())
     if query == "" then
         if self.mode == "search" then self:Return() end
         return
@@ -3621,8 +3633,7 @@ function P:Search(text, again)
     -- Settings hidden for now, or on a page that is, aren't offered.
     local ranked = {}
     for i, entry in ipairs(self:SettingsIndex()) do
-        if All(entry.all, words)
-            and not Resolve(Inherited(entry.chain, "hidden"), entry) then
+        if All(entry.all, words) and not HiddenAnywhere(entry.chain, entry) then
             local rank = All(entry.lname, words) and 1 or All(entry.near, words) and 2 or 3
             ranked[#ranked + 1] = { entry = entry, rank = rank, order = i }
         end
@@ -3642,7 +3653,7 @@ function P:Search(text, again)
     local count = #modules + #ranked
     view.title:SetText("Search")
     self:ListTop(true)
-    view.sub:SetText(count .. (count == 1 and " match for \"" or " matches for \"") .. query .. "\"")
+    view.sub:SetText(count .. (count == 1 and " match for \"" or " matches for \"") .. (query:gsub("|", "||")) .. "\"")
     self.detail:SetShown(count > 0)
     if count == 0 then
         -- A fixed title: one with the query in it would grow as you type and push everything under it around.
