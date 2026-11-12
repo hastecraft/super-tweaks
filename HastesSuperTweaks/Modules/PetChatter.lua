@@ -15,6 +15,51 @@ local P = HST:NewFeature("PetChatter", {
 })
 ns.PetChatter = P
 
+P.info.pagePreview = false -- its preview shows in the tweak list, not on its settings page
+
+-- Settings preview: an imp's speech bubble and its line in chat fading out, a player's line staying.
+local SAY_COLOR, DEMON_COLOR = { 1, 1, 1 }, { 1, 1, 0.62 }
+function P.info.preview(frame)
+    local W = ns.Widgets
+    local v = frame.hstPetChatter
+    if not v then
+        v = {}
+        frame.hstPetChatter = v
+        local scene = CreateFrame("Frame", nil, frame)
+        scene:SetSize(236, 112)
+        local imp = W.Icon(scene, "Interface\\Icons\\Spell_Shadow_SummonImp", 32)
+        imp:SetPoint("TOPLEFT", 40, -32)
+        imp:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+        local bubble = CreateFrame("Frame", nil, scene)
+        bubble:SetPoint("BOTTOMLEFT", imp, "TOPLEFT", 12, 4)
+        W.Box(bubble, { 0, 0, 0, 0.8 }, { 0.85, 0.85, 0.85, 1 })
+        local said = W.Text(bubble, "GameFontHighlightSmall", SAY_COLOR)
+        said:SetPoint("CENTER")
+        said:SetText("Burn, puny mortals!")
+        bubble:SetSize(said:GetStringWidth() + 16, 22)
+        v.bubble = bubble
+        local lines = {
+            { "[Zaltor] says: Pulling after this drink.", SAY_COLOR },
+            { "Imp says: Burn, puny mortals!", DEMON_COLOR, true },
+            { "[Elunara] says: Ready.", SAY_COLOR },
+        }
+        for i, line in ipairs(lines) do
+            local text = W.Text(scene, "GameFontHighlightSmall", line[2])
+            text:SetPoint("TOPLEFT", 0, -64 - (i - 1) * 16)
+            text:SetWidth(236)
+            text:SetWordWrap(false)
+            text:SetText(line[1])
+            if line[3] then v.line = text end
+        end
+        W.Column(frame, { scene })
+    end
+    W.Loop(frame, 4, function(t)
+        local gone = 1 - W.Ease(t, 1.2, 1.8)
+        v.bubble:SetAlpha(gone)
+        v.line:SetAlpha(gone)
+    end)
+end
+
 -- Warlock demons by creature ID: imp, felhunter, voidwalker, succubus, felguard, infernal, doomguard, incubus.
 local DEMONS = { [416] = true, [417] = true, [1860] = true, [1863] = true, [17252] = true, [89] = true,
     [11859] = true, [185317] = true }
