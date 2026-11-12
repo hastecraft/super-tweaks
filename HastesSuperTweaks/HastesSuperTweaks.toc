@@ -86,13 +86,7 @@ Modules\QuestTracker.lua
 Modules\QuestItemButton.lua
 Modules\QuestSounds.lua
 Modules\ChatFilter.lua
-<<<<<<< HEAD
-||||||| 7608870
-Modules\GroupFinderWhispers.lua
-=======
 Modules\PetChatter.lua
-Modules\GroupFinderWhispers.lua
->>>>>>> feat/hide-warlock-pet-chatter
 Modules\BattlegroundAlerts.lua
 Modules\FactionTracker.lua
 Modules\NameplateMarkers.lua
