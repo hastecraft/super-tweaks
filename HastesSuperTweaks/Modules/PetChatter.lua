@@ -65,9 +65,10 @@ local DEMONS = { [416] = true, [417] = true, [1860] = true, [1863] = true, [1725
     [11859] = true, [185317] = true }
 local CHAT_EVENTS = { "CHAT_MSG_MONSTER_SAY", "CHAT_MSG_MONSTER_YELL", "CHAT_MSG_MONSTER_EMOTE",
     "CHAT_MSG_MONSTER_WHISPER", "CHAT_MSG_MONSTER_PARTY" }
--- Events that can put someone else's words in a bubble the game reuses.
-local BUBBLE_EVENTS = { "CHAT_MSG_SAY", "CHAT_MSG_YELL", "CHAT_MSG_PARTY", "CHAT_MSG_PARTY_LEADER",
-    "CHAT_MSG_MONSTER_SAY", "CHAT_MSG_MONSTER_YELL", "CHAT_MSG_MONSTER_PARTY" }
+-- Events that can put a demon's words in a bubble, and those that can put someone else's in a bubble the game reuses
+-- (listened to only while a bubble is hidden).
+local MONSTER_EVENTS = { "CHAT_MSG_MONSTER_SAY", "CHAT_MSG_MONSTER_YELL", "CHAT_MSG_MONSTER_PARTY" }
+local PLAYER_EVENTS = { "CHAT_MSG_SAY", "CHAT_MSG_YELL", "CHAT_MSG_PARTY", "CHAT_MSG_PARTY_LEADER" }
 
 local known, knownCount = {}, 0 -- GUID: whether it's a demon
 local function IsDemon(guid)
@@ -93,8 +94,19 @@ local RemoveFilter = ChatFrameUtil and ChatFrameUtil.RemoveMessageEventFilter or
 ---------------------------------------------------------------------------
 local wanted = {}  -- text: true, demon lines whose bubble is still to be found
 local hidden = {}  -- a bubble's content frame: the text it was hidden for
+local seenAt = {}  -- a bubble's content frame: the scan it was last seen in
 local SCAN_FRAMES = 5 -- frames a demon's line is looked for before giving up
-local scanner, framesLeft
+local BUBBLE_SECONDS = 8 -- longer than a bubble shows: a late look then lets go of bubbles that are gone
+local scanner, framesLeft, scans = nil, 0, 0
+local listening = false
+
+local function ListenToPlayers(on)
+    if listening == on then return end
+    listening = on
+    for _, event in ipairs(PLAYER_EVENTS) do
+        if on then pcall(scanner.RegisterEvent, scanner, event) else scanner:UnregisterEvent(event) end
+    end
+end
 
 local function BubbleText(bubble)
     local holder = bubble:GetChildren()
@@ -106,9 +118,11 @@ end
 local function Scan()
     local bubbles = C_ChatBubbles and C_ChatBubbles.GetAllChatBubbles and C_ChatBubbles.GetAllChatBubbles(false)
     if not bubbles then return end
+    scans = scans + 1
     for _, bubble in ipairs(bubbles) do
         local holder, text = BubbleText(bubble)
         if holder then
+            seenAt[holder] = scans
             local was = hidden[holder]
             if text and wanted[text] then
                 wanted[text] = nil
@@ -121,6 +135,15 @@ local function Scan()
             end
         end
     end
+    -- Bubbles gone since: shown again for when the game reuses them.
+    for holder in pairs(hidden) do
+        if seenAt[holder] ~= scans then hidden[holder] = nil; seenAt[holder] = nil; holder:Show() end
+    end
+    ListenToPlayers(next(hidden) ~= nil)
+end
+
+local function LateScan()
+    if scanner and next(hidden) then Scan() end
 end
 
 local function OnUpdate()
@@ -142,6 +165,7 @@ local function OnEvent(_, event, text, ...)
         if not IsSecret(text) and type(text) == "string" then
             wanted[text] = true
             StartScan()
+            C_Timer.After(BUBBLE_SECONDS, LateScan)
         end
     elseif next(hidden) then
         StartScan()
@@ -153,7 +177,7 @@ function P:OnEnable()
         scanner = CreateFrame("Frame")
         scanner:SetScript("OnEvent", OnEvent)
     end
-    for _, event in ipairs(BUBBLE_EVENTS) do pcall(scanner.RegisterEvent, scanner, event) end
+    for _, event in ipairs(MONSTER_EVENTS) do pcall(scanner.RegisterEvent, scanner, event) end
     if AddFilter then
         for _, event in ipairs(CHAT_EVENTS) do AddFilter(event, Filter) end
     end
@@ -162,10 +186,12 @@ end
 function P:OnDisable()
     if not scanner then return end
     scanner:UnregisterAllEvents()
+    listening = false
     scanner:SetScript("OnUpdate", nil)
     wipe(wanted)
     for holder in pairs(hidden) do holder:Show() end
     wipe(hidden)
+    wipe(seenAt)
     if RemoveFilter then
         for _, event in ipairs(CHAT_EVENTS) do RemoveFilter(event, Filter) end
     end
