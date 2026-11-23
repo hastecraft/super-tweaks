@@ -234,10 +234,12 @@ S.PRESETS = {
         ids = { 569772, 569773, 569774, 569775, 569776 } },
     { key = "anvil", name = "Anvils", order = 3,
         desc = "Hammering on anvils, yours and the smiths' in town, and the clanging inside smithies. "
-            .. "Engineering uses three of these sounds, so it goes quiet too.",
-        -- Sound kits BlackSmithing (sound/spells/tradeskills/blacksmithcrafting a-e) with blacksmithcompletea, and
-        -- BlackSmith (sound/ambience/wmoambience/blacksmith, the smithy ambience). Engineering's kit plays a, b and c.
-        ids = { 569814, 569822, 569799, 569809, 569819, 569820, 537332 } },
+            .. "Mining and engineering use the same sounds, so they go quiet too.",
+        -- Sound kits BlackSmithing (sound/spells/tradeskills/blacksmithcrafting a-e) with blacksmithcompletea,
+        -- BlackSmith (sound/ambience/wmoambience/blacksmith, the smithy ambience), and Mining
+        -- (sound/spells/tradeskills/mininghit a-e), which town smiths hammering at anvils play through their working
+        -- emote (STATE_WORK_NOSHEATHE_MINING). Engineering's kit plays blacksmithcrafting a, b and c.
+        ids = { 569814, 569822, 569799, 569809, 569819, 569820, 537332, 569801, 569811, 569792, 569794, 569821 } },
 }
 
 function S:Wanted()
