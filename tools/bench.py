@@ -641,6 +641,11 @@ Section('Mail Expiry & Alt List', function()
     end)
     Send('MailHelper', 'MAIL_SHOW')
     Measure('Mailbox open: inbox update (50 mails)', 300, function() Send('MailHelper', 'MAIL_INBOX_UPDATE') end)
+    -- Open All: an update for each letter taken, then the one read that follows them.
+    Measure('Mailbox open: 20 inbox updates in a row, and the moment after (50 mails)', 100, function()
+        for _ = 1, 20 do Send('MailHelper', 'MAIL_INBOX_UPDATE') end
+        AdvanceTime(0.4)
+    end)
     local n = 0
     Measure('Mail sent: recipient remembered', 100, function()
         n = n % 30 + 1
@@ -1880,6 +1885,46 @@ if S.Queue then
         S.db.global.recipes[key] = nil
         S.Recipes.Changed()
         C_TradeSkillUI, ProfessionsFrame, PERMISSIVE_FRAMES = skills, window, permissive
+    end)
+end
+
+-- An item's auctions arrive a page at a time: with 500 read, the page that brings 50 more.
+if S.Net and S.Net.Listings then
+    Section('Super Auction House: auction listings', function()
+        Only({ 'SuperAuctionHouse' })
+        local AH = C_AuctionHouse
+        local key = { itemID = 2589, itemLevel = 0, itemSuffix = 0, battlePetSpeciesID = 0 }
+        local rows = {}
+        for i = 1, 550 do
+            rows[i] = { auctionID = i, buyoutAmount = 1000 + i, quantity = 1, owners = {}, totalNumberOfOwners = 1,
+                timeLeft = 2, itemKey = key, itemLink = 'link' }
+        end
+        local count = 500
+        local info = { isCommodity = false, isEquipment = false, itemName = 'Linen Cloth', quality = 1 }
+        AH.IsThrottledMessageSystemReady = function() return true end
+        AH.GetItemKeyInfo = function() return info end
+        AH.MakeItemKey = function(itemID) return { itemID = itemID } end
+        AH.SendSearchQuery = function() end
+        AH.SendSellSearchQuery = function() end
+        AH.RequestMoreItemSearchResults = function() return false end
+        AH.GetNumItemSearchResults = function() return count end
+        AH.GetItemSearchResultInfo = function(_, i) return rows[i] end
+        AH.HasFullItemSearchResults = function() return false end
+        S.Net.Start()
+        local request = S.Net.Listings(key, nil, function() end)
+        Dispatch('ITEM_SEARCH_RESULTS_UPDATED', key)
+        count = 550
+        Measure('Auction listing: a page of 50 more auctions, 500 already read', 50, function()
+            -- Back to 500 read, for a page to add to.
+            local entries = request.entries
+            if request.read then
+                request.read = 500
+                for i = #entries, 501, -1 do entries[i] = nil end
+            end
+            Dispatch('ITEM_SEARCH_RESULTS_ADDED', key)
+        end)
+        S.Net.CancelListings(request)
+        S.Net.Stop()
     end)
 end
 

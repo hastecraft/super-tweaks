@@ -13,8 +13,12 @@ local S = HST:NewFeature("SuperAuctionHouse", {
     summary = "Replaces the auction house window and puts prices on item tooltips.",
     examples = { "openOn", "tipAuction", "undercutPercent", "autoScan" },
     description = "Opens its own window at the auction house, with shopping lists, the materials for every recipe and "
-        .. "enchant to buy, a selling screen that undercuts for you, a check for undercut auctions and a history of what you've made and spent. Scan the auction house to fill "
-        .. "its price database, which item tooltips read anywhere in the game. Prices stay on your computer, per realm.",
+        .. "enchant to buy, a selling screen that undercuts for you, a check for undercut auctions and a history of what you've made and spent. "
+        .. "Groups of items can have rules for how they're posted, mailed and sold to vendors, with prices typed as "
+        .. "amounts or formulas. The Sniper lists auctions at or under your prices, the crafting queue keeps recipes in "
+        .. "stock and the Disenchant view lists gear worth more as materials. Scan the auction house to fill "
+        .. "its price database, which item tooltips read anywhere in the game. Tooltips can also count what your other "
+        .. "characters have. Prices stay on your computer, per realm.",
 })
 ns.SuperAuctionHouse = S
 
@@ -359,7 +363,7 @@ function S:BuildOptions()
                 undercutMode = option("select", "undercutMode", "Undercut by", 1,
                     { values = UNDERCUT, sorting = UNDERCUT_ORDER,
                       desc = "Your price matches the lowest auction when that auction is yours." }),
-                undercutPercent = option("range", "undercutPercent", "Undercut (percent)", 2, { min = 0, max = 100, step = 1,
+                undercutPercent = option("range", "undercutPercent", "Undercut (%)", 2, { min = 0, max = 100, step = 1,
                     disabled = function() return profile().undercutMode ~= "percent" end }),
                 undercutStatic = option("range", "undercutStatic", "Undercut (silver)", 3, { min = 0, max = 10000, step = 1,
                     desc = "An item listed for less than twice this is undercut by 1 copper instead, or 1 silver for gear.",

@@ -30,14 +30,16 @@ S.defaults.global.itemRules = {}
 ---------------------------------------------------------------------------
 -- Saved rules
 ---------------------------------------------------------------------------
+-- The realm's name is asked for once: the Selling tab reads every bag item's rules on each bag change.
+local realmName
 local function ItemRules(make)
-    local realm = S.Prices.RealmName()
-    if not realm then return nil end
+    realmName = realmName or S.Prices.RealmName()
+    if not realmName then return nil end
     local all = S.db.global.itemRules
-    local mine = all[realm]
+    local mine = all[realmName]
     if not mine and make then
         mine = {}
-        all[realm] = mine
+        all[realmName] = mine
     end
     return mine
 end
@@ -198,9 +200,12 @@ end
 -- cheapest auction that isn't yours would be undercut to (or under what its rules post it for with nobody else
 -- selling), so cancelling it and posting again earns more. Returns the price it would go up for, or nil.
 -- item: { priceKey = , key = } of the auction; price: yours, each; nextPrice: the cheapest that isn't yours, or nil.
-function R.RepostPrice(item, price, nextPrice, percent, commodity)
-    item.floor, item.keep = nil, nil
-    R.Read(item)
+-- read: the item's rules were read into it by the call before (the same item's next auction), so they aren't again.
+function R.RepostPrice(item, price, nextPrice, percent, commodity, read)
+    if not read then
+        item.floor, item.keep = nil, nil
+        R.Read(item)
+    end
     local rule = item.rule
     local target
     if nextPrice then
@@ -333,11 +338,12 @@ local function Build()
         h:SetPoint("TOPLEFT", 16, add.y - 4)
         h:SetText(text)
         add.y = add.y - 22
+        return h
     end
     v.prices = {}
     local function price(key, text)
         add.caption(text)
-        local box = K.PriceInput(card)
+        local box = K.PriceInput(card, nil, WIDTH - LEFT - 252 - 8 - 16)
         box:SetPoint("TOPLEFT", LEFT, add.y)
         v.prices[#v.prices + 1] = box
         add.field(function(rule) box:SetSpec(rule[key]) end, function(rule) rule[key] = box:GetSpec() end)
@@ -398,7 +404,7 @@ local function Build()
     number("cap", "Most to have on sale", "No limit")
     number("keep", "Keep in your bags")
     number("expiries", "Stop posting after (expired auctions)", "Never")
-    add.heading("Buying, mail and vendors")
+    v.last = add.heading("Buying")
     price("snipe", "Buy at or under (Sniper)")
     -- The last two rows are a group's only: an item's own rules don't mail or sell it.
     v.short = -add.y + 56
@@ -469,11 +475,13 @@ local function Open(title, from, rule, priceKey, clearText, save, forGroup)
     v.forGroup = forGroup
     for _, part in ipairs(v.groupOnly) do part:SetShown(forGroup == true) end
     v.card:SetHeight(forGroup and v.tall or v.short)
+    v.last:SetText(forGroup and "Buying, mail and vendors" or "Buying")
     for _, box in ipairs(v.prices) do box:SetKey(priceKey) end
     for _, field in ipairs(v.fields) do field.read(rule or EMPTY) end
     -- A window too short for the card shows it smaller.
     local room = S.Window.frame:GetHeight() - 16
     v.card:SetScale(math.min(1, room / v.card:GetHeight()))
+    W.FitIcons(v.card)
     v.clear:SetShown(clearText ~= nil)
     if clearText then
         v.clear:SetText(clearText)

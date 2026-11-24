@@ -414,6 +414,35 @@ local function SavedMatches(term, entry)
     return true
 end
 
+-- The saved prices a term with a name finds, as a search away from an auction house would: fn(key, name, price,
+-- most, formula) for each, most being the most you'd pay for that item (the term's amount, or its formula worked out
+-- for it).
+-- For the check after a scan (Lists.lua); a category the game hasn't loaded yet finds nothing.
+local probe = {}
+function Sh.EachSaved(term, fn)
+    if term.query == "" then return end
+    local filters
+    if term.category then
+        filters = select(2, T.Categories())[term.category]
+        if not filters then return end
+    end
+    local keys = term.exact and { S.Prices.KeyByName(term.query) }
+        or S.Prices.FindNames(term.query, filters and 100000 or SAVED_LIMIT)
+    for i = 1, #keys do
+        local key = keys[i]
+        local price = S.Prices.Get(key)
+        if price and (not filters or InCategory(filters, key)) then
+            probe.key, probe.price = key, price
+            probe.name, probe.quality = S.Prices.NameOf(key)
+            if probe.name and SavedMatches(term, probe) then
+                local most = term.maxPrice
+                if term.maxFormula then most = S.Formula.Eval(term.maxFormula, key) end
+                if most and most > 0 then fn(key, probe.name, price, most, term.maxFormula) end
+            end
+        end
+    end
+end
+
 local function SavedDone(run)
     walk = nil
     Sh.results:SetLoading(false)
@@ -443,7 +472,8 @@ local function WalkStep()
             if entry and SavedMatches(term, entry) then
                 found = found + 1
                 if not known then
-                    entry.at, entry.purchase, entry.most = at, term.quantity, term.maxPrice
+                    entry.at, entry.purchase = at, term.quantity
+                    entry.most = term.maxFormula and S.Formula.Eval(term.maxFormula, key) or term.maxPrice
                     byKey[key] = entry
                     results[#results + 1] = entry
                 end
@@ -501,6 +531,9 @@ local skipped = {}
 -- Runs a list of terms. Results replace what's showing, and the buy screen closes.
 function Sh.Run(terms)
     if #terms == 0 then return end
+    -- A view that draws over the results (the Sniper) gives way to them.
+    local shown = Sh.sideViews[S.db.profile.shoppingView]
+    if shown and shown.covers and Sh.SetView then Sh.SetView("lists") end
     if S.Smart and S.Smart.Stop then S.Smart.Stop() end
     local wasSmart = smartKey ~= nil
     smartKey = nil
@@ -1308,7 +1341,7 @@ local function BuildFilters()
     v.quantity:SetPoint("TOPLEFT", FILTER_LEFT, y)
     y = y - 30
     caption("Most you'd pay for each")
-    v.most = K.PriceInput(card)
+    v.most = K.PriceInput(card, nil, 178 + 26 + 178 - 260)
     v.most:SetPoint("TOPLEFT", FILTER_LEFT, y)
 
     local function compose()
@@ -1339,6 +1372,7 @@ local function BuildFilters()
     go:SetWidth(90)
     go:SetPoint("BOTTOMRIGHT", -16, 14)
     go:SetScript("OnClick", function()
+        if v.most:HasProblem() then return Status("The formula can't be read.") end
         local text = compose()
         if v.editList then
             v.editList.terms[v.editIndex] = text
@@ -1352,6 +1386,7 @@ local function BuildFilters()
     add:Fit(90)
     add:SetPoint("RIGHT", go, "LEFT", -6, 0)
     add:SetScript("OnClick", function(self)
+        if v.most:HasProblem() then return Status("The formula can't be read.") end
         local text = compose()
         if v.editList then
             v.editList.terms[v.editIndex] = text

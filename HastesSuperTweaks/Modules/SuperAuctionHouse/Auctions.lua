@@ -1,6 +1,6 @@
 -- The Auctions tab: everything you have on sale, grouped by item, with what's sold and on its way, who has bid, and a
 -- check of where each auction stands among its item's prices. The check runs one item at a time through the queue.
--- Cancelling needs a click or a key press, so the check only marks auctions and Cancel next takes them one per press;
+-- Cancelling needs a click or a key press, so the check only marks auctions and Cancel Next takes them one per press;
 -- "Cancel all of this item" points the same button at one item. Away from an auction house the tab shows every
 -- character's auctions as last seen there (Owned.lua reads and keeps them). Bids.lua adds the Bids view.
 -- SPDX-License-Identifier: MPL-2.0
@@ -28,6 +28,7 @@ local EXPIRING = 2 * 3600 -- seconds left under which an auction counts as expir
 local LONGEST = 48 * 3600 -- the longest an auction lasts: a full time bar
 local RECHECK = 300 -- seconds a check's answer for an item stands, before the tab asks again as it opens
 local TICK = 60 -- seconds between redraws of the time left, while the list shows
+local NARROW = 990 -- a list narrower than this drops the Total column while "Could post at" shows
 local PILLS = { { "all", "All" }, { "undercut", "Undercut" }, { "low", "Priced low" }, { "expiring", "Expiring" },
     { "sold", "Sold" }, { "bids", "With bids" } }
 local PILL_NAMES = {}
@@ -48,7 +49,7 @@ local savedEntries = {}
 -- The table's top rows (a group or a lone auction), the groups by item, and which groups are open.
 local shown, groups, open = {}, {}, {}
 local grouped = true
--- The item Cancel next is pointed at by "Cancel all of this item": { key = , name = }.
+-- The item Cancel Next is pointed at by "Cancel all of this item": { key = , name = }.
 local scope
 -- A check to start once your auctions have been read this visit: true for the ones not checked lately, "all" for all.
 local wantCheck = false
@@ -356,6 +357,8 @@ local function Judge(list, results)
     local profile = S.db.profile
     local needAhead, by, repost = profile.undercutAhead, profile.undercutBy, profile.repostPercent
     local now = GetServerTime()
+    -- An item's rules are read once for all its auctions: the key they were last read for, in this call.
+    local readKey, readString
     for i = 1, #list do
         local e = list[i]
         local mine = e.buyout
@@ -390,8 +393,13 @@ local function Judge(list, results)
             -- Yours is the cheapest, by a long way: cancelled and posted again it would go for more.
             row.low = nil
             if repost > 0 and not row.undercut and Checkable(e) and (not lowest or lowest > mine) then
-                ruleItem.priceKey, ruleItem.key = row.key, e.itemKey and N.KeyString(e.itemKey) or nil
-                row.low = S.Rules.RepostPrice(ruleItem, mine, lowest, repost, e.isCommodity)
+                local priceKey = e.link and S.Prices.KeyForLink(e.link) or row.key
+                local read = readKey ~= nil and priceKey == readKey and e.keyString == readString
+                if not read then
+                    readKey, readString = priceKey, e.keyString
+                    ruleItem.priceKey, ruleItem.key = priceKey, e.keyString
+                end
+                row.low = S.Rules.RepostPrice(ruleItem, mine, lowest, repost, e.isCommodity, read)
             end
             row.checked = now
         end
@@ -487,9 +495,11 @@ end
 ---------------------------------------------------------------------------
 -- Cancelling
 ---------------------------------------------------------------------------
+-- Whether an auction that isn't sold is on its way out: its cancel was sent, or the game has said it's cancelled and
+-- the list hasn't been read again since.
 local function Cancelling(auctionID)
     local at = cancelling[auctionID]
-    return at ~= nil and GetTime() - at < CANCEL_WAIT
+    return (at ~= nil and GetTime() - at < CANCEL_WAIT) or not O.Active(auctionID)
 end
 
 -- An item's auctions that are still up: how many are left to cancel, and how many there are (the rest are being
@@ -507,7 +517,7 @@ local function Targets(key)
     return left, up
 end
 
--- The line beside the filters: what Cancel next is pointed at, or how old the saved copy is.
+-- The line beside the filters: what Cancel Next is pointed at, or how old the saved copy is.
 local function PaintNote()
     if not A.note then return end
     local text = ""
@@ -525,7 +535,7 @@ local function PaintNote()
     A.stopButton:SetShown(scope ~= nil)
 end
 
--- The auction Cancel next takes: the next of the item it's pointed at, or else the next one undercut or priced low.
+-- The auction Cancel Next takes: the next of the item it's pointed at, or else the next one undercut or priced low.
 function A.NextUndercut()
     if saved then return nil end
     local list = O.Live()
@@ -570,7 +580,7 @@ local function DoCancel(e)
     end
 end
 
--- Cancel next asks only when cancelling costs something; a click on a row always asks.
+-- Cancel Next asks only when cancelling costs something; a click on a row always asks.
 local function AskCancel(e, always)
     if e.sold or saved then return end
     if not AH.CanCancelAuction(e.auctionID) then
@@ -594,13 +604,13 @@ local function EndScope()
     A.UpdateNext()
 end
 
--- "Cancel all of this item": the game takes one cancel per click or key press, so Cancel next is pointed at the item
+-- "Cancel all of this item": the game takes one cancel per click or key press, so Cancel Next is pointed at the item
 -- and takes one of its auctions per press. It stays pointed there, with nothing to take, until the game has taken the
 -- last of them away: a press too many doesn't cancel some other auction.
 local function StartScope(e)
     scope = { key = e.keyString, name = e.name or "" }
     local key = S.db.profile.keyCancel
-    Status("Press Cancel next" .. ((key and key ~= "") and (" (" .. key .. ")") or "") .. " once for each auction.")
+    Status("Press Cancel Next" .. ((key and key ~= "") and (" (" .. key .. ")") or "") .. " once for each auction.")
     PaintNote()
     A.UpdateNext()
 end
@@ -631,8 +641,33 @@ local function UnbindKey()
     if A.frame and not InCombatLockdown() then ClearOverrideBindings(A.frame) end
 end
 
+-- What's marked "Priced low" was worked out from the rules and the setting as they were: the marks go, and the next
+-- check looks every item up again.
+local function ForgetLow()
+    local list = O.Live()
+    for i = 1, #list do
+        local row = list[i].row
+        if row then row.low, row.checked = nil, nil end
+    end
+    if saved or not (A.list and A.list:IsVisible()) then return end
+    A.Fill()
+    A.UpdateNext()
+    if S.db.profile.repostPercent > 0 and O.IsFresh() then StartCheck(false) end
+end
+
+-- An item's rules or a group's changed (Rules.lua): they set what an auction could be posted at.
+function A.RulesChanged()
+    if S.db.profile.repostPercent > 0 then ForgetLow() end
+end
+
 -- Settings changed: a new key takes over at once.
-function A.Apply() BindKey() end
+local shownRepost
+function A.Apply()
+    BindKey()
+    local repost = S.db.profile.repostPercent
+    if shownRepost ~= nil and repost ~= shownRepost then ForgetLow() end
+    shownRepost = repost
+end
 
 ---------------------------------------------------------------------------
 -- The list
@@ -738,7 +773,7 @@ end
 local function BuildList(frame)
     A.list = frame
     -- The first line, right of the pills that pick the view.
-    A.nextButton = K.Button(frame, "Cancel next", "primary", "HSTSuperAHCancelNext")
+    A.nextButton = K.Button(frame, "Cancel Next", "primary", "HSTSuperAHCancelNext")
     A.nextButton:Fit(90)
     A.nextButton:SetPoint("TOPRIGHT", -10, -12)
     A.nextButton:SetScript("OnClick", CancelNext)
@@ -790,7 +825,9 @@ local function BuildList(frame)
               text = function(e) return e.label end },
             { key = "quantity", title = "Quantity", width = 62, justify = "RIGHT" },
             { key = "buyout", title = "Price each", width = 104, justify = "RIGHT", money = function(e) return e.buyout end },
-            { key = "total", title = "Total", width = 104, justify = "RIGHT", money = function(e) return e.total end },
+            -- A narrow window hasn't room for it beside what a low-priced auction could go up for.
+            { key = "total", title = "Total", width = 104, justify = "RIGHT", money = function(e) return e.total end,
+              hide = function() return A.anyLow and A.table ~= nil and A.table:GetWidth() < NARROW end },
             -- Before anyone bids it's what the bidding starts at, shown faint as the game shows it.
             { key = "bid", title = "Bid", width = 92, justify = "RIGHT", money = function(e) return e.bid end,
               color = function(e) return e.hasBid and K.GAIN or P.muted end },
@@ -824,7 +861,7 @@ local function BuildList(frame)
               text = function(e) return e.row.ahead or "" end },
             { key = "character", title = "Character", width = 100, hide = function() return not saved end },
         },
-        dim = function(e) return e.sold or e.left <= 0 or (not e.group and Cancelling(e.auctionID)) end,
+        dim = function(e) return e.sold or e.left <= 0 or (not e.group and not saved and Cancelling(e.auctionID)) end,
         onClick = function(e, button, row)
             if e.group then
                 if button == "RightButton" then RowMenu(e, row) else Toggle(e) end
@@ -852,6 +889,7 @@ end
 
 function A.Build(frame)
     P = K.Palette()
+    shownRepost = S.db.profile.repostPercent
     -- The views fill the tab: each leaves the top left to the pills that pick it.
     A.views = K.Views(frame, "auctions", { key = "auctions", name = "Auctions", build = BuildList, show = ShowList,
         hide = HideList }, 0)
@@ -894,9 +932,9 @@ end
 S.Extend(function(args, option)
     local page = args.auctions.args.auctions.args
     page.undercutOnOpen = option("toggle", "undercutOnOpen", "Check for undercuts when the tab opens", 0.5)
-    page.undercutBy = option("range", "undercutBy", "Undercut by at least (percent)", 1.5,
+    page.undercutBy = option("range", "undercutBy", "Undercut by at least (%)", 1.5,
         { min = 0, max = 50, step = 1, desc = "0: any cheaper price counts." })
-    page.repostPercent = option("range", "repostPercent", "Priced low from (percent under the next price)", 1.7,
+    page.repostPercent = option("range", "repostPercent", "Priced low from (% under the next price)", 1.7,
         { min = 0, max = 90, step = 5,
-          desc = "Cancel next takes these too, so you can post them again for more. 0: never." })
+          desc = "Cancel Next takes these too, so you can post them again for more. 0: never." })
 end)

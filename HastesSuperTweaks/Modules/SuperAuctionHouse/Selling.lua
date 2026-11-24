@@ -573,7 +573,10 @@ local function BagTip(owner, item)
         c = K.GAIN
         if item.onSale > 0 then tip:AddLine("On sale: " .. item.onSale, c[1], c[2], c[3]) end
         c = P.accent
-        if item.floor then tip:AddLine("Never post below " .. K.Money(item.floor), c[1], c[2], c[3]) end
+        if item.floor then
+            -- A minimum from the item's rules is named as the rules name it.
+            tip:AddLine((item.floorIsRule and "Minimum price " or "Never post below ") .. K.Money(item.floor), c[1], c[2], c[3])
+        end
         if item.keep then tip:AddLine("Keep " .. item.keep .. " on sale", c[1], c[2], c[3]) end
         c = P.muted
         if not item.saved then tip:AddLine("No saved price", c[1], c[2], c[3]) end
@@ -1377,18 +1380,40 @@ local function ReadRules(item)
     S.Rules.Read(item, StatsOf(item))
 end
 
--- The buttons for the item's rules and its last post.
-function paint.Rules()
-    local least, keep = cur.floor, cur.keep
+-- The first two buttons' words, and how wide the two then are. In a row with no room for them (a narrow window, a
+-- long key on Post) what you've set is written short.
+local function RuleLabels(short)
+    local least, keep = Saved("floors", cur.priceKey), Saved("keepOnSale", cur.priceKey)
     local b = Se.floorButton
-    b:SetText(least and ("Never post below " .. K.ShortMoney(least)) or "Never post below")
-    b:SetStyle(least and "primary" or nil)
+    b:SetText(least and ((short and "Not below " or "Never post below ") .. K.ShortMoney(least)) or "Never post below")
     b:Fit(60, 22)
+    local width = b:GetWidth()
     b = Se.keepButton
-    b:SetText(keep and ("Keep " .. keep .. " on sale") or "Keep on sale")
-    b:SetStyle(keep and "primary" or nil)
+    b:SetText(keep and (short and ("Keep " .. keep) or ("Keep " .. keep .. " on sale")) or "Keep on sale")
     b:Fit(60, 22)
-    b = Se.rulesButton
+    Se.rulesShort = short
+    return width + b:GetWidth()
+end
+
+-- The row ends before Post: 14 at each end, 6 between its four buttons and 10 before Post.
+local function FitRules()
+    if not (cur and Se.rulesFull) then return end
+    local width = Se.form:GetWidth() or 0
+    if width <= 0 then return end
+    local room = width - Se.post:GetWidth() - Se.lastButton:GetWidth() - Se.rulesButton:GetWidth() - 56
+    local short = Se.rulesFull > room
+    if short ~= Se.rulesShort then RuleLabels(short) end
+end
+
+-- The buttons for the item's rules and its last post. The first two show what you've set for the item yourself:
+-- a minimum or a most on sale from its rules shows in the rules, where it can be changed.
+function paint.Rules()
+    local least, keep = Saved("floors", cur.priceKey), Saved("keepOnSale", cur.priceKey)
+    Se.floorButton:SetStyle(least and "primary" or nil)
+    Se.keepButton:SetStyle(keep and "primary" or nil)
+    Se.rulesFull = RuleLabels(false)
+    FitRules()
+    local b = Se.rulesButton
     b:SetStyle(cur.rule and "primary" or nil)
     b.tipText = cur.ruleFrom and ("From the group " .. cur.ruleFrom .. ".") or nil
     local last = Saved("lastPost", cur.priceKey)
@@ -1548,6 +1573,15 @@ RuleChanged = function(key)
     if not (cur and cur.priceKey == key) then return end
     ReadRules(cur)
     paint.Rules()
+    -- The rules can set the duration and a starting bid.
+    local ruled = cur.rule and cur.rule.duration
+    if ruled or Se.ruleDuration then
+        duration, Se.ruleDuration = ruled or Profile().duration, ruled and true or nil
+        Se.durations:Choose(duration)
+    end
+    local bidShown = BidShown()
+    Se.bid:SetShown(bidShown)
+    Se.bidLabel:SetShown(bidShown)
     Se.quantity:SetText(DefaultQuantity(cur))
     if priceTouched then return FillSummary() end
     SetPrice(Lifted(StartingPrice()))
@@ -1572,7 +1606,7 @@ local function FloorMenu(owner)
             end)
         end
         root:CreateButton("Type a price", function() AskFloor(item) end)
-        if item.floor then
+        if Saved("floors", item.priceKey) then
             root:CreateButton("Clear", function()
                 Save("floors", item.priceKey, nil)
                 RuleChanged(item.priceKey)
@@ -2008,7 +2042,10 @@ function Se.BindKeys()
         if p.keySkip ~= "" then SetOverrideBinding(Se.keyOwner, true, p.keySkip, "CLICK HSTSuperAHSkip:LeftButton") end
     end
     if p.keyPrev ~= "" then SetOverrideBinding(Se.keyOwner, true, p.keyPrev, "CLICK HSTSuperAHPrev:LeftButton") end
+    -- As wide as its key needs: the buttons along the bottom reach it at the smallest window.
     Se.post:SetKey(p.keyPost)
+    Se.post:Fit(110)
+    FitRules()
     Se.skip:SetKey(p.keySkip)
     Se.prev:SetKey(p.keyPrev)
 end
@@ -2415,6 +2452,7 @@ function build.Rules(form)
     rules:SetPoint("LEFT", last, "RIGHT", 6, 0)
     rules:SetScript("OnClick", function() if cur then S.Rules.EditItem(cur) end end)
     Se.rulesButton = rules
+    form:SetScript("OnSizeChanged", FitRules)
 end
 
 -- The panel for the item being posted: its slot and the buttons that post, and between them the item's form, or what
@@ -2468,7 +2506,7 @@ function build.Sale(main)
     build.Rules(form)
 
     Se.post = K.Button(sale, "Post", "primary", "HSTSuperAHPost")
-    Se.post:SetSize(144, 30)
+    Se.post:SetSize(110, 30)
     Se.post:SetPoint("BOTTOMRIGHT", -14, 14)
     Se.post:SetScript("OnClick", Post)
     local skip = K.Button(sale, "Skip", nil, "HSTSuperAHSkip")

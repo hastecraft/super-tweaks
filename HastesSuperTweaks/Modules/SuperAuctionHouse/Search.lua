@@ -3,7 +3,8 @@
 -- A query in double quotes matches the whole name. Plain text with no semicolons is a plain search. minGold and maxGold
 -- are in gold and can have a fraction (0.5 is 50 silver). maxPrice, in copper, is the most you'd pay for each: it
 -- filters nothing, and marks the results at or under it. maxFormula is a price formula (Formula.lua) in its place:
--- the term's maxPrice is then what the formula comes to for the named item, each time the term is read. usable and
+-- a whole-name term's maxPrice is then what the formula comes to for the named item, each time the term is read,
+-- and a search works it out for each item it finds. usable and
 -- uncollected are "1" when set. What's typed in the search box can also name limits in short (T.Quick).
 -- SPDX-License-Identifier: MPL-2.0
 local ADDON, ns = ...
@@ -414,6 +415,8 @@ local function AddResult(r, term, result)
                     icon = info.iconFileID, level = result.itemKey.itemLevel, price = result.minPrice,
                     available = result.totalQuantity, owned = result.containsOwnerItem, isCommodity = info.isCommodity,
                     isPet = info.isPet, link = info.battlePetLink, purchase = term.quantity, at = at, most = term.maxPrice }
+                -- A formula comes to a price of its own for each item found.
+                if term.maxFormula then entry.most = S.Formula.Eval(term.maxFormula, S.ItemPage.KeyOf(entry)) end
                 r.byKey[keyString] = entry
                 r.results[#r.results + 1] = entry
                 if r.onResults then r.onResults(r) end
@@ -433,7 +436,7 @@ end
 local function Ask(r, ask, send)
     r.ask = ask
     local token = r.token
-    send(function() if r == run and r.token == token then ask() end end)
+    send(function() if r == run and r.token == token then ask() end end, "search")
 end
 
 -- Only the term's own query's results count: a scan's late page, or a search in the game's window, aren't its.
@@ -450,7 +453,7 @@ end
 N.On("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", function(event) BrowseUpdated(event) end)
 N.On("AUCTION_HOUSE_BROWSE_RESULTS_ADDED", BrowseUpdated)
 N.On("AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED", function()
-    if run and run.ask and not run.browseFull then Ask(run, run.ask, N.Send) end
+    if run and run.ask and not run.browseFull and N.WasDropped("search") then Ask(run, run.ask, N.Send) end
 end)
 N.On("AUCTION_HOUSE_BROWSE_FAILURE", function(event)
     if run and N.OwnsBrowse(run.token, event) then
