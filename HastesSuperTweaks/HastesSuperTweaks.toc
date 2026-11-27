@@ -2,7 +2,7 @@
 ## Title: Haste's Super Tweaks
 ## Notes: Opinionated and highly optimized quality-of-life tweaks for WoW Forever in one neat package. /hst opens settings.
 ## Author: Haste
-## Version: 4.16.0
+## Version: 5.0.0
 ## SavedVariables: HastesSuperTweaksDB
 ## OptionalDeps: EllesmereUI, SharedMedia, SharedMedia_Inter, LibSharedMedia-3.0, Questie, Blizzard_PTRFeedback
 ## IconTexture: Interface\AddOns\HastesSuperTweaks\Art\Logo
@@ -49,6 +49,7 @@ Modules\KillsToLevel.lua
 Modules\QuestXP.lua
 Modules\QuestSparkle.lua
 Modules\LevelUpScreenshot.lua
+Modules\ZoneLevels.lua
 Modules\CampfireHelper.lua
 Modules\Automation.lua
 Modules\SellClutter.lua
@@ -57,7 +58,6 @@ Modules\MuteSounds.lua
 Modules\AuraSounds.lua
 Modules\Loot.lua
 Modules\LootRolls.lua
-Modules\LootRollTracker.lua
 Modules\SpellRanks.lua
 Modules\ConsumableMacros.lua
 Modules\AutoBags.lua
@@ -68,7 +68,6 @@ Modules\MailHelper.lua
 Modules\MailGuard.lua
 Modules\BagTweaks.lua
 Modules\BagCleaner.lua
-Modules\BankHelper.lua
 Modules\SuperAuctionHouse\Feature.lua
 Modules\SuperAuctionHouse\Prices.lua
 Modules\SuperAuctionHouse\Tooltip.lua
@@ -109,7 +108,6 @@ Modules\SuperAuctionHouse\Compat.lua
 Modules\Appearances.lua
 Modules\Restock.lua
 Modules\Trainer.lua
-Modules\LegacyTracker.lua
 Modules\InstanceTracker.lua
 Modules\InstanceTrackerWindow.lua
 Modules\DungeonTimerData.lua
