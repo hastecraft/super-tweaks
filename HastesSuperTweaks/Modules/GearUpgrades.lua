@@ -537,9 +537,11 @@ local function Counts(c, stats, link, where)
     return WeaponValue(stats, w, hand) ~= 0
 end
 
+-- A worn item the scale gives nothing for, replaced by one it values: an upgrade with no percent to it.
+local OVER_NOTHING = 1e300
 local function Percent(new, old)
     if old > 0 then return (new - old) / old * 100 end
-    if new > 0 then return huge end
+    if new > 0 then return OVER_NOTHING end
     return 0
 end
 
@@ -625,6 +627,7 @@ end
 local function Describe(percent, at)
     local where = at == "OH" and " (off hand)" or ""
     if percent == huge then return "Empty slot" .. where, GREEN end
+    if percent == OVER_NOTHING then return "Upgrade" .. where, GREEN end
     if abs(percent) < 0.05 then return "No change" .. where, GREY end
     if percent > 0 then return format("+%.1f%% upgrade%s", percent, where), GREEN end
     return format("%.1f%%%s", percent, where), RED
