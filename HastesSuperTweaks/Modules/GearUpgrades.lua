@@ -82,13 +82,11 @@ local LINES = {
     { "^%+?# to all resistances$", "AllResist" }, { "^%+?# (%a+) resistance$", "Resist" },
     -- Hit, crit and haste: one rating each for melee, ranged and spells on WoW Forever.
     { "^increases your hit by #%.?$", "HitRating" }, { "^improves your chance to hit by #%.?$", "HitRating" },
-    { "^improves your chance to hit with spells by #%.?$", "HitRating" },
-    { "^improves your chance to hit with all spells and attacks by #%.?$", "HitRating" },
+    { "^improves your chance to hit with [%a, ]+ by #%.?$", "HitRating" },
     { "^improves %a+ hit by #%.?$", "HitRating" }, { "^%+?# hit$", "HitRating" },
     { "^increases your critical strike by #%.?$", "CritRating" },
     { "^improves your chance to get a critical strike by #%.?$", "CritRating" },
-    { "^improves your chance to get a critical strike with spells by #%.?$", "CritRating" },
-    { "^improves your chance to get a critical strike with all spells and attacks by #%.?$", "CritRating" },
+    { "^improves your chance to get a critical strike with [%a, ]+ by #%.?$", "CritRating" },
     { "^improves %a+ critical strike by #%.?$", "CritRating" }, { "^%+?# critical strike$", "CritRating" },
     { "^increases your haste by #%.?$", "HasteRating" }, { "^increases your attack speed by #%.?$", "HasteRating" },
     { "^increases your casting speed by #%.?$", "HasteRating" },
@@ -108,6 +106,7 @@ local LINES = {
     { "^%+# attack power in cat, bear, and dire bear forms only%.?$", "FeralAp" },
     { "^increases ranged attack power by #%.?$", "Rap" }, { "^%+# ranged attack power%.?$", "Rap" },
     { "^increases attack power by #%.?$", "Ap" }, { "^%+# attack power%.?$", "Ap" },
+    { "^%+# attack power%. ", "Ap" }, -- "+14 Attack Power. This effect is tripled in...": the amount you always get
     { "^increases damage and healing done by magical spells and effects by up to #%.?$", "SpellPower" },
     { "^increases spell power by #%.?$", "SpellPower" }, { "^%+# spell power$", "SpellPower" },
     { "^%+# damage and healing spells$", "SpellPower" },
