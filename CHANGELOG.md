@@ -2,6 +2,17 @@
 
 Generated from `HastesSuperTweaks/PatchNotes.lua` by `tools/changelog.py`; don't edit it by hand. The same notes show in game: click the version beside the settings window's title.
 
+## 5.0.1 (2026-11-28)
+
+### Changes
+
+- Gear Upgrades shows just the percent change, in green or red.
+
+### Bug Fixes
+
+- Gear Upgrades reads crit and hit that's only for melee and ranged attacks or only for spells, and attack power with a condition after it, such as on Blackhand's Breadth and Cleansed Vilebranch Medallion.
+- Gear Upgrades shows "Upgrade" instead of "Empty slot" when your stat weights give nothing for the item you wear.
+
 ## 5.0.0 (2026-11-27)
 
 ### Zone Levels on World Map

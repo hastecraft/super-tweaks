@@ -16,6 +16,16 @@ local HST = ns.HST
 -- that tweak's settings (its page at path, flashing the setting), so name one when it's about one tweak.
 HST.patchNotes = {
     {
+        version = "5.0.1", date = "2026-11-28",
+        changed = {
+            { "Gear Upgrades shows just the percent change, in green or red.", module = "GearUpgrades" },
+        },
+        fixed = {
+            { "Gear Upgrades reads crit and hit that's only for melee and ranged attacks or only for spells, and attack power with a condition after it, such as on Blackhand's Breadth and Cleansed Vilebranch Medallion.", module = "GearUpgrades" },
+            { "Gear Upgrades shows \"Upgrade\" instead of \"Empty slot\" when your stat weights give nothing for the item you wear.", module = "GearUpgrades" },
+        },
+    },
+    {
         version = "5.0.0", date = "2026-11-27",
         changed = {
             { "Gear Upgrades: rings and trinkets show how they compare with each one you wear.", module = "GearUpgrades" },
