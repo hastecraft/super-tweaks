@@ -3,6 +3,7 @@ local ADDON, ns = ...
 function ns.RegisterMedia()
     local LSM = LibStub("LibSharedMedia-3.0")
     LSM:Register("statusbar", "Solid", [[Interface\Buttons\WHITE8X8]])
+    LSM:Register("sound", "Lightsaber", [[Interface\AddOns\HastesSuperTweaks\Sounds\Lightsaber.ogg]])
     if ns.AddOnLoaded("EllesmereUI") then
         local function register(kind, directory, entries)
             local prefix = [[Interface\AddOns\EllesmereUI\media\]] .. directory .. [[\]]

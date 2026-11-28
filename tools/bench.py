@@ -582,6 +582,22 @@ Section('Gear Upgrades', function()
     U.Stats('item:1') -- nothing
 end)
 
+Section('Windfury Sound', function()
+    if not HST:GetModule('WindfurySound', true) then return end -- a copy of the addon from before this tweak
+    Enable({ 'WindfurySound' }, true)
+    -- A 2.6-second weapon: swings come round in time, and one in five has an extra attack right after it.
+    Measure('Windfury Sound: a main-hand swing', 300, function()
+        AdvanceTime(2.6); Send('WindfurySound', 'PLAYER_SWING', 2.6, 0)
+    end)
+    Measure('Windfury Sound: an off-hand swing', 300, function()
+        AdvanceTime(1.3); Send('WindfurySound', 'PLAYER_SWING', 2.6, 1)
+    end)
+    Measure('Windfury Sound: a swing and an extra attack (sound)', 100, function()
+        AdvanceTime(2.6); Send('WindfurySound', 'PLAYER_SWING', 2.6, 0)
+        AdvanceTime(0.1); Send('WindfurySound', 'PLAYER_SWING', 2.6, 0)
+    end)
+end)
+
 Section('Quest Progress Sounds', function()
     if not HST:GetModule('QuestSounds', true) then return end -- a copy of the addon from before this tweak
     UIErrorsFrame = UIErrorsFrame or CreateFrame('MessageFrame', 'UIErrorsFrame', UIParent)

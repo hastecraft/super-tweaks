@@ -93,7 +93,7 @@ Separate scroll areas for damage and healing you take and for notices: entering 
 
 **Interface:** Better Tooltips, Better Breath Meter, Better World Refresh (a countdown bar for WoW Forever's world refresh, with alerts and an automatic refresh at a safe moment), Error Message Filter, Game Settings (camera distance, nameplate range, spell queue window, threat percentage, outlines, map fade and other settings the game's options don't show, reapplied at login, plus Edit Mode layout backups), Minimap Button, Hide Issue Reporter.
 
-**Sound:** Mute Mount Sounds, Mute Custom Sounds (rain, spell fizzle, or any sound file ID), Aura Sounds (a sound when the buffs or debuffs you choose appear or fade, in combat too), Quest Progress Sounds (when an objective or a whole quest is done).
+**Sound:** Mute Mount Sounds, Mute Custom Sounds (rain, spell fizzle, or any sound file ID), Aura Sounds (a sound when the buffs or debuffs you choose appear or fade, in combat too), Quest Progress Sounds (when an objective or a whole quest is done), Windfury Sound (a lightsaber swing when you get an extra attack).
 
 ## Install
 
