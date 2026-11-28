@@ -33,7 +33,7 @@ local GetTime, max, min = GetTime, math.max, math.min
 local LAST_BAG = NUM_BAG_SLOTS or 4
 
 local defaults = { slots = { [13] = true, [14] = true }, setButton = true, specButton = true, size = 36, spacing = 2, vertical = false,
-    menus = "hover", flyout = "AUTO", alpha = 1, cdText = true, cdFont = "Inter Semi Bold", cdSize = 14,
+    menus = "hover", flyout = "AUTO", alpha = 1, mouseover = false, cdText = true, cdFont = "Inter Semi Bold", cdSize = 14,
     cdOutline = "OUTLINE", cdColor = { 1, 1, 1, 1 }, x = 0, y = -180 }
 ns.Configure(G, defaults, function(m) return m:BuildOptions() end, "Apply")
 -- Gear sets, item IDs and what to put back are the character's own, whatever profile it uses.
@@ -871,7 +871,18 @@ local function SpecTooltip(b)
     GameTooltip:Show()
 end
 
+-- Shown only on mouseover: the bar fades in while the mouse is over a button or its menu is open.
+function G:Fade()
+    local bar, p = self.bar, self.db.profile
+    if not bar then return end
+    local seen = not p.mouseover or self.over or (self.menu and self.menu:IsShown())
+    local alpha = seen and p.alpha or 0
+    if bar:GetAlpha() ~= alpha then bar:SetAlpha(alpha) end
+end
+
 local function Enter(b)
+    G.over = b
+    G:Fade()
     if b.slot == SPEC_KEY then return SpecTooltip(b) end
     if b.slot == SET_KEY then SetTooltip(b) else SlotTooltip(b) end
     G.hovered = b
@@ -882,6 +893,10 @@ end
 
 local function Leave(b)
     ns.Widgets.HideTooltip(b)
+    if G.over == b then
+        G.over = nil
+        G:Fade()
+    end
     if G.hovered == b then G.hovered = nil end
     if G.events then G.events:UnregisterEvent("MODIFIER_STATE_CHANGED") end
 end
@@ -991,7 +1006,7 @@ function G:Apply()
         bar:SetSize(self:BarSize(p, #keys))
         bar:ClearAllPoints()
         bar:SetPoint("CENTER", UIParent, "CENTER", p.x, p.y)
-        bar:SetAlpha(p.alpha)
+        self:Fade()
     end
     for key, b in pairs(self.buttons or {}) do
         if not self.shown[key] then b:Hide() end
@@ -1254,6 +1269,7 @@ function G:CloseMenu()
     if self.menu and self.menu:IsShown() then
         self.menu:Hide()
         self.menu.owner = nil
+        self:Fade()
     end
 end
 
@@ -1683,6 +1699,7 @@ function G:BuildOptions()
                 flyout = ns.Option(profile, "select", "flyout", "Menu direction", 6, {
                     values = { AUTO = "Away from the screen edge", UP = "Up", DOWN = "Down", LEFT = "Left", RIGHT = "Right" },
                     sorting = { "AUTO", "UP", "DOWN", "LEFT", "RIGHT" } }, apply),
+                mouseover = ns.Option(profile, "toggle", "mouseover", "Show only on mouseover", 6.5, nil, apply),
                 alpha = ns.Option(profile, "range", "alpha", "Opacity", 7,
                     { min = 0.1, max = 1, step = 0.05, isPercent = true }, apply),
             }),
