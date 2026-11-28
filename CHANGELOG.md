@@ -2,6 +2,12 @@
 
 Generated from `HastesSuperTweaks/PatchNotes.lua` by `tools/changelog.py`; don't edit it by hand. The same notes show in game: click the version beside the settings window's title.
 
+## 5.1.0 (2026-11-28)
+
+### Changes
+
+- Gear Shift: a new "Show only on mouseover" setting hides the bar until you hover it.
+
 ## 5.0.1 (2026-11-28)
 
 ### Changes
