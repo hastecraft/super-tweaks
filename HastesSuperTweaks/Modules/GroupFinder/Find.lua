@@ -1070,7 +1070,7 @@ function F.Build(page)
         columns = {
             { key = "name", title = "Leader", fill = 1.5 },
             { key = "activity", title = "Activity", fill = 1 },
-            { key = "members", title = "Members", width = 140 },
+            { key = "members", title = "Members", width = 180 },
             { key = "level", title = "Level", width = 64, justify = "CENTER" },
             { key = "seen", title = "Listed", width = 64, justify = "RIGHT" },
             { key = "actions", width = 140, noSort = true },
