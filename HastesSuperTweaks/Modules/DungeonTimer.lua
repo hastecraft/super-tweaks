@@ -481,13 +481,13 @@ function D:SyncTargets()
     if InCombatLockdown() then
         if not self.targetsPending then
             self.targetsPending = true
-            self.events:RegisterEvent("PLAYER_REGEN_ENABLED")
+            self:Regen()
         end
         return
     end
     if self.targetsPending then
         self.targetsPending = false
-        self.events:UnregisterEvent("PLAYER_REGEN_ENABLED")
+        self:Regen()
     end
     if not want then
         if f then f.hold = false end
@@ -575,18 +575,76 @@ function D:Update()
     local f = self.frame
     if not show then
         if f and f.visible then f.visible = false; f:Hide() end
+        self:Mouse()
         return self:SyncTargets()
     end
     f = f or self:CreateFrame()
     self:Place()
     self:Paint()
-    local mouse = not p.locked and not self.editMode
-    if f.mouse ~= mouse then
-        f.mouse = mouse
-        f:EnableMouse(mouse)
-    end
     if not f.visible then f.visible = true; f:Show() end
+    self:Mouse()
     self:SyncTargets()
+end
+
+-- Fights end and begin: heard while the panel's menu waits for them, or the click targets for the end of one.
+function D:Regen()
+    local events, menu = self.events, self.menuOn
+    if menu then events:RegisterEvent("PLAYER_REGEN_DISABLED") else events:UnregisterEvent("PLAYER_REGEN_DISABLED") end
+    if menu or self.targetsPending then
+        events:RegisterEvent("PLAYER_REGEN_ENABLED")
+    else
+        events:UnregisterEvent("PLAYER_REGEN_ENABLED")
+    end
+end
+
+-- Right-clicking a run's panel out of combat opens its menu.
+function D:OpenMenu()
+    if InCombatLockdown() or not self.live or not (MenuUtil and MenuUtil.CreateContextMenu) then return end
+    MenuUtil.CreateContextMenu(self.frame, function(_, root)
+        root:CreateButton("Reset", function()
+            if InCombatLockdown() or not self.live then return end
+            local run = self.run
+            self:NewRun(run.name, run.map, time())
+            -- Instance Tracker's run of this instance no longer sets when this one started.
+            self.run.own = true
+            self:Paint()
+        end)
+    end)
+end
+
+local function OnMouseUp(_, button)
+    if button == "RightButton" then D:OpenMenu() end
+end
+
+-- What the panel takes clicks for: dragging while unlocked, and its menu during a run, out of combat only, so a fight's
+-- clicks reach the world. Left clicks pass through while it's locked.
+function D:Mouse(combat)
+    local f, p = self.frame, self.db.profile
+    local shown = f and f.visible or false
+    local menu = self.live and shown and not self.editMode or false
+    if menu ~= (self.menuOn or false) then
+        self.menuOn = menu
+        self:Regen()
+    end
+    if not f then return end
+    if combat == nil then combat = InCombatLockdown() end
+    local drag = shown and not p.locked and not self.editMode
+    local clicks = drag or (menu and not combat)
+    if clicks and not f.clicked then
+        f.clicked = true
+        f:SetScript("OnMouseUp", OnMouseUp)
+    end
+    -- The game lets this be set out of combat only.
+    if f.drag ~= drag and not combat then
+        f.drag = drag
+        if f.SetPassThroughButtons then
+            if drag then f:SetPassThroughButtons() else f:SetPassThroughButtons("LeftButton", "MiddleButton", "Button4", "Button5") end
+        end
+    end
+    if f.mouse ~= clicks then
+        f.mouse = clicks
+        f:SetMouseClickEnabled(clicks)
+    end
 end
 
 ---------------------------------------------------------------------------
@@ -637,7 +695,7 @@ function D:Tick()
         if theirs.t > run.t then
             self:NewRun(run.name, run.map, theirs.t)
             run = self.run
-        elseif theirs.t < run.t then
+        elseif theirs.t < run.t and not run.own then
             if replaced and replaced.t == theirs.t then
                 replaced.left, replaced.gh, replaced.name = nil, nil, run.name
                 run = replaced
@@ -716,7 +774,7 @@ function D:Enter(name, map)
     local saved = run and run.map == map and type(run.kills) == "table" and type(run.order) == "table"
     if saved then
         if theirs then
-            continue = theirs.t == run.t
+            continue = theirs.t == run.t or (run.own and run.t > theirs.t) or false
         else
             -- Not reset, and left (or last seen, after a reload or a crash inside) not long ago.
             continue = not run.reset and (run.left or run.seen or 0) >= now - ResumeMinutes() * 60
@@ -930,7 +988,10 @@ ns.Listen(D, { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA" }, function(self
         if not IsSecret(a) and type(a) == "string" then self:InstanceReset(a) end
         return
     end
+    if event == "PLAYER_REGEN_DISABLED" then return self:Mouse(true) end
     if event == "PLAYER_REGEN_ENABLED" then
+        self:Mouse(false)
+        if not self.targetsPending then return end
         -- The click targets can move again: the list catches up with the fight's kills first.
         if self.live and self.frame.visible then self:Paint() end
         return self:SyncTargets()
