@@ -16,6 +16,12 @@ local HST = ns.HST
 -- that tweak's settings (its page at path, flashing the setting), so name one when it's about one tweak.
 HST.patchNotes = {
     {
+        version = "5.1.0", date = "2026-11-28",
+        changed = {
+            { "Gear Shift: a new \"Show only on mouseover\" setting hides the bar until you hover it.", module = "GearShift" },
+        },
+    },
+    {
         version = "5.0.1", date = "2026-11-28",
         changed = {
             { "Gear Upgrades shows just the percent change, in green or red.", module = "GearUpgrades" },
