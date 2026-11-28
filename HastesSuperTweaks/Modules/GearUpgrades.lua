@@ -4,8 +4,9 @@
 -- each has a weight under its cap and another past it, measured against your character's own hit, expertise and
 -- defense without the item that would come off.
 --
--- An item's stats are read from its tooltip, as the game words them (English clients), so equip effects count too;
--- other languages use the game's stat table. Enchants are left out: items are compared as they drop. Each item is
+-- An item's stats are read from its tooltip, as the game words them (English clients), so equip effects that give a
+-- stat count too; other languages use the game's stat table. Effects no scale can count (Use, Chance on hit, and
+-- other Equip lines) are kept as text, and a comparison says when one comes or goes. Enchants are left out: items are compared as they drop. Each item is
 -- read once, and each comparison worked out once until your gear, talents or scale change, so a tooltip redrawing
 -- five times a second costs a table lookup.
 -- SPDX-License-Identifier: MPL-2.0
@@ -67,6 +68,17 @@ local CAPS = {
     ExpertiseCap = { stat = "ExpertiseRating", per = 10, name = "Expertise", unit = "%" },
     DefenseCap = { stat = "DefenseRating", per = 1, name = "Defense", unit = "" },
 }
+-- The keys a cap's stat is kept under: the plain one, and those for only some attacks.
+local CAP_STATS = {
+    MeleeHitCap = { "HitRating", "HitRatingMelee", "HitRatingAttack" },
+    RangedHitCap = { "HitRating", "HitRatingRanged", "HitRatingAttack" },
+    SpellHitCap = { "HitRating", "HitRatingSpell" },
+    ExpertiseCap = { "ExpertiseRating" }, DefenseCap = { "DefenseRating" },
+}
+local CAP_KEYS = { MeleeHitCap = { "HitRatingMelee", "HitRatingAttack" },
+    RangedHitCap = { "HitRatingRanged", "HitRatingAttack" }, SpellHitCap = { "HitRatingSpell" } }
+-- Stats that come for only some attacks.
+local TYPED = { "HitRating", "CritRating", "HasteRating" }
 local CAP_ORDER = { "MeleeHitCap", "RangedHitCap", "SpellHitCap", "ExpertiseCap", "DefenseCap" }
 
 -- Tooltip lines, lowercased with "Equip: " taken off. # is a number, with a % when the tooltip gives one; a stat in
@@ -76,38 +88,55 @@ local SCHOOL = { arcane = "ArcaneSpellDamage", fire = "FireSpellDamage", frost =
 local RESIST = { arcane = "ArcaneResist", fire = "FireResist", frost = "FrostResist", nature = "NatureResist",
     shadow = "ShadowResist" }
 local LINES = {
-    { "^%+?# strength$", "Strength" }, { "^%+?# agility$", "Agility" }, { "^%+?# stamina$", "Stamina" },
-    { "^%+?# intellect$", "Intellect" }, { "^%+?# spirit$", "Spirit" },
+    { "^%+?# strength%.?$", "Strength" }, { "^%+?# agility%.?$", "Agility" }, { "^%+?# stamina%.?$", "Stamina" },
+    { "^%+?# intellect%.?$", "Intellect" }, { "^%+?# spirit%.?$", "Spirit" },
     { "^%+?# armor$", "Armor" }, { "^increases your armor by #%.?$", "Armor" },
-    { "^%+?# to all resistances$", "AllResist" }, { "^%+?# (%a+) resistance$", "Resist" },
-    -- Hit, crit and haste: one rating each for melee, ranged and spells on WoW Forever.
+    { "^%+?# to all resistances$", "AllResist" }, { "^increases all resistances by #%.?$", "AllResist" }, { "^%+?# (%a+) resistance$", "Resist" },
+    -- Hit, crit and haste: one rating each for melee, ranged and spells on WoW Forever. A line for only some of them
+    -- keeps its amount under its own key (a third field): only scales that use those attacks count it.
     { "^increases your hit by #%.?$", "HitRating" }, { "^improves your chance to hit by #%.?$", "HitRating" },
-    { "^improves your chance to hit with [%a, ]+ by #%.?$", "HitRating" },
-    { "^improves %a+ hit by #%.?$", "HitRating" }, { "^%+?# hit$", "HitRating" },
+    { "^improves your chance to hit with all spells and attacks by #%.?$", "HitRating" },
+    { "^improves your chance to hit with spells by #%.?$", "HitRating", "HitRatingSpell" },
+    { "^improves your chance to hit with all spells by #%.?$", "HitRating", "HitRatingSpell" },
+    { "^improves your chance to hit with melee attacks by #%.?$", "HitRating", "HitRatingMelee" },
+    { "^improves your chance to hit with ranged weapons by #%.?$", "HitRating", "HitRatingRanged" },
+    { "^improves your chance to hit with attacks by #%.?$", "HitRating", "HitRatingAttack" },
+    { "^improves your chance to hit with melee and ranged attacks by #%.?$", "HitRating", "HitRatingAttack" },
+    { "^improves spell hit by #%.?$", "HitRating", "HitRatingSpell" },
+    { "^improves melee hit by #%.?$", "HitRating", "HitRatingMelee" },
+    { "^improves ranged hit by #%.?$", "HitRating", "HitRatingRanged" }, { "^%+?# hit$", "HitRating" },
     { "^increases your critical strike by #%.?$", "CritRating" },
     { "^improves your chance to get a critical strike by #%.?$", "CritRating" },
-    { "^improves your chance to get a critical strike with [%a, ]+ by #%.?$", "CritRating" },
-    { "^improves %a+ critical strike by #%.?$", "CritRating" }, { "^%+?# critical strike$", "CritRating" },
-    { "^increases your haste by #%.?$", "HasteRating" }, { "^increases your attack speed by #%.?$", "HasteRating" },
-    { "^increases your casting speed by #%.?$", "HasteRating" },
+    { "^improves your chance to get a critical strike with all spells and attacks by #%.?$", "CritRating" },
+    { "^improves your chance to get a critical strike with spells by #%.?$", "CritRating", "CritRatingSpell" },
+    { "^improves your chance to get a critical strike with melee attacks by #%.?$", "CritRating", "CritRatingMelee" },
+    { "^improves your chance to get a critical strike with ranged weapons by #%.?$", "CritRating", "CritRatingRanged" },
+    { "^improves your chance to get a critical strike with melee and ranged attacks by #%.?$", "CritRating", "CritRatingAttack" },
+    { "^improves spell critical strike by #%.?$", "CritRating", "CritRatingSpell" },
+    { "^improves melee critical strike by #%.?$", "CritRating", "CritRatingMelee" },
+    { "^improves ranged critical strike by #%.?$", "CritRating", "CritRatingRanged" },
+    { "^%+?# critical strike$", "CritRating" },
+    { "^increases your haste by #%.?$", "HasteRating" }, { "^increases your attack speed by #%.?$", "HasteRating", "HasteRatingAttack" },
+    { "^increases your casting speed by #%.?$", "HasteRating", "HasteRatingSpell" },
     { "^increases your attack speed and casting speed by #%.?$", "HasteRating" }, { "^%+?# haste$", "HasteRating" },
     { "^increases your expertise by #%.?$", "ExpertiseRating" },
     { "^reduces chance to be dodged or parried by #%.?$", "ExpertiseRating" },
     { "^reduces the chance for your attacks to be dodged or parried by #%.?$", "ExpertiseRating" },
     { "^%+?# expertise$", "ExpertiseRating" },
     { "^increases your dodge by #%.?$", "DodgeRating" }, { "^increases your chance to dodge an attack by #%.?$", "DodgeRating" },
+    { "^%+?# dodge$", "DodgeRating" }, { "^%+?# parry$", "ParryRating" },
     { "^increases your parry by #%.?$", "ParryRating" }, { "^increases your chance to parry an attack by #%.?$", "ParryRating" },
     { "^increases your shield block by #%.?$", "BlockRating" },
     { "^increases your chance to block attacks with a shield by #%.?$", "BlockRating" },
     { "^increases defense skill by #%.?$", "DefenseRating" }, { "^increased defense %+#%.?$", "DefenseRating" },
     { "^%+?# defense$", "DefenseRating" },
-    { "^increases the block value of your shield by #%.?$", "BlockValue" }, { "^%+?# block value$", "BlockValue" },
+    { "^increases the block value of your shield by #%.?$", "BlockValue" }, { "^%+?# block value$", "BlockValue" }, { "^# block$", "BlockValue" },
     { "^increases attack power by # in cat, bear, dire bear, and moonkin forms only%.?$", "FeralAp" },
     { "^%+# attack power in cat, bear, and dire bear forms only%.?$", "FeralAp" },
-    { "^increases ranged attack power by #%.?$", "Rap" }, { "^%+# ranged attack power%.?$", "Rap" },
-    { "^increases attack power by #%.?$", "Ap" }, { "^%+# attack power%.?$", "Ap" },
-    { "^%+# attack power%. ", "Ap" }, -- "+14 Attack Power. This effect is tripled in...": the amount you always get
+    { "^increases ranged attack power by #%.?$", "Rap" }, { "^%+?# ranged attack power%.?$", "Rap" },
+    { "^increases attack power by #%.?$", "Ap" }, { "^%+?# attack power%.?$", "Ap" },
     { "^increases damage and healing done by magical spells and effects by up to #%.?$", "SpellPower" },
+    { "^increases damage and healing done by up to # for all magical spells and effects%.?$", "SpellPower" },
     { "^increases spell power by #%.?$", "SpellPower" }, { "^%+# spell power$", "SpellPower" },
     { "^%+# damage and healing spells$", "SpellPower" },
     { "^increases healing done by magical spells and effects by up to #%.?$", "Healing" },
@@ -115,20 +144,23 @@ local LINES = {
     { "^increases damage done by magical spells and effects by up to #%.?$", "SpellDamage" },
     { "^%+# spell damage$", "SpellDamage" },
     { "^increases damage done by (%a+) spells and effects by up to #%.?$", "School" },
-    { "^increases (%a+) damage done by up to #%.?$", "School" }, { "^%+# (%a+) spell damage$", "School" },
+    { "^increases the damage done by (%a+) spells and effects by up to #%.?$", "School" },
+    { "^increases (%a+) damage done by up to #%.?$", "School" }, { "^%+# (%a+) damage$", "School" }, { "^%+# (%a+) spell damage$", "School" },
     { "^restores # mana per 5 sec%.?$", "Mp5" }, { "^%+?# mana per 5 sec%.?$", "Mp5" },
     { "^%+?# mana every 5 sec%.?$", "Mp5" },
     { "^restores # health per 5 sec%.?$", "Hp5" }, { "^restores # health every 5 sec%.?$", "Hp5" },
+    { "^%+?# health per 5 sec%.?$", "Hp5" }, { "^%+?# health every 5 sec%.?$", "Hp5" },
     { "^increases spell piercing by #%.?$", "SpellPenetration" },
-    { "^your spells pierce # magical resistance%.?$", "SpellPenetration" },
+    { "^your spells pierce # magical resistances?%.?$", "SpellPenetration" },
     { "^decreases the magical resistances of your spell targets by #%.?$", "SpellPenetration" },
     { "^increases your armor piercing by #%.?$", "ArmorPenetration" },
     { "^your attacks ignore # of your opponent's armor%.?$", "ArmorPenetration" },
+    { "^your attacks pierce up to # armor%.?$", "ArmorPenetration" },
 }
-for _, line in ipairs(LINES) do line[1] = gsub(line[1], "#", "([%%d%%.,]+)(%%%%?)") end
+for _, line in ipairs(LINES) do line[1] = gsub(line[1], "#", "(%%-?[%%d%%.,]+)(%%%%?)") end
 
--- Lines that end what's read (a set's item list) or are never stats.
-local SKIP = { "^use:", "^chance on hit:", "^set:", "^%(%d+%) set:", "^requires", "^durability", "^sell price",
+-- Lines that are never stats. Use and Chance on hit lines are effects, read below.
+local SKIP = { "^set:", "^%(%d+%) set:", "^requires", "^durability", "^sell price",
     "^\"", "^unique", "^soulbound", "^binds", "^item level", "^classes:", "^races:" }
 
 -- The game's own stat table, for clients whose tooltips aren't in English: keys and their stat (rating amounts).
@@ -136,6 +168,9 @@ local ITEM_MODS = {
     ITEM_MOD_STRENGTH_SHORT = "Strength", ITEM_MOD_AGILITY_SHORT = "Agility", ITEM_MOD_STAMINA_SHORT = "Stamina",
     ITEM_MOD_INTELLECT_SHORT = "Intellect", ITEM_MOD_SPIRIT_SHORT = "Spirit", ITEM_MOD_HIT_RATING_SHORT = "HitRating",
     ITEM_MOD_CRIT_RATING_SHORT = "CritRating", ITEM_MOD_HASTE_RATING_SHORT = "HasteRating",
+    ITEM_MOD_HIT_MELEE_RATING_SHORT = "HitRatingMelee", ITEM_MOD_HIT_RANGED_RATING_SHORT = "HitRatingRanged",
+    ITEM_MOD_HIT_SPELL_RATING_SHORT = "HitRatingSpell", ITEM_MOD_CRIT_MELEE_RATING_SHORT = "CritRatingMelee",
+    ITEM_MOD_CRIT_RANGED_RATING_SHORT = "CritRatingRanged", ITEM_MOD_CRIT_SPELL_RATING_SHORT = "CritRatingSpell",
     ITEM_MOD_EXPERTISE_RATING_SHORT = "ExpertiseRating", ITEM_MOD_DODGE_RATING_SHORT = "DodgeRating",
     ITEM_MOD_PARRY_RATING_SHORT = "ParryRating", ITEM_MOD_BLOCK_RATING_SHORT = "BlockRating",
     ITEM_MOD_DEFENSE_SKILL_RATING_SHORT = "DefenseRating", ITEM_MOD_ATTACK_POWER_SHORT = "Ap",
@@ -174,12 +209,50 @@ local function IsRed(color)
     return color and not IsSecret(color.r) and color.r and color.r > 0.9 and color.g < 0.3 and color.b < 0.3
 end
 
+-- WoW Forever gives separate healing and damage amounts on a single line.
+local COMBINED = "^increases healing done by up to ([%d.,]+) and damage done by up to ([%d.,]+) "
+    .. "for all magical spells and effects%.?$"
+-- Reads one stat sentence into stats. Returns true when it was one.
+local function ReadStat(stats, text)
+    for i = 1, #LINES do
+        local line = LINES[i]
+        local a, b, c = match(text, line[1])
+        if a then
+            local stat, number, percent = line[2], a, b
+            if stat == "School" or stat == "Resist" then
+                local map = stat == "School" and SCHOOL or RESIST
+                if map[a] then stat, number, percent = map[a], b, c else stat, number, percent = map[c], a, b end
+                if not stat then return false end
+            end
+            local amount = Number(number)
+            if amount and percent == "%" then amount = amount * (PER_PERCENT[stat] or 1) end
+            Add(stats, line[3] or stat, amount)
+            return true
+        end
+    end
+    local healing, damage = match(text, COMBINED)
+    if healing then
+        Add(stats, "Healing", Number(healing))
+        Add(stats, "SpellDamage", Number(damage))
+        return true
+    end
+    return false
+end
+
+-- What the scales can't put a number on: Use and Chance on hit lines, and Equip lines that aren't a stat, kept as
+-- one string (one line each) so an item can be told apart from one with the same effect.
+local function Effect(stats, text)
+    stats.fx = stats.fx and (stats.fx .. "\n" .. text) or text
+end
+
 -- Reads one lowercased line into stats. Returns true for a line that ends the reading.
 local function ReadLine(stats, text)
+    text = gsub(gsub(gsub(text, "^|c%x%x%x%x%x%x%x%x", ""), "|r$", ""), "%s+$", "")
     for i = 1, #SKIP do if match(text, SKIP[i]) then return false end end
-    if match(text, "^.+ %(%d+/%d+%)$") then return true end -- a set's name: its items and bonuses follow
-    text = gsub(text, "^equip: ", "")
-    -- Weapon damage: the base line and any bonus damage, and the damage per second line.
+    if match(text, "^.+ %(%d+/%d+%)$") then return true end
+    if match(text, "^use: ") or match(text, "^chance on hit: ") then Effect(stats, text); return false end
+    local equip = match(text, "^equip: (.+)$")
+    text = equip or text
     local low, high = match(text, "^(%d+) %- (%d+) ")
     if low and match(text, "damage$") then
         stats.swing = (stats.swing or 0) + (tonumber(low) + tonumber(high)) / 2
@@ -189,31 +262,12 @@ local function ReadLine(stats, text)
     if low then stats.swing = (stats.swing or 0) + (tonumber(low) + tonumber(high)) / 2; return false end
     local dps = match(text, "^%(([%d%.,]+) damage per second%)$")
     if dps then stats.dps = Number(dps); return false end
-    for i = 1, #LINES do
-        local line = LINES[i]
-        local a, b, c = match(text, line[1])
-        if a then
-            local stat, number, percent = line[2], a, b
-            if stat == "School" or stat == "Resist" then
-                -- The school comes before the number ("increases fire damage done by up to 20") or after it
-                -- ("+20 fire spell damage", "+10 fire resistance").
-                local map = stat == "School" and SCHOOL or RESIST
-                if map[a] then stat, number, percent = map[a], b, c else stat, number, percent = map[c], a, b end
-                if not stat then return false end -- physical damage and the like
-            end
-            local amount = Number(number)
-            if amount and percent == "%" then amount = amount * (PER_PERCENT[stat] or 1) end
-            Add(stats, stat, amount)
-            return false
-        end
-    end
-    -- WoW Forever gives separate healing and damage amounts on a single line.
-    local healing, damage = match(text,
-        "^increases healing done by up to ([%d.,]+) and damage done by up to ([%d.,]+) for all magical spells and effects%.?$")
-    if healing then
-        Add(stats, "Healing", Number(healing))
-        Add(stats, "SpellDamage", Number(damage))
-    end
+    if ReadStat(stats, text) then return false end
+    if not equip then return false end
+    -- "+14 Attack Power. This effect is tripled in Forest and Grassland areas.": the part you always get is read,
+    -- the rest is an effect.
+    local first, rest = match(text, "^(.-)[%.,] +(%a.+)$")
+    if first and ReadStat(stats, first) then Effect(stats, rest) else Effect(stats, text) end
     return false
 end
 
@@ -312,6 +366,32 @@ local function Compile(scale)
             list[#list + 1] = { kind = stat, per = cap.per, bands = weight }
         elseif type(weight) == "number" then
             c.weights[stat] = weight
+        end
+    end
+    -- Hit, crit and haste for only some attacks count for scales that use those attacks. A scale that weighs none of
+    -- them counts them all.
+    local w, given = c.weights, scale.weights
+    local ranged = (w.RangedDps or 0) ~= 0 or given.RangedHitCap ~= nil
+    local melee = not ranged and (given.MeleeHitCap ~= nil or (w.MeleeDps or 0) ~= 0 or (w.MainHandDps or 0) ~= 0
+        or (w.OffHandDps or 0) ~= 0 or (w.FeralAp or 0) ~= 0)
+    local spell = given.SpellHitCap ~= nil or (w.SpellDamage or 0) ~= 0 or (w.Healing or 0) ~= 0
+    for _, school in pairs(SCHOOL) do spell = spell or (w[school] or 0) ~= 0 end
+    if not (ranged or melee or spell) then ranged, melee, spell = true, true, true end
+    local uses = { Melee = melee, Ranged = ranged, Spell = spell, Attack = melee or ranged }
+    for _, stat in ipairs(TYPED) do
+        for domain, used in pairs(uses) do
+            if used and w[stat] then w[stat .. domain] = w[stat] end
+        end
+    end
+    local hitCaps = c.caps.HitRating
+    if hitCaps then
+        for i = 1, #hitCaps do
+            local cap = hitCaps[i]
+            for _, key in ipairs(CAP_KEYS[cap.kind]) do
+                local list = c.caps[key] or {}
+                c.caps[key] = list
+                list[#list + 1] = cap
+            end
         end
     end
     compiled[scale] = c
@@ -484,9 +564,12 @@ end
 local base = {}
 local function Base(off1, off2)
     for kind, value in pairs(live) do
-        local stat, per = CAPS[kind].stat, CAPS[kind].per
-        local minus = ((off1 and off1[stat]) or 0) + ((off2 and off2[stat]) or 0)
-        base[kind] = value - minus / per
+        local keys, minus = CAP_STATS[kind], 0
+        for i = 1, #keys do
+            local stat = keys[i]
+            minus = minus + ((off1 and off1[stat]) or 0) + ((off2 and off2[stat]) or 0)
+        end
+        base[kind] = value - minus / CAPS[kind].per
     end
     return base
 end
@@ -536,7 +619,7 @@ local function Counts(c, stats, link, where)
     return WeaponValue(stats, w, hand) ~= 0
 end
 
--- A worn item the scale gives nothing for, replaced by one it values: an upgrade with no percent to it.
+-- A worn item the scale gives nothing for, replaced by one it values: better, with no percent to it.
 local OVER_NOTHING = 1e300
 local function Percent(new, old)
     if old > 0 then return (new - old) / old * 100 end
@@ -544,10 +627,39 @@ local function Percent(new, old)
     return 0
 end
 
--- How an item compares with what you wear for scale c: the percent change (huge: a slot that's empty now) and where
--- ("OH" when it'd go in your off hand); or nil when it can't be compared (not gear, a type you can't use, the item
--- you're wearing), with WAIT while the item's or your gear's details are still loading. A ring or trinket, with both
--- of its slots worn, also gives the change for each: { { worn link, percent }, { worn link, percent } }.
+-- Effects the scales can't count (Use, Chance on hit, and Equip lines that aren't a stat), on the item and on what it
+-- replaces: GAINS when only the item has one, LOSES when only what's worn does, DIFFER when both do and they aren't the
+-- same, nil otherwise. Also how many effects: the item's for GAINS, what's worn's otherwise.
+local GAINS, LOSES, DIFFER = 1, 2, 3
+local function Lines(fx)
+    local _, n = gsub(fx, "\n", "\n")
+    return n + 1
+end
+local function Effects(fx, worn)
+    if fx == worn then return nil end
+    if fx and worn then return DIFFER, Lines(worn) end
+    if fx then return GAINS, Lines(fx) end
+    return LOSES, Lines(worn)
+end
+
+-- Two worn items' effects together, for a two-hander that would replace both.
+local function BothEffects(a, b)
+    local x, y = a and a.fx, b and b.fx
+    if x and y then return x .. "\n" .. y end
+    return x or y
+end
+
+-- What a comparison counts as for arrows: no better than even when an effect that comes off may be worth more.
+local function Arrow(percent, note)
+    if (note == LOSES or note == DIFFER) and percent > 0 then return 0 end
+    return percent
+end
+
+-- How an item compares with what you wear for scale c: the percent change (huge: a slot that's empty now), where
+-- ("OH" when it'd go in your off hand), and its effects note and count (above); or nil when it can't be compared (not
+-- gear, a type you can't use, the item you're wearing), with WAIT while the item's or your gear's details are still
+-- loading. A ring or trinket, with both of its slots worn, also gives the change for each:
+-- { { worn link, percent, note, count }, { worn link, percent, note, count } }.
 local WAIT = "wait"
 local function Compare(c, link)
     local _, _, _, equip = ItemInfoInstant(link)
@@ -557,28 +669,34 @@ local function Compare(c, link)
     if not stats then return nil, WAIT end
     if stats.unusable then return nil end
     if not U.db.profile.statless and not Counts(c, stats, link, where) then return nil end
-    local key = Plain(link)
+    local key, fx = Plain(link), stats.fx
     if type(where) == "number" or where == "RANGED" then
         local slot = where == "RANGED" and 18 or where
         local worn, wornStats = Worn(slot)
-        if worn and Plain(worn) == key then return nil end
-        if worn and not wornStats then return nil, WAIT end
-        return Percent(Swap(c, stats, "RANGED" == where and "RANGED" or "MH", wornStats, "RANGED" == where and "RANGED" or "MH"))
+        if not worn then return huge end
+        if Plain(worn) == key then return nil end
+        if not wornStats then return nil, WAIT end
+        local hand = where == "RANGED" and "RANGED" or "MH"
+        local note, count = Effects(fx, wornStats.fx)
+        return Percent(Swap(c, stats, hand, wornStats, hand)), nil, nil, note, count
     end
     if where == "RING" or where == "TRINKET" then
         local first = where == "RING" and 11 or 13
-        local best, each
+        local best, bestNote, bestCount, each
         for slot = first, first + 1 do
             local worn, wornStats = Worn(slot)
             if worn and Plain(worn) == key then return nil end
             if not worn then return huge end
             if not wornStats then return nil, WAIT end
             local change = Percent(Swap(c, stats, "MH", wornStats, "MH"))
-            if not best or change > best then best = change end
+            local note, count = Effects(fx, wornStats.fx)
+            if not best or Arrow(change, note) > Arrow(best, bestNote) then
+                best, bestNote, bestCount = change, note, count
+            end
             each = each or {}
-            each[#each + 1] = { worn, change }
+            each[#each + 1] = { worn, change, note, count }
         end
-        return best, nil, each
+        return best, nil, each, bestNote, bestCount
     end
     local main, mainStats = Worn(16)
     local off, offStats = Worn(17)
@@ -587,33 +705,45 @@ local function Compare(c, link)
     local twoHand = IsTwoHand(main)
     if where == "2H" then
         if not main and not off then return huge end
-        return Percent(Swap(c, stats, "MH", mainStats, "MH", offStats, "OH"))
+        local note, count = Effects(fx, BothEffects(mainStats, offStats))
+        return Percent(Swap(c, stats, "MH", mainStats, "MH", offStats, "OH")), nil, nil, note, count
     end
     if where == "OH" then
         if twoHand then return nil end
         if not off then return huge end
-        return Percent(Swap(c, stats, "OH", offStats, "OH"))
+        local note, count = Effects(fx, offStats.fx)
+        return Percent(Swap(c, stats, "OH", offStats, "OH")), nil, nil, note, count
     end
     -- A main-hand or one-hand weapon in your main hand (a two-hander comes off), or a one-hander in your off hand.
-    local best, at
+    local best, at, note, count
     if not main then best = huge
-    else best = Percent(Swap(c, stats, "MH", mainStats, "MH")) end
-    if where == "1H" and DualWield() and not twoHand then
-        local change = off and Percent(Swap(c, stats, "OH", offStats, "OH")) or huge
-        if change > best then best, at = change, "OH" end
+    else
+        best = Percent(Swap(c, stats, "MH", mainStats, "MH"))
+        note, count = Effects(fx, mainStats.fx)
     end
-    return best, at
+    if where == "1H" and DualWield() and not twoHand then
+        if not off then
+            if best ~= huge then best, at, note, count = huge, "OH", nil, nil end
+        else
+            local change = Percent(Swap(c, stats, "OH", offStats, "OH"))
+            local offNote, offCount = Effects(fx, offStats.fx)
+            if Arrow(change, offNote) > Arrow(best, note) then best, at, note, count = change, "OH", offNote, offCount end
+        end
+    end
+    return best, at, note, count
 end
 
 ---------------------------------------------------------------------------
 -- What's shown: the comparison's text, kept per scale and link until something changes it.
 ---------------------------------------------------------------------------
-local results = {} -- [scale] = { [link] = { percent, text, r, g, b } or false }
+local results = {} -- [scale] = { [link] = { arrow value, text, color, ring and trinket lines } or false }
 local guidLinks = {} -- tooltips' item links by GUID, emptied with the comparisons
 U.generation = 0
 
-local GREEN, RED, GREY = { 0.25, 1, 0.25 }, { 1, 0.4, 0.4 }, { 0.7, 0.7, 0.7 }
+local GREEN, RED, GREY, YELLOW = { 0.25, 1, 0.25 }, { 1, 0.4, 0.4 }, { 0.7, 0.7, 0.7 }, { 1, 0.82, 0 }
 local NONE = false
+local NOTE_ONE = { ", gains an effect", ", loses an effect", ", effects differ" }
+local NOTE_MANY = { ", gains %d effects", ", loses %d effects", ", effects differ" }
 
 -- A worn item's name in its quality's color, or nil while it hasn't loaded.
 local function WornName(link)
@@ -623,13 +753,28 @@ local function WornName(link)
     return color and color.hex and color.hex .. name .. "|r" or name
 end
 
-local function Describe(percent, at)
+-- The text and color for a change. Green and red when the stats and any effect agree, yellow when an effect may
+-- outweigh the stats.
+local function Describe(percent, at, note, count)
     local where = at == "OH" and " (off hand)" or ""
     if percent == huge then return "Empty slot" .. where, GREEN end
-    if percent == OVER_NOTHING then return "Upgrade" .. where, GREEN end
-    if abs(percent) < 0.05 then return "No change" .. where, GREY end
-    if percent > 0 then return format("+%.1f%% upgrade%s", percent, where), GREEN end
-    return format("%.1f%%%s", percent, where), RED
+    if percent == OVER_NOTHING then
+        if note == LOSES or note == DIFFER then
+            if count > 1 then return format("Worn has only its %d effects%s", count, where), YELLOW end
+            return "Worn has only its effect" .. where, YELLOW
+        end
+        return "Worn has none of your stats" .. where, GREEN
+    end
+    local sign = abs(percent) < 0.05 and 0 or percent > 0 and 1 or -1
+    local text
+    if sign == 0 then text = "No change" .. where
+    elseif sign > 0 then text = format(note and "+%.1f%%%s" or "+%.1f%% upgrade%s", percent, where)
+    else text = format("%.1f%%%s", percent, where) end
+    if note then text = text .. (count > 1 and format(NOTE_MANY[note], count) or NOTE_ONE[note]) end
+    if note == DIFFER or (note == GAINS and sign < 0) or (note == LOSES and sign > 0) then return text, YELLOW end
+    if sign > 0 or note == GAINS then return text, GREEN end
+    if sign < 0 or note == LOSES then return text, RED end
+    return text, GREY
 end
 
 function U:Result(scale, link)
@@ -638,16 +783,16 @@ function U:Result(scale, link)
     if not byLink then byLink = {}; results[scale] = byLink end
     local result = byLink[link]
     if result == nil then
-        local percent, at, each = Compare(Compile(scale), link)
+        local percent, at, each, note, count = Compare(Compile(scale), link)
         if percent then
-            local text, color = Describe(percent, at)
-            result = { percent, text, color }
+            local text, color = Describe(percent, at, note, count)
+            result = { Arrow(percent, note), text, color }
             -- A ring or trinket: a line for each one worn, "Scale (Worn item)" and its change.
             if each then
                 local a, b = WornName(each[1][1]), WornName(each[2][1])
                 if a and b then
-                    local textA, colorA = Describe(each[1][2])
-                    local textB, colorB = Describe(each[2][2])
+                    local textA, colorA = Describe(each[1][2], nil, each[1][3], each[1][4])
+                    local textB, colorB = Describe(each[2][2], nil, each[2][3], each[2][4])
                     result[4] = { format("%s (%s)", scale.name, a), textA, colorA,
                         format("%s (%s)", scale.name, b), textB, colorB }
                 end
@@ -1009,6 +1154,17 @@ end
 ---------------------------------------------------------------------------
 -- /hst upgrade <item link>: what the tweak reads from an item and what each of your scales makes of it.
 ---------------------------------------------------------------------------
+-- A stat's name, with what it's for when it's for only some attacks: "Crit (melee and ranged)".
+local FOR = { Melee = "melee", Ranged = "ranged", Spell = "spells", Attack = "melee and ranged" }
+local function StatName(stat)
+    if STAT_NAMES[stat] then return STAT_NAMES[stat] end
+    local plainStat, domain = match(stat, "^(%a-Rating)(%u%a+)$")
+    if plainStat and STAT_NAMES[plainStat] and FOR[domain] then
+        return STAT_NAMES[plainStat] .. " (" .. FOR[domain] .. ")"
+    end
+    return stat
+end
+
 HST.commands.upgrade = function(text)
     local link = match(text or "", "|H(item:[^|]+)|h") or select(2, GameTooltip:GetItem())
     if not link then return HST:Print("Shift-click an item into /hst upgrade, or point at one.") end
@@ -1016,10 +1172,11 @@ HST.commands.upgrade = function(text)
     if not stats then return HST:Print("That item is still loading. Try again.") end
     local parts = {}
     for stat, amount in pairs(stats) do
-        if type(amount) == "number" then parts[#parts + 1] = (STAT_NAMES[stat] or stat) .. " " .. Round(amount) end
+        if type(amount) == "number" then parts[#parts + 1] = StatName(stat) .. " " .. Round(amount) end
     end
     table.sort(parts)
     HST:Print(link .. ": " .. (#parts > 0 and table.concat(parts, ", ") or "no stats") .. (stats.unusable and ", can't be used" or ""))
+    if stats.fx then HST:Print("Not counted: " .. gsub(stats.fx, "\n", "; ")) end
     for _, scale in ipairs(U:Scales()) do
         local result = U:IsEnabled() and U:Result(scale, link)
         if result then HST:Print(scale.name .. ": " .. result[2]) end
