@@ -90,8 +90,14 @@ end)
 ---------------------------------------------------------------------------
 local TRACKED = { party = "dungeons", raid = "raids" } -- instance type -> the setting that turns it on
 -- Instances whose wings share one map, so the map's bosses are never all part of one run: Scarlet Monastery,
--- Blackrock Spire, Stratholme, Dire Maul. Their runs list the bosses killed and never count as done.
-local WINGS = { [189] = true, [229] = true, [329] = true, [429] = true }
+-- Blackrock Spire, Stratholme, Dire Maul. Their runs never count as done: they list every boss of each wing a boss was
+-- killed in, and the other bosses killed. Each wing's bosses by key; a rare or summoned boss is in none.
+local WINGS = {
+    [189] = { { 444, 2779 }, { 446, 447 }, { 448 }, { 449, 450 } }, -- Graveyard, Library, Armory, Cathedral
+    [229] = { { 267, 268, 269, 270, 271, 272, 273, 274, 275 }, { 3062, 3063, 3068, 3069, 3070 } }, -- Lower, Upper
+    [329] = { { 473, 474, 475, 476, 477, 478 }, { 479, 480, 481, 482, 483, 484 } }, -- Main Gate, Service Entrance
+    [429] = { { 343, 344, 345, 346, 2792 }, { 347, 348, 349, 350, 361 }, { 362, 363, 364, 365, 366, 367, 368 } }, -- E, W, N
+}
 local RESUME = 30 -- minutes a corpse run may take, when Instance Tracker's setting can't be read
 local pending = {} -- [itemID] = count looted of an item the game hasn't loaded yet, waiting for its price
 
@@ -123,7 +129,15 @@ function D:ReadBosses(map)
         end
     end
     self.bosses, self.byID, self.names, self.byName = bosses, byID, names, byName
-    self.open = not text or WINGS[map] or false
+    self.open = not text or WINGS[map] ~= nil
+    local wingOf
+    if text and WINGS[map] then
+        wingOf = {}
+        for wing, keys in ipairs(WINGS[map]) do
+            for _, key in ipairs(keys) do wingOf[key] = wing end
+        end
+    end
+    self.wingOf = wingOf
 end
 
 -- "12:34", "1:02:03".
@@ -153,16 +167,29 @@ local function BossText(key, run, best)
 end
 
 -- The rows the panel lists, { name, key, left, right } (left the name, greyed once the boss is dead): every boss of the instance in order, then those killed that the
--- table doesn't have; in an instance of wings (or one the table doesn't have), the bosses killed, as they died.
+-- table doesn't have; in an instance of wings, the bosses of each wing a boss died in, then the others killed; in one
+-- the table doesn't have, the bosses killed, as they died.
 -- Their text is made here, when a run starts and when a boss dies, so a redraw only compares it.
 function D:BuildList()
     local run, list = self.run, {}
     local best = self.db.global.best[run.map]
+    local wingOf = self.wingOf
     if not self.open then
         for i, boss in ipairs(self.bosses) do list[i] = boss end
+    elseif wingOf then
+        local shown = {}
+        for _, key in ipairs(run.order) do
+            local wing = wingOf[key]
+            if wing and not shown[wing] then
+                shown[wing] = true
+                for _, boss in ipairs(self.bosses) do
+                    if wingOf[boss.key] == wing then list[#list + 1] = boss end
+                end
+            end
+        end
     end
     for _, key in ipairs(run.order) do
-        if self.open or not self.names[key] then
+        if (self.open and not (wingOf and wingOf[key])) or not self.names[key] then
             list[#list + 1] = { name = self.names[key] or (run.extra and run.extra[key]) or tostring(key), key = key }
         end
     end
@@ -274,7 +301,7 @@ local function Stat(v, n, y, label, text)
 end
 
 -- Draws a run: p the settings, list the boss rows (see BuildList), best the instance's bests (or nil), open whether
--- the list is only the bosses killed. Returns the panel's height.
+-- the run can't be done (an instance of wings, or one the table doesn't have). Returns the panel's height.
 local function Paint(v, p, name, list, run, best, open, seconds)
     if v.moneyStyle ~= moneyStyle then
         v.moneyStyle = moneyStyle
@@ -329,7 +356,7 @@ local function Paint(v, p, name, list, run, best, open, seconds)
     end
     if n > 0 then y = y - GAP end
     if open then
-        n, y = Stat(v, n, y, BOSSES, StatText(v, "bosses", n))
+        n, y = Stat(v, n, y, BOSSES, StatText(v, "bosses", #run.order))
     elseif run.total then
         n, y = Stat(v, n, y, BEST, StatText(v, "total", run.total, "diff"))
     elseif best and best.total then
@@ -735,7 +762,7 @@ function D:Leave(turnedOff)
     -- Until the next instance: the game's line for a reset, which ends the run.
     if not turnedOff then self.events:RegisterEvent("CHAT_MSG_SYSTEM") end
     self:StopClock()
-    self.bosses, self.byID, self.names, self.byName, self.list = nil, nil, nil, nil, nil
+    self.bosses, self.byID, self.names, self.byName, self.list, self.wingOf = nil, nil, nil, nil, nil, nil
     self:RegisterRun()
     self:Update()
 end
