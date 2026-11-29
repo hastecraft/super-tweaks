@@ -126,6 +126,7 @@ Modules\ChatFilter.lua
 Modules\AutoInvite.lua
 Modules\PetChatter.lua
 Modules\BattlegroundAlerts.lua
+Modules\BattlegroundCountdown.lua
 Modules\FactionTracker.lua
 Modules\NameplateMarkers.lua
 Modules\NameplateComboPoints.lua
