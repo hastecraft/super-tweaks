@@ -69,7 +69,9 @@ C_InstanceEncounter = { IsEncounterSuppressingRelease = function() return false 
 C_ChatInfo = { InChatMessagingLockdown = function() return state.chatLockdown == true end }
 function GetInstanceInfo() return 'Warsong Gulch', 'pvp', 0, '', 10, 0, false, state.instanceID end
 function UnitIsDead() return state.dead end
-function UnitIsGhost() return false end
+function UnitIsGhost() return state.ghost == true end
+-- A release that works: you're a ghost from then on.
+function RepopMe() CALLS.RepopMe = (CALLS.RepopMe or 0) + 1; state.ghost = true end
 
 -- Bags and vendors.
 function CopyItemInfo(info)
