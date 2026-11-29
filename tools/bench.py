@@ -1684,6 +1684,25 @@ Section('Better Breath Meter', function()
 end)
 '''
 
+COUNTDOWN = r'''
+Only({ 'BattlegroundCountdown' })
+local C = HST:GetModule('BattlegroundCountdown')
+Send('BattlegroundCountdown', 'START_TIMER', 0, 90, 120)
+Section('Better Battleground Countdown', function()
+    Measure('Countdown bar: redraw', 300, function()
+        state.time = state.time + FRAME
+        Script(C.frame, 'OnUpdate', FRAME)
+    end)
+    Measure('Countdown bar: start and stop', 100, function()
+        Send('BattlegroundCountdown', 'START_TIMER', 2, 10, 10)
+        Send('BattlegroundCountdown', 'CANCEL_PLAYER_COUNTDOWN')
+    end)
+    Measure('Countdown idle: one second of frames (64 fps)', 100, function()
+        Send('BattlegroundCountdown', 'STOP_TIMER_OF_TYPE', 0); Seconds(1)
+    end)
+end)
+'''
+
 # Aura Reminders reads two buffs by name on every aura change in combat, and draws the ones missing.
 REMINDER_MOCKS = r'''
 PERMISSIVE_FRAMES = true
@@ -2074,6 +2093,7 @@ def main():
     runtime(mock('bags_mocks.lua'), BAGS)
     runtime(mock('automation_mocks.lua') + mock('clutter_mocks.lua') + BAG_CLEANER_MOCKS, BAG_CLEANER)
     runtime(BREATH_MOCKS, BREATH)
+    runtime('', COUNTDOWN)
     runtime(SWING_MOCKS, SWING)
     runtime(REMINDER_MOCKS, REMINDERS)
     runtime(DRUID_MOCKS, DRUID)
