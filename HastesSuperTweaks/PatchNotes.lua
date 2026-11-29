@@ -16,6 +16,22 @@ local HST = ns.HST
 -- that tweak's settings (its page at path, flashing the setting), so name one when it's about one tweak.
 HST.patchNotes = {
     {
+        version = "5.2.0", date = "2026-11-29",
+        changed = {
+            { "Dungeon Timer: right-click the timer out of combat to reset the run.", module = "DungeonTimer" },
+            { "Dungeon Timer: in Blackrock Spire, Stratholme, Dire Maul and Scarlet Monastery, every boss of the wing you're running shows once one of them dies.", module = "DungeonTimer" },
+        },
+        fixed = {
+            { "Auto Release in Battlegrounds no longer sometimes leaves you dead: a release the game turns down is tried again.", module = "AutoReleasePvP" },
+        },
+        highlights = {
+            { "Replaces the game's countdown bar, for the battleground gates and for /countdown, with one in your own look that changes color as it runs out. Move it in Edit Mode. It starts off.",
+                title = "Better Battleground Countdown", module = "BattlegroundCountdown" },
+            { "Plays a sound each time you get an extra attack, such as Windfury or Hand of Justice: a lightsaber swing, or a sound you pick. It starts off.",
+                title = "Windfury Sound", module = "WindfurySound" },
+        },
+    },
+    {
         version = "5.1.0", date = "2026-11-28",
         changed = {
             { "Gear Shift: a new \"Show only on mouseover\" setting hides the bar until you hover it.", module = "GearShift" },

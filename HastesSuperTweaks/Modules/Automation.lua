@@ -469,29 +469,44 @@ local function ReleaseHeld()
     if encounter and encounter() then return true end
     return HasNoReleaseAura ~= nil and HasNoReleaseAura() == true
 end
-P.RETRY = 0.25
+-- RETRY: how often to look again while the game holds the release back. The game can also turn a release down
+-- without a word (asked too soon after dying, or before it counts you as dead): CONFIRM seconds after each try, one
+-- that didn't make you a ghost is tried again, up to TRIES times.
+P.RETRY, P.CONFIRM, P.TRIES = 0.25, 1, 8
+
+-- One callback for every wait, so a death makes no garbage. Only the last wait due acts: one left from an earlier
+-- death just runs out, and the death now is checked when the last one does.
+local function Due()
+    P.waiting = P.waiting - 1
+    if P.waiting == 0 then P:Release() end
+end
+function P:Wait(seconds)
+    self.waiting = (self.waiting or 0) + 1
+    C_Timer.After(seconds, Due)
+end
 
 -- Releases for this death once the game allows it, unless it's over, Shift is held, the settings changed, a soulstone
 -- became usable or someone offers a resurrection.
-function P:Release(death)
-    if death ~= self.death or not self:IsEnabled() or IsShiftKeyDown() or not UnitIsDead("player") or UnitIsGhost("player")
-        or not self:ShouldRelease() or ResurrectionOffered() then return end
-    if ReleaseHeld() then return C_Timer.After(self.RETRY, function() self:Release(death) end) end
-    RepopMe()
+function P:Release()
+    if not self.dead or not self:IsEnabled() or IsShiftKeyDown() or UnitIsGhost("player") or not self:ShouldRelease()
+        or ResurrectionOffered() then return end
+    if ReleaseHeld() then return self:Wait(self.RETRY) end
+    if self.tries >= self.TRIES then return end
+    self.tries = self.tries + 1
+    if UnitIsDead("player") then RepopMe() end
+    self:Wait(self.CONFIRM)
 end
 
--- Each death has its own countdown; coming back to life, zoning or turning the module off voids it. When it
--- runs out everything is checked again, since a soulstone or the settings may have changed meanwhile. Arriving dead
--- (a reload while dead) counts as a death.
+-- Each death has its own countdown; coming back to life, zoning or turning the module off ends it. When it runs out
+-- everything is checked again, since a soulstone or the settings may have changed meanwhile. Arriving dead (a reload
+-- while dead) counts as a death.
 Listen(P, { "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "PLAYER_ENTERING_WORLD" }, function(self, event)
-    self.death = (self.death or 0) + 1
     local dead = event == "PLAYER_DEAD"
         or event == "PLAYER_ENTERING_WORLD" and UnitIsDead("player") and not UnitIsGhost("player")
-    if not dead or not self:ShouldRelease() then return end
-    local death = self.death
-    C_Timer.After(self.db.profile.delay, function() self:Release(death) end)
+    self.dead, self.tries = dead and self:ShouldRelease(), 0
+    if self.dead then self:Wait(self.db.profile.delay) end
 end)
-function P:OnUnlisten() self.death = (self.death or 0) + 1 end
+function P:OnUnlisten() self.dead = false end
 
 ---------------------------------------------------------------------------
 -- Sell Junk Automatically

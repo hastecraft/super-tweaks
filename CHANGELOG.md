@@ -2,6 +2,25 @@
 
 Generated from `HastesSuperTweaks/PatchNotes.lua` by `tools/changelog.py`; don't edit it by hand. The same notes show in game: click the version beside the settings window's title.
 
+## 5.2.0 (2026-11-29)
+
+### Better Battleground Countdown
+
+Replaces the game's countdown bar, for the battleground gates and for /countdown, with one in your own look that changes color as it runs out. Move it in Edit Mode. It starts off.
+
+### Windfury Sound
+
+Plays a sound each time you get an extra attack, such as Windfury or Hand of Justice: a lightsaber swing, or a sound you pick. It starts off.
+
+### Changes
+
+- Dungeon Timer: right-click the timer out of combat to reset the run.
+- Dungeon Timer: in Blackrock Spire, Stratholme, Dire Maul and Scarlet Monastery, every boss of the wing you're running shows once one of them dies.
+
+### Bug Fixes
+
+- Auto Release in Battlegrounds no longer sometimes leaves you dead: a release the game turns down is tried again.
+
 ## 5.1.0 (2026-11-28)
 
 ### Changes

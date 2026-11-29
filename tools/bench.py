@@ -1468,8 +1468,10 @@ Section('Group & PvP automation', function()
     Measure('Resurrection offered: accepted', 300, function() Dispatch('RESURRECT_REQUEST', 'Elunara') end)
     state.offerer = nil
     state.instanceType = 'pvp'
-    Measure('Battleground death: spirit released', 100, function() Dispatch('PLAYER_DEAD'); AdvanceTime(0.5) end)
-    state.instanceType, state.dead = 'none', false
+    Measure('Battleground death: spirit released', 100, function()
+        state.ghost = false; Dispatch('PLAYER_DEAD'); AdvanceTime(1.5)
+    end)
+    state.instanceType, state.dead, state.ghost = 'none', false, false
     Measure('Loading screen outside battlegrounds: release check', 300, function()
         Send('AutoReleasePvP', 'PLAYER_ENTERING_WORLD', false, false)
     end)
@@ -1697,6 +1699,25 @@ Section('Better Breath Meter', function()
         AdvanceTime(1)
     end)
     Measure('Breath meter idle: one second of frames (64 fps)', 100, function() Seconds(1) end)
+end)
+'''
+
+COUNTDOWN = r'''
+Only({ 'BattlegroundCountdown' })
+local C = HST:GetModule('BattlegroundCountdown')
+Send('BattlegroundCountdown', 'START_TIMER', 0, 90, 120)
+Section('Better Battleground Countdown', function()
+    Measure('Countdown bar: redraw', 300, function()
+        state.time = state.time + FRAME
+        Script(C.frame, 'OnUpdate', FRAME)
+    end)
+    Measure('Countdown bar: start and stop', 100, function()
+        Send('BattlegroundCountdown', 'START_TIMER', 2, 10, 10)
+        Send('BattlegroundCountdown', 'CANCEL_PLAYER_COUNTDOWN')
+    end)
+    Measure('Countdown idle: one second of frames (64 fps)', 100, function()
+        Send('BattlegroundCountdown', 'STOP_TIMER_OF_TYPE', 0); Seconds(1)
+    end)
 end)
 '''
 
@@ -2090,6 +2111,7 @@ def main():
     runtime(mock('bags_mocks.lua'), BAGS)
     runtime(mock('automation_mocks.lua') + mock('clutter_mocks.lua') + BAG_CLEANER_MOCKS, BAG_CLEANER)
     runtime(BREATH_MOCKS, BREATH)
+    runtime('', COUNTDOWN)
     runtime(SWING_MOCKS, SWING)
     runtime(REMINDER_MOCKS, REMINDERS)
     runtime(DRUID_MOCKS, DRUID)
