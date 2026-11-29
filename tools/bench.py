@@ -1468,8 +1468,10 @@ Section('Group & PvP automation', function()
     Measure('Resurrection offered: accepted', 300, function() Dispatch('RESURRECT_REQUEST', 'Elunara') end)
     state.offerer = nil
     state.instanceType = 'pvp'
-    Measure('Battleground death: spirit released', 100, function() Dispatch('PLAYER_DEAD'); AdvanceTime(0.5) end)
-    state.instanceType, state.dead = 'none', false
+    Measure('Battleground death: spirit released', 100, function()
+        state.ghost = false; Dispatch('PLAYER_DEAD'); AdvanceTime(1.5)
+    end)
+    state.instanceType, state.dead, state.ghost = 'none', false, false
     Measure('Loading screen outside battlegrounds: release check', 300, function()
         Send('AutoReleasePvP', 'PLAYER_ENTERING_WORLD', false, false)
     end)
