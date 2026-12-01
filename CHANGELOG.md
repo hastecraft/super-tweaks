@@ -2,6 +2,16 @@
 
 Generated from `HastesSuperTweaks/PatchNotes.lua` by `tools/changelog.py`; don't edit it by hand. The same notes show in game: click the version beside the settings window's title.
 
+## 5.3.0 (2026-12-01)
+
+### New Features
+
+- Settings window: "Bar texture" sets one texture for every tweak's bars. Each tweak's texture list has a Global choice, and "Use on every tweak" sets them all to it.
+
+### Changes
+
+- Campfire Helper's bar uses the global bar texture.
+
 ## 5.2.0 (2026-11-29)
 
 ### Better Battleground Countdown
