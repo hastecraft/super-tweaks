@@ -16,7 +16,7 @@ local floor, max, min = math.floor, math.max, math.min
 
 ns.Configure(T, {
     healthBar = true, barText = "VALUE", colorBy = "CLASS", healthColor = { 0.2, 0.8, 0.2, 1 },
-    barHeight = 8, barGap = 2, texture = "EUI: Atrocity", font = "Inter Semi Bold", fontSize = 10, outline = "OUTLINE",
+    barHeight = 8, barGap = 2, texture = ns.GLOBAL_TEXTURE, font = "Inter Semi Bold", fontSize = 10, outline = "OUTLINE",
     backgroundColor = { 0.035, 0.045, 0.06, 0.9 }, barBorderColor = { 0, 0, 0, 1 }, barBorderSize = 1,
     classFirst = true, classBorder = true, reactionBorder = false, borderSize = 1,
     guildLine = true, guildRank = true, highlightGuild = true, guildNotes = true, officerNotes = true,
@@ -814,7 +814,7 @@ function T:OnListen()
     self:Apply()
     HST.LSM.RegisterCallback(self, "LibSharedMedia_Registered", function(_, kind, name)
         local p = self.db.profile
-        if (kind == "statusbar" and name == p.texture) or (kind == "font" and name == p.font) then self:Apply() end
+        if (kind == "statusbar" and name == ns.BarTexture(p.texture)) or (kind == "font" and name == p.font) then self:Apply() end
     end)
 end
 

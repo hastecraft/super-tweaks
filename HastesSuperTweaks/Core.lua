@@ -270,6 +270,7 @@ function HST:OnInitialize()
     ns.Widgets.SetSounds(self.db.global.sounds ~= false)
     ns.Widgets.SetAnimate(self.db.global.animate ~= false)
     ns.SetMoneyLetters(self.db.global.moneyLetters == true)
+    self:SetBarTexture(self.db.global.barTexture, false)
     for _, module in ipairs(self:Features()) do
         module:SetEnabledState(self.db.global.modules[module:GetName()] and not module.info.unavailable)
     end
@@ -441,6 +442,17 @@ function HST:GeneralOptions()
                     self.db.global.moneyLetters = on or nil
                     ns.SetMoneyLetters(on)
                 end },
+            barTexture = { type = "select", order = 5, name = "Bar texture", mediaKind = "statusbar",
+                desc = "Used by every tweak whose texture is set to Global.",
+                values = function() return (ns.MediaChoices("statusbar")) end,
+                sorting = function() return select(2, ns.MediaChoices("statusbar")) end,
+                get = function() return ns.BarTexture(ns.GLOBAL_TEXTURE) end,
+                set = function(_, name) self:SetBarTexture(name) end },
+            everyTweak = { type = "execute", order = 6, name = "Use on every tweak",
+                desc = "Sets every tweak's bar texture to Global.",
+                confirm = true,
+                confirmText = "Set every tweak's bar texture to Global? Textures chosen on tweak pages are replaced.",
+                func = function() self:UseGlobalTextureEverywhere() end },
         } },
         window = { type = "group", inline = true, name = "Window", order = 2, args = {
             sounds = { type = "toggle", order = 1, name = "Play click sounds",
@@ -890,13 +902,60 @@ end
 -- letters), used when a chosen font isn't installed.
 ns.WHITE, ns.FALLBACK_FONT = "Interface\\Buttons\\WHITE8X8", STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
 
+-- A tweak's bar texture set to "Global" (ns.GLOBAL_TEXTURE) is the settings window's "Bar texture", saved account-wide
+-- (only when not the default).
+ns.GLOBAL_TEXTURE, ns.DEFAULT_BAR_TEXTURE = "@global", "EUI: Atrocity"
+local barTexture = ns.DEFAULT_BAR_TEXTURE
+-- The LibSharedMedia name a texture setting stands for.
+function ns.BarTexture(name)
+    if name == ns.GLOBAL_TEXTURE then return barTexture end
+    return name
+end
+
 -- A LibSharedMedia file by name, or `path` when one is set and the game knows that file.
 function ns.Media(kind, name, path)
     if path and path:match("%S") then
         path = path:match("^%s*(.*%S)"):gsub("/", "\\")
         if not C_UIFileAsset or not C_UIFileAsset.IsKnownFile or C_UIFileAsset.IsKnownFile(path) then return path end
     end
+    if name == ns.GLOBAL_TEXTURE then name = barTexture end
     return HST.LSM:Fetch(kind, name, true) or (kind == "font" and ns.FALLBACK_FONT or ns.WHITE)
+end
+
+-- The tweaks with a bar texture setting: those whose defaults have one.
+local function TextureFeatures()
+    local list = {}
+    for _, module in ipairs(HST:Features()) do
+        local defaults = module.defaults and module.defaults.profile
+        if defaults and defaults.texture ~= nil and module.db then list[#list + 1] = module end
+    end
+    return list
+end
+local function ApplyTextures()
+    for _, module in ipairs(TextureFeatures()) do
+        if module:IsEnabled() and module.Apply then module:Apply() end
+    end
+    HST:RefreshSettings()
+end
+
+-- Sets the global bar texture; the tweaks turned on that use it draw again (apply = false at load, before any has).
+function HST:SetBarTexture(name, apply)
+    name = name or ns.DEFAULT_BAR_TEXTURE
+    self.db.global.barTexture = name ~= ns.DEFAULT_BAR_TEXTURE and name or nil
+    if barTexture == name then return end
+    barTexture = name
+    if apply ~= false then ApplyTextures() end
+end
+
+-- Sets every tweak's bar texture to Global (and clears a custom texture file, which would replace it).
+function HST:UseGlobalTextureEverywhere()
+    for _, module in ipairs(TextureFeatures()) do
+        -- AceDB copies defaults into the profile, so a cleared value wouldn't fall back to its default: set it.
+        local p, defaults = module.db.profile, module.defaults.profile
+        p.texture = ns.GLOBAL_TEXTURE
+        if defaults.texturePath ~= nil then p.texturePath = defaults.texturePath end
+    end
+    ApplyTextures()
 end
 
 -- Whole screen pixels. The screen's height is read once and again after the display changes; every frame's edges
@@ -1212,15 +1271,19 @@ function ns.Configure(module, defaults, options, onProfile)
 end
 
 -- Select values (name = name) and sorted order for LibSharedMedia entries of a kind; blank, when given,
--- labels an extra "" entry listed first. Media is never unregistered, so a list only changes when it grows.
+-- labels an extra "" entry listed first, and global adds "Global" (ns.GLOBAL_TEXTURE) after it. Media is never
+-- unregistered, so a list only changes when it grows.
 local mediaChoices = {}
-function ns.MediaChoices(kind, blank)
+function ns.MediaChoices(kind, blank, global)
     local names = HST.LSM:List(kind) or {}
-    local id = blank and (kind .. ":blank:" .. blank) or kind
+    local id = (blank and (kind .. ":blank:" .. blank) or kind) .. (global and ":global" or "")
     local cached = mediaChoices[id]
     if not cached or cached.count ~= #names then
         cached = { count = #names, values = {}, order = {} }
         if blank then cached.values[""], cached.order[1] = blank, "" end
+        if global then
+            cached.values[ns.GLOBAL_TEXTURE], cached.order[#cached.order + 1] = "Global", ns.GLOBAL_TEXTURE
+        end
         for _, name in ipairs(names) do
             cached.values[name] = name
             cached.order[#cached.order + 1] = name
@@ -1233,8 +1296,10 @@ end
 function ns.MediaOption(target, kind, key, name, order, extra, onSet, blank)
     local o = ns.Option(target, "select", key, name, order, extra, onSet)
     o.mediaKind = kind -- the settings window previews fonts in the list
-    o.values = function() return (ns.MediaChoices(kind, blank)) end
-    o.sorting = function() return select(2, ns.MediaChoices(kind, blank)) end
+    -- A tweak's bar texture can follow the global one.
+    local global = kind == "statusbar"
+    o.values = function() return (ns.MediaChoices(kind, blank, global)) end
+    o.sorting = function() return select(2, ns.MediaChoices(kind, blank, global)) end
     return o
 end
 

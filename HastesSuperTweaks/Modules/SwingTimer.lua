@@ -221,7 +221,7 @@ function S:OnListen()
     self:Apply()
     if not self.hooked then self.events:RegisterEvent("ADDON_LOADED") end
     HST.LSM.RegisterCallback(self, "LibSharedMedia_Registered", function(_, kind, name)
-        if kind == "statusbar" and name == self.db.profile.texture then self:Apply() end
+        if kind == "statusbar" and name == ns.BarTexture(self.db.profile.texture) then self:Apply() end
     end)
 end
 
