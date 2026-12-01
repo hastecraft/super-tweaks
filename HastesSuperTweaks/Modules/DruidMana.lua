@@ -31,7 +31,7 @@ local MANA = Enum and Enum.PowerType and Enum.PowerType.Mana or 0
 -- x and y place the bar's top middle from the player frame's bottom middle: under its health and power bars.
 local defaults = {
     width = 118, height = 10, x = 32, y = 24,
-    texture = "EUI: Atrocity", border = 1, borderColor = { 0, 0, 0, 1 }, backgroundColor = { 0.035, 0.045, 0.06, 0.9 },
+    texture = ns.GLOBAL_TEXTURE, border = 1, borderColor = { 0, 0, 0, 1 }, backgroundColor = { 0.035, 0.045, 0.06, 0.9 },
     manaColor = { 0.15, 0.45, 1, 1 },
     showText = true, textFormat = "mana", font = "Inter Semi Bold", fontSize = 10, outline = "OUTLINE",
     textColor = { 1, 1, 1, 1 },

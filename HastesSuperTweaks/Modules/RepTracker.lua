@@ -30,7 +30,7 @@ R.defaults = { profile = {
     hideCombat = false, hideMax = false, hideDungeon = false, hideRaid = false,
     mouseover = false, clickThrough = false, ignoreMouseInCombat = true,
     hideBlizzard = false, tooltip = true,
-    reverse = false, orientation = "HORIZONTAL", texture = "EUI: Atrocity",
+    reverse = false, orientation = "HORIZONTAL", texture = ns.GLOBAL_TEXTURE,
     texturePath = "", backgroundTexture = "Solid", backgroundPath = "",
     font = "Inter Semi Bold", fontPath = "", outline = "OUTLINE", textScale = 1,
     standingColor = true, repColor = { 0.00, 0.60, 0.10, 1 },

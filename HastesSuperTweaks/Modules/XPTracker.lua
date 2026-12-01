@@ -29,7 +29,7 @@ X.defaults = { profile = {
     hideCombat = false, hideMax = true, hideDungeon = false, hideRaid = false,
     mouseover = false, clickThrough = true, ignoreMouseInCombat = true,
     hideBlizzard = false, tooltip = true, showRested = true, showQuests = true,
-    reverse = false, orientation = "HORIZONTAL", texture = "EUI: Atrocity",
+    reverse = false, orientation = "HORIZONTAL", texture = ns.GLOBAL_TEXTURE,
     texturePath = "", backgroundTexture = "Solid", backgroundPath = "",
     font = "Inter Semi Bold", fontPath = "", outline = "OUTLINE", textScale = 1,
     classColor = false, xpColor = { 0.45, 0.35, 0.95, 1 },
@@ -755,7 +755,7 @@ end
 -- True when a newly registered LibSharedMedia entry is one the current profile selects.
 function X:UsesMedia(kind, name)
     local p = self.db.profile
-    if kind == "statusbar" then return name == p.texture or name == p.backgroundTexture end
+    if kind == "statusbar" then return name == ns.BarTexture(p.texture) or name == p.backgroundTexture end
     if kind ~= "font" then return false end
     if name == p.font then return true end
     for _, t in pairs(p.texts) do

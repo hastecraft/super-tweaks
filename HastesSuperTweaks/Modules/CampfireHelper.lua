@@ -48,7 +48,7 @@ local defaults = {
     -- Campfire: its size and what it draws.
     size = 56, ring = "classic", fireArt = true, animate = true, glow = true, backdrop = true,
     -- Bar.
-    barWidth = 200, barHeight = 20, barIcon = "left", texture = "Blizzard", border = 1, borderColor = { 0, 0, 0, 1 },
+    barWidth = 200, barHeight = 20, barIcon = "left", texture = ns.GLOBAL_TEXTURE, border = 1, borderColor = { 0, 0, 0, 1 },
     backgroundColor = { 0.05, 0.05, 0.05, 0.75 },
     -- Icons.
     iconSize = 36, iconSwipe = true, iconBorder = 1,
@@ -1084,7 +1084,7 @@ function C:OnListen()
     -- A font or bar texture another addon registers later is used once it's there.
     HST.LSM.RegisterCallback(self, "LibSharedMedia_Registered", function(_, kind, name)
         local p = self.db.profile
-        if (kind == "statusbar" and name == p.texture) or (kind == "font" and name == p.font) then self:Apply() end
+        if (kind == "statusbar" and name == ns.BarTexture(p.texture)) or (kind == "font" and name == p.font) then self:Apply() end
     end)
     self:TimeFire()
     -- Turned on with Edit Mode open: selectable at once, as when Edit Mode opens.
