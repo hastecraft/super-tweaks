@@ -27,7 +27,7 @@ local defaults = {
     chat = true, startSound = true, flash = true,
     warnAt = 60, warnSound = true, warnMessage = true, warnPulse = true,
     showLabel = true, width = 220, height = 20, x = 0, y = -180,
-    texture = "EUI: Atrocity", font = "Inter Semi Bold", fontSize = 12, outline = "OUTLINE", textColor = { 1, 1, 1, 1 },
+    texture = ns.GLOBAL_TEXTURE, font = "Inter Semi Bold", fontSize = 12, outline = "OUTLINE", textColor = { 1, 1, 1, 1 },
     border = 1, borderColor = { 0, 0, 0, 1 }, backgroundColor = { 0.035, 0.045, 0.06, 0.9 },
     barColor = { 0.51, 0.77, 1, 1 }, warnColor = { 1, 0.3, 0.2, 1 }, autoColor = { 0.35, 0.85, 0.45, 1 },
 }
