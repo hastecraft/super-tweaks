@@ -16,6 +16,15 @@ local HST = ns.HST
 -- that tweak's settings (its page at path, flashing the setting), so name one when it's about one tweak.
 HST.patchNotes = {
     {
+        version = "5.3.0", date = "2026-12-01",
+        new = {
+            "Settings window: \"Bar texture\" sets one texture for every tweak's bars. Each tweak's texture list has a Global choice, and \"Use on every tweak\" sets them all to it.",
+        },
+        changed = {
+            { "Campfire Helper's bar uses the global bar texture.", module = "CampfireHelper" },
+        },
+    },
+    {
         version = "5.2.0", date = "2026-11-29",
         changed = {
             { "Dungeon Timer: right-click the timer out of combat to reset the run.", module = "DungeonTimer" },
