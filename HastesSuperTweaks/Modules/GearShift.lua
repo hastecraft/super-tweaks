@@ -34,11 +34,10 @@ local LAST_BAG = NUM_BAG_SLOTS or 4
 
 local defaults = { slots = { [13] = true, [14] = true }, setButton = true, specButton = true, size = 36, spacing = 2, vertical = false,
     menus = "hover", flyout = "AUTO", alpha = 1, mouseover = false, cdText = true, cdFont = "Inter Semi Bold", cdSize = 14,
-    cdOutline = "OUTLINE", cdColor = { 1, 1, 1, 1 }, queueBox = true, x = 0, y = -180 }
+    cdOutline = "OUTLINE", cdColor = { 1, 1, 1, 1 }, queueMarks = true, x = 0, y = -180 }
 ns.Configure(G, defaults, function(m) return m:BuildOptions() end, "Apply")
 -- Gear sets, item IDs and what to put back are the character's own, whatever profile it uses.
--- queues[slot]: item IDs in order; queueOn[slot]: that slot's queue is on; queuePaused: the bar's checkbox turned
--- every queue off (each keeps its own queueOn); situations[key]: a gear set's name;
+-- queues[slot]: item IDs in order; queueOn[slot]: that slot's queue is on; situations[key]: a gear set's name;
 -- situationItems[key]: item IDs in order, each put on in its own slot (over the set's); helm[name], cloak[name]: "show"
 -- or "hide" when that set goes on; restore[slot]: the item link a situation's gear replaced (false: the slot was
 -- empty), put[slot]: the item ID it put there (false: none), so a slot you changed since is left alone; situation: the
@@ -263,30 +262,14 @@ end
 ---------------------------------------------------------------------------
 G.READY = 30
 
--- Whether any slot's queue is on and has items, paused or not.
-function G:HasQueues()
+-- Whether any slot's queue is on and has items.
+function G:Queuing()
     local c = self.db.char
     for slot, on in pairs(c.queueOn) do
         local list = c.queues[slot]
         if on and list and #list > 0 then return true end
     end
     return false
-end
-
--- Whether the queues run: one is on, and the bar's checkbox hasn't paused them.
-function G:Queuing()
-    return not self.db.char.queuePaused and self:HasQueues()
-end
-
--- Pauses every queue or lets them run again (the bar's checkbox).
-function G:PauseQueues(paused)
-    self.db.char.queuePaused = paused or nil
-    self:Watch()
-    if self.shown then
-        for key in pairs(self.shown) do if key > 0 then self:ShowSlot(key) end end
-    end
-    self:ShowQueueBox()
-    self:QueueSoon(0)
 end
 
 -- Runs the queues again in delay seconds, or sooner if already asked for (one timer at a time per moment).
@@ -350,15 +333,9 @@ function G:ToggleQueue(slot)
     end
     c.queueOn[slot] = not c.queueOn[slot] or nil
     HST:Print(SLOT_NAME[slot] .. " queue " .. (c.queueOn[slot] and "on." or "off."))
-    -- Turning one on while the checkbox has them paused lets them all run again.
-    if c.queueOn[slot] and c.queuePaused then
-        self:PauseQueues(false)
-    else
-        self:Watch()
-        self:ShowSlot(slot)
-        self:ShowQueueBox()
-        self:QueueSoon(0)
-    end
+    self:Watch()
+    self:ShowSlot(slot)
+    self:QueueSoon(0)
     HST:RefreshSettings()
 end
 
@@ -627,7 +604,7 @@ function G:Watch()
     self.queuing = on and self:Queuing()
     local bar = on and self.shown ~= nil and next(self.shown) ~= nil
     Want(self, "BAG_UPDATE_COOLDOWN", bar or self.queuing)
-    Want(self, "BAG_UPDATE_DELAYED", self.queuing)
+    Want(self, "BAG_UPDATE_DELAYED", self.queuing or (bar and self.anyEmpty))
     Want(self, "PLAYER_EQUIPMENT_CHANGED", on)
     local spec = on and self.db.profile.specButton and Spec ~= nil
     Want(self, "ACTIVE_TALENT_GROUP_CHANGED", spec)
@@ -660,7 +637,12 @@ ns.Listen(G, { "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_E
             self:ShowCooldowns()
             if self.queuing and not self.combat then self:QueueSoon(0.5) end
         elseif event == "PLAYER_EQUIPMENT_CHANGED" then
-            if not IsSecret(a) and type(a) == "number" then self:ShowSlot(a) end
+            if not IsSecret(a) and type(a) == "number" then
+                self:ShowSlot(a)
+                -- A picked slot emptied or filled: its button may show or hide.
+                if self.db.profile.slots[a] and (not self.shown or not self.shown[a]
+                    or not GetInventoryItemID("player", a)) then self:LayoutSoon() end
+            end
             self:ShowSetSoon()
             if self.queuing and not self.combat then self:QueueSoon(0.5) end
             -- Gear that was waiting may have just changed: looked at again.
@@ -674,6 +656,7 @@ ns.Listen(G, { "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_E
         elseif event == "BAG_UPDATE_DELAYED" then
             wipe(taken)
             if self.queuing and not self.combat then self:QueueSoon(0.5) end
+            if self.anyEmpty then self:LayoutSoon() end
         elseif event == "PLAYER_REGEN_DISABLED" then
             self.combat = true
             self:Watch()
@@ -705,6 +688,7 @@ ns.Listen(G, { "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_E
             end
         elseif event == "EQUIPMENT_SETS_CHANGED" then
             self.setIDs = nil
+            self:LayoutSoon()
             self:ShowSetSoon()
             self:UpdateSituation()
         elseif event == "EQUIPMENT_SWAP_FINISHED" then
@@ -762,6 +746,7 @@ local SET_KEY, SPEC_KEY = 0, -1
 local ICONS = "Interface\\Icons\\"
 local EMPTY_SET_ICON = ICONS .. "INV_Misc_QuestionMark"
 local QUEUE_COLOR, EDGE_COLOR = { 0.25, 0.85, 0.35 }, { 0, 0, 0 }
+local MARK_ON, MARK_OFF = "Interface\\RaidFrame\\ReadyCheck-Ready", "Interface\\RaidFrame\\ReadyCheck-NotReady"
 
 -- The spec button switches to your other talent spec, as the talent window's Activate button does. Each class's
 -- talent trees' icons, in the talent window's order, are offered for it, then icons for tank, healer, damage and PvP.
@@ -864,14 +849,14 @@ local function EmptyArt(slot) return GetInventorySlotInfo and select(2, GetInven
 local function SizeButton(f, size)
     f:SetSize(size, size)
     f.next:SetSize(math.floor(size * 0.45), math.floor(size * 0.45))
+    if f.mark then f.mark:SetSize(math.floor(size * 0.45), math.floor(size * 0.45)) end
 end
 
 local function SlotTooltip(b)
     GameTooltip:SetOwner(b, "ANCHOR_RIGHT")
     if not GameTooltip:SetInventoryItem("player", b.slot) then GameTooltip:SetText(SLOT_NAME[b.slot], 1, 1, 1) end
     local c = G.db.char
-    if c.queueOn[b.slot] and c.queuePaused then GameTooltip:AddLine("Queue paused.", 0.7, 0.7, 0.7, true)
-    elseif c.queueOn[b.slot] then GameTooltip:AddLine("Queue on. Right-click to turn it off.", QUEUE_COLOR[1],
+    if c.queueOn[b.slot] then GameTooltip:AddLine("Queue on. Right-click to turn it off.", QUEUE_COLOR[1],
         QUEUE_COLOR[2], QUEUE_COLOR[3], true)
     elseif c.queues[b.slot] and #c.queues[b.slot] > 0 then GameTooltip:AddLine("Right-click to turn its queue on.",
         0.7, 0.7, 0.7, true) end
@@ -954,6 +939,11 @@ function G:Button(key)
     end
     b.slot = key
     Dress(b)
+    if key > 0 then
+        b.mark = b.next:GetParent():CreateTexture(nil, "OVERLAY")
+        b.mark:SetPoint("TOPLEFT", 1, -1)
+        b.mark:Hide()
+    end
     b:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
     b:SetScript("OnEnter", Enter)
     b:SetScript("OnLeave", Leave)
@@ -963,15 +953,57 @@ end
 
 -- The keys of the buttons the bar shows, in order (kept, so laying out makes no garbage).
 local order = {}
+-- A slot shows while it wears something or an item in your bags fits it; the set button while you have a set.
+-- empty[slot]: a picked slot that wears nothing, true once an item in your bags fits it (kept, as above).
+local empty = {}
 function G:Order()
     wipe(order)
+    wipe(empty)
     local p = self.db.profile
-    if p.setButton and SetsUsable() then order[1] = SET_KEY end
+    if p.setButton and SetsUsable() and #self:SetIDs() > 0 then order[1] = SET_KEY end
     if p.specButton and SpecsUsable() then order[#order + 1] = SPEC_KEY end
+    local anyEmpty = false
     for _, s in ipairs(SLOTS) do
-        if p.slots[s[1]] then order[#order + 1] = s[1] end
+        if p.slots[s[1]] and not GetInventoryItemID("player", s[1]) then empty[s[1]], anyEmpty = false, true end
+    end
+    self.anyEmpty = anyEmpty
+    if anyEmpty then
+        for bag = 0, LAST_BAG do
+            for bagSlot = 1, Bags.GetContainerNumSlots(bag) do
+                local itemID = Bags.GetContainerItemID(bag, bagSlot)
+                local equipLoc = itemID and select(4, ItemInfoInstant(itemID))
+                if equipLoc and FITS[equipLoc] then
+                    for slot, found in pairs(empty) do
+                        if not found and Fits(equipLoc, slot) then empty[slot] = true end
+                    end
+                end
+            end
+        end
+    end
+    for _, s in ipairs(SLOTS) do
+        if p.slots[s[1]] and empty[s[1]] ~= false then order[#order + 1] = s[1] end
     end
     return order
+end
+
+-- Gear, bags or sets changed: the bar is laid out again if the buttons it shows would change.
+function G:LayoutSoon()
+    if self.layoutSoon then return end
+    self.layoutSoon = true
+    C_Timer.After(0.2, self.relayoutIfChanged)
+end
+G.relayoutIfChanged = function()
+    G.layoutSoon = nil
+    if not G:IsEnabled() then return end
+    local keys, laid = G:Order(), G.laid
+    local same = laid ~= nil and #keys == #laid
+    if same then
+        for i, key in ipairs(keys) do
+            if laid[i] ~= key then same = false; break end
+        end
+    end
+    if same then return G:Watch() end
+    G:Apply()
 end
 
 function G:BarSize(p, count)
@@ -999,6 +1031,9 @@ function G:Apply()
         return self:Wait()
     end
     self.relayout = nil
+    self.laid = self.laid or {}
+    wipe(self.laid)
+    for i, key in ipairs(keys) do self.laid[i] = key end
     local show = on and not editing and #keys > 0
     self.specGroups = NumSpecGroups()
     self.cdLook = self.cdLook + 1
@@ -1037,65 +1072,8 @@ function G:Apply()
     end
     bar:SetShown(show)
     if not show then self:CloseMenu() end
-    self.queueBoxAt, self.queueBoxPlaced = show and keys[#keys] or nil, false
     self:Watch()
     self:ShowAll()
-    self:ShowQueueBox()
-end
-
--- The checkbox after the bar's last button: checked while the queues run. Shown while a queue is on. It's a plain
--- button, so it shows, hides and turns on or off in combat too.
-local function QueueBoxTooltip(b)
-    G.over = b
-    G:Fade()
-    GameTooltip:SetOwner(b, "ANCHOR_RIGHT")
-    GameTooltip:SetText(G.db.char.queuePaused and "Queues paused" or "Queues on", 1, 1, 1)
-    GameTooltip:Show()
-end
-
-local function QueueBoxLeave(b)
-    ns.Widgets.HideTooltip(b)
-    if G.over == b then
-        G.over = nil
-        G:Fade()
-    end
-end
-
-function G:ShowQueueBox()
-    local at = self.queueBoxAt
-    local want = at ~= nil and self.db.profile.queueBox and self:HasQueues()
-    local box = self.queueBox
-    if not want then
-        if box and box:IsShown() then box:Hide() end
-        return
-    end
-    if not box then
-        box = CreateFrame("CheckButton", nil, self.bar)
-        box:SetNormalTexture("Interface\\Buttons\\UI-CheckBox-Up")
-        box:SetPushedTexture("Interface\\Buttons\\UI-CheckBox-Down")
-        box:SetHighlightTexture("Interface\\Buttons\\UI-CheckBox-Highlight", "ADD")
-        box:SetCheckedTexture("Interface\\Buttons\\UI-CheckBox-Check")
-        box:SetScript("OnClick", function(b)
-            G:PauseQueues(not b:GetChecked())
-            if GameTooltip:IsOwned(b) then QueueBoxTooltip(b) end
-        end)
-        box:SetScript("OnEnter", QueueBoxTooltip)
-        box:SetScript("OnLeave", QueueBoxLeave)
-        self.queueBox = box
-    end
-    -- Placed after the bar's last button, again whenever the bar was laid out since.
-    if not self.queueBoxPlaced then
-        self.queueBoxPlaced = true
-        local p = self.db.profile
-        local s = max(14, math.floor(p.size * 0.6))
-        box:SetSize(s, s)
-        box:ClearAllPoints()
-        if p.vertical then box:SetPoint("TOP", self.shown[at], "BOTTOM", 0, -p.spacing)
-        else box:SetPoint("LEFT", self.shown[at], "RIGHT", p.spacing, 0) end
-    end
-    local on = not self.db.char.queuePaused
-    if box:GetChecked() ~= on then box:SetChecked(on) end
-    if not box:IsShown() then box:Show() end
 end
 
 function G:ShowAll()
@@ -1116,12 +1094,19 @@ function G:ShowSlot(slot)
         b.shownIcon = icon
         b.icon:SetTexture(icon)
     end
-    local c = self.db.char
-    local queued = c.queueOn[slot] and not c.queuePaused and true or false
+    local queued = self.db.char.queueOn[slot] and true or false
     if b.queued ~= queued then
         b.queued = queued
         local color = queued and QUEUE_COLOR or EDGE_COLOR
         b.edges:SetColor(color[1], color[2], color[3], 1)
+    end
+    -- A check while its queue is on, an X while it's off; none for a slot without a queue.
+    local list = self.db.char.queues[slot]
+    local mark = self.db.profile.queueMarks and list and #list > 0 and (queued and MARK_ON or MARK_OFF) or nil
+    if b.shownMark ~= mark then
+        b.shownMark = mark
+        b.mark:SetTexture(mark)
+        b.mark:SetShown(mark ~= nil)
     end
     local waiting, nextIcon = self.pending[slot], nil
     if waiting then nextIcon = select(5, ItemInfoInstant(waiting)) elseif waiting == false then nextIcon = EmptyArt(slot) end
@@ -1616,13 +1601,11 @@ function G:BuildOptions()
     local function queueChanged(slot)
         self:Watch()
         self:ShowSlot(slot)
-        self:ShowQueueBox()
         self:QueueSoon(0)
     end
     local queueArgs = {
         help = { type = "description", order = 0, name = "When the item you wear goes on cooldown, the first ready "
-            .. "item in its queue goes on. Right-click a slot on the bar to turn its queue on or off, or click the "
-            .. "checkbox at the bar's end to pause them all." },
+            .. "item in its queue goes on. Right-click a slot on the bar to turn its queue on or off." },
     }
     for i, s in ipairs(SLOTS) do
         local slot = s[1]
@@ -1783,7 +1766,7 @@ function G:BuildOptions()
                 flyout = ns.Option(profile, "select", "flyout", "Menu direction", 6, {
                     values = { AUTO = "Away from the screen edge", UP = "Up", DOWN = "Down", LEFT = "Left", RIGHT = "Right" },
                     sorting = { "AUTO", "UP", "DOWN", "LEFT", "RIGHT" } }, apply),
-                queueBox = ns.Option(profile, "toggle", "queueBox", "Queue checkbox", 6.2, nil, apply),
+                queueMarks = ns.Option(profile, "toggle", "queueMarks", "Show queue on or off", 6.2, nil, apply),
                 mouseover = ns.Option(profile, "toggle", "mouseover", "Show only on mouseover", 6.5, nil, apply),
                 alpha = ns.Option(profile, "range", "alpha", "Opacity", 7,
                     { min = 0.1, max = 1, step = 0.05, isPercent = true }, apply),
