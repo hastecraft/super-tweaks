@@ -48,14 +48,9 @@ function MenuUtil.CreateContextMenu(owner, generator)
     LAST_MENU = root
     return root
 end
--- A player name's menu as the game builds it: Invite, Whisper, Ignore.
-MENU_ROOT = { elements = { { text = 'Invite' }, { text = WHISPER }, { text = 'Ignore' } } }
-function MENU_ROOT:EnumerateElementDescriptions() return ipairs(self.elements) end
-function MENU_ROOT:Insert(description, index) self.inserted, self.insertedAt = description, index end
 C_GuildInfo.MemberExistsByName = function(name) return name == 'Thrall-TestRealm' end
 C_GuildInfo.GuildRoster = function() state.rosterRequests = (state.rosterRequests or 0) + 1 end
 C_GuildInfo.GetMOTD = function() return state.motd end
-state.canInvite = true
 -- Blizzard's own player-menu helper, and the dialog it updates as group invites come in.
 UnitPopupSharedUtil = { GetFullPlayerName = function(context)
     local server = context.server
