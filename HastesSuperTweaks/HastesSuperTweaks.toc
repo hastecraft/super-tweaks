@@ -30,7 +30,6 @@ Modules\XPTrackerOptions.lua
 Modules\XPTrackerEditMode.lua
 Modules\RepTracker.lua
 Modules\RepTrackerOptions.lua
-Modules\GuildInvite.lua
 Modules\HideIssueReporter.lua
 Modules\HideGhostEffect.lua
 Modules\MinimapButton.lua

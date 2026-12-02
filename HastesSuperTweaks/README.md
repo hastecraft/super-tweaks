@@ -60,7 +60,6 @@ Built for WoW Forever 1.60.1 (interface 16001); the TOC also lists Classic Era's
 | Auto-Decline Join Requests | Accept & Decline | Turns down requests to join your group, and group members' suggestions to invite someone. You can let friends, guildmates or community members through. |
 | Auto-Decline Party Invites | Accept & Decline | Turns down group invites. You can let friends, guildmates or community members through. |
 | Auto-Decline Shared Quests | Accept & Decline | Turns down quests that group members share with you. You can let friends, guildmates or community members through. |
-| Right-Click Guild Invite | Chat, Guild & Mail | Adds Guild Invite to the right-click menu on player names in chat. It fills in your chat line, and Enter sends the invite. The game doesn't let addons send one. |
 | Guild Message Popup | Chat, Guild & Mail | Shows your guild's message of the day in the middle of the screen when you log in or when it changes. |
 | Chat Spam Filter | Chat, Guild & Mail | Hides messages in trade, general and other public channels that match your word lists: gold selling, boosting, guild recruitment and words of your own. |
 | Auto-Invite Customers | Chat, Guild & Mail | Invites players who ask in trade and other public channels for what you offer, such as a portal, an enchant or a craft, and whispers them. Choose what you offer and the words that ask for it. |
@@ -95,7 +94,7 @@ Search is at the top, then every tweak by category. Click a category to open or 
 
 Every tweak with a switch to turn it on or off, filtered by All, On or Off. Pointing at one shows its description and preview on the right; clicking it opens its page.
 
-Tweaks with nothing to set (Kills to Level, Quest XP in Quest Log, Screenshot Level-Ups, Skip NPC Chat, Quest Item Sparkle, Quest Reward Value, Right-Click Guild Invite, Auto-Decline Battle.net Friend Requests, Minimap Button, Hide Issue Reporter, Hide Ghost Effect) have no page. They're just a switch.
+Tweaks with nothing to set (Kills to Level, Quest XP in Quest Log, Screenshot Level-Ups, Skip NPC Chat, Quest Item Sparkle, Quest Reward Value, Auto-Decline Battle.net Friend Requests, Minimap Button, Hide Issue Reporter, Hide Ghost Effect) have no page. They're just a switch.
 
 ### A tweak's page
 
@@ -219,7 +218,6 @@ What each module does in unusual situations, and what the game doesn't let addon
 
 - Mail Expiry & Alt List only knows a character's mail once you've opened its mailbox. On WoW Forever characters are told apart by first name and surname, and the list gives the full name the To: field takes; characters saved before this addon knew surnames are dropped, and each comes back when you log in on it. An inbox holding more than it can show is reported too, since that mail's expiry can't be read until some is taken out.
 - Mail Gold Guard only marks mail a player sent (mail you can reply to): auction house, quest and other game mail, and mail coming back to you, never are. Your characters count once this addon has seen each (logged in with Mail Expiry & Alt List on, or at a mailbox); friends, Battle.net friends and guildmates are matched by name and realm.
-- Right-Click Guild Invite only adds to name menus (chat, channels, communities); unit-frame menus, which hold protected actions, are left alone.
 - Guild Message Popup can't read the message in dungeons and raids, where chat is restricted, and shows it at the next chance.
 - Chat Spam Filter only looks at public channels: trade, general, local defense and looking for group, and also channels players made, and say and yell, when you choose. A message is hidden when it contains a word or phrase of a list that's on, in any case, unless it's from you, a friend or a guildmate. Messages the game hides from addons (in dungeons and raids) pass through untouched.
 - Auto-Invite Customers only looks at trade, general, local defense and looking for group. A message that asks for something you offer is passed over when it has one of your Never words, when it's yours, when you're away, when the player is already in your group or was invited in the last few minutes, and when you can't invite: in a group you don't lead, or a full party. `/hst customers on` and `/hst customers off` turn it on and off.
