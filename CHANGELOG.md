@@ -2,6 +2,13 @@
 
 Generated from `HastesSuperTweaks/PatchNotes.lua` by `tools/changelog.py`; don't edit it by hand. The same notes show in game: click the version beside the settings window's title.
 
+## 5.4.0 (2026-12-02)
+
+### Changes
+
+- Gear Shift shows a check or an X over a slot with a queue, for whether its queue is on. Right-click the slot to turn it on or off.
+- Gear Shift hides empty slots when nothing in your bags fits them, and the set button when you have no gear sets.
+
 ## 5.3.0 (2026-12-01)
 
 ### New Features
