@@ -16,6 +16,13 @@ local HST = ns.HST
 -- that tweak's settings (its page at path, flashing the setting), so name one when it's about one tweak.
 HST.patchNotes = {
     {
+        version = "5.4.0", date = "2026-12-02",
+        changed = {
+            { "Gear Shift shows a check or an X over a slot with a queue, for whether its queue is on. Right-click the slot to turn it on or off.", module = "GearShift" },
+            { "Gear Shift hides empty slots when nothing in your bags fits them, and the set button when you have no gear sets.", module = "GearShift" },
+        },
+    },
+    {
         version = "5.3.0", date = "2026-12-01",
         new = {
             "Settings window: \"Bar texture\" sets one texture for every tweak's bars. Each tweak's texture list has a Global choice, and \"Use on every tweak\" sets them all to it.",
