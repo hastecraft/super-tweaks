@@ -16,6 +16,13 @@ local HST = ns.HST
 -- that tweak's settings (its page at path, flashing the setting), so name one when it's about one tweak.
 HST.patchNotes = {
     {
+        version = "5.5.0", date = "2026-12-05",
+        highlights = {
+            { "Keeps your screen in color while you're dead or a ghost.",
+                title = "Hide Ghost Effect", module = "HideGhostEffect" },
+        },
+    },
+    {
         version = "5.4.0", date = "2026-12-02",
         changed = {
             { "Gear Shift shows a check or an X over a slot with a queue, for whether its queue is on. Right-click the slot to turn it on or off.", module = "GearShift" },

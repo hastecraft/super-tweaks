@@ -2,6 +2,12 @@
 
 Generated from `HastesSuperTweaks/PatchNotes.lua` by `tools/changelog.py`; don't edit it by hand. The same notes show in game: click the version beside the settings window's title.
 
+## 5.5.0 (2026-12-05)
+
+### Hide Ghost Effect
+
+Keeps your screen in color while you're dead or a ghost.
+
 ## 5.4.0 (2026-12-02)
 
 ### Changes
