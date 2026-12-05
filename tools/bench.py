@@ -984,6 +984,7 @@ end)
 
 Section('Interface', function()
     Measure('Quest Item Sparkle: loading screen check', 300, function() Send('QuestSparkle', 'PLAYER_ENTERING_WORLD', false, false) end)
+    Measure('Hide Ghost Effect: loading screen check', 300, function() Send('HideGhostEffect', 'PLAYER_ENTERING_WORLD', false, false) end)
     Measure('Hide Issue Reporter: game moves the button back', 300, function() PTR_IssueReporter:SetParent(UIParent) end)
     local button = HastesSuperTweaksMinimapButton
     Measure('Minimap button: hover tooltip', 100, function() Script(button, 'OnEnter'); Script(button, 'OnLeave') end)

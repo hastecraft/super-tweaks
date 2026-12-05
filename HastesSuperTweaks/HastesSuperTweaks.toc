@@ -32,6 +32,7 @@ Modules\RepTracker.lua
 Modules\RepTrackerOptions.lua
 Modules\GuildInvite.lua
 Modules\HideIssueReporter.lua
+Modules\HideGhostEffect.lua
 Modules\MinimapButton.lua
 Modules\Tooltip.lua
 Modules\TooltipExtras.lua
