@@ -52,7 +52,7 @@ local F = HST:NewFeature("FastLoot", {
         .. "Hold the auto loot key (Shift by default) to look first.",
 })
 ns.FastLoot = F
-Configure(F, { soloBind = false, speed = "MODERATE" }, function(m)
+Configure(F, { soloBind = false, rollBind = false, speed = "MODERATE" }, function(m)
     return ns.OnePage(m.info.name, "settings", "Settings", {
         autoLoot = { type = "toggle", name = "Auto Loot", order = 1,
             desc = "The game's own setting. Fast Loot works while it's on, or while you hold the auto loot key.",
@@ -64,6 +64,7 @@ Configure(F, { soloBind = false, speed = "MODERATE" }, function(m)
                 .. "those addons can miss it." }),
         soloBind = ns.Option(function() return m.db.profile end, "toggle", "soloBind", "Take bind-on-pickup loot solo", 3,
             { desc = "Skips the bind confirmation while you're not in a group." }),
+        rollBind = ns.Option(function() return m.db.profile end, "toggle", "rollBind", "Skip the bind confirmation on rolls", 4),
     })
 end)
 
@@ -167,7 +168,8 @@ end
 
 -- UI_ERROR_MESSAGE is added while a session lasts: in a fight errors arrive with every ability that isn't ready, and
 -- they only matter while there is loot being taken.
-ns.Listen(F, { "LOOT_READY", "LOOT_OPENED", "LOOT_SLOT_CHANGED", "LOOT_CLOSED", "LOOT_BIND_CONFIRM" }, function(self, event, arg, message)
+ns.Listen(F, { "LOOT_READY", "LOOT_OPENED", "LOOT_SLOT_CHANGED", "LOOT_CLOSED", "LOOT_BIND_CONFIRM", "CONFIRM_LOOT_ROLL",
+    "CONFIRM_DISENCHANT_ROLL" }, function(self, event, arg, message)
     if event == "LOOT_READY" or event == "LOOT_OPENED" then
         if IsAutoLoot(arg) then
             local session = self.session
@@ -208,6 +210,13 @@ ns.Listen(F, { "LOOT_READY", "LOOT_OPENED", "LOOT_SLOT_CHANGED", "LOOT_CLOSED", 
             ConfirmLootSlot(arg)
             -- The game shows its confirmation for this event too (for this slot); close it once it has.
             C_Timer.After(0, function() StaticPopup_Hide("LOOT_BIND", arg) end)
+        end
+    elseif event == "CONFIRM_LOOT_ROLL" or event == "CONFIRM_DISENCHANT_ROLL" then
+        -- You clicked Need, Greed or Disenchant on a bind-on-pickup item: confirm that roll (message is its type), and
+        -- close the game's confirmation for it once it shows.
+        if self.db.profile.rollBind then
+            ConfirmLootRoll(arg, message)
+            C_Timer.After(0, function() StaticPopup_Hide("CONFIRM_LOOT_ROLL", arg) end)
         end
     elseif event == "UI_ERROR_MESSAGE" then
         -- Bags full or an item that can't be taken: stop trying, so what's left stays in the loot window.
