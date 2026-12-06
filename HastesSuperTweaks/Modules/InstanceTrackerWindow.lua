@@ -23,7 +23,8 @@ local PERIOD_SECONDS = { week = 7 * 86400, month = 30 * 86400 }
 local VIEWS = { { "runs", "Runs" }, { "instances", "Instances" } }
 local SCOPES = { { "char", "This character" }, { "all", "All characters" } }
 -- The auction value (what the runs' loot sold for at auction as it was looted: a run's av) only shows, as a tile and
--- as a column, while a run shown has one (Win.auction).
+-- as a column, while a run shown has one (Win.auction). So do XP (Win.xp) and kills (Win.kills, counted from XP), which
+-- runs at the level cap don't have.
 local TOTALS = { { "runs", "Runs" }, { "time", "Time inside" }, { "xp", "XP" }, { "rate", "XP an hour" }, { "gold", "Gold" },
     { "auction", "Auction value" }, { "kills", "Kills" }, { "deaths", "Deaths" } }
 
@@ -79,6 +80,17 @@ local function GoldText(e) return e.g > 0 and K.Money(Rounded(e.g), 11) or "" en
 local function Auction(e) return (e.av or 0) > 0 and Rounded(e.av) or nil end
 local function AuctionText(e) return (e.av or 0) > 0 and K.Money(Rounded(e.av), 11) or "" end
 local function AuctionHidden() return not Win.auction end
+local function XPHidden() return not Win.xp end
+local function KillsHidden() return not Win.kills end
+local function FreesHidden() return not Win.counting end
+
+-- When a run frees its place in the hour (it counts from when you left it), or nil: it's over and not counted, or
+-- it's the run you're inside.
+local function FreesIn(r)
+    if r == I.run or not r.e or not I.Counted(r) then return nil end
+    local left = r.e + 3600 - time()
+    return left > 0 and left or nil
+end
 
 local function ClassColor(class)
     local c = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
@@ -197,9 +209,6 @@ local function BuildLockout(band)
     card.hour:SetPoint("TOPRIGHT", -14, -11)
     card.pips = {}
     card.next = K.Text(card, "GameFontHighlightSmall", P.muted)
-    card.day = K.Text(card, "GameFontHighlightSmall", P.muted)
-    card.day:SetPoint("BOTTOMLEFT", 14, 11)
-    card.day:SetPoint("BOTTOMRIGHT", -14, 11)
     Win.lockout = card
 end
 
@@ -210,14 +219,14 @@ local function LayoutPips()
         local pip = card.pips[i]
         if not pip and i <= limit then
             pip = W.Dot(card, PIP, P.trackOff)
-            pip:SetPoint("LEFT", card, "TOPLEFT", 14 + (i - 1) * (PIP + PIP_GAP), -44)
+            pip:SetPoint("LEFT", card, "TOPLEFT", 14 + (i - 1) * (PIP + PIP_GAP), -48)
             card.pips[i] = pip
         end
         if pip then pip:SetShown(i <= limit) end
     end
     card.next:ClearAllPoints()
-    card.next:SetPoint("LEFT", card, "TOPLEFT", 14 + limit * (PIP + PIP_GAP) + 4, -44)
-    card.next:SetPoint("RIGHT", card, "TOPRIGHT", -14, -44)
+    card.next:SetPoint("LEFT", card, "TOPLEFT", 14 + limit * (PIP + PIP_GAP) + 4, -48)
+    card.next:SetPoint("RIGHT", card, "TOPRIGHT", -14, -48)
     card.pipCount = limit
 end
 
@@ -225,12 +234,11 @@ local function SetText(fs, text)
     if fs.shownText ~= text then fs.shownText = text; fs:SetText(text) end
 end
 
--- Counts the hour's and day's entries, lights the pips and says when the next place frees.
+-- Counts the hour's entries, lights the pips and says when the next place frees.
 local function PaintLockout()
     local card, p = Win.lockout, I.db.profile
     if card.pipCount ~= min(p.limitHour, PIP_MAX) then LayoutPips() end
     local hour = I:Entries(3600, hourTimes)
-    local day = I:Entries(86400)
     SetText(card.hour, hour .. " of " .. p.limitHour .. " this hour")
     for i = 1, card.pipCount do
         local pip = card.pips[i]
@@ -248,17 +256,23 @@ local function PaintLockout()
         text = (hour >= p.limitHour and "Full: a place frees in " or "The oldest frees in ") .. Duration(max(frees, 1))
     end
     SetText(card.next, text)
-    SetText(card.day, day .. " of " .. p.limitDay .. " in 24 hours, every character on this realm")
 end
 
 -- The tiles share what's left of the band, each after the one shown before it, as tall as the lockout card. Only
 -- their edges are anchored: a centered point as well pulls two tiles onto each other until the band is resized.
+local TILE_SHOWN = { auction = "auction", xp = "xp", rate = "xp", kills = "kills" }
+local function TileShown(tile)
+    local flag = TILE_SHOWN[tile.key]
+    return not flag or Win[flag] == true
+end
+
 local function LayoutTiles()
-    local shown = Win.auction and #Win.tiles or #Win.tiles - 1
+    local shown = 0
+    for _, tile in ipairs(Win.tiles) do if TileShown(tile) then shown = shown + 1 end end
     local each = max(40, floor((Win.band:GetWidth() - LOCKOUT_W - PAD * 3 - 6 * (shown - 1)) / shown))
     local previous
     for _, tile in ipairs(Win.tiles) do
-        local show = tile.key ~= "auction" or Win.auction == true
+        local show = TileShown(tile)
         tile:SetShown(show)
         if show then
             local left, gap = previous or Win.lockout, previous and 6 or PAD
@@ -280,6 +294,7 @@ local function BuildTotals(band)
         tile.value:SetPoint("TOP", 0, -22)
         tile.value:SetPoint("LEFT", 6, 0)
         tile.value:SetPoint("RIGHT", -6, 0)
+        tile.value:SetWordWrap(false)
         tile.label = K.Text(tile, "GameFontHighlightSmall", P.muted, "CENTER")
         tile.label:SetPoint("BOTTOM", 0, 14)
         tile.label:SetText(spec[2])
@@ -310,7 +325,9 @@ local function PaintTotals()
         auction, kills, deaths = auction + (run.av or 0), kills + run.k, deaths + run.dt
     end
     local rate = Rate(xp, seconds)
-    totals.runs, totals.time, totals.xp = tostring(runs), runs > 0 and Duration(seconds) or "0m", xp > 0 and ns.ShortNumber(xp) or "0"
+    -- From 10 hours up, whole hours: the minutes don't fit the tile.
+    local inside = seconds >= 36000 and (floor(seconds / 3600) .. "h") or runs > 0 and Duration(seconds) or "0m"
+    totals.runs, totals.time, totals.xp = tostring(runs), inside, xp > 0 and ns.ShortNumber(xp) or "0"
     totals.rate, totals.gold, totals.auction = rate and rate > 0 and ns.ShortNumber(rate) or "--", TileMoney(gold), TileMoney(auction)
     totals.kills, totals.deaths = tostring(kills), tostring(deaths)
     for _, tile in ipairs(Win.tiles) do
@@ -412,7 +429,8 @@ end
 local function Collect()
     wipe(list)
     local p, cutoff, filter = I.db.profile, Cutoff(), Win.instance or ""
-    local auction = false
+    local auction, xp, kills, counting = false, false, false, false
+    local hourAgo = time() - 3600
     for key, char in pairs(I.db.global.chars) do
         if p.scope == "all" or key == HST.charKey then
             keyOf[char] = key
@@ -424,11 +442,14 @@ local function Collect()
                     list[#list + 1] = run
                     owner[run] = char
                     if run.av then auction = true end
+                    if run.xp > 0 then xp = true end
+                    if run.k > 0 then kills = true end
+                    if run.e and run.e > hourAgo and I.Counted(run) then counting = true end
                 end
             end
         end
     end
-    Win.auction = auction
+    Win.auction, Win.xp, Win.kills, Win.counting = auction, xp, kills, counting
 end
 
 local RUN_COLUMNS = {
@@ -440,15 +461,18 @@ local RUN_COLUMNS = {
     { key = "lv", title = "Level", width = 72, justify = "CENTER", text = function(r) return r.lv2 and (r.lv .. " > " .. r.lv2) or tostring(r.lv) end,
         sort = function(r) return r.lv end },
     { key = "d", title = "Time", width = 68, justify = "RIGHT", text = function(r) return Duration(Seconds(r)) end, sort = Seconds },
-    { key = "xp", title = "XP", width = 66, justify = "RIGHT", text = function(r) return ShortXP(r.xp) end, sort = function(r) return r.xp end },
-    { key = "rate", title = "XP an hour", width = 78, justify = "RIGHT", text = ShortRate, sort = function(r) return Rate(r.xp, Seconds(r)) or 0 end },
+    { key = "xp", title = "XP", width = 66, justify = "RIGHT", hide = XPHidden, text = function(r) return ShortXP(r.xp) end, sort = function(r) return r.xp end },
+    { key = "rate", title = "XP an hour", width = 78, justify = "RIGHT", hide = XPHidden, text = ShortRate, sort = function(r) return Rate(r.xp, Seconds(r)) or 0 end },
     { key = "g", title = "Gold", width = 100, justify = "RIGHT", money = Gold, text = GoldText, sort = function(r) return r.g end },
     { key = "av", title = "Auction value", width = 96, justify = "RIGHT", hide = AuctionHidden, money = Auction, text = AuctionText,
         sort = function(r) return r.av or 0 end },
-    { key = "k", title = "Kills", width = 50, justify = "RIGHT", text = function(r) return Count(r.k) end, sort = function(r) return r.k end },
+    { key = "k", title = "Kills", width = 50, justify = "RIGHT", hide = KillsHidden, text = function(r) return Count(r.k) end, sort = function(r) return r.k end },
     { key = "dt", title = "Deaths", width = 58, justify = "RIGHT", text = function(r) return Count(r.dt) end, sort = function(r) return r.dt end },
     { key = "grp", title = "Group", width = 52, justify = "RIGHT", text = function(r) return r.grp and tostring(#r.grp + 1) or "" end,
         sort = function(r) return r.grp and #r.grp or 0 end },
+    { key = "frees", title = "Frees in", width = 64, justify = "RIGHT", hide = FreesHidden,
+        text = function(r) local left = FreesIn(r); return left and Duration(max(left, 60)) or "" end,
+        sort = function(r) return FreesIn(r) or 0 end },
 }
 
 local function LiveColor(r)
@@ -464,13 +488,13 @@ local INSTANCE_COLUMNS = {
     { key = "runs", title = "Runs", width = 56, justify = "RIGHT", text = function(e) return tostring(e.runs) end, sort = function(e) return e.runs end },
     { key = "d", title = "Time", width = 76, justify = "RIGHT", text = function(e) return Duration(e.d) end, sort = function(e) return e.d end },
     { key = "avg", title = "Average", width = 76, justify = "RIGHT", text = function(e) return Duration(e.d / e.runs) end, sort = function(e) return e.d / e.runs end },
-    { key = "xp", title = "XP", width = 72, justify = "RIGHT", text = function(e) return ShortXP(e.xp) end, sort = function(e) return e.xp end },
-    { key = "rate", title = "XP an hour", width = 82, justify = "RIGHT", text = function(e) local r = Rate(e.xp, e.d); return r and r > 0 and ns.ShortNumber(r) or "" end,
+    { key = "xp", title = "XP", width = 72, justify = "RIGHT", hide = XPHidden, text = function(e) return ShortXP(e.xp) end, sort = function(e) return e.xp end },
+    { key = "rate", title = "XP an hour", width = 82, justify = "RIGHT", hide = XPHidden, text = function(e) local r = Rate(e.xp, e.d); return r and r > 0 and ns.ShortNumber(r) or "" end,
         sort = function(e) return Rate(e.xp, e.d) or 0 end },
     { key = "g", title = "Gold", width = 100, justify = "RIGHT", money = Gold, text = GoldText, sort = function(e) return e.g end },
     { key = "av", title = "Auction value", width = 96, justify = "RIGHT", hide = AuctionHidden, money = Auction, text = AuctionText,
         sort = function(e) return e.av or 0 end },
-    { key = "k", title = "Kills", width = 56, justify = "RIGHT", text = function(e) return Count(e.k) end, sort = function(e) return e.k end },
+    { key = "k", title = "Kills", width = 56, justify = "RIGHT", hide = KillsHidden, text = function(e) return Count(e.k) end, sort = function(e) return e.k end },
     { key = "dt", title = "Deaths", width = 60, justify = "RIGHT", text = function(e) return Count(e.dt) end, sort = function(e) return e.dt end },
     { key = "last", title = "Last run", width = 118, justify = "RIGHT", text = function(e) return When(e.last) end, sort = function(e) return e.last end },
 }
@@ -641,7 +665,12 @@ local function PaintDetail()
         end
     end
     if run.grp and #run.grp > 0 then
-        Put(pane, "Group", I.Plural(#run.grp + 1, "player", "players"), true)
+        local sum, known = run.lv, 1
+        for _, member in ipairs(run.grp) do
+            if member.l then sum, known = sum + member.l, known + 1 end
+        end
+        Put(pane, "Group", I.Plural(#run.grp + 1, "player", "players")
+            .. (known > 1 and (", level " .. floor(sum / known + 0.5) .. " on average") or ""), true)
         for _, member in ipairs(run.grp) do Put(pane, ClassColor(member.c) .. member.n .. "|r") end
     end
     if run.items and #run.items > 0 then
@@ -719,9 +748,10 @@ function Win.Refresh()
     Win.dirty = nil
     PaintBar()
     Collect()
-    -- The auction value's tile and columns come and go with the runs shown.
-    if Win.shownAuction ~= Win.auction then
-        Win.shownAuction = Win.auction
+    -- The auction value's, XP's and kills' tiles and columns come and go with the runs shown.
+    if Win.shownAuction ~= Win.auction or Win.shownXP ~= Win.xp or Win.shownKills ~= Win.kills
+        or Win.shownCounting ~= Win.counting then
+        Win.shownAuction, Win.shownXP, Win.shownKills, Win.shownCounting = Win.auction, Win.xp, Win.kills, Win.counting
         LayoutTiles()
         Win.tables.runs:Layout()
         Win.tables.instances:Layout()
@@ -755,6 +785,7 @@ local LIVE_SORTS = { d = true, xp = true, rate = true, g = true, av = true, k = 
 local function LiveNeedsAll(run)
     if not run or not owner[run] or I.db.profile.view ~= "runs" then return true end
     if run.av and not Win.auction then return true end
+    if (run.xp > 0 and not Win.xp) or (run.k > 0 and not Win.kills) then return true end
     return LIVE_SORTS[Win.tables.runs.sortKey] == true
 end
 
@@ -787,6 +818,11 @@ local function Tick()
         if Win.selected == run then PaintDetail() end
     end
     if #hourTimes > 0 or run then PaintLockout() end
+    local minute = floor(time() / 60)
+    if Win.counting and Win.minute ~= minute then
+        Win.minute = minute
+        Win.Refresh()
+    end
 end
 
 local function Build()

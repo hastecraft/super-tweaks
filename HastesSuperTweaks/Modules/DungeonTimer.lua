@@ -3,9 +3,9 @@
 -- The game has no run clock on WoW Forever, so the time is this tweak's own, counted from when you entered and saved
 -- per character: a reload or a corpse run keeps it. Bosses come from the game's own encounter table
 -- (DungeonTimerData.lua) and die by BOSS_KILL and ENCOUNTER_END, the only kill events the game still gives addons
--- inside. A run ends as Instance Tracker's does: coming back continues it, unless the game said the instance was reset
--- or a boss that died before you left dies again (that splits Instance Tracker's run too). While Instance Tracker has a
--- run of this instance, its start time is used, so both show the same.
+-- inside. A run ends as Instance Tracker's does: only a /reload or coming back as a ghost continues it, and any other
+-- way in is a new run, unless Instance Tracker finds it's the copy of the run before. While Instance Tracker has a run
+-- of this instance, its start time is used, so both show the same.
 -- Away from instances this costs two events (entering the world, a new zone). Inside, the run's events add numbers
 -- and the panel is drawn once a second, by a ticker that runs only while the panel shows a run: the clock each second,
 -- and a row only when its number changed.
@@ -80,8 +80,7 @@ end)
 ---------------------------------------------------------------------------
 -- Saved data
 -- The run (db.char.run): map instance map ID, name, t when it was entered (time()), seen when it was last drawn, left
--- when you left it (nil while inside), gh whether you left as a ghost, back when you last came back in, reset whether
--- the game said the instance was reset while you were out, kills { [boss] = seconds into the run },
+-- when you left it (nil while inside), gh whether you left as a ghost, kills { [boss] = seconds into the run },
 -- order { boss, ... } as they died, diff { [boss] = seconds against the best there was }, extra { [boss] = name } for
 -- bosses the game's table doesn't list, done seconds at the final boss's death, total its difference to the best,
 -- deaths, gold (copper), vendor (copper), av (copper at auction).
@@ -98,7 +97,6 @@ local WINGS = {
     [329] = { { 473, 474, 475, 476, 477, 478 }, { 479, 480, 481, 482, 483, 484 } }, -- Main Gate, Service Entrance
     [429] = { { 343, 344, 345, 346, 2792 }, { 347, 348, 349, 350, 361 }, { 362, 363, 364, 365, 366, 367, 368 } }, -- E, W, N
 }
-local RESUME = 30 -- minutes a corpse run may take, when Instance Tracker's setting can't be read
 local pending = {} -- [itemID] = count looted of an item the game hasn't loaded yet, waiting for its price
 
 local function Number(value)
@@ -753,10 +751,9 @@ function D:NewRun(name, map, t)
     end
 end
 
--- Minutes within which coming back as a ghost continues the run: Instance Tracker's setting.
-local function ResumeMinutes()
-    local tracker = ns.InstanceTracker
-    return tracker and tracker.db and tracker.db.profile.resume or RESUME
+local function Ghost()
+    local ghost = UnitIsGhost("player")
+    return not IsSecret(ghost) and ghost == true
 end
 
 function D:Enter(name, map)
@@ -776,21 +773,19 @@ function D:Enter(name, map)
         if theirs then
             continue = theirs.t == run.t or (run.own and run.t > theirs.t) or false
         else
-            -- Not reset, and left (or last seen, after a reload or a crash inside) not long ago.
-            continue = not run.reset and (run.left or run.seen or 0) >= now - ResumeMinutes() * 60
+            -- A /reload inside, or back as a ghost.
+            continue = (run.left == nil and self.reloading) or (run.left ~= nil and (run.gh or Ghost())) or false
         end
     end
-    self.events:UnregisterEvent("CHAT_MSG_SYSTEM")
     if continue then
         self.run = run
-        if run.left then run.back = now end
-        run.left, run.gh, run.reset, run.name = nil, nil, nil, name
+        run.left, run.gh, run.name = nil, nil, name
         self:SetStart(run.t)
     else
         self:NewRun(name, map, theirs and theirs.t or now)
-        -- Instance Tracker hears of the instance too, before this or after, and may go on with the run before, which
-        -- only the mobs can tell from a new one: Tick takes that run back then.
-        self.replaced = saved and not theirs and tracker and tracker:IsEnabled() and run or nil
+        -- Instance Tracker hears of the instance too, before this or after, and may go on with the run before (a
+        -- reload or a ghost it saw, or a cast that named the same copy): Tick takes that run back then.
+        self.replaced = saved and tracker and tracker:IsEnabled() and run or nil
     end
     self.live = true
     self:ReadBosses(map)
@@ -817,8 +812,6 @@ function D:Leave(turnedOff)
     local ghost = UnitIsDeadOrGhost("player")
     if IsSecret(ghost) then ghost = false end
     run.gh = (ghost or turnedOff) and true or nil
-    -- Until the next instance: the game's line for a reset, which ends the run.
-    if not turnedOff then self.events:RegisterEvent("CHAT_MSG_SYSTEM") end
     self:StopClock()
     self.bosses, self.byID, self.names, self.byName, self.list, self.wingOf = nil, nil, nil, nil, nil, nil
     self:RegisterRun()
@@ -854,12 +847,7 @@ function D:Kill(id, name)
     local key = id and self.byID[id] or name and self.byName[name] or id or name
     if not key then return end
     local before = run.kills[key]
-    if before then
-        -- Dead before you last left, and dying again: the instance was reset.
-        if not (run.back and before < run.back - run.t) then return end
-        self:AfterReset()
-        run = self.run
-    end
+    if before then return end
     local at = self:Elapsed()
     run.kills[key] = at
     run.order[#run.order + 1] = key
@@ -897,37 +885,6 @@ function D:Kill(id, name)
     self:BuildList()
     -- Drawn by the next tick, with the clock, within the second.
     self.dirty = true
-end
-
--- A reset found by a boss dying again: a new run from when you came back in (Instance Tracker's, which splits too),
--- with the bosses killed since.
-function D:AfterReset()
-    local old = self.run
-    local tracker = ns.InstanceTracker
-    if tracker and tracker:IsEnabled() then tracker:ResetSeen() end
-    local theirs = tracker and tracker.run
-    local t = theirs and theirs.map == old.map and theirs.t or old.back
-    self:NewRun(old.name, old.map, t)
-    local run, since = self.run, t - old.t
-    for _, key in ipairs(old.order) do
-        local at = old.kills[key]
-        if at >= since then
-            run.kills[key] = at - since
-            run.order[#run.order + 1] = key
-            if old.extra and old.extra[key] then
-                run.extra = run.extra or {}
-                run.extra[key] = old.extra[key]
-            end
-        end
-    end
-    self:BuildList()
-end
-
--- "<instance> has been reset.": the run you left there is over.
-function D:InstanceReset(message)
-    local name = message:match(ns.InstanceTracker.RESET)
-    local run = self.db.char.run
-    if name and run and run.left and run.name == name then run.reset = true end
 end
 
 -- What a vendor pays for an item, or nil while the game hasn't loaded the item.
@@ -981,13 +938,13 @@ function D:Loot(message)
 end
 
 ns.Listen(D, { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA" }, function(self, event, a, b, _, _, success)
-    if event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" or event == "GROUP_ROSTER_UPDATE" then
-        return self:CheckZone()
-    end
-    if event == "CHAT_MSG_SYSTEM" then
-        if not IsSecret(a) and type(a) == "string" then self:InstanceReset(a) end
+    if event == "PLAYER_ENTERING_WORLD" then
+        self.reloading = b and true or false
+        self:CheckZone()
+        self.reloading = false
         return
     end
+    if event == "ZONE_CHANGED_NEW_AREA" or event == "GROUP_ROSTER_UPDATE" then return self:CheckZone() end
     if event == "PLAYER_REGEN_DISABLED" then return self:Mouse(true) end
     if event == "PLAYER_REGEN_ENABLED" then
         self:Mouse(false)
