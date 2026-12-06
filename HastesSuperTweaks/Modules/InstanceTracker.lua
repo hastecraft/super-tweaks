@@ -2,12 +2,12 @@
 -- limits. Each run records the instance, how long you were inside, the XP, gold, kills, deaths, reputation and loot it
 -- gave, and who came along. Runs are saved per character, account-wide, so the window (InstanceTrackerWindow.lua) can
 -- show every character's and count entries across the realm, as the game's limits do.
+-- Each time you enter an instance alive is a new instance, as the game counts it, a login inside too: only a /reload
+-- or coming back as a ghost (a corpse run) continues the run. The copy of the instance shows in the GUID of your own
+-- spells' casts (and of mobs, where the game doesn't hide them): a new run in the same copy as the run before it is
+-- merged back into that run, so it isn't counted twice.
 -- Away from instances this costs two events (entering the world, a new zone). Inside one it listens to the XP, loot,
--- money, death and group events, and to your target and mouseover until a mob's GUID says which copy of the instance
--- this is: leaving and coming back to the same copy (a corpse run) continues the run, a reset one starts another.
--- Where the game hides mobs' GUIDs (WoW Forever's instances), coming back continues the run unless a reset was seen:
--- the game's "<instance> has been reset." line (only the player who resets gets it), or Dungeon Timer seeing a boss
--- that died before you left die again (I:ResetSeen).
+-- money, death and group events, and to your casts until one names the copy.
 -- SPDX-License-Identifier: MPL-2.0
 local ADDON, ns = ...
 local HST = ns.HST
@@ -36,7 +36,7 @@ I.defaults = { profile = {
     -- Limits
     limitHour = 5, limitDay = 30,
     -- Tracking
-    resume = 30, lootQuality = 2, keep = 300, auction = false,
+    lootQuality = 2, keep = 300, auction = false,
     -- Chat
     sayEnter = true, sayLeave = true,
 }, global = { chars = {} } }
@@ -63,9 +63,6 @@ ns.LazyOptions(I, function(m)
                 limitDay = ns.Option(profile, "range", "limitDay", "Instances a day", 2, { min = 1, max = 60, step = 1 }, apply),
             }),
             tracking = ns.Section("Tracking", 3, {
-                resume = ns.Option(profile, "range", "resume", "Continue a run re-entered within (minutes)", 1,
-                    { min = 1, max = 120, step = 1, desc = "Coming back to the same instance within this long "
-                        .. "continues the run, unless it was reset." }),
                 lootQuality = ns.Option(profile, "select", "lootQuality", "Keep loot", 2,
                     { values = m.QUALITIES, sorting = m.QUALITY_ORDER }),
                 keep = ns.Option(profile, "range", "keep", "Runs kept per character", 3, { min = 50, max = 1000, step = 50 }),
@@ -137,13 +134,13 @@ end
 ---------------------------------------------------------------------------
 -- Saved runs
 -- A run: t entered, e left (nil while inside), s last seen, d seconds inside, n name, map instance map ID, ty "party"
--- or "raid", df difficulty (when the game names one), cp the copy of the instance once a mob told it, same when an
--- earlier run was in that copy (so it isn't another entry), re times re-entered, lv level entered, lv2 level left (when
+-- or "raid", df difficulty (when the game names one), cp the copy of the instance once a cast or a mob told it, re
+-- times re-entered (the same copy, merged), lv level entered, lv2 level left (when
 -- it changed), xp, k kills, dt deaths, g gold gained, sp gold spent (copper), rep { faction = change },
 -- items { { id, count } }, av what its loot sold for at auction when it was looted (copper; only with Super Auction
 -- House's prices), grp { { n = name, c = class } }, maps the maps it was seen on, gh when you left it as a ghost (until
--- you're back), rs when the game said it was reset after you left.
--- A character: runs, oldest first, and cleared, when the deleted runs of the last day were entered (in no order): the
+-- you're back).
+-- A character: runs, oldest first, and cleared, when the deleted runs of the last day count from (in no order): the
 -- game still counts those against its limits.
 ---------------------------------------------------------------------------
 local DAY = 86400
@@ -187,10 +184,10 @@ end
 
 -- A run about to be deleted that the limits still count stays counted.
 local function KeepCounted(char, run, now)
-    if run.same or run.t < now - DAY then return end
+    if (run.e or run.t) < now - DAY then return end
     local cleared = char.cleared
     if not cleared then cleared = {}; char.cleared = cleared end
-    cleared[#cleared + 1] = run.t
+    cleared[#cleared + 1] = run.e or run.t
 end
 
 -- Deletes a run; the one you're inside can't go.
@@ -227,8 +224,8 @@ function I:ClearHistory(all)
 end
 
 -- How many instances were entered on this realm, by every character here, in the last `seconds`, filling `out` (when
--- given) with when, oldest first. Continuing a run after a trip out isn't an entry, nor is a run in a copy an earlier
--- run was in; a reset instance is.
+-- given) with when each counts from, oldest first. An instance counts from when you left it (from when you entered,
+-- while you're inside).
 function I:Entries(seconds, out)
     if out then wipe(out) end
     local cutoff, realm, count = time() - seconds, HST.db.keys.realm, 0
@@ -237,11 +234,13 @@ function I:Entries(seconds, out)
             local runs = char.runs
             for i = #runs, 1, -1 do
                 local run = runs[i]
-                local t = run.t
-                if t < cutoff then break end
-                if not run.same then
+                -- No run lasts a day: those entered before that can't count.
+                if run.t < cutoff - DAY then break end
+                local e = run.e
+                local at = e and e >= cutoff and e or run.t >= cutoff and run.t or nil
+                if at then
                     count = count + 1
-                    if out then out[count] = t end
+                    if out then out[count] = at end
                 end
             end
             local cleared = char.cleared
@@ -269,6 +268,7 @@ local LIVE_EVENTS = { "PLAYER_LEVEL_UP", "CHAT_MSG_COMBAT_XP_GAIN", "CHAT_MSG_CO
 local TOUCH_EVERY = 60 -- seconds between looks at a quiet run, so a crash or reload loses little of it
 local ROSTER_LOOKS = 5 -- looks, one at each of those, for a member's name the game hasn't sent
 local ID_EVENTS = { "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT" }
+local CAST_EVENTS = { "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_SUCCEEDED" }
 local ID_UNITS = { PLAYER_TARGET_CHANGED = "target", UPDATE_MOUSEOVER_UNIT = "mouseover" }
 local PARTY, RAID = {}, {}
 for i = 1, 4 do PARTY[i] = "party" .. i end
@@ -287,8 +287,6 @@ local REP_DOWN = Pattern((FACTION_STANDING_DECREASED or "Reputation with %s decr
 local LOOT_PREFIXES = { Prefix(LOOT_ITEM_SELF or "You receive loot: %s."), Prefix(LOOT_ITEM_PUSHED_SELF or "You receive item: %s."),
     Prefix(LOOT_ITEM_CREATED_SELF or "You create: %s.") }
 I.LOOT_PREFIXES = LOOT_PREFIXES -- Dungeon Timer reads loot the same way
-local RESET = Pattern(INSTANCE_RESET_SUCCESS or "%s has been reset.") .. "$"
-I.RESET = RESET
 
 -- Adds the time since the last look to the run, and notes it was seen now, so a crash loses little.
 function I:Touch()
@@ -327,16 +325,15 @@ function I:CloseStale()
     end
 end
 
--- Where you are: inside a dungeon or raid, a run begins or continues; anywhere else ends one. `relog` is a login that
--- isn't a reload: logging out inside and back in may put you in another copy of the instance.
-function I:CheckZone(login, relog)
+-- Where you are: inside a dungeon or raid, a run begins or continues; anywhere else ends one. `reload` is a /reload.
+function I:CheckZone(login, reload)
     local inInstance, kind = IsInInstance()
     if IsSecret(inInstance) or IsSecret(kind) then return end
     if inInstance and TRACKED[kind] then
         local name, _, _, difficulty, _, _, _, mapID = GetInstanceInfo()
         name, difficulty, mapID = Text(name), Text(difficulty), Number(mapID)
         if name and mapID then
-            self:Enter(name, kind, difficulty, mapID, login, relog)
+            self:Enter(name, kind, difficulty, mapID, login, reload)
             if login then self:CloseStale() end
             return
         end
@@ -344,13 +341,9 @@ function I:CheckZone(login, relog)
         if self.run then return end
     end
     self:Leave()
-    -- Outside, on any character: the game's line for a reset, which ends the runs of that instance.
-    self.events:RegisterEvent("CHAT_MSG_SYSTEM")
     if login then self:CloseStale() end
 end
 
--- Counters as they stood when a run was continued, to split off what came after should the copy turn out reset.
-local snap = {}
 -- Who stood in each group slot at the last roster look (I:Roster), by GUID.
 local rosterNames = {}
 
@@ -375,7 +368,28 @@ local function SeeMap(run, map)
     maps[#maps + 1] = map
 end
 
-function I:Enter(name, kind, difficulty, mapID, login, relog)
+local function Ghost()
+    local ghost = UnitIsGhost("player")
+    return not IsSecret(ghost) and ghost == true
+end
+
+-- What's said in chat of the hour's count.
+function I:HourText()
+    return self:Entries(3600) .. " of " .. self.db.profile.limitHour .. " instances this hour."
+end
+
+-- While the run's copy of the instance isn't known, your casts (and the mobs you target) are watched until one says.
+function I:WatchCopy(on)
+    local events = self.events
+    for _, event in ipairs(CAST_EVENTS) do
+        if on then events:RegisterUnitEvent(event, "player") else events:UnregisterEvent(event) end
+    end
+    for _, event in ipairs(ID_EVENTS) do
+        if on then pcall(events.RegisterEvent, events, event) else events:UnregisterEvent(event) end
+    end
+end
+
+function I:Enter(name, kind, difficulty, mapID, login, reload)
     local run = self.run
     if run and run.map == mapID then SeeMap(run, MapHere()); return end -- a zone change inside the same instance
     if run then self:Leave() end
@@ -384,7 +398,10 @@ function I:Enter(name, kind, difficulty, mapID, login, relog)
         -- The game doesn't know your name yet (logging in): once more in a moment.
         if not self.retry then
             self.retry = true
-            C_Timer.After(2, function() self.retry = false; if self:IsEnabled() and not self.run then self:CheckZone(login, relog) end end)
+            C_Timer.After(2, function()
+                self.retry = false
+                if self:IsEnabled() and not self.run then self:CheckZone(login, reload) end
+            end)
         end
         return
     end
@@ -392,32 +409,20 @@ function I:Enter(name, kind, difficulty, mapID, login, relog)
     local runs, now, entered = char.runs, time(), false
     local last = runs[#runs]
     local level = Number(UnitLevel("player")) or 0
-    -- Back in the instance a run was last seen in not long ago (its end, or its last look when the game closed inside),
-    -- on a map it was seen on: another wing of it is another instance.
-    -- A run that never ended (a reload or crash inside) continues wherever you stand in it.
-    local here = MapHere()
-    -- Logged out inside and back in: you left it then, and coming back is a trip back in (a reset copy is another run).
-    if relog and last and last.e == nil then last.e = last.s end
-    if last and last.map == mapID and not last.rs and (last.e or last.s) >= now - p.resume * 60
-        and (not here or not last.maps or last.e == nil or Seen(last, here)) then
+    -- A /reload inside goes on with the run; so does coming back as a ghost (left as one, or entering as one). Any
+    -- other way in is a new instance, until a cast says it's the copy the run before was in (I:LearnCopy).
+    if last and last.map == mapID and ((reload and last.e == nil) or (last.e and (last.gh or Ghost()))) then
         run = last
-        SeeMap(run, here)
-        if run.e ~= nil then
-            -- Back after a trip out: a new copy of the instance (a reset) would count as another entry; the mobs tell.
-            run.re = (run.re or 0) + 1
-            snap.d, snap.xp, snap.k, snap.dt, snap.g, snap.sp, snap.lv = run.d, run.xp, run.k, run.dt, run.g, run.sp, level
-            self.resumeAt, self.resumeEnd = now, run.e
-        end
+        if run.e then run.re = (run.re or 0) + 1 end
         run.e, run.gh = nil, nil
     else
         run = { t = now, s = now, d = 0, n = name, map = mapID, ty = kind, lv = level, xp = 0, k = 0, dt = 0, g = 0, sp = 0 }
         if difficulty then run.df = difficulty end
-        SeeMap(run, here)
         runs[#runs + 1] = run
-        self.resumeAt = nil
         self:Prune(char)
         entered = true
     end
+    SeeMap(run, MapHere())
     self.run, self.since = run, GetTime()
     self.lastXP, self.lastMax, self.lastLevel = UnitXP("player") or 0, UnitXPMax("player") or 0, level
     self.money = GetMoney() or 0
@@ -432,16 +437,12 @@ function I:Enter(name, kind, difficulty, mapID, login, relog)
         end)
     end
     local events = self.events
-    events:UnregisterEvent("CHAT_MSG_SYSTEM")
     events:RegisterUnitEvent("PLAYER_XP_UPDATE", "player")
     for _, event in ipairs(LIVE_EVENTS) do pcall(events.RegisterEvent, events, event) end
-    if not run.cp or self.resumeAt then
-        for _, event in ipairs(ID_EVENTS) do pcall(events.RegisterEvent, events, event) end
-    end
+    if not run.cp then self:WatchCopy(true) end
     self:Roster()
-    if entered and p.sayEnter and (relog or not login) then
-        local hour = self:Entries(3600)
-        HST:Print("Entered " .. name .. ". " .. hour .. " of " .. p.limitHour .. " instances this hour.")
+    if entered and p.sayEnter then
+        HST:Print((login and "Logged in inside " or "Entered ") .. name .. ". " .. self:HourText())
     end
     self:Refresh()
 end
@@ -451,49 +452,19 @@ function I:Leave(turnedOff)
     if not run then return end
     self:Touch()
     run.e = time()
-    self.run, self.resumeAt, self.rosterOpen = nil, nil, nil
+    self.run, self.rosterOpen = nil, nil
     if self.ticker then self.ticker:Cancel(); self.ticker = nil end
     local events = self.events
     events:UnregisterEvent("PLAYER_XP_UPDATE")
     for _, event in ipairs(LIVE_EVENTS) do events:UnregisterEvent(event) end
-    for _, event in ipairs(ID_EVENTS) do events:UnregisterEvent(event) end
+    self:WatchCopy(false)
     -- A corpse run leaves and comes back: the summary waits until you leave alive.
     local ghost = UnitIsDeadOrGhost("player")
     if IsSecret(ghost) then ghost = false end
-    -- Left as a ghost (or with the tweak turned off inside): coming back is the same run, whatever the mobs can tell.
+    -- Left as a ghost (or with the tweak turned off inside): coming back is the same run.
     run.gh = (ghost or turnedOff) and true or nil
     if self.db.profile.sayLeave and not turnedOff and not ghost then HST:Print(I.Summary(run)) end
-    -- Until the next instance: the game's line for a reset, which ends the run.
-    if not turnedOff then events:RegisterEvent("CHAT_MSG_SYSTEM") end
     self:Refresh()
-end
-
--- "<instance> has been reset.": a run of it you're outside of is over, so going back in starts another. That's every
--- character's on the realm: one logged out inside comes back to the reset copy.
-function I:InstanceReset(message)
-    local name = message:match(RESET)
-    if not name then return end
-    local realm = HST.db.keys.realm
-    for _, char in pairs(self.db.global.chars) do
-        if char.realm == realm then
-            local runs = char.runs
-            for i = #runs, 1, -1 do
-                local run = runs[i]
-                if run.n == name then
-                    if run ~= self.run then run.rs = true end
-                    break
-                end
-            end
-        end
-    end
-end
-
--- Dungeon Timer saw a boss that died before you left die again: the instance was reset after all, so what came since
--- you came back in is a run of its own.
-function I:ResetSeen()
-    if not (self.run and self.resumeAt) then return end
-    self:Split(nil, true)
-    self.resumeAt = nil
 end
 
 -- Your XP since the last look, as the XP bar counts it; a level-up adds the rest of the old level.
@@ -522,7 +493,19 @@ function I:SampleXP()
     if gain > 0 then run.xp = run.xp + gain end
 end
 
--- A party or raid member, added to the run's group the first time they're seen. Returns whether their name was known.
+-- Adds a member to the run's group, the first time they're seen.
+local function AddMember(run, name, class)
+    local grp = run.grp
+    if grp then
+        for i = 1, #grp do if grp[i].n == name then return end end
+    else
+        grp = {}
+        run.grp = grp
+    end
+    grp[#grp + 1] = { n = name, c = class }
+end
+
+-- A party or raid member. Returns whether their name was known.
 local function Member(run, unit, me)
     local name, surname = UnitName(unit)
     name = Text(name)
@@ -530,16 +513,9 @@ local function Member(run, unit, me)
     if IsSecret(surname) then surname = nil end
     name = ns.FullName(name, surname)
     if name == me then return true end
-    local grp = run.grp
-    if grp then
-        for i = 1, #grp do if grp[i].n == name then return true end end
-    else
-        grp = {}
-        run.grp = grp
-    end
     local _, class = UnitClass(unit)
     if IsSecret(class) or type(class) ~= "string" then class = nil end
-    grp[#grp + 1] = { n = name, c = class }
+    AddMember(run, name, class)
     return true
 end
 
@@ -576,73 +552,68 @@ function I:Roster(again)
     self.rosterOpen = open and looks < ROSTER_LOOKS
 end
 
--- Whether one of the day's earlier runs in this instance was in this copy of it.
-local function SameCopy(runs, run, copy)
-    local cutoff = run.t - 86400
-    for i = #runs, 1, -1 do
-        local earlier = runs[i]
-        if earlier.t < cutoff then return false end
-        if earlier ~= run and earlier.map == run.map and earlier.cp == copy then return true end
-    end
-    return false
+-- The copy of the instance a GUID names: a mob's (Creature-0-server-map-copy-npc-spawn) or a cast's
+-- (Cast-type-server-map-copy-spell-cast), not hidden. The map is the same for every copy.
+local function CopyOf(guid)
+    if type(guid) ~= "string" then return nil end
+    local kind, copy = guid:match("^(%a+)%-%d+%-%d+%-%d+%-(%d+)%-")
+    if kind ~= "Creature" and kind ~= "Cast" then return nil end
+    copy = tonumber(copy)
+    return copy and copy > 0 and copy or nil
 end
 
--- A mob's GUID names the copy of the instance you're in (Creature-0-server-map-copy-npc-spawn: the map is the same
--- for every copy). Once known, the target and mouseover aren't watched. A copy other than the one a continued run
--- was in splits the run; a new run in a copy an earlier run was in (back after the time a run continues within)
--- isn't another entry. Where the game hides mobs' GUIDs from addons inside (WoW Forever), nothing names the copy: the
--- run goes on, and the visit's start stays noted should Dungeon Timer find it was reset (I:ResetSeen).
-function I:LearnID(unit)
-    local run = self.run
-    if not run or not UnitGUID then return end
-    local guid = UnitGUID(unit)
-    if IsSecret(guid) then
-        for _, event in ipairs(ID_EVENTS) do self.events:UnregisterEvent(event) end
-        return
-    else
-        if type(guid) ~= "string" then return end
-        local copy = tonumber(guid:match("^Creature%-%d+%-%d+%-%d+%-(%d+)%-"))
-        if not copy then return end
-        if run.cp and run.cp ~= copy and self.resumeAt then
-            self:Split(copy)
-        elseif not run.cp then
-            run.cp = copy
-            local char = not self.resumeAt and self:Character()
-            if char and SameCopy(char.runs, run, copy) then
-                run.same = true
-                self:Refresh(true)
+-- Adds `from`'s numbers to `into`.
+local function Merge(into, from)
+    into.d, into.xp, into.k, into.dt = into.d + from.d, into.xp + from.xp, into.k + from.k, into.dt + from.dt
+    into.g, into.sp = into.g + from.g, into.sp + from.sp
+    if from.lv2 then into.lv2 = from.lv2 end
+    if from.av then into.av = (into.av or 0) + from.av end
+    if from.rep then
+        into.rep = into.rep or {}
+        for faction, amount in pairs(from.rep) do into.rep[faction] = (into.rep[faction] or 0) + amount end
+    end
+    if from.items then
+        into.items = into.items or {}
+        for _, item in ipairs(from.items) do
+            local found = false
+            for _, have in ipairs(into.items) do
+                if have[1] == item[1] then have[2] = have[2] + item[2]; found = true; break end
             end
+            if not found then into.items[#into.items + 1] = { item[1], item[2] } end
         end
     end
-    self.resumeAt = nil
-    for _, event in ipairs(ID_EVENTS) do self.events:UnregisterEvent(event) end
+    if from.grp then for _, m in ipairs(from.grp) do AddMember(into, m.n, m.c) end end
+    if from.maps then for _, map in ipairs(from.maps) do SeeMap(into, map) end end
 end
 
--- The continued run was another copy of the instance (`copy`, nil where the game hides it; `reset` when a reset was
--- seen): what came since the re-entry becomes a run of its own (reputation and loot stay with the first).
-function I:Split(copy, reset)
-    local old = self.run
+-- A cast (or a mob: `mob`) may name the copy of the instance you're in. A new run in the copy the run before it was
+-- in is that run again: it's merged back, and isn't counted as another instance.
+function I:LearnCopy(guid, mob)
+    if IsSecret(guid) then
+        -- Hidden here: a mob's always is (WoW Forever's instances), so only casts can tell.
+        if mob then for _, event in ipairs(ID_EVENTS) do self.events:UnregisterEvent(event) end end
+        return
+    end
+    local run = self.run
+    local copy = run and CopyOf(guid)
+    if not copy then return end
+    self:WatchCopy(false)
+    if run.cp then return end
+    run.cp = copy
     local char = self:Character()
     if not char then return end
+    local runs = char.runs
+    local n = #runs
+    local before = runs[n] == run and runs[n - 1]
+    if not (before and before.e and before.map == run.map and before.cp == copy) then return end
     self:Touch()
-    local new = { t = self.resumeAt, s = old.s, d = old.d - snap.d, n = old.n, map = old.map, ty = old.ty, df = old.df, cp = copy,
-        lv = snap.lv, xp = old.xp - snap.xp, k = old.k - snap.k, dt = old.dt - snap.dt, g = old.g - snap.g, sp = old.sp - snap.sp }
-    if old.lv2 and old.lv2 ~= snap.lv then new.lv2 = old.lv2 end
-    SeeMap(new, MapHere())
-    old.d, old.xp, old.k, old.dt, old.g, old.sp = snap.d, snap.xp, snap.k, snap.dt, snap.g, snap.sp
-    old.lv2 = snap.lv ~= old.lv and snap.lv or nil
-    old.e, old.re = self.resumeEnd, (old.re or 1) - 1
-    if old.re == 0 then old.re = nil end
-    char.runs[#char.runs + 1] = new
-    self.run = new
-    -- The group is the new run's too.
+    Merge(before, run)
+    runs[n] = nil
+    before.e, before.gh, before.re, before.s = nil, nil, (before.re or 0) + 1, run.s
+    self.run = before
     wipe(rosterNames)
-    self:Roster()
-    self:Prune(char)
     if self.db.profile.sayEnter then
-        local hour = self:Entries(3600) .. " of " .. self.db.profile.limitHour .. " instances this hour."
-        HST:Print((copy or reset) and ("That was a reset " .. new.n .. ": it counts as an entry. " .. hour)
-            or ("Entered " .. new.n .. ". " .. hour))
+        HST:Print("Same " .. run.n .. " as your last run, so it isn't counted. " .. self:HourText())
     end
     self:Refresh()
 end
@@ -708,11 +679,9 @@ end
 
 ns.Listen(I, { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA" }, function(self, event, a, b)
     local run = self.run
-    if event == "CHAT_MSG_SYSTEM" then
-        if not IsSecret(a) and type(a) == "string" then self:InstanceReset(a) end
-    elseif event == "PLAYER_ENTERING_WORLD" then
-        -- Reloading inside an instance says nothing in chat; logging in closes runs the game ended inside.
-        self:CheckZone(a or b, a and not b)
+    if event == "PLAYER_ENTERING_WORLD" then
+        -- Logging in or reloading closes runs the game ended inside; a reload inside goes on with the run.
+        self:CheckZone(a or b, b)
     elseif event == "ZONE_CHANGED_NEW_AREA" then
         self:CheckZone()
     elseif not run then
@@ -757,8 +726,10 @@ ns.Listen(I, { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA" }, function(self
     elseif event == "GROUP_ROSTER_UPDATE" then
         self:Roster()
         self:Refresh(true)
+    elseif event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_SUCCEEDED" then
+        self:LearnCopy(b)
     elseif ID_UNITS[event] then
-        self:LearnID(ID_UNITS[event])
+        self:LearnCopy(UnitGUID and UnitGUID(ID_UNITS[event]), true)
     end
 end)
 
