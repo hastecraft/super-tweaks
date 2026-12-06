@@ -11,8 +11,7 @@ MenuUtil = {
     GetElementText = function(description) return description.text end,
 }
 function IsInGuild() return state.inGuild end
-function CanGuildInvite() return state.canInvite end
-C_GuildInfo = { Invite = function(name) state.invited = name end }
+C_GuildInfo = {}
 function Ambiguate(name) return (name:gsub('%-.*', '')) end
 function GameTooltip_SetTitle(tooltip, text) tooltip.title = text end
 '''

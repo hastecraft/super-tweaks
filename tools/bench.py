@@ -799,17 +799,6 @@ Section('Guild Message Popup', function()
     G.popup:Hide()
 end)
 
-Section('Social', function()
-    local context = { name = 'Buddy', server = 'TestRealm' }
-    Measure('Player name menu: Guild Invite added', 300, function()
-        CallIn(MENU_HOOKS.MENU_UNIT_FRIEND, nil, MENU_ROOT, context)
-    end)
-    local member = { name = 'Thrall', server = 'TestRealm' }
-    Measure('Player name menu: guildmate, nothing added', 300, function()
-        CallIn(MENU_HOOKS.MENU_UNIT_FRIEND, nil, MENU_ROOT, member)
-    end)
-end)
-
 Section('Chat Spam Filter (one guild muted)', function()
     local F = mod('ChatFilter')
     Enable({ 'ChatFilter' }, true)

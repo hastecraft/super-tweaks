@@ -89,7 +89,7 @@ Separate scroll areas for damage and healing you take and for notices: entering 
 
 **Accept and decline:** Auto Accept Summons, Auto Accept Resurrection, and auto-decline for Battle.net friend requests, duels, guild charters, join requests, party invites and shared quests. Friends, guildmates and community members can be let through.
 
-**Chat, guild and mail:** Right-Click Guild Invite, Guild Message Popup, Chat Spam Filter (hides gold selling, boosting, recruitment and guilds you mute in public channels), Auto-Invite Customers (invites and whispers players asking in trade chat for a portal, an enchant or a craft you offer), Hide Warlock Pet Chatter (what warlock demons say, in chat and over their heads), Mail Expiry & Alt List, Mail Gold Guard (marks gold mailed by strangers so Open All skips it).
+**Chat, guild and mail:** Guild Message Popup, Chat Spam Filter (hides gold selling, boosting, recruitment and guilds you mute in public channels), Auto-Invite Customers (invites and whispers players asking in trade chat for a portal, an enchant or a craft you offer), Hide Warlock Pet Chatter (what warlock demons say, in chat and over their heads), Mail Expiry & Alt List, Mail Gold Guard (marks gold mailed by strangers so Open All skips it).
 
 **Interface:** Better Tooltips, Better Breath Meter, Better World Refresh (a countdown bar for WoW Forever's world refresh, with alerts and an automatic refresh at a safe moment), Error Message Filter, Game Settings (camera distance, nameplate range, spell queue window, threat percentage, outlines, map fade and other settings the game's options don't show, reapplied at login, plus Edit Mode layout backups), Minimap Button, Hide Issue Reporter, Hide Ghost Effect.
 
