@@ -40,9 +40,9 @@ local function ChatWindow(index)
     return frame, name
 end
 
--- Chat output for the addon and its modules, prefixed with the addon title, in the chat window chosen for it (the
+-- Chat output for the addon and its modules, prefixed with "HST", in the chat window chosen for it (the
 -- default one when that's closed).
-local CHAT_PREFIX = "|cffffcc66" .. HST.title .. ":|r "
+local CHAT_PREFIX = "|cffffcc66HST:|r "
 ns.CHAT_PREFIX = CHAT_PREFIX
 function HST:Print(text, ...)
     text = tostring(text)
