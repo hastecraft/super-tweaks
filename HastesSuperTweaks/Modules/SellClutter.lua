@@ -348,61 +348,6 @@ local function Professions()
     return known
 end
 
--- The text of every item objective in your quest log, finished or not: an item named in one is kept until the quest
--- is turned in. Missing data is tracked separately from an empty, loaded objective list. Classic Era leaves the quests
--- under a collapsed header out of the log's entries (its count of quests has them all): hidden says some are. On WoW
--- Forever a collapsed header with no quest listed after it says the same.
-local function Objectives()
-    local texts, missing, complete, seen = {}, {}, true, 0
-    local Q = C_QuestLog or {}
-    local count = Q.GetNumQuestLogEntries or GetNumQuestLogEntries
-    local entries, quests = 0, 0
-    if count then entries, quests = count() end
-    -- folded: the header before is collapsed and no quest has followed it yet.
-    local folded, unlisted = false, false
-    for i = 1, entries or 0 do
-        local questID, header
-        if Q.GetInfo then
-            local info = Q.GetInfo(i)
-            if info then
-                questID, header = info.questID, info.isHeader
-                if header then
-                    if folded then unlisted = true end
-                    folded = info.isCollapsed == true
-                end
-            end
-        elseif GetQuestLogTitle then
-            local _, _, _, isHeader, _, _, _, id = GetQuestLogTitle(i)
-            questID, header = id, isHeader
-        end
-        if not header then
-            folded = false
-            seen = seen + 1
-            if Q.GetQuestObjectives and questID and questID > 0 then
-                local objectives = Q.GetQuestObjectives(questID)
-                if not objectives then complete = false; missing[#missing + 1] = questID end
-                for _, objective in ipairs(objectives or {}) do
-                    local text = objective.text
-                    if IsSecret(text) or type(text) ~= "string" or text == "" then
-                        complete = false
-                        missing[#missing + 1] = questID
-                    elseif objective.type == "item" then texts[#texts + 1] = text end
-                end
-            elseif GetNumQuestLeaderBoards and GetQuestLogLeaderBoard then
-                local n = GetNumQuestLeaderBoards(i)
-                if n == nil then complete = false end
-                for j = 1, n or 0 do
-                    local text, kind = GetQuestLogLeaderBoard(j, i)
-                    if IsSecret(text) or type(text) ~= "string" or text == "" then complete = false
-                    elseif kind == "item" then texts[#texts + 1] = text end
-                end
-            else complete = false end
-        end
-    end
-    if folded then unlisted = true end
-    return texts, complete, missing, unlisted or (not Q.GetInfo and (quests or 0) > seen)
-end
-
 -- Items in your equipment sets (item ID -> true), on clients with the equipment manager.
 local function EquipmentSets()
     local items = {}
@@ -450,7 +395,7 @@ function S:Context(fresh)
     local rxp = RestedXP()
     local current = rxp and type(rxp.currentGuide) == "table" and rxp.currentGuide.name or nil
     if ctx and not fresh and ctx.rxp == rxp and ctx.guide == current and now - ctx.time < self.CONTEXT_AGE then return ctx end
-    local objectives, complete, missing, hidden = Objectives()
+    local objectives, complete, missing, hidden = ns.QuestItemObjectives()
     ctx = { time = now, level = UnitLevel("player") or 1, class = select(2, UnitClass("player")), professions = Professions(),
         objectives = objectives, complete = complete, missing = missing, hidden = hidden, sets = EquipmentSets(), needed = {},
         guided = {} }
@@ -685,7 +630,7 @@ function S:Keeps(itemID) return self.db.profile.keep[itemID] == true end
 function S:Limit() return self.db.profile.buyback and 12 or nil end
 
 -- The clutter-specific policy and unit price. VendorSale checks locks, exclusions and quest-item flags first. With
--- quests hidden (see Objectives) nothing sells, which a vendor visit's scan says once, if there's clutter to keep.
+-- quests hidden (see ns.QuestItemObjectives) nothing sells, which a vendor visit's scan says once, if there's clutter to keep.
 -- Gear kept for its look answers nil, then its category and why (see S:KeepsLook), for its tooltip. So does a stack
 -- kept because it's worth more at auction ("auction": see ns.VendorSale:WorthMoreAtAuction); your Always sell list
 -- still sells.
