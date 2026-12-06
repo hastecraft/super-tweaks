@@ -82,6 +82,15 @@ local function AuctionText(e) return (e.av or 0) > 0 and K.Money(Rounded(e.av), 
 local function AuctionHidden() return not Win.auction end
 local function XPHidden() return not Win.xp end
 local function KillsHidden() return not Win.kills end
+local function FreesHidden() return not Win.counting end
+
+-- When a run frees its place in the hour (it counts from when you left it), or nil: it's over and not counted, or
+-- it's the run you're inside.
+local function FreesIn(r)
+    if r == I.run or not r.e or not I.Counted(r) then return nil end
+    local left = r.e + 3600 - time()
+    return left > 0 and left or nil
+end
 
 local function ClassColor(class)
     local c = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
@@ -420,7 +429,8 @@ end
 local function Collect()
     wipe(list)
     local p, cutoff, filter = I.db.profile, Cutoff(), Win.instance or ""
-    local auction, xp, kills = false, false, false
+    local auction, xp, kills, counting = false, false, false, false
+    local hourAgo = time() - 3600
     for key, char in pairs(I.db.global.chars) do
         if p.scope == "all" or key == HST.charKey then
             keyOf[char] = key
@@ -434,11 +444,12 @@ local function Collect()
                     if run.av then auction = true end
                     if run.xp > 0 then xp = true end
                     if run.k > 0 then kills = true end
+                    if run.e and run.e > hourAgo and I.Counted(run) then counting = true end
                 end
             end
         end
     end
-    Win.auction, Win.xp, Win.kills = auction, xp, kills
+    Win.auction, Win.xp, Win.kills, Win.counting = auction, xp, kills, counting
 end
 
 local RUN_COLUMNS = {
@@ -459,6 +470,9 @@ local RUN_COLUMNS = {
     { key = "dt", title = "Deaths", width = 58, justify = "RIGHT", text = function(r) return Count(r.dt) end, sort = function(r) return r.dt end },
     { key = "grp", title = "Group", width = 52, justify = "RIGHT", text = function(r) return r.grp and tostring(#r.grp + 1) or "" end,
         sort = function(r) return r.grp and #r.grp or 0 end },
+    { key = "frees", title = "Frees in", width = 64, justify = "RIGHT", hide = FreesHidden,
+        text = function(r) local left = FreesIn(r); return left and Duration(max(left, 60)) or "" end,
+        sort = function(r) return FreesIn(r) or 0 end },
 }
 
 local function LiveColor(r)
@@ -651,7 +665,12 @@ local function PaintDetail()
         end
     end
     if run.grp and #run.grp > 0 then
-        Put(pane, "Group", I.Plural(#run.grp + 1, "player", "players"), true)
+        local sum, known = run.lv, 1
+        for _, member in ipairs(run.grp) do
+            if member.l then sum, known = sum + member.l, known + 1 end
+        end
+        Put(pane, "Group", I.Plural(#run.grp + 1, "player", "players")
+            .. (known > 1 and (", level " .. floor(sum / known + 0.5) .. " on average") or ""), true)
         for _, member in ipairs(run.grp) do Put(pane, ClassColor(member.c) .. member.n .. "|r") end
     end
     if run.items and #run.items > 0 then
@@ -730,8 +749,9 @@ function Win.Refresh()
     PaintBar()
     Collect()
     -- The auction value's, XP's and kills' tiles and columns come and go with the runs shown.
-    if Win.shownAuction ~= Win.auction or Win.shownXP ~= Win.xp or Win.shownKills ~= Win.kills then
-        Win.shownAuction, Win.shownXP, Win.shownKills = Win.auction, Win.xp, Win.kills
+    if Win.shownAuction ~= Win.auction or Win.shownXP ~= Win.xp or Win.shownKills ~= Win.kills
+        or Win.shownCounting ~= Win.counting then
+        Win.shownAuction, Win.shownXP, Win.shownKills, Win.shownCounting = Win.auction, Win.xp, Win.kills, Win.counting
         LayoutTiles()
         Win.tables.runs:Layout()
         Win.tables.instances:Layout()
@@ -798,6 +818,11 @@ local function Tick()
         if Win.selected == run then PaintDetail() end
     end
     if #hourTimes > 0 or run then PaintLockout() end
+    local minute = floor(time() / 60)
+    if Win.counting and Win.minute ~= minute then
+        Win.minute = minute
+        Win.Refresh()
+    end
 end
 
 local function Build()
