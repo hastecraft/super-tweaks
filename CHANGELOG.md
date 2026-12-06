@@ -2,6 +2,12 @@
 
 Generated from `HastesSuperTweaks/PatchNotes.lua` by `tools/changelog.py`; don't edit it by hand. The same notes show in game: click the version beside the settings window's title.
 
+## 5.6.0 (2026-12-06)
+
+### New Features
+
+- Fast Loot: Skip the Bind Confirmation on Rolls. Confirms Need, Greed and Disenchant rolls on bind-on-pickup items without asking.
+
 ## 5.5.0 (2026-12-05)
 
 ### Hide Ghost Effect
