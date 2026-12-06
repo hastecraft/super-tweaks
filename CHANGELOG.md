@@ -2,6 +2,29 @@
 
 Generated from `HastesSuperTweaks/PatchNotes.lua` by `tools/changelog.py`; don't edit it by hand. The same notes show in game: click the version beside the settings window's title.
 
+## 6.0.0 (2026-12-06)
+
+### New Features
+
+- Dungeon Timer: Wings. In Scarlet Monastery, Blackrock Spire, Stratholme and Dire Maul, the timer shows the wing you're in, with its name and bosses, and keeps a best time for each wing.
+- Dungeon Timer: Progress Bar. A bar under the clock fills as the bosses die. Choose its texture and border.
+- Instance Tracker: Free Place Alerts. Says in chat when a place under the hourly limit frees, after the game says you've entered too many instances.
+- Instance Tracker: Tell the Group About Resets. As the group's leader, resetting instances tells your group.
+- Mute Custom Sounds: Anvils. Mutes hammering on anvils, the smiths' in town too.
+
+### Changes
+
+- Instance Tracker: every time you go in alive, or log in inside, counts as a new instance; only a /reload or a corpse run continues a run.
+- Instance Tracker: the daily limit is gone, as the game no longer has one, and 40-man raids don't count toward the hourly limit.
+- Instance Tracker: leaving says how many more runs to the next level and the XP per kill, and the window shows when each run frees its place and the group's average level.
+- Dungeon Timer: choose the font and outline. "Bosses killed" is a setting, and "Deaths" and "Hide the quest tracker during a run" now start off.
+- Chat lines from Super Tweaks start with HST.
+- Right-Click Guild Invite is removed.
+
+### Bug Fixes
+
+- Group Finder: a raid's member count no longer overlaps its role icons.
+
 ## 5.6.0 (2026-12-06)
 
 ### New Features
