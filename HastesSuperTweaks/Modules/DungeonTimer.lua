@@ -3,7 +3,8 @@
 -- The game has no run clock on WoW Forever, so the time is this tweak's own, counted from when you entered and saved
 -- per character: a reload or a corpse run keeps it. Bosses come from the game's own encounter table
 -- (DungeonTimerData.lua) and die by BOSS_KILL and ENCOUNTER_END, the only kill events the game still gives addons
--- inside. A run ends as Instance Tracker's does: only a /reload or coming back as a ghost continues it, and any other
+-- inside. Scarlet Monastery, Blackrock Spire, Stratholme and Dire Maul keep their wings on one map: the wing comes from
+-- the dungeon finder's dungeon, the room you're in (English room names only) or the last boss killed. A run ends as Instance Tracker's does: only a /reload or coming back as a ghost continues it, and any other
 -- way in is a new run, unless Instance Tracker finds it's the copy of the run before. While Instance Tracker has a run
 -- of this instance, its start time is used, so both show the same.
 -- Away from instances this costs two events (entering the world, a new zone). Inside, the run's events add numbers
@@ -18,15 +19,17 @@ local floor, max, min, abs = math.floor, math.max, math.min, math.abs
 local D = HST:NewFeature("DungeonTimer", {
     name = "Dungeon Timer", category = "pvp", order = 1.5, enabledByDefault = false,
     summary = "Times your dungeon runs, boss by boss, against your best.",
-    examples = { "showDeaths", "showGold", "showVendor", "scale" },
+    examples = { "showBar", "showDeaths", "showGold", "showVendor", "scale" },
     description = "Shows a timer while you're in a dungeon or raid, with each boss's kill time against your best for "
         .. "that boss, your deaths, and the gold and loot the run gave. Move it in Edit Mode.",
 })
 ns.DungeonTimer = D
 
 D.defaults = { profile = {
-    dungeons = true, raids = false, onlyGroup = false, hideQuests = true,
-    showDeaths = true, showGold = true, showVendor = true, showAuction = false, targetBosses = true,
+    dungeons = true, raids = false, onlyGroup = false, hideQuests = false,
+    showBar = true, showBosses = false, showDeaths = false, showGold = true, showVendor = true, showAuction = false,
+    targetBosses = true, texture = ns.GLOBAL_TEXTURE, border = 1, borderColor = { 0, 0, 0, 1 },
+    font = "Inter Semi Bold", outline = "OUTLINE",
     locked = true, scale = 1, width = 220, height = 0, align = "RIGHT", x = nil, y = nil,
 }, char = {}, global = { best = {} } }
 
@@ -42,6 +45,8 @@ ns.LazyOptions(D, function(m)
     local function profile() return m.db.profile end
     local function apply() m:Apply() end
     local function option(kind, key, name, order, extra) return ns.Option(profile, kind, key, name, order, extra, apply) end
+    local function noBar() return not m.db.profile.showBar end
+    local function noBorder() return not m.db.profile.showBar or m.db.profile.border == 0 end
     return { name = m.info.name, type = "group", args = {
         general = { type = "group", name = "General", order = 1, args = {
             where = ns.Section("Where", 1, {
@@ -50,16 +55,31 @@ ns.LazyOptions(D, function(m)
                 onlyGroup = option("toggle", "onlyGroup", "Only in a group", 3),
             }),
             timer = ns.Section("Timer", 2, {
-                showDeaths = option("toggle", "showDeaths", "Deaths", 1),
-                showGold = option("toggle", "showGold", "Gold looted", 2),
-                showVendor = option("toggle", "showVendor", "Vendor value of loot", 3),
-                showAuction = option("toggle", "showAuction", "Auction value of loot", 4,
+                showBosses = option("toggle", "showBosses", "Bosses killed", 2,
+                    { desc = "Shows while the timer doesn't know the instance's bosses." }),
+                showDeaths = option("toggle", "showDeaths", "Deaths", 3),
+                showGold = option("toggle", "showGold", "Gold looted", 4),
+                showVendor = option("toggle", "showVendor", "Vendor value of loot", 5),
+                showAuction = option("toggle", "showAuction", "Auction value of loot", 6,
                     { desc = "Needs Super Auction House on.", disabled = ns.AuctionPricesOff }),
-                hideQuests = option("toggle", "hideQuests", "Hide the quest tracker while the timer runs", 5),
-                targetBosses = option("toggle", "targetBosses", "Click a boss to target it", 6,
+                hideQuests = option("toggle", "hideQuests", "Hide the quest tracker during a run", 7,
+                    { desc = "Hides the quest tracker from when you enter until the final boss dies, so it doesn't "
+                        .. "cover the timer." }),
+                targetBosses = option("toggle", "targetBosses", "Click a boss to target it", 8,
                     { desc = "The list can't change during combat, so a boss killed then moves it after the fight." }),
             }),
-            position = ns.Section("Position", 3, {
+            bar = ns.Section("Bar", 3, {
+                showBar = option("toggle", "showBar", "Progress bar", 1),
+                texture = ns.MediaOption(profile, "statusbar", "texture", "Texture", 2, { disabled = noBar }, apply),
+                border = option("range", "border", "Border", 3, { min = 0, max = 4, step = 1, disabled = noBar }),
+                borderColor = option("color", "borderColor", "Border color", 4, { disabled = noBorder }),
+            }),
+            text = ns.Section("Text", 4, {
+                font = ns.MediaOption(profile, "font", "font", "Font", 1, nil, apply),
+                outline = option("select", "outline", "Outline", 2,
+                    ns.With({ desc = ns.OutlineDesc() }, ns.OutlineChoices("Drop shadow"))),
+            }),
+            position = ns.Section("Position", 5, {
                 locked = option("toggle", "locked", "Lock position", 1,
                     { desc = "While unlocked, the timer shows outside instances too and can be dragged." }),
                 scale = option("range", "scale", "Scale", 2, { min = 0.6, max = 2, step = 0.05 }),
@@ -83,19 +103,49 @@ end)
 -- when you left it (nil while inside), gh whether you left as a ghost, kills { [boss] = seconds into the run },
 -- order { boss, ... } as they died, diff { [boss] = seconds against the best there was }, extra { [boss] = name } for
 -- bosses the game's table doesn't list, done seconds at the final boss's death, total its difference to the best,
--- deaths, gold (copper), vendor (copper), av (copper at auction).
+-- deaths, gold (copper), vendor (copper), av (copper at auction), wing the index of the wing you're in (see WINGS).
 -- A boss is known by the lowest of its encounter IDs (or by its name, should the game give no ID).
--- Bests (db.global.best[map]): { [boss] = seconds, total = seconds }, lowest wins.
+-- Bests (db.global.best[map]): { [boss] = seconds, total = seconds, total1 = seconds, ... }, lowest wins: totalN is
+-- wing N's.
 ---------------------------------------------------------------------------
 local TRACKED = { party = "dungeons", raid = "raids" } -- instance type -> the setting that turns it on
--- Instances whose wings share one map, so the map's bosses are never all part of one run: Scarlet Monastery,
--- Blackrock Spire, Stratholme, Dire Maul. Their runs never count as done: they list every boss of each wing a boss was
--- killed in, and the other bosses killed. Each wing's bosses by key; a rare or summoned boss is in none.
+-- Instances whose wings share one map, so the map's bosses are never all part of one run. Each wing: its name, the
+-- dungeon finder's dungeon for it, its rooms (as the game names them), and its bosses by key in the order you meet
+-- them, the final boss last. A rare or summoned boss in none is listed once killed.
 local WINGS = {
-    [189] = { { 444, 2779 }, { 446, 447 }, { 448 }, { 449, 450 } }, -- Graveyard, Library, Armory, Cathedral
-    [229] = { { 267, 268, 269, 270, 271, 272, 273, 274, 275 }, { 3062, 3063, 3068, 3069, 3070 } }, -- Lower, Upper
-    [329] = { { 473, 474, 475, 476, 477, 478 }, { 479, 480, 481, 482, 483, 484 } }, -- Main Gate, Service Entrance
-    [429] = { { 343, 344, 345, 346, 2792 }, { 347, 348, 349, 350, 361 }, { 362, 363, 364, 365, 366, 367, 368 } }, -- E, W, N
+    [189] = {
+        { name = "Scarlet Monastery - Graveyard", keys = { 444, 2779 },
+            rooms = { ["Chamber of Atonement"] = true, ["Forlorn Cloister"] = true, ["Honor's Tomb"] = true } },
+        { name = "Scarlet Monastery - Library", keys = { 446, 447 },
+            rooms = { ["Huntsman's Cloister"] = true, ["Gallery of Treasures"] = true, ["Athenaeum"] = true } },
+        { name = "Scarlet Monastery - Armory", keys = { 448 },
+            rooms = { ["Training Grounds"] = true, ["Footman's Armory"] = true, ["Crusader's Armory"] = true,
+                ["Hall of Champions"] = true } },
+        { name = "Scarlet Monastery - Cathedral", keys = { 449, 450 },
+            rooms = { ["Chapel Gardens"] = true, ["Crusader's Chapel"] = true } },
+    },
+    [229] = {
+        { name = "Lower Blackrock Spire", lfg = 31, keys = { 267, 268, 269, 270, 271, 272, 274, 273, 275 },
+            rooms = { ["Hordemar City"] = true, ["Mok'Doom"] = true, ["Tazz'Alaor"] = true, ["Tazz'Alor"] = true,
+                ["Skitterweb Tunnels"] = true, ["The Storehouse"] = true, ["Halycon's Lair"] = true,
+                ["Chamber of Battle"] = true } },
+        { name = "Upper Blackrock Spire", lfg = 43, keys = { 3062, 3063, 3068, 3070, 3069 },
+            rooms = { ["Hall of Binding"] = true, ["The Rookery"] = true, ["Blackrock Stadium"] = true,
+                ["The Furnace"] = true, ["Dragonspire Hall"] = true, ["Spire Throne"] = true } },
+    },
+    [329] = {
+        { name = "Stratholme - Main Gate", keys = { 473, 474, 476, 475, 477, 478 },
+            rooms = { ["King's Square"] = true, ["Market Row"] = true, ["Festival Lane"] = true,
+                ["Crusaders' Square"] = true, ["The Scarlet Bastion"] = true, ["The Hall of Lights"] = true,
+                ["The Crimson Throne"] = true, ["Alonsus Chapel"] = true } },
+        { name = "Stratholme - Service Entrance", keys = { 482, 479, 480, 481, 483, 484 },
+            rooms = { ["The Gauntlet"] = true, ["Slaughter Square"] = true, ["The Slaughter House"] = true } },
+    },
+    [429] = {
+        { name = "Dire Maul - East", lfg = 33, keys = { 2792, 343, 344, 345, 346 } },
+        { name = "Dire Maul - West", lfg = 35, keys = { 350, 347, 348, 349, 361 } },
+        { name = "Dire Maul - North", lfg = 37, keys = { 362, 363, 364, 365, 366, 367, 368 } },
+    },
 }
 local pending = {} -- [itemID] = count looted of an item the game hasn't loaded yet, waiting for its price
 
@@ -127,15 +177,42 @@ function D:ReadBosses(map)
         end
     end
     self.bosses, self.byID, self.names, self.byName = bosses, byID, names, byName
-    self.open = not text or WINGS[map] ~= nil
+    local wings = text and WINGS[map] or nil
     local wingOf
-    if text and WINGS[map] then
+    if wings then
         wingOf = {}
-        for wing, keys in ipairs(WINGS[map]) do
-            for _, key in ipairs(keys) do wingOf[key] = wing end
+        for wing, info in ipairs(wings) do
+            for _, key in ipairs(info.keys) do wingOf[key] = wing end
         end
     end
-    self.wingOf = wingOf
+    self.wings, self.wingOf = wings, wingOf
+end
+
+-- The wing you're in, from the room you're in, or on entering, first from the dungeon finder's dungeon: set on the
+-- run, and true when it changed.
+function D:FindWing(entering)
+    local wings, run = self.wings, self.run
+    if not wings then return false end
+    local found
+    if entering then
+        local lfg = Number(select(10, GetInstanceInfo()))
+        if lfg then
+            for wing, info in ipairs(wings) do
+                if info.lfg == lfg then found = wing break end
+            end
+        end
+    end
+    if not found then
+        local room = Text(GetSubZoneText())
+        if room then
+            for wing, info in ipairs(wings) do
+                if info.rooms and info.rooms[room] then found = wing break end
+            end
+        end
+    end
+    if not found or found == run.wing then return false end
+    run.wing = found
+    return true
 end
 
 -- "12:34", "1:02:03".
@@ -164,30 +241,48 @@ local function BossText(key, run, best)
     return time and GREY .. Clock(time) .. "|r" or ""
 end
 
--- The rows the panel lists, { name, key, left, right } (left the name, greyed once the boss is dead): every boss of the instance in order, then those killed that the
--- table doesn't have; in an instance of wings, the bosses of each wing a boss died in, then the others killed; in one
--- the table doesn't have, the bosses killed, as they died.
--- Their text is made here, when a run starts and when a boss dies, so a redraw only compares it.
+-- The rows the panel lists, { name, key, left, right } (left the name, greyed once the boss is dead): every boss of the
+-- instance in order, then those killed that the table doesn't have. In an instance of wings, the bosses of each wing a
+-- boss died in and of the wing you're in, then the others killed; in one the table doesn't have, the bosses killed, as
+-- they died.
+-- Also what the run is measured by: self.title the instance's or wing's name, self.core the bosses the progress bar
+-- counts (the wing's, in an instance of wings; nil while the wing isn't known, so the run can't be done),
+-- self.killed how many of them are dead, self.totalKey where the best time to finish is kept.
+-- Their text is made here, when a run starts, when a boss dies and when the wing changes, so a redraw only compares it.
 function D:BuildList()
     local run, list = self.run, {}
     local best = self.db.global.best[run.map]
-    local wingOf = self.wingOf
-    if not self.open then
-        for i, boss in ipairs(self.bosses) do list[i] = boss end
-    elseif wingOf then
+    local wings, wingOf = self.wings, self.wingOf
+    local wing = wings and run.wing and wings[run.wing] or nil
+    local core
+    if wings then
         local shown = {}
-        for _, key in ipairs(run.order) do
-            local wing = wingOf[key]
-            if wing and not shown[wing] then
-                shown[wing] = true
-                for _, boss in ipairs(self.bosses) do
-                    if wingOf[boss.key] == wing then list[#list + 1] = boss end
-                end
+        local function AddWing(index)
+            if shown[index] then return end
+            shown[index] = true
+            for _, key in ipairs(wings[index].keys) do
+                if self.names[key] then list[#list + 1] = { name = self.names[key], key = key } end
             end
+        end
+        for _, key in ipairs(run.order) do
+            if wingOf[key] then AddWing(wingOf[key]) end
+        end
+        if wing then
+            AddWing(run.wing)
+            core = {}
+            for _, key in ipairs(wing.keys) do
+                if self.names[key] then core[#core + 1] = key end
+            end
+        end
+    elseif #self.bosses > 0 then
+        core = {}
+        for i, boss in ipairs(self.bosses) do
+            list[i] = boss
+            core[i] = boss.key
         end
     end
     for _, key in ipairs(run.order) do
-        if (self.open and not (wingOf and wingOf[key])) or not self.names[key] then
+        if not self.names[key] or (wings and not wingOf[key]) then
             list[#list + 1] = { name = self.names[key] or (run.extra and run.extra[key]) or tostring(key), key = key }
         end
     end
@@ -196,7 +291,16 @@ function D:BuildList()
         boss.right = BossText(boss.key, run, best)
         boss.left = run.kills[boss.key] and GREY .. boss.name .. "|r" or boss.name
     end
-    self.list = list
+    local killed = 0
+    if core then
+        for i = 1, #core do
+            if run.kills[core[i]] then killed = killed + 1 end
+        end
+    end
+    self.list, self.core, self.killed = list, core, killed
+    self.open = core == nil
+    self.title = wing and wing.name or run.name
+    self.totalKey = wing and "total" .. run.wing or "total"
 end
 
 -- Seconds into the run.
@@ -211,8 +315,8 @@ end
 ---------------------------------------------------------------------------
 -- The panel: the instance, the time, the bosses, then what the run gave. Text is set only when it changed.
 ---------------------------------------------------------------------------
-local PAD, TITLE, CLOCK, ROW, GAP = 2, 13, 28, 15, 6
-local GOLD, WHITE = { 1, 0.82, 0 }, { 1, 1, 1 }
+local PAD, TITLE, CLOCK, ROW, GAP, BAR = 2, 13, 28, 15, 6, 12
+local GOLD, WHITE, BAR_FILL = { 1, 0.82, 0 }, { 1, 1, 1 }, { 0.25, 0.75, 0.25 }
 local BOSSES, BEST, DEATHS = LABEL .. "Bosses|r", LABEL .. "Best|r", LABEL .. "Deaths|r"
 local GOLD_LOOTED, VENDOR, AUCTION = LABEL .. "Gold|r", LABEL .. "Vendor value|r", LABEL .. "Auction value|r"
 -- Goes up when money changes between coins and letters, so every panel writes its money again.
@@ -224,20 +328,41 @@ local function Set(fontString, text)
     fontString:SetText(text)
 end
 
-local function NewText(parent, font, size, justify)
-    local text = parent:CreateFontString(nil, "OVERLAY")
-    ns.SetFont(text, font, size, "OUTLINE")
+-- The look the settings choose, worked out when they change (Style): the font and its outline, and the bar's texture
+-- and border. version goes up each time, so every panel styles itself again when it's next drawn.
+local look = { version = 0 }
+local function Style(p)
+    look.font, look.flags = ns.Media("font", p.font), ns.OutlineFlags(p.outline)
+    look.texture, look.border, look.borderColor = ns.Media("statusbar", p.texture), p.border, p.borderColor
+    look.version = look.version + 1
+end
+
+local function StyleText(text)
+    ns.SetFont(text, look.font, text.hstSize, look.flags)
+    -- No outline is a drop shadow.
+    local shadow = look.flags == "" and 1 or 0
+    text:SetShadowOffset(shadow, -shadow)
+end
+
+-- A text of the panel (v), on parent (the panel, unless given).
+local function NewText(v, size, justify, parent)
+    local text = (parent or v):CreateFontString(nil, "OVERLAY")
+    text:SetShadowColor(0, 0, 0, 1)
+    text.hstSize = size
+    StyleText(text)
     text:SetJustifyH(justify)
     text:SetWordWrap(false)
+    v.texts[#v.texts + 1] = text
     return text
 end
 
 local function NewPanel(parent, name)
+    if look.version == 0 then Style(D.db.profile) end
     local v = CreateFrame("Frame", name, parent)
-    v.font = ns.Media("font", "Inter Semi Bold")
-    v.title = NewText(v, v.font, TITLE, "RIGHT")
+    v.texts, v.look = {}, look.version
+    v.title = NewText(v, TITLE, "RIGHT")
     v.title:SetTextColor(1, 0.82, 0)
-    v.clock = NewText(v, v.font, CLOCK, "RIGHT")
+    v.clock = NewText(v, CLOCK, "RIGHT")
     v.rows = {}
     -- What each stat row last showed, and from which number (see StatText).
     v.statValue, v.statText = {}, {}
@@ -248,7 +373,7 @@ end
 local function Row(v, index, y, left, right)
     local row = v.rows[index]
     if not row then
-        row = { left = NewText(v, v.font, 12, "LEFT"), right = NewText(v, v.font, 12, "RIGHT") }
+        row = { left = NewText(v, 12, "LEFT"), right = NewText(v, 12, "RIGHT") }
         v.rows[index] = row
     end
     if row.y ~= y then
@@ -298,9 +423,76 @@ local function Stat(v, n, y, label, text)
     return n + 1, y - ROW
 end
 
--- Draws a run: p the settings, list the boss rows (see BuildList), best the instance's bests (or nil), open whether
--- the run can't be done (an instance of wings, or one the table doesn't have). Returns the panel's height.
-local function Paint(v, p, name, list, run, best, open, seconds)
+-- The progress bar's texture and border.
+local function StyleBar(bar)
+    bar:SetStatusBarTexture(look.texture)
+    -- A new texture takes the bar's color again.
+    bar.color = nil
+    bar.edges:Layout(bar, look.border, false)
+    local color = look.borderColor
+    bar.edges:SetColor(color[1], color[2], color[3], color[4])
+    bar.edges:SetShown(look.border > 0)
+end
+
+-- The progress bar: killed of count bosses, gold once the run is done. Made the first time it shows.
+local function PaintBar(v, y, killed, count, done)
+    local bar = v.bar
+    if not bar then
+        bar = CreateFrame("StatusBar", nil, v)
+        bar:SetMinMaxValues(0, 1)
+        bar:SetHeight(BAR)
+        bar.bg = bar:CreateTexture(nil, "BACKGROUND")
+        bar.bg:SetAllPoints()
+        bar.bg:SetColorTexture(1, 1, 1, 0.12)
+        bar.edges = ns.CreateEdges(bar, "OVERLAY")
+        bar.text = NewText(v, 10, "CENTER", bar)
+        bar.text:SetPoint("CENTER")
+        v.bar = bar
+        StyleBar(bar)
+    end
+    if bar.y ~= y then
+        bar.y = y
+        bar:ClearAllPoints()
+        bar:SetPoint("TOPLEFT", PAD, y)
+        bar:SetPoint("TOPRIGHT", -PAD, y)
+    end
+    if not bar.shown then
+        bar.shown = true
+        bar:Show()
+    end
+    if bar.killed ~= killed or bar.count ~= count then
+        bar.killed, bar.count = killed, count
+        bar.text:SetText(killed .. "/" .. count)
+    end
+    local value = done and 1 or killed / count
+    if bar.value ~= value then
+        bar.value = value
+        bar:SetValue(value)
+    end
+    local color = done and GOLD or BAR_FILL
+    if bar.color ~= color then
+        bar.color = color
+        bar:SetStatusBarColor(color[1], color[2], color[3])
+    end
+end
+
+local function HideBar(v)
+    local bar = v.bar
+    if bar and bar.shown then
+        bar.shown = false
+        bar:Hide()
+    end
+end
+
+-- Draws a run: p the settings, list the boss rows (see BuildList), bestTotal the best time to finish (or nil), open
+-- whether the run can't be done (the wing isn't known, or the table doesn't have the instance), killed of count the
+-- bosses the progress bar counts. Returns the panel's height.
+local function Paint(v, p, name, list, run, bestTotal, open, seconds, killed, count)
+    if v.look ~= look.version then
+        v.look = look.version
+        for i = 1, #v.texts do StyleText(v.texts[i]) end
+        if v.bar then StyleBar(v.bar) end
+    end
     if v.moneyStyle ~= moneyStyle then
         v.moneyStyle = moneyStyle
         wipe(v.statValue)
@@ -324,6 +516,13 @@ local function Paint(v, p, name, list, run, best, open, seconds)
     Set(v.title, name)
     PaintClock(v, run.done or seconds, run.done ~= nil)
     local y, n = -(PAD + TITLE + 3 + CLOCK + GAP), #list
+    if p.showBar and count > 0 then
+        PaintBar(v, y, killed, count, run.done ~= nil)
+        y = y - BAR - GAP
+    else
+        HideBar(v)
+    end
+    v.listTop = y
     -- With a height set, the boss rows that fit: bosses killed before the first one alive go first, then the last.
     local skip = 0
     if v.hold and InCombatLockdown() then
@@ -331,7 +530,7 @@ local function Paint(v, p, name, list, run, best, open, seconds)
         skip = min(v.skip or 0, n)
         n = min(v.count or n, n - skip)
     elseif p.height > 0 and n > 0 then
-        local stats = (open or run.total or (best and best.total)) and 1 or 0
+        local stats = (open and p.showBosses or not open and (run.total or bestTotal)) and 1 or 0
         if p.showDeaths then stats = stats + 1 end
         if p.showGold then stats = stats + 1 end
         if p.showVendor then stats = stats + 1 end
@@ -354,11 +553,11 @@ local function Paint(v, p, name, list, run, best, open, seconds)
     end
     if n > 0 then y = y - GAP end
     if open then
-        n, y = Stat(v, n, y, BOSSES, StatText(v, "bosses", #run.order))
+        if p.showBosses then n, y = Stat(v, n, y, BOSSES, StatText(v, "bosses", #run.order)) end
     elseif run.total then
         n, y = Stat(v, n, y, BEST, StatText(v, "total", run.total, "diff"))
-    elseif best and best.total then
-        n, y = Stat(v, n, y, BEST, StatText(v, "best", best.total, "time"))
+    elseif bestTotal then
+        n, y = Stat(v, n, y, BEST, StatText(v, "best", bestTotal, "time"))
     end
     if p.showDeaths then n, y = Stat(v, n, y, DEATHS, StatText(v, "deaths", run.deaths)) end
     if p.showGold then n, y = Stat(v, n, y, GOLD_LOOTED, StatText(v, "gold", run.gold, "money")) end
@@ -451,12 +650,10 @@ function D:Place() PlaceFrame(self.frame, self.db.profile) end
 -- them only out of combat, so they sit on their own frame (not the panel, which then stays free to move and hide in
 -- combat), and while they show, the panel's list holds still during combat (Paint's hold) until they catch up.
 ---------------------------------------------------------------------------
-local LIST_TOP = -(PAD + TITLE + 3 + CLOCK + GAP)
-
 -- Whether the buttons already match the panel: nothing to change, so no asking about combat.
 local function TargetsMatch(t, f, p)
     if not (t and t.visible) or t.count ~= f.count or t.x ~= p.x or t.y ~= p.y or t.scale ~= p.scale
-        or t.width ~= p.width then
+        or t.width ~= p.width or t.top ~= f.listTop or t.look ~= look.version then
         return false
     end
     local buttons, list, skip = t.buttons, f.list, f.skip
@@ -501,24 +698,31 @@ function D:SyncTargets()
         t.buttons = {}
         self.targets = t
     end
-    local resized = t.width ~= p.width
+    local resized = t.width ~= p.width or t.look ~= look.version
+    t.look = look.version
     if resized or t.x ~= p.x or t.y ~= p.y or t.scale ~= p.scale then
         t.x, t.y, t.width = p.x, p.y, p.width
         PlaceFrame(t, p)
         t:SetWidth(p.width)
     end
-    local buttons, list, skip = t.buttons, f.list, f.skip
+    local buttons, list, skip, top = t.buttons, f.list, f.skip, f.listTop
+    local moved = t.top ~= top
+    t.top = top
     for i = 1, f.count do
         local button = buttons[i]
-        if not button then
+        local new = not button
+        if new then
             button = CreateFrame("Button", nil, t, "SecureActionButtonTemplate")
             button:RegisterForClicks("LeftButtonUp", "LeftButtonDown")
             button:SetAttribute("type", "macro")
             local highlight = button:CreateTexture(nil, "HIGHLIGHT")
             highlight:SetAllPoints()
             highlight:SetColorTexture(1, 1, 1, 0.12)
-            button:SetPoint("TOPLEFT", PAD, LIST_TOP - (i - 1) * ROW)
             buttons[i] = button
+        end
+        if new or moved then
+            button:ClearAllPoints()
+            button:SetPoint("TOPLEFT", PAD, top - (i - 1) * ROW)
         end
         local name = list[skip + i].name
         if button.hstName ~= name or resized then
@@ -545,10 +749,11 @@ function D:Paint(seconds)
     local f, p = self.frame, self.db.profile
     self.dirty = false
     if self.live then
-        Paint(f, p, self.run.name, self.list, self.run, self.db.global.best[self.run.map], self.open,
-            seconds or self:Elapsed())
+        local run, best = self.run, self.db.global.best[self.run.map]
+        Paint(f, p, self.title, self.list, run, best and best[self.totalKey], self.open, seconds or self:Elapsed(),
+            self.killed, self.core and #self.core or 0)
     else
-        Paint(f, p, SAMPLE_NAME, SampleList(), SAMPLE_RUN, SAMPLE_BEST, false, SAMPLE_SECONDS)
+        Paint(f, p, SAMPLE_NAME, SampleList(), SAMPLE_RUN, SAMPLE_BEST.total, false, SAMPLE_SECONDS, 3, #SAMPLE_LIST)
     end
 end
 
@@ -566,10 +771,44 @@ function D:QuestTracker()
     tracker:Request(self, self:IsEnabled() and self.db.profile.hideQuests and self.live and run and not run.done or false)
 end
 
+-- A UI's own quest tracker (EUI_CustomQuestTracker), which hiding the game's tracker doesn't reach: whether it shows
+-- expanded.
+local function CustomTrackerOpen()
+    local frame = EUI_CustomQuestTracker
+    if not (frame and frame:IsShown()) then return false end
+    local data = EllesmereUI and EllesmereUI.CharData and EllesmereUI.CharData("questTracker")
+    local collapsed = type(data) == "table" and type(data.ctCollapsed) == "table" and data.ctCollapsed.all
+    return collapsed ~= true
+end
+
+-- Whether a run's panel makes way for that quest tracker, expanded while "Hide the quest tracker" is on.
+function D:Yield()
+    local p = self.db.profile
+    return self.live and p.hideQuests and p.locked and not self.editMode and CustomTrackerOpen() or false
+end
+
+-- That tracker is drawn again whenever it changes (expanded, minimized, a quest added) and sets its height:
+-- the panel follows it then. Hooked the first time a run's panel shows with it there; hooks can't be removed, so this
+-- checks the state.
+local function OnCustomTracker()
+    if D.live and D:Yield() ~= (D.yielding or false) then D:Update() end
+end
+
+function D:WatchCustomTracker()
+    local frame = EUI_CustomQuestTracker
+    if self.customTrackerHooked or not (frame and frame.SetHeight) then return end
+    self.customTrackerHooked = true
+    hooksecurefunc(frame, "SetHeight", OnCustomTracker)
+    frame:HookScript("OnShow", OnCustomTracker)
+    frame:HookScript("OnHide", OnCustomTracker)
+end
+
 function D:Update()
     self:QuestTracker()
     local p = self.db.profile
-    local show = self:IsEnabled() and (self.live or self.editMode or not p.locked) or false
+    if self.live and p.hideQuests then self:WatchCustomTracker() end
+    self.yielding = self:Yield()
+    local show = self:IsEnabled() and (self.live or self.editMode or not p.locked) and not self.yielding or false
     local f = self.frame
     if not show then
         if f and f.visible then f.visible = false; f:Hide() end
@@ -648,7 +887,8 @@ end
 ---------------------------------------------------------------------------
 -- The run
 ---------------------------------------------------------------------------
-local RUN_EVENTS = { "BOSS_KILL", "ENCOUNTER_END", "PLAYER_DEAD", "PLAYER_MONEY", "CHAT_MSG_LOOT" }
+local RUN_EVENTS = { "BOSS_KILL", "ENCOUNTER_END", "PLAYER_DEAD", "PLAYER_MONEY", "CHAT_MSG_LOOT", "ZONE_CHANGED",
+    "ZONE_CHANGED_INDOORS" }
 local ITEM_LOADED = "GET_ITEM_INFO_RECEIVED" -- heard only while a looted item's price is waited for
 
 -- What the game's messages for your own loot start with, and how many of its item a message names: Instance Tracker's.
@@ -676,6 +916,11 @@ function D:RegisterRun()
         events:RegisterEvent("PLAYER_MONEY")
     end
     if p.showVendor or p.showAuction then events:RegisterEvent("CHAT_MSG_LOOT") end
+    -- In an instance of wings, the rooms you walk through say which wing you're in.
+    if self.wings then
+        events:RegisterEvent("ZONE_CHANGED")
+        events:RegisterEvent("ZONE_CHANGED_INDOORS")
+    end
 end
 
 -- Once a second while a run shows, on the second: the clock, and the rest when an event changed it. While Instance
@@ -744,6 +989,7 @@ function D:NewRun(name, map, t)
     self:SetStart(t)
     self:DropPending()
     if self.live then
+        self:FindWing(true)
         self:BuildList()
         self.dirty = true
         -- The run before may have been done, with the quest tracker back.
@@ -789,6 +1035,7 @@ function D:Enter(name, map)
     end
     self.live = true
     self:ReadBosses(map)
+    self:FindWing(true)
     self:BuildList()
     self:AwaitGroup(false)
     self:RegisterRun()
@@ -813,7 +1060,8 @@ function D:Leave(turnedOff)
     if IsSecret(ghost) then ghost = false end
     run.gh = (ghost or turnedOff) and true or nil
     self:StopClock()
-    self.bosses, self.byID, self.names, self.byName, self.list, self.wingOf = nil, nil, nil, nil, nil, nil
+    self.bosses, self.byID, self.names, self.byName, self.list = nil, nil, nil, nil, nil
+    self.wings, self.wingOf, self.core = nil, nil, nil
     self:RegisterRun()
     self:Update()
 end
@@ -866,23 +1114,21 @@ function D:Kill(id, name)
         diff[key] = at - old
     end
     if not old or at < old then best[key] = at end
-    if not self.open and not run.done and #self.bosses > 0 then
+    -- A boss of a wing says you're in that wing.
+    local wing = self.wingOf and self.wingOf[key]
+    if wing then run.wing = wing end
+    self:BuildList()
+    local core = self.core
+    if core and not run.done then
         -- Done once the final boss is dead (or every boss, should the game's order put an optional one last).
-        local done = run.kills[self.bosses[#self.bosses].key] ~= nil
-        if not done then
-            done = true
-            for _, boss in ipairs(self.bosses) do
-                if not run.kills[boss.key] then done = false; break end
-            end
-        end
-        if done then
+        if run.kills[core[#core]] or self.killed == #core then
             run.done = at
-            if best.total then run.total = at - best.total end
-            if not best.total or at < best.total then best.total = at end
+            local totalKey = self.totalKey
+            if best[totalKey] then run.total = at - best[totalKey] end
+            if not best[totalKey] or at < best[totalKey] then best[totalKey] = at end
             self:QuestTracker()
         end
     end
-    self:BuildList()
     -- Drawn by the next tick, with the clock, within the second.
     self.dirty = true
 end
@@ -955,7 +1201,12 @@ ns.Listen(D, { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA" }, function(self
     end
     local run = self.run
     if not self.live then return end
-    if event == "BOSS_KILL" then
+    if event == "ZONE_CHANGED" or event == "ZONE_CHANGED_INDOORS" then
+        if self:FindWing() then
+            self:BuildList()
+            self.dirty = true
+        end
+    elseif event == "BOSS_KILL" then
         self:Kill(a, b)
     elseif event == "ENCOUNTER_END" then
         if not IsSecret(success) and success == 1 then self:Kill(a, b) end
@@ -1006,6 +1257,7 @@ end
 
 -- Settings changed, or the profile did.
 function D:Apply()
+    Style(self.db.profile)
     if not self:IsEnabled() then return end
     if self.live then self:RegisterRun() end
     -- Dungeons, Raids and "Only in a group" may start or end a run, or stop waiting for a group.
@@ -1061,7 +1313,8 @@ function D.info.preview(frame)
         frame.hstDungeonTimer = v
         v:SetPoint("CENTER")
     end
-    local height = Paint(v, D.db.profile, SAMPLE_NAME, SampleList(), SAMPLE_RUN, SAMPLE_BEST, false, SAMPLE_SECONDS)
+    local height = Paint(v, D.db.profile, SAMPLE_NAME, SampleList(), SAMPLE_RUN, SAMPLE_BEST.total, false, SAMPLE_SECONDS,
+        3, #SAMPLE_LIST)
     v:SetScale(min(1, (W.PREVIEW_HEIGHT - 8) / height, (W.PREVIEW_WIDTH - 8) / v.width))
     W.Loop(frame, 60, function(t) PaintClock(v, SAMPLE_SECONDS + floor(t), false) end, 0)
 end
