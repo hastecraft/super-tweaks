@@ -38,7 +38,7 @@ I.defaults = { profile = {
     -- Tracking
     lootQuality = 2, keep = 300, auction = false,
     -- Chat
-    sayEnter = true, sayLeave = true,
+    sayEnter = true, sayLeave = true, sayLeaveGroup = false, sayFree = true, sayReset = true,
 }, global = { chars = {} } }
 
 function I:OnInitialize()
@@ -71,6 +71,11 @@ ns.LazyOptions(I, function(m)
                 sayEnter = ns.Option(profile, "toggle", "sayEnter", "Say it when you enter", 1,
                     { desc = "Names the instance and how many you've entered this hour." }),
                 sayLeave = ns.Option(profile, "toggle", "sayLeave", "Say what the run gave when you leave", 2),
+                sayLeaveGroup = ns.Option(profile, "toggle", "sayLeaveGroup", "Tell your party what the run gave", 3,
+                    { disabled = function() return not m.db.profile.sayLeave end }),
+                sayFree = ns.Option(profile, "toggle", "sayFree", "Say when you can enter another instance", 4),
+                sayReset = ns.Option(profile, "toggle", "sayReset", "Tell your group when you reset instances", 5,
+                    { desc = "As the group's leader." }),
             }),
         } },
     } }
@@ -114,17 +119,27 @@ end
 
 function I.Plural(n, one, many) return n .. " " .. (n == 1 and one or many) end
 
--- "Deadmines: 42m, 12.3k XP (17.6k an hour), 2g 14s, loot worth 5g 20s at auction, 48 kills, 1 death."
-function I.Summary(run, seconds)
+-- "Deadmines: 42m, 12.3k XP (17.6k an hour, 3.2 more runs to level 31), 2g 14s, loot worth 5g 20s at auction,
+-- 48 kills (256 XP each), 1 death." `toLevel` is the XP left to the next level, for a run you just left.
+function I.Summary(run, seconds, toLevel)
     seconds = seconds or run.d
     local parts = { I.Duration(seconds) }
     if run.xp > 0 then
         local rate = I.Rate(run.xp, seconds)
-        parts[#parts + 1] = ns.ShortNumber(run.xp) .. " XP" .. (rate and (" (" .. ns.ShortNumber(rate) .. " an hour)") or "")
+        local extra = rate and (ns.ShortNumber(rate) .. " an hour") or nil
+        if toLevel and toLevel > 0 then
+            local more = string.format("%.1f", toLevel / run.xp):gsub("%.0$", "")
+            local runs = more .. (more == "1" and " more run" or " more runs") .. " to level " .. (run.lv2 or run.lv) + 1
+            extra = extra and (extra .. ", " .. runs) or runs
+        end
+        parts[#parts + 1] = ns.ShortNumber(run.xp) .. " XP" .. (extra and (" (" .. extra .. ")") or "")
     end
     if run.g > 0 then parts[#parts + 1] = ns.Money(run.g, 12) end
     if run.av then parts[#parts + 1] = "loot worth " .. ns.Money(run.av, 12) .. " at auction" end
-    if run.k > 0 then parts[#parts + 1] = I.Plural(run.k, "kill", "kills") end
+    if run.k > 0 then
+        parts[#parts + 1] = I.Plural(run.k, "kill", "kills")
+            .. (run.xp > 0 and (" (" .. I.Commas(run.xp / run.k) .. " XP each)") or "")
+    end
     if run.dt > 0 then parts[#parts + 1] = I.Plural(run.dt, "death", "deaths") end
     return run.n .. ": " .. table.concat(parts, ", ") .. "."
 end
@@ -142,6 +157,12 @@ end
 -- game still counts those against its limits.
 ---------------------------------------------------------------------------
 local DAY, HOUR = 86400, 3600
+-- Raids the hourly limit doesn't count: Onyxia's Lair, Molten Core, Blackwing Lair, the Temple of Ahn'Qiraj and
+-- Naxxramas (Zul'Gurub and the Ruins of Ahn'Qiraj count).
+local NO_LIMIT = { [249] = true, [409] = true, [469] = true, [531] = true, [533] = true }
+-- Whether the hourly limit counts a run: nc is set on one you said wasn't a new instance.
+local function Counted(run) return not (run.nc or NO_LIMIT[run.map]) end
+I.Counted = Counted
 -- This character's entry in the saved data (made at first use), and its key; nil while the game doesn't know the name.
 function I:Character()
     HST:EnsureCharacterKey()
@@ -182,7 +203,7 @@ end
 
 -- A run about to be deleted that the limits still count stays counted.
 local function KeepCounted(char, run, now)
-    if (run.e or run.t) < now - HOUR then return end
+    if not Counted(run) or (run.e or run.t) < now - HOUR then return end
     local cleared = char.cleared
     if not cleared then cleared = {}; char.cleared = cleared end
     cleared[#cleared + 1] = run.e or run.t
@@ -200,6 +221,7 @@ function I:DeleteRun(char, run)
             break
         end
     end
+    self:WatchFree()
     self:Refresh()
     return true
 end
@@ -218,6 +240,7 @@ function I:ClearHistory(all)
             if live then char.runs[1] = live end
         end
     end
+    self:WatchFree()
     self:Refresh()
 end
 
@@ -235,7 +258,7 @@ function I:Entries(seconds, out)
                 -- No run lasts a day: those entered before that can't count.
                 if run.t < cutoff - DAY then break end
                 local e = run.e
-                local at = e and e >= cutoff and e or run.t >= cutoff and run.t or nil
+                local at = Counted(run) and (e and e >= cutoff and e or run.t >= cutoff and run.t) or nil
                 if at then
                     count = count + 1
                     if out then out[count] = at end
@@ -339,7 +362,9 @@ function I:CheckZone(login, reload)
         if self.run then return end
     end
     self:Leave()
-    if login then self:CloseStale() end
+    -- Outside: the game's lines for a full hour and for resets.
+    self.events:RegisterEvent("CHAT_MSG_SYSTEM")
+    if login then self:CloseStale(); self:WatchFree() end
 end
 
 -- Who stood in each group slot at the last roster look (I:Roster), by GUID.
@@ -374,6 +399,67 @@ end
 -- What's said in chat of the hour's count.
 function I:HourText()
     return self:Entries(3600) .. " of " .. self.db.profile.limitHour .. " instances this hour."
+end
+
+-- When each of the hour's entries frees its place, oldest first (I:Entries).
+local hourTimes = {}
+
+-- While the hour is full, a timer waits for the first place to free, to say you can go in again. `watch` makes stale
+-- timers do nothing.
+local watch = 0
+function I:WatchFree()
+    watch = watch + 1
+    if not self.db.profile.sayFree then return end
+    local limit = self.db.profile.limitHour
+    local count = self:Entries(3600, hourTimes)
+    if count < limit then return end
+    local mine = watch
+    local wait = hourTimes[count - limit + 1] + 3600 - time()
+    C_Timer.After(max(wait, 0) + 1, function()
+        if mine ~= watch or not self:IsEnabled() then return end
+        if self:Entries(3600) < limit then HST:Print("You can enter another instance now. " .. self:HourText()) end
+        self:WatchFree()
+    end)
+end
+
+-- A clickable link in your own chat: Instance Tracker's, with its action and a run's entry time.
+local LINK = "addon:" .. ADDON .. ":hit:"
+local function NotNewLink(run)
+    return " |cff71d5ff|H" .. LINK .. "notnew:" .. run.t .. "|h[Not a new instance]|h|r"
+end
+
+local function SendGroup(text)
+    local channel = IsInRaid() and "RAID" or IsInGroup() and "PARTY" or nil
+    if not channel then return end
+    local send = C_ChatInfo and C_ChatInfo.SendChatMessage or SendChatMessage
+    pcall(send, (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")), channel)
+end
+
+local TOO_MANY = TRANSFER_ABORT_TOO_MANY_INSTANCES or "You have entered too many instances recently."
+local RESET = Pattern(INSTANCE_RESET_SUCCESS or "%s has been reset.") .. "$"
+local RESET_INSIDE = Pattern(INSTANCE_RESET_FAILED or "Cannot reset %s.  There are players still inside the instance.") .. "$"
+
+-- The game's own lines outside instances: you can't enter another instance, or an instance was reset.
+function I:SystemMessage(message)
+    if message == TOO_MANY then
+        local limit = self.db.profile.limitHour
+        local count = self:Entries(3600, hourTimes)
+        local oldest = count > 0 and I.Duration(max(hourTimes[1] + 3600 - time(), 60)) or nil
+        if count >= limit then
+            local frees = I.Duration(max(hourTimes[count - limit + 1] + 3600 - time(), 60))
+            HST:Print(count .. " of " .. limit .. " instances this hour. A place frees in " .. frees .. ".")
+        else
+            HST:Print("The game counts more instances than the " .. count .. " of " .. limit .. " seen here this hour."
+                .. (oldest and (" The oldest here frees in " .. oldest .. ".") or ""))
+        end
+        return
+    end
+    if not self.db.profile.sayReset then return end
+    local name, inside = message:match(RESET), false
+    -- Not reset for those still inside; it is for everyone outside, and anyone who leaves.
+    if not name then name, inside = message:match(RESET_INSIDE), true end
+    if not (name and IsInGroup() and UnitIsGroupLeader("player")) then return end
+    SendGroup(name .. " has been reset." .. (inside and " Anyone still inside gets the new one once they leave." or ""))
 end
 
 -- While the run's copy of the instance isn't known, your casts (and the mobs you target) are watched until one says.
@@ -435,12 +521,16 @@ function I:Enter(name, kind, difficulty, mapID, login, reload)
         end)
     end
     local events = self.events
+    events:UnregisterEvent("CHAT_MSG_SYSTEM")
     events:RegisterUnitEvent("PLAYER_XP_UPDATE", "player")
     for _, event in ipairs(LIVE_EVENTS) do pcall(events.RegisterEvent, events, event) end
     if not run.cp then self:WatchCopy(true) end
     self:Roster()
-    if entered and p.sayEnter then
-        HST:Print((login and "Logged in inside " or "Entered ") .. name .. ". " .. self:HourText())
+    if entered then
+        self:WatchFree()
+        if p.sayEnter then
+            HST:Print((login and "Logged in inside " or "Entered ") .. name .. ". " .. self:HourText() .. NotNewLink(run))
+        end
     end
     self:Refresh()
 end
@@ -461,7 +551,14 @@ function I:Leave(turnedOff)
     if IsSecret(ghost) then ghost = false end
     -- Left as a ghost (or with the tweak turned off inside): coming back is the same run.
     run.gh = (ghost or turnedOff) and true or nil
-    if self.db.profile.sayLeave and not turnedOff and not ghost then HST:Print(I.Summary(run)) end
+    local p = self.db.profile
+    if p.sayLeave and not turnedOff and not ghost then
+        local xp, cap = Number(UnitXP("player")), Number(UnitXPMax("player"))
+        local summary = I.Summary(run, nil, xp and cap and cap > 0 and run.xp > 0 and (cap - xp) or nil)
+        HST:Print(summary)
+        if p.sayLeaveGroup and IsInGroup() and not IsInRaid() then SendGroup(summary) end
+    end
+    self:WatchFree()
     self:Refresh()
 end
 
@@ -491,16 +588,22 @@ function I:SampleXP()
     if gain > 0 then run.xp = run.xp + gain end
 end
 
--- Adds a member to the run's group, the first time they're seen.
-local function AddMember(run, name, class)
+-- Adds a member to the run's group the first time they're seen, and their level (l) as it goes up.
+local function AddMember(run, name, class, level)
     local grp = run.grp
     if grp then
-        for i = 1, #grp do if grp[i].n == name then return end end
+        for i = 1, #grp do
+            local m = grp[i]
+            if m.n == name then
+                if level and level > (m.l or 0) then m.l = level end
+                return
+            end
+        end
     else
         grp = {}
         run.grp = grp
     end
-    grp[#grp + 1] = { n = name, c = class }
+    grp[#grp + 1] = { n = name, c = class, l = level }
 end
 
 -- A party or raid member. Returns whether their name was known.
@@ -513,7 +616,8 @@ local function Member(run, unit, me)
     if name == me then return true end
     local _, class = UnitClass(unit)
     if IsSecret(class) or type(class) ~= "string" then class = nil end
-    AddMember(run, name, class)
+    local level = Number(UnitLevel(unit))
+    AddMember(run, name, class, level and level > 0 and level or nil)
     return true
 end
 
@@ -580,7 +684,7 @@ local function Merge(into, from)
             if not found then into.items[#into.items + 1] = { item[1], item[2] } end
         end
     end
-    if from.grp then for _, m in ipairs(from.grp) do AddMember(into, m.n, m.c) end end
+    if from.grp then for _, m in ipairs(from.grp) do AddMember(into, m.n, m.c, m.l) end end
     if from.maps then for _, map in ipairs(from.maps) do SeeMap(into, map) end end
 end
 
@@ -604,16 +708,63 @@ function I:LearnCopy(guid, mob)
     local n = #runs
     local before = runs[n] == run and runs[n - 1]
     if not (before and before.e and before.map == run.map and before.cp == copy) then return end
-    self:Touch()
-    Merge(before, run)
-    runs[n] = nil
-    before.e, before.gh, before.re, before.s = nil, nil, (before.re or 0) + 1, run.s
-    self.run = before
-    wipe(rosterNames)
+    self:MergeBack(runs, n)
     if self.db.profile.sayEnter then
         HST:Print("Same " .. run.n .. " as your last run, so it isn't counted. " .. self:HourText())
     end
+end
+
+-- Folds this character's run at `i` into the run before it, which goes on: the one you're inside, or one that's over.
+function I:MergeBack(runs, i)
+    local run, before = runs[i], runs[i - 1]
+    local live = run == self.run
+    if live then self:Touch() end
+    Merge(before, run)
+    table.remove(runs, i)
+    before.re, before.s = (before.re or 0) + 1, run.s
+    before.cp = before.cp or run.cp
+    if live then
+        before.e, before.gh = nil, nil
+        self.run = before
+        wipe(rosterNames)
+    else
+        before.e = run.e
+    end
+    self:WatchFree()
     self:Refresh()
+end
+
+-- "Not a new instance": the run entered at `t` is the instance of your run before it (merged back), or, with none
+-- of that instance just before, isn't counted.
+function I:NotNew(t)
+    local char = self:Character()
+    if not char then return end
+    local runs = char.runs
+    for i = #runs, 1, -1 do
+        local run = runs[i]
+        if run.t == t then
+            local before = runs[i - 1]
+            if before and before.map == run.map and before.e then
+                self:MergeBack(runs, i)
+                HST:Print("Added to your " .. run.n .. " run before it. " .. self:HourText())
+            elseif not run.nc then
+                run.nc = true
+                self:WatchFree()
+                self:Refresh()
+                HST:Print(run.n .. " isn't counted. " .. self:HourText())
+            end
+            return
+        end
+    end
+end
+
+-- Clicks on Instance Tracker's chat links.
+if EventRegistry then
+    EventRegistry:RegisterCallback("SetItemRef", function(_, link)
+        if type(link) ~= "string" or link:sub(1, #LINK) ~= LINK then return end
+        local t = tonumber(link:match("^notnew:(%d+)$", #LINK + 1))
+        if t and I:IsEnabled() then I:NotNew(t) end
+    end, I)
 end
 
 -- How many of its item a loot message names.
@@ -677,7 +828,9 @@ end
 
 ns.Listen(I, { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA" }, function(self, event, a, b)
     local run = self.run
-    if event == "PLAYER_ENTERING_WORLD" then
+    if event == "CHAT_MSG_SYSTEM" then
+        if not IsSecret(a) and type(a) == "string" then self:SystemMessage(a) end
+    elseif event == "PLAYER_ENTERING_WORLD" then
         -- Logging in or reloading closes runs the game ended inside; a reload inside goes on with the run.
         self:CheckZone(a or b, b)
     elseif event == "ZONE_CHANGED_NEW_AREA" then
@@ -758,6 +911,7 @@ end
 
 -- Settings changed, or the profile did: the window follows.
 function I:Apply()
+    if self:IsEnabled() then self:WatchFree() end
     if self.Window and self.Window.frame then self.Window.Apply() end
 end
 
