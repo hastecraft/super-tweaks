@@ -825,6 +825,15 @@ function D:Leave(turnedOff)
     self:Update()
 end
 
+-- Logged in (not a reload) with a run the game closed inside: you left it when it was last seen, so coming back in is
+-- a trip back, and a boss that died before dying again finds the copy was reset.
+function D:Relogged()
+    if self.live then return end
+    HST:EnsureCharacterKey()
+    local run = self.db.char.run
+    if run and run.left == nil and run.seen then run.left = run.seen end
+end
+
 -- Where you are: inside a dungeon or raid the run begins or continues; anywhere else it's left.
 function D:CheckZone()
     local inInstance, kind = IsInInstance()
@@ -981,6 +990,7 @@ function D:Loot(message)
 end
 
 ns.Listen(D, { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA" }, function(self, event, a, b, _, _, success)
+    if event == "PLAYER_ENTERING_WORLD" and a and not b then self:Relogged() end
     if event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" or event == "GROUP_ROSTER_UPDATE" then
         return self:CheckZone()
     end

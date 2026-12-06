@@ -327,15 +327,16 @@ function I:CloseStale()
     end
 end
 
--- Where you are: inside a dungeon or raid, a run begins or continues; anywhere else ends one.
-function I:CheckZone(login)
+-- Where you are: inside a dungeon or raid, a run begins or continues; anywhere else ends one. `relog` is a login that
+-- isn't a reload: logging out inside and back in may put you in another copy of the instance.
+function I:CheckZone(login, relog)
     local inInstance, kind = IsInInstance()
     if IsSecret(inInstance) or IsSecret(kind) then return end
     if inInstance and TRACKED[kind] then
         local name, _, _, difficulty, _, _, _, mapID = GetInstanceInfo()
         name, difficulty, mapID = Text(name), Text(difficulty), Number(mapID)
         if name and mapID then
-            self:Enter(name, kind, difficulty, mapID, login)
+            self:Enter(name, kind, difficulty, mapID, login, relog)
             if login then self:CloseStale() end
             return
         end
@@ -343,6 +344,8 @@ function I:CheckZone(login)
         if self.run then return end
     end
     self:Leave()
+    -- Outside, on any character: the game's line for a reset, which ends the runs of that instance.
+    self.events:RegisterEvent("CHAT_MSG_SYSTEM")
     if login then self:CloseStale() end
 end
 
@@ -372,7 +375,7 @@ local function SeeMap(run, map)
     maps[#maps + 1] = map
 end
 
-function I:Enter(name, kind, difficulty, mapID, login)
+function I:Enter(name, kind, difficulty, mapID, login, relog)
     local run = self.run
     if run and run.map == mapID then SeeMap(run, MapHere()); return end -- a zone change inside the same instance
     if run then self:Leave() end
@@ -381,7 +384,7 @@ function I:Enter(name, kind, difficulty, mapID, login)
         -- The game doesn't know your name yet (logging in): once more in a moment.
         if not self.retry then
             self.retry = true
-            C_Timer.After(2, function() self.retry = false; if self:IsEnabled() and not self.run then self:CheckZone(login) end end)
+            C_Timer.After(2, function() self.retry = false; if self:IsEnabled() and not self.run then self:CheckZone(login, relog) end end)
         end
         return
     end
@@ -393,6 +396,8 @@ function I:Enter(name, kind, difficulty, mapID, login)
     -- on a map it was seen on: another wing of it is another instance.
     -- A run that never ended (a reload or crash inside) continues wherever you stand in it.
     local here = MapHere()
+    -- Logged out inside and back in: you left it then, and coming back is a trip back in (a reset copy is another run).
+    if relog and last and last.e == nil then last.e = last.s end
     if last and last.map == mapID and not last.rs and (last.e or last.s) >= now - p.resume * 60
         and (not here or not last.maps or last.e == nil or Seen(last, here)) then
         run = last
@@ -434,7 +439,7 @@ function I:Enter(name, kind, difficulty, mapID, login)
         for _, event in ipairs(ID_EVENTS) do pcall(events.RegisterEvent, events, event) end
     end
     self:Roster()
-    if entered and p.sayEnter and not login then
+    if entered and p.sayEnter and (relog or not login) then
         local hour = self:Entries(3600)
         HST:Print("Entered " .. name .. ". " .. hour .. " of " .. p.limitHour .. " instances this hour.")
     end
@@ -463,15 +468,23 @@ function I:Leave(turnedOff)
     self:Refresh()
 end
 
--- "<instance> has been reset.": a run of it you're outside of is over, so going back in starts another.
+-- "<instance> has been reset.": a run of it you're outside of is over, so going back in starts another. That's every
+-- character's on the realm: one logged out inside comes back to the reset copy.
 function I:InstanceReset(message)
     local name = message:match(RESET)
-    local char = name and self:Character()
-    if not char then return end
-    local runs = char.runs
-    for i = #runs, 1, -1 do
-        local run = runs[i]
-        if run.e and run.n == name then run.rs = true; return end
+    if not name then return end
+    local realm = HST.db.keys.realm
+    for _, char in pairs(self.db.global.chars) do
+        if char.realm == realm then
+            local runs = char.runs
+            for i = #runs, 1, -1 do
+                local run = runs[i]
+                if run.n == name then
+                    if run ~= self.run then run.rs = true end
+                    break
+                end
+            end
+        end
     end
 end
 
@@ -698,8 +711,8 @@ ns.Listen(I, { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA" }, function(self
     if event == "CHAT_MSG_SYSTEM" then
         if not IsSecret(a) and type(a) == "string" then self:InstanceReset(a) end
     elseif event == "PLAYER_ENTERING_WORLD" then
-        -- Logging in or reloading inside an instance says nothing in chat, and closes runs the game ended inside.
-        self:CheckZone(a or b)
+        -- Reloading inside an instance says nothing in chat; logging in closes runs the game ended inside.
+        self:CheckZone(a or b, a and not b)
     elseif event == "ZONE_CHANGED_NEW_AREA" then
         self:CheckZone()
     elseif not run then
