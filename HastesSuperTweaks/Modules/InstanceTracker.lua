@@ -21,7 +21,7 @@ local I = HST:NewFeature("InstanceTracker", {
     examples = { "sayEnter", "sayLeave", "limitHour" },
     description = "Records each dungeon and raid run: how long it took, the XP, gold, kills, deaths, reputation and "
         .. "loot it gave, and who came along. Its window shows your runs, totals per instance, and how many instances "
-        .. "you've entered against the game's hourly and daily limits. /hit opens it.",
+        .. "you've entered against the game's hourly limit. /hit opens it.",
 })
 ns.InstanceTracker = I
 
@@ -34,7 +34,7 @@ I.defaults = { profile = {
     -- Window
     scale = 1, posX = nil, posY = nil, view = "runs", scope = "char", period = "all",
     -- Limits
-    limitHour = 5, limitDay = 30,
+    limitHour = 5,
     -- Tracking
     lootQuality = 2, keep = 300, auction = false,
     -- Chat
@@ -58,9 +58,7 @@ ns.LazyOptions(I, function(m)
             }),
             limits = ns.Section("Limits", 2, {
                 limitHour = ns.Option(profile, "range", "limitHour", "Instances an hour", 1, { min = 1, max = 20, step = 1,
-                    desc = "The game's limits on Classic realms are 5 instances an hour and 30 a day, counted across "
-                        .. "your characters on the realm." }, apply),
-                limitDay = ns.Option(profile, "range", "limitDay", "Instances a day", 2, { min = 1, max = 60, step = 1 }, apply),
+                    desc = "The game's limit is 5 instances an hour, counted across your characters on the realm." }, apply),
             }),
             tracking = ns.Section("Tracking", 3, {
                 lootQuality = ns.Option(profile, "select", "lootQuality", "Keep loot", 2,
@@ -143,7 +141,7 @@ end
 -- A character: runs, oldest first, and cleared, when the deleted runs of the last day count from (in no order): the
 -- game still counts those against its limits.
 ---------------------------------------------------------------------------
-local DAY = 86400
+local DAY, HOUR = 86400, 3600
 -- This character's entry in the saved data (made at first use), and its key; nil while the game doesn't know the name.
 function I:Character()
     HST:EnsureCharacterKey()
@@ -172,19 +170,19 @@ function I:Prune(char)
     end
 end
 
--- Forgets the deleted runs entered more than a day ago: no limit counts them any more.
+-- Forgets the deleted runs left more than an hour ago: the limit no longer counts them.
 local function ExpireCleared(char, now)
     local cleared = char.cleared
     if not cleared then return end
     for i = #cleared, 1, -1 do
-        if cleared[i] < now - DAY then table.remove(cleared, i) end
+        if cleared[i] < now - HOUR then table.remove(cleared, i) end
     end
     if #cleared == 0 then char.cleared = nil end
 end
 
 -- A run about to be deleted that the limits still count stays counted.
 local function KeepCounted(char, run, now)
-    if (run.e or run.t) < now - DAY then return end
+    if (run.e or run.t) < now - HOUR then return end
     local cleared = char.cleared
     if not cleared then cleared = {}; char.cleared = cleared end
     cleared[#cleared + 1] = run.e or run.t

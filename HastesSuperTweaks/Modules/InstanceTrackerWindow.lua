@@ -200,9 +200,6 @@ local function BuildLockout(band)
     card.hour:SetPoint("TOPRIGHT", -14, -11)
     card.pips = {}
     card.next = K.Text(card, "GameFontHighlightSmall", P.muted)
-    card.day = K.Text(card, "GameFontHighlightSmall", P.muted)
-    card.day:SetPoint("BOTTOMLEFT", 14, 11)
-    card.day:SetPoint("BOTTOMRIGHT", -14, 11)
     Win.lockout = card
 end
 
@@ -213,14 +210,14 @@ local function LayoutPips()
         local pip = card.pips[i]
         if not pip and i <= limit then
             pip = W.Dot(card, PIP, P.trackOff)
-            pip:SetPoint("LEFT", card, "TOPLEFT", 14 + (i - 1) * (PIP + PIP_GAP), -44)
+            pip:SetPoint("LEFT", card, "TOPLEFT", 14 + (i - 1) * (PIP + PIP_GAP), -48)
             card.pips[i] = pip
         end
         if pip then pip:SetShown(i <= limit) end
     end
     card.next:ClearAllPoints()
-    card.next:SetPoint("LEFT", card, "TOPLEFT", 14 + limit * (PIP + PIP_GAP) + 4, -44)
-    card.next:SetPoint("RIGHT", card, "TOPRIGHT", -14, -44)
+    card.next:SetPoint("LEFT", card, "TOPLEFT", 14 + limit * (PIP + PIP_GAP) + 4, -48)
+    card.next:SetPoint("RIGHT", card, "TOPRIGHT", -14, -48)
     card.pipCount = limit
 end
 
@@ -228,12 +225,11 @@ local function SetText(fs, text)
     if fs.shownText ~= text then fs.shownText = text; fs:SetText(text) end
 end
 
--- Counts the hour's and day's entries, lights the pips and says when the next place frees.
+-- Counts the hour's entries, lights the pips and says when the next place frees.
 local function PaintLockout()
     local card, p = Win.lockout, I.db.profile
     if card.pipCount ~= min(p.limitHour, PIP_MAX) then LayoutPips() end
     local hour = I:Entries(3600, hourTimes)
-    local day = I:Entries(86400)
     SetText(card.hour, hour .. " of " .. p.limitHour .. " this hour")
     for i = 1, card.pipCount do
         local pip = card.pips[i]
@@ -251,7 +247,6 @@ local function PaintLockout()
         text = (hour >= p.limitHour and "Full: a place frees in " or "The oldest frees in ") .. Duration(max(frees, 1))
     end
     SetText(card.next, text)
-    SetText(card.day, day .. " of " .. p.limitDay .. " in 24 hours, every character on this realm")
 end
 
 -- The tiles share what's left of the band, each after the one shown before it, as tall as the lockout card. Only
