@@ -169,9 +169,9 @@ end)
 ---------------------------------------------------------------------------
 local S = HST:NewFeature("MuteCustomSounds", {
     name = "Mute Custom Sounds", category = "sound", order = 2, enabledByDefault = false, unavailable = unavailable,
-    summary = "Mutes any game sounds you choose.", examples = { "weather", "fizzle", "list" },
-    description = "Mutes any game sounds by their sound file IDs, or rain and weather and the spell fizzle with a "
-        .. "switch. Its settings can play sounds by ID, to find the ones you want.",
+    summary = "Mutes any game sounds you choose.", examples = { "weather", "fizzle", "anvil", "list" },
+    description = "Mutes any game sounds by their sound file IDs, or rain and weather, the spell fizzle and anvils "
+        .. "with a switch. Its settings can play sounds by ID, to find the ones you want.",
 })
 ns.MuteCustomSounds = S
 
@@ -211,8 +211,8 @@ function S.Parse(text)
     return ids, count
 end
 
--- Sounds muted with a switch: the game's weather sounds, and the sound of a spell fizzling (failing or being
--- interrupted). Sound file IDs from the game's file list, checked against the weather and sound tables of WoW Forever
+-- Sounds muted with a switch: the game's weather sounds, the sound of a spell fizzling (failing or being
+-- interrupted), and anvils. Sound file IDs from the game's file list, checked against the weather and sound tables of WoW Forever
 -- (1.60.1) and Classic Era, which play some different files for the same weather.
 S.PRESETS = {
     { key = "weather", name = "Rain and weather", order = 1,
@@ -232,6 +232,14 @@ S.PRESETS = {
         desc = "The sound a spell makes when it fails or is interrupted, for every school of magic.",
         -- sound/spells/fizzle: holy, fire, nature, frost and shadow.
         ids = { 569772, 569773, 569774, 569775, 569776 } },
+    { key = "anvil", name = "Anvils", order = 3,
+        desc = "Hammering on anvils, yours and the smiths' in town, and the clanging inside smithies. "
+            .. "Mining and engineering use the same sounds, so they go quiet too.",
+        -- Sound kits BlackSmithing (sound/spells/tradeskills/blacksmithcrafting a-e) with blacksmithcompletea,
+        -- BlackSmith (sound/ambience/wmoambience/blacksmith, the smithy ambience), and Mining
+        -- (sound/spells/tradeskills/mininghit a-e), which town smiths hammering at anvils play through their working
+        -- emote (STATE_WORK_NOSHEATHE_MINING). Engineering's kit plays blacksmithcrafting a, b and c.
+        ids = { 569814, 569822, 569799, 569809, 569819, 569820, 537332, 569801, 569811, 569792, 569794, 569821 } },
 }
 
 function S:Wanted()
@@ -256,7 +264,7 @@ function S:Stop()
     self.playing = nil
 end
 
-Setup(S, { list = "", weather = false, fizzle = false }, function(s)
+Setup(S, { list = "", weather = false, fizzle = false, anvil = false }, function(s)
     local function profile() return s.db.profile end
     local function step(delta) return function() s:Play((s.testSound or 0) + delta) end end
     local function noTest() return not s.testSound end
