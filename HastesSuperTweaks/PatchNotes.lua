@@ -16,6 +16,13 @@ local HST = ns.HST
 -- that tweak's settings (its page at path, flashing the setting), so name one when it's about one tweak.
 HST.patchNotes = {
     {
+        version = "5.6.0", date = "2026-12-06",
+        new = {
+            { "Confirms Need, Greed and Disenchant rolls on bind-on-pickup items without asking.",
+                title = "Fast Loot: Skip the Bind Confirmation on Rolls", module = "FastLoot", setting = "rollBind" },
+        },
+    },
+    {
         version = "5.5.0", date = "2026-12-05",
         highlights = {
             { "Keeps your screen in color while you're dead or a ghost.",
