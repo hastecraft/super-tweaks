@@ -788,7 +788,7 @@ local function BuildRow(row)
         slot.empty:Hide()
         row.slots[i] = slot
     end
-    row.whisper = Win.RowButton(row, "Whisper")
+    row.whisper = Win.RowButton(row, "Whisper", "Whisper")
     row.whisper:SetScript("OnClick", function()
         local e = row.entry
         if not e then return end
@@ -796,7 +796,7 @@ local function BuildRow(row)
         local sent = G.Whisper(e.leader, e.solo and p.playerWhisper or p.groupWhisper, e.activity)
         if sent then Win.Status("Whispered " .. e.leader) end
     end)
-    row.invite = Win.RowButton(row, "Invite")
+    row.invite = Win.RowButton(row, "Invite", "Invite")
     row.invite:SetScript("OnClick", function()
         local e = row.entry
         if not e or e.leader == "" then return end
@@ -808,13 +808,11 @@ local function BuildRow(row)
         b:HookScript("OnEnter", function()
             row.over = true
             list:PaintTint(row)
-            if row.entry then Tooltip(row, row.entry) end
         end)
         b:HookScript("OnLeave", function()
             if not row:IsMouseOver() then
                 row.over = false
                 list:PaintTint(row)
-                GameTooltip:Hide()
             end
         end)
     end
@@ -1161,7 +1159,7 @@ function F.Build(page)
             { key = "members", title = "Members", width = 180 },
             { key = "level", title = "Level", width = 64, justify = "CENTER" },
             { key = "seen", title = "Listed", width = 64, justify = "RIGHT" },
-            { key = "actions", width = 140, noSort = true },
+            { key = "actions", width = 72, noSort = true },
         },
         build = BuildRow,
         place = PlaceRow,
