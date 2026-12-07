@@ -15,7 +15,7 @@ local G = HST:NewFeature("GroupFinder", {
     summary = "A Looking For Group window that sorts and filters groups.",
     examples = { "searchOnOpen", "groupWhisper", "sendWhispers" },
     description = "Opens its own window in place of the Looking For Group window. Find shows each group's members "
-        .. "with their classes, levels and roles, filters by the role they need, playstyle and level, and marks new "
+        .. "with their classes, levels and roles, filters by the role a group needs or a player plays, by playstyle and level, and marks new "
         .. "listings. My Listing lists you in one click. Who has quick filters and sortable columns. Double-click a "
         .. "player to invite them, or a group to whisper its leader.",
 })
@@ -33,7 +33,7 @@ local defaults = {
     scale = 1, width = 880, height = 580, locked = false, lastTab = "find",
     -- Find
     searchOnOpen = true, markNew = true, category = 0, activities = {}, allLevels = false, show = "both",
-    need = {}, playstyles = {}, hideFull = true, sortKey = "best", sortReverse = false,
+    need = {}, plays = {}, playstyles = {}, hideFull = true, sortKey = "best", sortReverse = false,
     -- My Listing
     listCategory = 0, listActivities = {}, listPlaystyle = 2, newPlayers = false,
     -- Who

@@ -224,9 +224,10 @@ local function Passes(e)
     if p.show == "groups" and e.solo then return false end
     if p.show == "players" and not e.solo then return false end
     if p.hideFull and e.full then return false end
-    local need = p.need
-    if need.TANK or need.HEALER or need.DAMAGER then
-        if not ((need.TANK and e.needTank) or (need.HEALER and e.needHealer) or (need.DAMAGER and e.needDps)) then
+    -- A group needs the roles picked under "Groups that need"; a player plays one picked under "Players who play".
+    local roles = e.solo and p.plays or p.need
+    if roles.TANK or roles.HEALER or roles.DAMAGER then
+        if not ((roles.TANK and e.needTank) or (roles.HEALER and e.needHealer) or (roles.DAMAGER and e.needDps)) then
             return false
         end
     end
@@ -948,22 +949,30 @@ function F.PaintClear()
     F.clearActivities:SetShown(chosen ~= nil and next(chosen) ~= nil)
 end
 
+local NO_CHIPS = {}
 local function LayoutRail()
     if not rail then return end
     local p = G.db.profile
     local width = RAIL - 26
     local y = -10
     for _, section in ipairs(F.sections) do
-        section.label:ClearAllPoints()
-        section.label:SetPoint("TOPLEFT", rail.child, "TOPLEFT", 12, y)
-        y = y - 18
-        if section.select then
-            section.select:ClearAllPoints()
-            section.select:SetPoint("TOPLEFT", rail.child, "TOPLEFT", 12, y)
-            section.select:SetWidth(width)
-            y = y - section.select:GetHeight() - 12
-        else
-            y = y - Win.FlowChips(section.chips, rail.child, 12, y, width) - 12
+        -- A role filter for groups or players shows only while they're shown.
+        local shown = not section.only or p.show == "both" or p.show == section.only
+        section.label:SetShown(shown)
+        if section.select then section.select:SetShown(shown) end
+        for _, chip in ipairs(section.chips or NO_CHIPS) do chip:SetShown(shown) end
+        if shown then
+            section.label:ClearAllPoints()
+            section.label:SetPoint("TOPLEFT", rail.child, "TOPLEFT", 12, y)
+            y = y - 18
+            if section.select then
+                section.select:ClearAllPoints()
+                section.select:SetPoint("TOPLEFT", rail.child, "TOPLEFT", 12, y)
+                section.select:SetWidth(width)
+                y = y - section.select:GetHeight() - 12
+            else
+                y = y - Win.FlowChips(section.chips, rail.child, 12, y, width) - 12
+            end
         end
     end
     F.clearActivities:ClearAllPoints()
@@ -1020,8 +1029,8 @@ local function BuildRail(page)
     W.Line(edge, true)
 
     F.sections = {}
-    local function Section(label, list, select)
-        local section = { label = Win.Label(rail.child, label), chips = list, select = select }
+    local function Section(label, list, select, only)
+        local section = { label = Win.Label(rail.child, label), chips = list, select = select, only = only }
         F.sections[#F.sections + 1] = section
     end
 
@@ -1058,15 +1067,19 @@ local function BuildRail(page)
 
     local roleNames = {}
     for i, role in ipairs(G.ROLE_ORDER) do roleNames[i] = G.ROLE_NAMES[role] end
-    Section("Room for", nil, Dropdown(G.ROLE_ORDER, roleNames, "need"))
     Section("Show", nil, Dropdown({ "both", "groups", "players" }, { "Everyone", "Groups", "Players" }, nil,
-        function(p) return p.show end, function(p, key) p.show = key end))
+        function(p) return p.show end, function(p, key)
+            p.show = key
+            LayoutRail()
+        end))
+    Section("Groups that need", nil, Dropdown(G.ROLE_ORDER, roleNames, "need"), "groups")
+    Section("Players who play", nil, Dropdown(G.ROLE_ORDER, roleNames, "plays"), "players")
     local styleNames = {}
     for i, value in ipairs(G.PLAYSTYLES) do styleNames[i] = G.PlaystyleName(value) end
     Section("Playstyle", nil, Dropdown(G.PLAYSTYLES, styleNames, "playstyles"))
     Section("Groups", {
         AddChip("Hide full", function(p) return p.hideFull end, function(p) p.hideFull = not p.hideFull end),
-    })
+    }, nil, "groups")
     local levels = Win.Chip(rail.child, "All levels", function()
         local p = G.db.profile
         p.allLevels = not p.allLevels
