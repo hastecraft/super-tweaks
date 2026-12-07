@@ -305,6 +305,18 @@ local function SetActivity(f, id)
     if path then f.art:SetTexture(path) end
     f:SetShown(path ~= nil)
 end
+-- As a checkbox: in color with an accent ring and dot while picked, gray while not (in color while lit).
+local function SetPicked(f, on, lit)
+    local color = on or lit
+    f.art:SetDesaturated(not color)
+    f.art:SetAlpha(color and 1 or 0.55)
+    W.Paint(f.ring, on and P.accent or lit and P.bright or P.line)
+    if on and not f.dot then
+        f.dot = W.Dot(f, 7, P.accent, nil, "OVERLAY", 2)
+        f.dot:SetPoint("BOTTOMRIGHT", 1, -1)
+    end
+    if f.dot then f.dot:SetShown(on) end
+end
 function Win.ActivityIcon(parent, size)
     local f = CreateFrame("Frame", nil, parent)
     f:SetSize(size, size)
@@ -318,6 +330,7 @@ function Win.ActivityIcon(parent, size)
     f.ring = W.Ring(f, size, P.line, "OVERLAY")
     f.ring:SetPoint("CENTER")
     f.SetActivity = SetActivity
+    f.SetPicked = SetPicked
     f:Hide()
     return f
 end

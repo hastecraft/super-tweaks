@@ -889,8 +889,7 @@ local function PaintActivityRow(r)
     local p = G.db.profile
     local chosen = p.activities[p.category]
     local on = chosen and chosen[r.id] or false
-    r.check:SetShown(on)
-    r.box:SetRim(on and P.accent or P.line)
+    r.icon:SetPicked(on, r.lit)
     W.Paint(r.label, on and P.bright or r.lit and P.text or P.body)
     local n = activityCounts[r.id]
     r.count:SetText(n and n > 0 and n or "")
@@ -901,17 +900,11 @@ local function ActivityRow(i)
     if r then return r end
     r = CreateFrame("Button", nil, rail.child)
     r:SetHeight(22)
-    local square = CreateFrame("Frame", nil, r)
-    square:SetSize(12, 12)
-    r.box = K.Box(square, P.field, P.line, { radius = 3 })
-    square:SetPoint("LEFT", 2, 0)
-    r.check = W.Fill(square, P.accent, "ARTWORK")
-    r.check:SetPoint("TOPLEFT", 3, -3)
-    r.check:SetPoint("BOTTOMRIGHT", -3, 3)
-    r.icon = Win.ActivityIcon(r, 16)
-    r.icon:SetPoint("LEFT", square, "RIGHT", 6, 0)
+    -- The activity's icon is its checkbox.
+    r.icon = Win.ActivityIcon(r, 18)
+    r.icon:SetPoint("LEFT", 2, 0)
     r.label = K.Text(r, "GameFontHighlightSmall", P.body)
-    r.label:SetPoint("LEFT", square, "RIGHT", 28, 0)
+    r.label:SetPoint("LEFT", 28, 0)
     r.label:SetPoint("RIGHT", -64, 0)
     r.label:SetWordWrap(false)
     r.levels = K.Text(r, "GameFontHighlightSmall", P.muted, "RIGHT")
