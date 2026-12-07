@@ -112,7 +112,8 @@ ns.Configure(M, defaults, function(self)
     for i, kind in ipairs(self.KINDS) do macros[kind.key] = toggle(kind.key, kind.macro, i) end
     macros.eatdrink.desc = "Eats and drinks in one click. In combat it uses a Healthstone with a mana potion, or a "
         .. "healing potion alone."
-    macros.pet.desc = "Hunters: feeds your pet the best food it eats from your bags, while it's out."
+    macros.pet.desc = "Hunters: feeds your pet the best food it eats from your bags, while it's out. Food a quest "
+        .. "in your log asks for is never fed."
     macros.mainhand.desc = "Puts your best sharpening stone (edged weapons) or weightstone (blunt ones), oil or poison "
         .. "on your main hand weapon."
     macros.offhand.desc = "The same for your off hand weapon."
@@ -287,8 +288,8 @@ end
 M.items, M.awaiting = {}, {}
 -- What an item is: { kind, level (required), ilvl, conjured, buff }, false for anything else, nil until loaded. Weapon
 -- buffs (kind "weapon") also have coat (what it is), fits and undead. For hunters, food a pet might eat has diet (its
--- food type, or true where only the game can tell) and raw (meat and fish you'd rather not eat), and is kind "petfood"
--- when it's nothing else.
+-- food type, or true where only the game can tell), raw (meat and fish you'd rather not eat) and name (to find it in
+-- your quests), and is kind "petfood" when it's nothing else.
 function M:Classify(itemID)
     local known = self.items[itemID]
     if known ~= nil then return known end
@@ -329,6 +330,7 @@ function M:Classify(itemID)
     end
     local item = kind and { kind = kind, level = level or 0, ilvl = ilvl or 0, itemID = itemID, diet = diet, raw = raw } or false
     if enchant then item.coat, item.fits, item.undead = enchant.coat, enchant.fits, enchant.undead == true end
+    if diet then item.name = name end
     if item and (kind == "food" or kind == "drink") then
         local lines = TooltipLines(itemID)
         if not lines then self.awaiting[itemID] = true; return nil end
@@ -453,6 +455,45 @@ function M:Eats(item, diet)
     return type(item.diet) == "number" and Bit(diet, item.diet - 1)
 end
 
+-- The events only some macros need, listened to only while those are kept: your pet changing, leveling (the best food
+-- for it goes by its level) and its happiness, and your quests changing (hunters), and your weapons changing (see
+-- Watch). watched skips registering what already is.
+local watched = {}
+local function Follow(frame, event, on, unit)
+    on = on and true or false
+    if (watched[event] or false) == on then return end
+    watched[event] = on
+    if not on then frame:UnregisterEvent(event) elseif unit then frame:RegisterUnitEvent(event, unit) else frame:RegisterEvent(event) end
+end
+
+-- Whether a quest in your log asks for this pet food: its name is in one of the quest log's item objectives (as Sell
+-- Clutter keeps them). The objectives are read the first time it's asked after your quests change (QUEST_ACCEPTED,
+-- QUEST_REMOVED), and the answers kept until then. While some quests' data is still loading (it's asked for once a
+-- session), QUEST_LOG_UPDATE says when to read them again.
+M.questFood, M.questsAsked = {}, {}
+local LoadQuest = C_QuestLog and C_QuestLog.RequestLoadQuestByID
+function M:QuestNeeds(item)
+    local needs = self.questFood[item.itemID]
+    if needs ~= nil then return needs end
+    if not self.objectives then
+        local objectives, complete, missing = ns.QuestItemObjectives()
+        self.objectives = objectives
+        Follow(self.events, "QUEST_LOG_UPDATE", not complete)
+        for _, questID in ipairs(LoadQuest and missing or {}) do
+            if not self.questsAsked[questID] then self.questsAsked[questID] = true; LoadQuest(questID) end
+        end
+    end
+    needs = false
+    local name = item.name
+    if type(name) == "string" and name ~= "" then
+        for _, text in ipairs(self.objectives) do
+            if text:find(name, 1, true) then needs = true; break end
+        end
+    end
+    self.questFood[item.itemID] = needs
+    return needs
+end
+
 -- The best usable item of each kind in your bags: kind -> itemID, with your pet's food and each hand's weapon buff
 -- (pet, mainhand, offhand). This runs after every bag change, so a slot whose item is already known to be something
 -- else (most of them) is passed over by its ID alone; only candidates have their stack size read, through one item
@@ -502,7 +543,8 @@ function M:Choose()
                 if not other or self:Better(item, count, other, counts[other.itemID]) then best[kind] = item end
             end
             -- Your pet can eat food you're too low to eat; what matters is its level (see BetterForPet).
-            if petLevel and item.diet and not (item.raw and p.petKeepRaw) and self:Eats(item, diet) then
+            if petLevel and item.diet and not (item.raw and p.petKeepRaw) and self:Eats(item, diet)
+                and not self:QuestNeeds(item) then
                 local other = best.pet
                 if not other or self:BetterForPet(item, count, other, counts[other.itemID], petLevel) then best.pet = item end
             end
@@ -677,15 +719,6 @@ function M:Mood()
     if mood and last and mood < last and self.MOODS[mood] then HST:Print(self.MOODS[mood]) end
 end
 
--- The events only some macros need, listened to only while those are kept: your pet changing, leveling (the best food
--- for it goes by its level) and its happiness (hunters), and your weapons changing. watched skips registering what already is.
-local watched = {}
-local function Follow(frame, event, on, unit)
-    on = on and true or false
-    if (watched[event] or false) == on then return end
-    watched[event] = on
-    if not on then frame:UnregisterEvent(event) elseif unit then frame:RegisterUnitEvent(event, unit) else frame:RegisterEvent(event) end
-end
 function M:Watch()
     local frame = self.events
     if not frame then return end
@@ -694,6 +727,11 @@ function M:Watch()
     Follow(frame, "UNIT_PET", hunter, "player")
     Follow(frame, "UNIT_LEVEL", hunter, "pet")
     Follow(frame, "UNIT_HAPPINESS", hunter and p.petMood, "pet")
+    Follow(frame, "QUEST_ACCEPTED", hunter)
+    Follow(frame, "QUEST_REMOVED", hunter)
+    if not hunter then Follow(frame, "QUEST_LOG_UPDATE", false) end
+    self.objectives = nil
+    wipe(self.questFood)
     Follow(frame, "PLAYER_EQUIPMENT_CHANGED", on and (p.mainhand or p.offhand))
     self.handsRead, self.mood = false, hunter and p.petMood and PetMood() or nil
     if on then self:Ranks() end
@@ -705,10 +743,11 @@ function M:Refresh()
     self:Queue()
 end
 
--- GET_ITEM_INFO_RECEIVED is added while an item is awaited (see Write), and the pet and weapon events while the macros
--- that need them are kept (see Watch).
+-- GET_ITEM_INFO_RECEIVED is added while an item is awaited (see Write), the pet, quest and weapon events while the
+-- macros that need them are kept (see Watch), and QUEST_LOG_UPDATE while quest data loads (see QuestNeeds).
 -- Leaving combat and coming back to life (PLAYER_ALIVE also comes on releasing, still a ghost) write what waited.
 local RESUME = { PLAYER_REGEN_ENABLED = true, PLAYER_ALIVE = true, PLAYER_UNGHOST = true }
+local QUESTS = { QUEST_ACCEPTED = true, QUEST_REMOVED = true, QUEST_LOG_UPDATE = true }
 ns.Listen(M, { "BAG_UPDATE_DELAYED", "PLAYER_LEVEL_UP", "PLAYER_REGEN_ENABLED", "PLAYER_ALIVE", "PLAYER_UNGHOST",
     "SKILL_LINES_CHANGED", "UPDATE_MACROS" },
     function(self, event, arg)
@@ -724,6 +763,10 @@ ns.Listen(M, { "BAG_UPDATE_DELAYED", "PLAYER_LEVEL_UP", "PLAYER_REGEN_ENABLED", 
             -- Another pet, or none: what it eats is asked again.
             wipe(self.eats)
             if self.db.profile.petMood then self.mood = PetMood() end
+        elseif QUESTS[event] then
+            -- What your quests ask for is read again when next needed.
+            self.objectives = nil
+            wipe(self.questFood)
         elseif event == "PLAYER_EQUIPMENT_CHANGED" then
             if not HANDS[arg] then return end
             self.handsRead = false
@@ -749,6 +792,6 @@ end
 -- Every event was unregistered: what they'd have kept up to date is read again when it's turned back on (another pet
 -- may have been called in the meantime).
 function M:OnUnlisten()
-    wipe(watched); wipe(verifiedBody); wipe(verifiedIcon); wipe(self.eats)
-    self.itemEvents, self.eatsLevel = nil, nil
+    wipe(watched); wipe(verifiedBody); wipe(verifiedIcon); wipe(self.eats); wipe(self.questFood)
+    self.itemEvents, self.eatsLevel, self.objectives = nil, nil, nil
 end

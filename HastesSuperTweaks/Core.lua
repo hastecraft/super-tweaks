@@ -1103,6 +1103,61 @@ function ns.OutlineDesc(slug)
         or "Match EllesmereUI follows EllesmereUI's font outline."
 end
 
+-- The text of every item objective in your quest log, finished or not: Sell Clutter keeps an item named in one, and
+-- Feed Pet doesn't feed it, until the quest is turned in. Missing data is tracked separately from an empty, loaded objective list. Classic Era leaves the quests
+-- under a collapsed header out of the log's entries (its count of quests has them all): hidden says some are. On WoW
+-- Forever a collapsed header with no quest listed after it says the same.
+function ns.QuestItemObjectives()
+    local texts, missing, complete, seen = {}, {}, true, 0
+    local Q = C_QuestLog or {}
+    local count = Q.GetNumQuestLogEntries or GetNumQuestLogEntries
+    local entries, quests = 0, 0
+    if count then entries, quests = count() end
+    -- folded: the header before is collapsed and no quest has followed it yet.
+    local folded, unlisted = false, false
+    for i = 1, entries or 0 do
+        local questID, header
+        if Q.GetInfo then
+            local info = Q.GetInfo(i)
+            if info then
+                questID, header = info.questID, info.isHeader
+                if header then
+                    if folded then unlisted = true end
+                    folded = info.isCollapsed == true
+                end
+            end
+        elseif GetQuestLogTitle then
+            local _, _, _, isHeader, _, _, _, id = GetQuestLogTitle(i)
+            questID, header = id, isHeader
+        end
+        if not header then
+            folded = false
+            seen = seen + 1
+            if Q.GetQuestObjectives and questID and questID > 0 then
+                local objectives = Q.GetQuestObjectives(questID)
+                if not objectives then complete = false; missing[#missing + 1] = questID end
+                for _, objective in ipairs(objectives or {}) do
+                    local text = objective.text
+                    if IsSecret(text) or type(text) ~= "string" or text == "" then
+                        complete = false
+                        missing[#missing + 1] = questID
+                    elseif objective.type == "item" then texts[#texts + 1] = text end
+                end
+            elseif GetNumQuestLeaderBoards and GetQuestLogLeaderBoard then
+                local n = GetNumQuestLeaderBoards(i)
+                if n == nil then complete = false end
+                for j = 1, n or 0 do
+                    local text, kind = GetQuestLogLeaderBoard(j, i)
+                    if IsSecret(text) or type(text) ~= "string" or text == "" then complete = false
+                    elseif kind == "item" then texts[#texts + 1] = text end
+                end
+            else complete = false end
+        end
+    end
+    if folded then unlisted = true end
+    return texts, complete, missing, unlisted or (not Q.GetInfo and (quests or 0) > seen)
+end
+
 -- Questie's QuestXP module, whose GetQuestLogRewardXP estimates rewards the game doesn't provide.
 -- Looked up until found, then kept.
 local questie

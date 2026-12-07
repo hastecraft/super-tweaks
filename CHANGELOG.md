@@ -2,6 +2,27 @@
 
 Generated from `HastesSuperTweaks/PatchNotes.lua` by `tools/changelog.py`; don't edit it by hand. The same notes show in game: click the version beside the settings window's title.
 
+## 6.1.0 (2026-12-07)
+
+### New Features
+
+- Group Finder: Icon Filters. Filter by class, by the role a group needs or a player plays, and by playstyle, with icon buttons. Click a section's header to fold it away.
+- Group Finder: Groups I Can Join. Shows only groups that aren't full, have room for a role your class can take, and run something for your level.
+
+### Changes
+
+- Group Finder: activities show their dungeon or raid icon. Click the icon to pick the activity.
+- Group Finder: group rows show where the group is, and "Clear filters" turns every filter off.
+- Group Finder: Whisper and Invite are icons on the row you point at.
+- Group Finder: searches again when you open it after your group changed.
+- Close and clear buttons are an X in a circle, and title bar close buttons are as big as the cog beside them.
+
+### Bug Fixes
+
+- Group Finder: you can write a note when you list your group.
+- Group Finder: activities you picked stay picked when your listing updates.
+- Consumable Macros: Feed Pet no longer feeds your pet food a quest in your log asks for.
+
 ## 6.0.0 (2026-12-06)
 
 ### New Features
