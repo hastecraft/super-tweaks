@@ -13,7 +13,7 @@ local Read = G.Read
 local IsSecret = ns.IsSecret
 local floor, max, min = math.floor, math.max, math.min
 local K, P
-local RAIL = 230
+local RAIL = 240
 local TOOLBAR = 40
 local ROW_H = 40
 local SEARCH_TIMEOUT = 10
@@ -233,6 +233,16 @@ local function Passes(e)
     end
     local styles = p.playstyles
     if next(styles) and not styles[e.playstyle] then return false end
+    -- A player of a class picked, or a group with one.
+    local classes = p.classes
+    if next(classes) then
+        local found = false
+        for i = 1, e.count do
+            local class = e.members[i] and e.members[i].class
+            if class and classes[class] then found = true; break end
+        end
+        if not found then return false end
+    end
     if filterText ~= "" and not SearchText(e):find(filterText, 1, true) then return false end
     return true
 end
@@ -850,7 +860,7 @@ local function PlaceRow(row, l)
 end
 
 ---------------------------------------------------------------------------
--- The rail: role, show, playstyle and hide filters, and the category's activities.
+-- The rail: show, role, class, playstyle and hide filters, and the category's activities.
 ---------------------------------------------------------------------------
 local chips = {}
 local activityRows = {}
@@ -969,7 +979,7 @@ local function LayoutRail()
                 section.select:SetWidth(width)
                 y = y - section.select:GetHeight() - 12
             else
-                y = y - Win.FlowChips(section.chips, rail.child, 12, y, width) - 12
+                y = y - Win.FlowChips(section.chips, rail.child, 12, y, width, section.gap) - 12
             end
         end
     end
@@ -1028,53 +1038,44 @@ local function BuildRail(page)
 
     F.sections = {}
     local function Section(label, list, select, only)
-        local section = { label = Win.Label(rail.child, label), chips = list, select = select, only = only }
+        local section = { label = Win.Label(rail.child, label), chips = list, select = select, only = only,
+            gap = list and list.gap }
         F.sections[#F.sections + 1] = section
     end
 
-    -- A dropdown. keys and names: its entries in order. With a set (a profile table), several can be picked, and
-    -- none picked reads "Any"; else get() and set(key) hold the one picked.
-    local function Dropdown(keys, names, set, get, put)
-        local values = {}
-        for i, key in ipairs(keys) do values[key] = names[i] end
-        local source = { getEntries = function() return values, keys end }
-        if set then
-            source.isChosen = function(key) return G.db.profile[set][key] == true end
-            source.onSelect = function(key)
+    -- Icons that toggle the keys of a profile set: art(key) is the icon, tip(key) its name.
+    local function Toggles(set, keys, art, tip, pixel)
+        local list = { gap = 2 }
+        for _, key in ipairs(keys) do
+            local c = Win.IconToggle(rail.child, art(key), pixel, function()
                 local t = G.db.profile[set]
                 t[key] = not t[key] or nil
                 FilterChanged()
-            end
-        else
-            source.getValue = function() return get(G.db.profile) end
-            source.onSelect = function(key)
-                put(G.db.profile, key)
-                FilterChanged()
-            end
+            end)
+            c.tipTitle = tip(key)
+            c.isOn = function(p) return p[set][key] == true end
+            chips[#chips + 1] = c
+            list[#list + 1] = c
         end
-        local d = W.Select(rail.child, source)
-        function d:Refresh()
-            if not set then return self:SetText(values[get(G.db.profile)] or "") end
-            local picked, chosen = {}, G.db.profile[set]
-            for _, key in ipairs(keys) do if chosen[key] then picked[#picked + 1] = values[key] end end
-            self:SetText(#picked > 0 and table.concat(picked, ", ") or "Any")
-        end
-        selects[#selects + 1] = d
-        return d
+        return list
     end
+    local function RoleArt(role) return G.ROLE_ATLAS[role] end
+    local function RoleName(role) return G.ROLE_NAMES[role] end
 
-    local roleNames = {}
-    for i, role in ipairs(G.ROLE_ORDER) do roleNames[i] = G.ROLE_NAMES[role] end
-    Section("Show", nil, Dropdown({ "both", "groups", "players" }, { "Everyone", "Groups", "Players" }, nil,
-        function(p) return p.show end, function(p, key)
-            p.show = key
+    local show = K.Pills(rail.child, { { "both", "Everyone" }, { "groups", "Groups" }, { "players", "Players" } },
+        function(key)
+            G.db.profile.show = key
             LayoutRail()
-        end))
-    Section("Groups that need", nil, Dropdown(G.ROLE_ORDER, roleNames, "need"), "groups")
-    Section("Players who play", nil, Dropdown(G.ROLE_ORDER, roleNames, "plays"), "players")
-    local styleNames = {}
-    for i, value in ipairs(G.PLAYSTYLES) do styleNames[i] = G.PlaystyleName(value) end
-    Section("Playstyle", nil, Dropdown(G.PLAYSTYLES, styleNames, "playstyles"))
+            FilterChanged()
+        end, 22, true)
+    function show:Refresh() self:Choose(G.db.profile.show) end
+    selects[#selects + 1] = show
+    Section("Show", nil, show)
+    Section("Groups that need", Toggles("need", G.ROLE_ORDER, RoleArt, RoleName), nil, "groups")
+    Section("Players who play", Toggles("plays", G.ROLE_ORDER, RoleArt, RoleName), nil, "players")
+    Section("Class", Toggles("classes", G.CLASSES, G.ClassAtlas, G.ClassName))
+    Section("Playstyle", Toggles("playstyles", G.PLAYSTYLES, function(value) return G.PLAYSTYLE_ART[value] end,
+        G.PlaystyleName, true))
     Section("Groups", {
         AddChip("Hide full", function(p) return p.hideFull end, function(p) p.hideFull = not p.hideFull end),
     }, nil, "groups")

@@ -83,6 +83,28 @@ INVITE_PATH = (
 )
 
 
+# Group Finder's playstyle filters (16x16 view box, drawn for this addon): an open book for Learning, a cup on a
+# saucer for Relaxed, a lightning bolt for Competitive and a crown for Expert.
+PLAYSTYLE_PATHS = {
+    'Learning': (
+        'M1 3C3.5 2.2 6 2.4 7.5 3.6V14C6 12.8 3.5 12.6 1 13.4Z'
+        'M8.5 3.6C10 2.4 12.5 2.2 15 3V13.4C12.5 12.6 10 12.8 8.5 14Z'
+    ),
+    'Relaxed': (
+        'M1.5 4.5H11.5V8.5A4 4 0 0 1 7.5 12.5H5.5A4 4 0 0 1 1.5 8.5Z'
+        'M11.5 5.25H12.75A2.5 2.5 0 0 1 12.75 10.25H11.05L11.45 8.75H12.75A1 1 0 0 0 12.75 6.75H11.5Z'
+        'M0.5 13.75H14.5V15.25H0.5Z'
+        'M4.25 0.5H5.75V3H4.25Z'
+        'M7.25 0.5H8.75V3H7.25Z'
+    ),
+    'Competitive': 'M9.5 0.5L2.5 9H7.2L6 15.5L13.5 6.5H8.8Z',
+    'Expert': (
+        'M1 4.5L4.6 7.8L8 2.5L11.4 7.8L15 4.5L13.6 11.8H2.4Z'
+        'M2.4 13H13.6V14.8H2.4Z'
+    ),
+}
+
+
 def path_points(path, steps=16):
     """Flattens an SVG path (M, L, H, V, C, S, A, Z; absolute or relative) into polygons."""
     import re
@@ -869,6 +891,8 @@ if __name__ == '__main__':
         'WhisperSizes': lambda n: weighted(svg_icon(WHISPER_PATH, size=n, samples=16)),
         'InviteSizes': lambda n: weighted(svg_icon(INVITE_PATH, size=n, samples=16)),
     }
+    for name, path in PLAYSTYLE_PATHS.items():
+        atlases[name + 'Sizes'] = lambda n, path=path: weighted(svg_icon(path, size=n, samples=16))
     for name, draw in atlases.items():
         sizes_atlas(draw).save(ART / f'{name}.tga')
         print(f'Wrote {ART / (name + ".tga")} (1024x32)')
