@@ -24,12 +24,39 @@ end
 
 function Win.IsOpen() return Win.frame ~= nil and Win.frame:IsShown() end
 
-function Win.Status(text)
+-- The footer's text, and with link a link at its right that runs onLink (none without).
+function Win.Status(text, link, onLink)
     text = text or ""
     if Win.status and Win.statusText ~= text then
         Win.statusText = text
         Win.status:SetText(text)
     end
+    if Win.footLink then
+        Win.footLink.onClick = onLink
+        if link then Win.footLink:SetLabel(link) end
+        Win.footLink:SetShown(link ~= nil)
+    end
+end
+
+-- A line of accent text that runs onClick(link) when clicked. link:SetLabel(text) changes it.
+local function PaintLink(b) W.Paint(b.label, b.lit and P.bright or P.accent) end
+function Win.Link(parent, text, onClick)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetHeight(18)
+    b.label = K.Text(b, "GameFontHighlightSmall", P.accent)
+    b.label:SetPoint("CENTER")
+    function b:SetLabel(label)
+        if label == self.text then return end
+        self.text = label
+        self.label:SetText(label)
+        self:SetWidth(ceil(self.label:GetStringWidth()) + 4)
+    end
+    b:SetLabel(text)
+    b.onClick = onClick
+    b:SetScript("OnEnter", function(self) self.lit = true; PaintLink(self) end)
+    b:SetScript("OnLeave", function(self) self.lit = false; PaintLink(self) end)
+    b:SetScript("OnClick", function(self) if self.onClick then self.onClick(self) end end)
+    return b
 end
 
 ---------------------------------------------------------------------------
@@ -769,6 +796,9 @@ local function Build()
     Win.status:SetPoint("LEFT", 12, 0)
     Win.status:SetPoint("RIGHT", -30, 0)
     Win.status:SetWordWrap(false)
+    Win.footLink = Win.Link(foot, "")
+    Win.footLink:SetPoint("RIGHT", -30, 0)
+    Win.footLink:Hide()
     BuildGrip(f)
 
     Win.body = CreateFrame("Frame", nil, f)

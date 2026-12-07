@@ -220,6 +220,28 @@ local function Searched(e)
     return false
 end
 
+-- Whether a group has room for a role you've picked.
+local function RoomForMe(e, roles)
+    return (roles.tank and e.needTank) or (roles.healer and e.needHealer) or (roles.dps and e.needDps) or false
+end
+
+-- Whether you could join a group: it isn't full, has room for a role your class can take, and lists an activity for
+-- your level.
+local function FitsMe(e)
+    if e.solo or e.full or not RoomForMe(e, G.ClassRoles()) then return false end
+    for _, id in ipairs(e.activityIDs) do
+        if G.ForMyLevel(id) then return true end
+    end
+    return false
+end
+
+-- Whether any filter is on, the filter box's text included.
+local function Filtering()
+    local p = G.db.profile
+    return filterText ~= "" or p.fitsMe or p.show ~= "both" or next(p.need) ~= nil or next(p.plays) ~= nil
+        or next(p.classes) ~= nil or next(p.playstyles) ~= nil
+end
+
 -- Whether a searched listing gets past the filters.
 local function Passes(e)
     local p = G.db.profile
@@ -227,6 +249,7 @@ local function Passes(e)
     if p.show == "groups" and e.solo then return false end
     if p.show == "players" and not e.solo then return false end
     if p.hideFull and e.full then return false end
+    if p.fitsMe and not FitsMe(e) then return false end
     -- A group needs the roles picked under "Groups that need"; a player plays one picked under "Players who play".
     local roles = e.solo and p.plays or p.need
     if roles.TANK or roles.HEALER or roles.DAMAGER then
@@ -248,11 +271,6 @@ local function Passes(e)
     end
     if filterText ~= "" and not SearchText(e):find(filterText, 1, true) then return false end
     return true
-end
-
--- Whether a group has room for a role you've picked.
-local function RoomForMe(e, roles)
-    return (roles.tank and e.needTank) or (roles.healer and e.needHealer) or (roles.dps and e.needDps) or false
 end
 
 local sortKey, sortReverse, myRoles, inGroup, myLevel
@@ -296,6 +314,9 @@ local function ByColumn(a, b)
 end
 
 local searchedCount = 0 -- listings for the activities picked (or for your level), shown or hidden by filters
+-- How many were in your group at the last search: once that changes, the window searches again when it next opens.
+local searchedGroup = 0
+local function GroupSize() return IsInGroup() and GetNumGroupMembers() or 0 end
 -- The activities the search under way asks for and the ones the last finished search asked for, as sets; and whether
 -- that one asked for everything wanted now (see PicksChanged). What it didn't ask for isn't among its listings.
 local asking, searchedFor, covered = nil, nil, false
@@ -320,6 +341,8 @@ local function Status()
         if hidden > 0 then text = text .. " (" .. hidden .. " hidden by filters)" end
         if hiddenBySecret > 0 then text = text .. ". The game hides " .. hiddenBySecret .. " more right now" end
     end
+    local clear = Filtering()
+    if F.clearFilters then F.clearFilters:SetShown(clear) end
     if failed or searching then
         list:SetEmpty("")
     elseif not searchedAt then
@@ -332,7 +355,7 @@ local function Status()
     else
         list:SetEmpty("Nothing matches these filters.")
     end
-    Win.Status(text)
+    Win.Status(text, clear and hidden > 0 and covered and not searching and "Clear filters" or nil, F.ClearFilters)
 end
 
 -- Filters and sorts the entries into the list.
@@ -466,6 +489,7 @@ end
 -- The search's results, read once they're in (or once the timeout passes with the window closed, its event missed).
 local function Received()
     searching, failed, late, searchedAt = false, false, false, GetTime()
+    searchedGroup = GroupSize()
     searchedFor = asking or searchedFor
     covered = Covers()
     F.searchButton:SetDisabled(false)
@@ -1042,6 +1066,23 @@ local function PaintHead(h)
     local n = folded and h.section.count and h.section.count(p) or 0
     h.count:SetText(n > 0 and n or "")
 end
+
+-- Turns every filter off, the filter box's text too.
+function F.ClearFilters()
+    local p = G.db.profile
+    p.show, p.fitsMe = "both", false
+    wipe(p.need)
+    wipe(p.plays)
+    wipe(p.classes)
+    wipe(p.playstyles)
+    if filterText ~= "" then
+        filterText = ""
+        F.filter:SetText("")
+    end
+    PaintChips()
+    LayoutRail()
+    Show()
+end
 local function SectionHead(section)
     local h = CreateFrame("Button", nil, rail.child)
     h:SetHeight(20)
@@ -1140,13 +1181,25 @@ local function BuildRail(page)
         end, 22, true)
     function show:Refresh() self:Choose(G.db.profile.show) end
     selects[#selects + 1] = show
+    local fitsMe = SwitchRow("Groups I can join", function(p) return p.fitsMe end, function(p, on)
+        p.fitsMe = on
+        FilterChanged()
+    end)
+    fitsMe.hiddenFor = "players"
     local hideFull = SwitchRow("Hide full groups", function(p) return p.hideFull end, function(p, on)
         p.hideFull = on
         FilterChanged()
     end)
     hideFull.hiddenFor = "players"
-    Section({ key = "show", title = "Show", select = show, rows = { hideFull },
-        count = function(p) return (p.show ~= "both" and 1 or 0) + (p.hideFull and p.show ~= "players" and 1 or 0) end })
+    local showSection = { key = "show", title = "Show", select = show, rows = { fitsMe, hideFull },
+        count = function(p) return (p.show ~= "both" and 1 or 0) + (p.fitsMe and 1 or 0) end }
+    Section(showSection)
+    -- Shown while any filter is on.
+    F.clearFilters = Win.Link(showSection.head, "Clear filters", F.ClearFilters)
+    F.clearFilters:SetPoint("RIGHT", -2, 0)
+    F.clearFilters:Hide()
+    showSection.head.count:ClearAllPoints()
+    showSection.head.count:SetPoint("RIGHT", F.clearFilters, "LEFT", -8, 0)
     Section({ key = "need", title = "Groups that need", only = "groups", count = Picked("need"),
         chips = Toggles("need", G.ROLE_ORDER, RoleArt, RoleName) })
     Section({ key = "plays", title = "Players who play", only = "players", count = Picked("plays"),
@@ -1279,7 +1332,9 @@ function F.Shown()
     LayoutRail()
     covered = Covers()
     Show()
-    if Win.fromInput and G.db.profile.searchOnOpen and not searching then F.Search() end
+    -- Opened by a key or click: search then (with the setting on, or when your group changed since).
+    local regrouped = searchedAt and GroupSize() ~= searchedGroup
+    if Win.fromInput and not searching and (G.db.profile.searchOnOpen or regrouped) then F.Search() end
 end
 
 function F.Apply()
