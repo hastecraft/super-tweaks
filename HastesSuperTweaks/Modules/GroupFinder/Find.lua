@@ -979,7 +979,8 @@ local function LayoutRail()
                 section.select:SetWidth(width)
                 y = y - section.select:GetHeight() - 12
             else
-                y = y - Win.FlowChips(section.chips, rail.child, 12, y, width, section.gap) - 12
+                local Place = section.columns and Win.GridChips or Win.FlowChips
+                y = y - Place(section.chips, rail.child, 12, y, width, section.columns) - 12
             end
         end
     end
@@ -1039,20 +1040,19 @@ local function BuildRail(page)
     F.sections = {}
     local function Section(label, list, select, only)
         local section = { label = Win.Label(rail.child, label), chips = list, select = select, only = only,
-            gap = list and list.gap }
+            columns = list and list.columns }
         F.sections[#F.sections + 1] = section
     end
 
-    -- Icons that toggle the keys of a profile set: art(key) is the icon, tip(key) its name.
-    local function Toggles(set, keys, art, tip, pixel)
-        local list = { gap = 2 }
+    -- Buttons that toggle the keys of a profile set, columns across: art(key) is the icon, name(key) the label.
+    local function Toggles(set, keys, columns, art, name, pixel, color)
+        local list = { columns = columns }
         for _, key in ipairs(keys) do
-            local c = Win.IconToggle(rail.child, art(key), pixel, function()
+            local c = Win.Toggle(rail.child, art(key), pixel, name(key), color and color(key), function()
                 local t = G.db.profile[set]
                 t[key] = not t[key] or nil
                 FilterChanged()
             end)
-            c.tipTitle = tip(key)
             c.isOn = function(p) return p[set][key] == true end
             chips[#chips + 1] = c
             list[#list + 1] = c
@@ -1061,6 +1061,7 @@ local function BuildRail(page)
     end
     local function RoleArt(role) return G.ROLE_ATLAS[role] end
     local function RoleName(role) return G.ROLE_NAMES[role] end
+    local function ClassColor(class) return { G.ClassColor(class) } end
 
     local show = K.Pills(rail.child, { { "both", "Everyone" }, { "groups", "Groups" }, { "players", "Players" } },
         function(key)
@@ -1071,10 +1072,10 @@ local function BuildRail(page)
     function show:Refresh() self:Choose(G.db.profile.show) end
     selects[#selects + 1] = show
     Section("Show", nil, show)
-    Section("Groups that need", Toggles("need", G.ROLE_ORDER, RoleArt, RoleName), nil, "groups")
-    Section("Players who play", Toggles("plays", G.ROLE_ORDER, RoleArt, RoleName), nil, "players")
-    Section("Class", Toggles("classes", G.CLASSES, G.ClassAtlas, G.ClassName))
-    Section("Playstyle", Toggles("playstyles", G.PLAYSTYLES, function(value) return G.PLAYSTYLE_ART[value] end,
+    Section("Groups that need", Toggles("need", G.ROLE_ORDER, 3, RoleArt, RoleName), nil, "groups")
+    Section("Players who play", Toggles("plays", G.ROLE_ORDER, 3, RoleArt, RoleName), nil, "players")
+    Section("Class", Toggles("classes", G.CLASSES, 3, G.ClassAtlas, G.ClassName, false, ClassColor))
+    Section("Playstyle", Toggles("playstyles", G.PLAYSTYLES, 2, function(value) return G.PLAYSTYLE_ART[value] end,
         G.PlaystyleName, true))
     Section("Groups", {
         AddChip("Hide full", function(p) return p.hideFull end, function(p) p.hideFull = not p.hideFull end),
