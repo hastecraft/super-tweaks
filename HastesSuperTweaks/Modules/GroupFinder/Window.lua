@@ -297,6 +297,23 @@ function Win.List(parent, spec)
     return list
 end
 
+-- An activity's dungeon icon: icon:SetActivity(id) shows it, or hides it for an activity in no instance.
+local function SetActivity(t, id)
+    local path = id and G.ActivityIcon(id)
+    if path == t.path then return end
+    t.path = path
+    if path then t:SetTexture(path) end
+    t:SetShown(path ~= nil)
+end
+function Win.ActivityIcon(parent, size)
+    local t = parent:CreateTexture(nil, "ARTWORK")
+    t:SetSize(size, size)
+    t:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    t.SetActivity = SetActivity
+    t:Hide()
+    return t
+end
+
 -- A small icon button on a row: art is the icon's name in the Art folder, tip its tooltip.
 local ROW_BUTTON, ROW_ICON = 24, 14
 local function PaintRowButton(b)

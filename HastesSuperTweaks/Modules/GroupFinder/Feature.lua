@@ -145,6 +145,39 @@ function G.ActivityLevels(activityID)
     return text
 end
 
+-- The game's dungeon and raid icons, by the instance's map. Blackrock Spire's upper half shares its map with the
+-- lower one.
+local INSTANCE_ICONS = {
+    [389] = "RagefireChasm", [43] = "WailingCaverns", [36] = "Deadmines", [33] = "ShadowfangKeep",
+    [48] = "BlackfathomDeeps", [34] = "StormwindStockades", [90] = "Gnomeregan", [47] = "RazorfenKraul",
+    [189] = "ScarletMonastery", [129] = "RazorfenDowns", [70] = "Uldaman", [209] = "ZulFarak", [349] = "Maraudon",
+    [109] = "SunkenTemple", [230] = "BlackrockDepths", [229] = "BlackrockSpire", [429] = "DireMaul",
+    [329] = "Stratholme", [289] = "Scholomance", [409] = "MoltenCore", [249] = "OnyxiaEncounter",
+    [469] = "BlackwingLair", [309] = "ZulGurub", [509] = "AQRuins", [531] = "AQTemple", [533] = "Naxxramas",
+    [489] = "WarsongGulch", [529] = "ArathiBasin",
+}
+local ICON_PATH = "Interface\\LFGFrame\\LFGIcon-"
+local activityIcons = {}
+-- An activity's icon: its dungeon's or raid's, else the game's plain dungeon, raid or battleground one. nil for
+-- activities in no instance.
+function G.ActivityIcon(activityID)
+    local icon = activityIcons[activityID]
+    if icon == nil then
+        icon = false
+        local info = C_LFGList.GetActivityInfoTable(activityID)
+        local map = info and info.mapID or 0
+        if map > 0 then
+            local name = INSTANCE_ICONS[map]
+            if name == "BlackrockSpire" and (info.fullName or ""):find("Upper") then name = "UpperBlackrockSpire" end
+            name = name or (info.isPvpActivity and "Battleground") or ((info.maxNumPlayers or 0) > 5 and "Raid")
+                or "Dungeon"
+            icon = ICON_PATH .. name
+        end
+        activityIcons[activityID] = icon
+    end
+    return icon or nil
+end
+
 -- Whether an activity's suggested levels take in yours.
 function G.ForMyLevel(activityID)
     local info = C_LFGList.GetActivityInfoTable(activityID)
