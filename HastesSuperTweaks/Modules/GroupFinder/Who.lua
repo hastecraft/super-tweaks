@@ -218,9 +218,9 @@ local function BuildRow(row)
     row.guild:SetWordWrap(false)
     row.zone = K.Text(row, "GameFontHighlight", P.body)
     row.zone:SetWordWrap(false)
-    row.whisper = Win.RowButton(row, "Whisper")
+    row.whisper = Win.RowButton(row, "Whisper", "Whisper")
     row.whisper:SetScript("OnClick", function() if row.entry then G.Whisper(row.entry.name) end end)
-    row.invite = Win.RowButton(row, "Invite")
+    row.invite = Win.RowButton(row, "Invite", "Invite")
     row.invite:SetScript("OnClick", function()
         if not row.entry then return end
         G.Invite(row.entry.name)
@@ -340,7 +340,7 @@ function Who.Build(page)
             { key = "race", title = "Race", width = 100 },
             { key = "guild", title = "Guild", fill = 1 },
             { key = "zone", title = "Zone", fill = 1.1 },
-            { key = "actions", width = 140, noSort = true },
+            { key = "actions", width = 72, noSort = true },
         },
         build = BuildRow,
         place = PlaceRow,

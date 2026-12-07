@@ -297,12 +297,32 @@ function Win.List(parent, spec)
     return list
 end
 
--- A small button on a row. tip: its tooltip title.
-function Win.RowButton(parent, text, tip)
-    local b = K.Button(parent, text, "ghost")
-    b:SetHeight(20)
-    b:Fit(40, 16)
+-- A small icon button on a row: art is the icon's name in the Art folder, tip its tooltip.
+local ROW_BUTTON, ROW_ICON = 24, 14
+local function PaintRowButton(b)
+    b.hover:SetShown(b.lit == true)
+    W.Paint(b.icon, b.lit and P.bright or P.muted)
+end
+function Win.RowButton(parent, art, tip)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(ROW_BUTTON, ROW_BUTTON)
+    b.hover = W.Dot(b, ROW_BUTTON, P.hover)
+    b.hover:SetDrawLayer("BACKGROUND")
+    b.hover:SetPoint("CENTER")
+    b.icon = W.PixelIcon(b, W.ART .. art, ROW_ICON, P.muted)
+    b.icon:SetPoint("CENTER")
     b.tipTitle = tip
+    b:SetScript("OnEnter", function(self)
+        self.lit = true
+        PaintRowButton(self)
+        W.ShowTooltip(self, self.tipTitle, nil, "ANCHOR_TOP")
+    end)
+    b:SetScript("OnLeave", function(self)
+        self.lit = false
+        PaintRowButton(self)
+        W.HideTooltip(self)
+    end)
+    PaintRowButton(b)
     b:Hide()
     return b
 end

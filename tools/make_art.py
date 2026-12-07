@@ -68,6 +68,21 @@ PIN_HOLE = (
 )
 
 
+# Group Finder's row buttons (16x16 view box, drawn for this addon): a speech bubble with three dots cut out, to
+# whisper, and a player with a plus, to invite.
+WHISPER_PATH = (
+    'M4 2H12A3 3 0 0 1 15 5V8.5A3 3 0 0 1 12 11.5H8L3.5 14.5L4.5 11.5H4A3 3 0 0 1 1 8.5V5A3 3 0 0 1 4 2Z'
+    'M3.9 6.75A1.1 1.1 0 1 0 6.1 6.75A1.1 1.1 0 1 0 3.9 6.75Z'
+    'M6.9 6.75A1.1 1.1 0 1 0 9.1 6.75A1.1 1.1 0 1 0 6.9 6.75Z'
+    'M9.9 6.75A1.1 1.1 0 1 0 12.1 6.75A1.1 1.1 0 1 0 9.9 6.75Z'
+)
+INVITE_PATH = (
+    'M3.25 5A2.75 2.75 0 1 0 8.75 5A2.75 2.75 0 1 0 3.25 5Z'
+    'M1 14.5C1 11 3.2 9.25 6 9.25C8.8 9.25 11 11 11 14.5Z'
+    'M12.45 2.75H14.05V4.7H16V6.3H14.05V8.25H12.45V6.3H10.5V4.7H12.45Z'
+)
+
+
 def path_points(path, steps=16):
     """Flattens an SVG path (M, L, H, V, C, S, A, Z; absolute or relative) into polygons."""
     import re
@@ -824,7 +839,8 @@ if __name__ == '__main__':
               'LogoOff': logo_off(), 'Search': magnifier(),
               'LogoSearch': logo_search(part='logo'), 'LogoSearchGlass': logo_search(part='glass'),
               'Grip': grip(), 'Lock': padlock(), 'Unlock': padlock(opened=True),
-              'Pin': svg_icon(PIN_PATH + PIN_HOLE), 'PinFill': svg_icon(PIN_PATH)}
+              'Pin': svg_icon(PIN_PATH + PIN_HOLE), 'PinFill': svg_icon(PIN_PATH),
+              'Whisper': svg_icon(WHISPER_PATH), 'Invite': svg_icon(INVITE_PATH)}
     # Every size drawn on its own pixel grid, with fine supersampling since the pixels are few.
     rounds = {
         'RoundSizes': [lambda n: weighted(disc(n, samples=16))],
@@ -850,6 +866,8 @@ if __name__ == '__main__':
         'UnlockSizes': lambda n: weighted(padlock(n, samples=16, opened=True)),
         'PinSizes': lambda n: svg_icon(PIN_PATH + PIN_HOLE, size=n, samples=16),
         'PinFillSizes': lambda n: svg_icon(PIN_PATH, size=n, samples=16),
+        'WhisperSizes': lambda n: weighted(svg_icon(WHISPER_PATH, size=n, samples=16)),
+        'InviteSizes': lambda n: weighted(svg_icon(INVITE_PATH, size=n, samples=16)),
     }
     for name, draw in atlases.items():
         sizes_atlas(draw).save(ART / f'{name}.tga')
