@@ -33,7 +33,8 @@ local defaults = {
     scale = 1, width = 880, height = 580, locked = false, lastTab = "find",
     -- Find
     searchOnOpen = true, markNew = true, category = 0, activities = {}, allLevels = false, show = "both",
-    need = {}, plays = {}, classes = {}, playstyles = {}, hideFull = true, sortKey = "best", sortReverse = false,
+    need = {}, plays = {}, classes = {}, playstyles = {}, hideFull = true, railCollapsed = {},
+    sortKey = "best", sortReverse = false,
     -- My Listing
     listCategory = 0, listActivities = {}, listPlaystyle = 2, newPlayers = false,
     -- Who
