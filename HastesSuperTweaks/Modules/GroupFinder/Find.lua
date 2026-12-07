@@ -979,8 +979,8 @@ local function LayoutRail()
                 section.select:SetWidth(width)
                 y = y - section.select:GetHeight() - 12
             else
-                local Place = section.columns and Win.GridChips or Win.FlowChips
-                y = y - Place(section.chips, rail.child, 12, y, width, section.columns) - 12
+                local Place = section.fill and Win.FillChips or Win.FlowChips
+                y = y - Place(section.chips, rail.child, 12, y, width) - 12
             end
         end
     end
@@ -1040,13 +1040,13 @@ local function BuildRail(page)
     F.sections = {}
     local function Section(label, list, select, only)
         local section = { label = Win.Label(rail.child, label), chips = list, select = select, only = only,
-            columns = list and list.columns }
+            fill = list and list.fill }
         F.sections[#F.sections + 1] = section
     end
 
-    -- Buttons that toggle the keys of a profile set, columns across: art(key) is the icon, name(key) the label.
-    local function Toggles(set, keys, columns, art, name, pixel, color)
-        local list = { columns = columns }
+    -- Buttons that toggle the keys of a profile set: art(key) is the icon, name(key) the label.
+    local function Toggles(set, keys, art, name, pixel, color)
+        local list = { fill = true }
         for _, key in ipairs(keys) do
             local c = Win.Toggle(rail.child, art(key), pixel, name(key), color and color(key), function()
                 local t = G.db.profile[set]
@@ -1072,10 +1072,10 @@ local function BuildRail(page)
     function show:Refresh() self:Choose(G.db.profile.show) end
     selects[#selects + 1] = show
     Section("Show", nil, show)
-    Section("Groups that need", Toggles("need", G.ROLE_ORDER, 3, RoleArt, RoleName), nil, "groups")
-    Section("Players who play", Toggles("plays", G.ROLE_ORDER, 3, RoleArt, RoleName), nil, "players")
-    Section("Class", Toggles("classes", G.CLASSES, 3, G.ClassAtlas, G.ClassName, false, ClassColor))
-    Section("Playstyle", Toggles("playstyles", G.PLAYSTYLES, 2, function(value) return G.PLAYSTYLE_ART[value] end,
+    Section("Groups that need", Toggles("need", G.ROLE_ORDER, RoleArt, RoleName), nil, "groups")
+    Section("Players who play", Toggles("plays", G.ROLE_ORDER, RoleArt, RoleName), nil, "players")
+    Section("Class", Toggles("classes", G.CLASSES, G.ClassAtlas, G.ClassName, false, ClassColor))
+    Section("Playstyle", Toggles("playstyles", G.PLAYSTYLES, function(value) return G.PLAYSTYLE_ART[value] end,
         G.PlaystyleName, true))
     Section("Groups", {
         AddChip("Hide full", function(p) return p.hideFull end, function(p) p.hideFull = not p.hideFull end),
