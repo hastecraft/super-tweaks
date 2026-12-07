@@ -22,15 +22,20 @@ local total = 0
 local waiting, asked = false, false
 local quick = { near = false, zone = false, class = false, guildless = false }
 local chipList = {}
+local canInvite
+-- When the Who button was pressed and when the last results came, so a reply before the button is let go counts.
+local pressedAt, answeredAt = -1, -2
 
-local SORTS = {
-    name = function(e) return e.name:lower() end,
-    level = function(e) return e.level end,
-    class = function(e) return e.class:lower() end,
-    race = function(e) return e.race:lower() end,
-    guild = function(e) return e.guild:lower() end,
-    zone = function(e) return e.zone:lower() end,
-}
+-- Sort keys: the level, else a lower-case copy of a field, made the first time a sort needs it.
+local SORTS = { name = "name", level = "level", class = "class", race = "race", guild = "guild", zone = "zone" }
+local LOWER = { name = "nameLower", class = "classLower", race = "raceLower", guild = "guildLower", zone = "zoneLower" }
+local sortField, sortReverse
+local function Order(a, b)
+    local va, vb = a[sortField], b[sortField]
+    if va == vb then return a.name < b.name end
+    if sortReverse then return va > vb end
+    return va < vb
+end
 
 local function Status()
     local text
@@ -55,14 +60,19 @@ local function Show(keepScroll)
     for _, e in ipairs(entries) do
         if not (quick.guildless and e.guild ~= "") then shown[#shown + 1] = e end
     end
-    local get = SORTS[p.whoSort] or SORTS.level
-    local reverse = p.whoReverse
-    table.sort(shown, function(a, b)
-        local va, vb = get(a), get(b)
-        if va == vb then return a.name < b.name end
-        if reverse then return va > vb end
-        return va < vb
-    end)
+    local field = SORTS[p.whoSort] or "level"
+    sortField, sortReverse = LOWER[field] or field, p.whoReverse
+    if sortField ~= field then
+        for _, e in ipairs(shown) do
+            if not e[sortField] then e[sortField] = e[field]:lower() end
+        end
+    end
+    table.sort(shown, Order)
+    local invite = G.CanInvite() and true or false
+    if invite ~= canInvite then
+        canInvite = invite
+        list.gen = list.gen + 1
+    end
     if not list.laidOut then list:Layout() end
     list:SetLoading(waiting)
     list:SetEntries(shown, keepScroll)
@@ -75,13 +85,14 @@ local function ReadResults()
     local count, all = C_FriendList.GetNumWhoResults()
     total = Read(all) or 0
     for i = 1, Read(count) or 0 do
-        local info = C_FriendList.GetWhoInfo(i)
+        local info = Read(C_FriendList.GetWhoInfo(i))
         local name = info and Read(info.fullName)
         if name then
+            local class, race = Read(info.classStr) or "", Read(info.raceStr) or ""
+            local guild, zone = Read(info.fullGuildName) or "", Read(info.area) or ""
             entries[#entries + 1] = {
                 name = name, level = Read(info.level) or 0, classFile = Read(info.filename),
-                class = Read(info.classStr) or "", race = Read(info.raceStr) or "",
-                guild = Read(info.fullGuildName) or "", zone = Read(info.area) or "",
+                class = class, race = race, guild = guild, zone = zone,
             }
         end
     end
@@ -116,11 +127,18 @@ local COMBAT = "Can't search during combat. Try again after the fight."
 local ASK = "Press Who to search."
 
 local function SecureShown(on)
-    if secure and not InCombatLockdown() then secure:SetShown(on) end
+    if not secure then return end
+    if not InCombatLockdown() then
+        secure:SetShown(on)
+    elseif not on then
+        -- Hidden once the fight ends (unless the pointer is on the Who button then).
+        secure:RegisterEvent("PLAYER_REGEN_ENABLED")
+    end
 end
 
 local function Sent()
-    asked, waiting = true, true
+    -- The results may be in already: the search goes out as the button goes down.
+    asked, waiting = true, answeredAt < pressedAt
     local token = {}
     Who.token = token
     C_Timer.After(WAIT, function()
@@ -149,8 +167,9 @@ local function BuildSecure()
     secure = CreateFrame("Button", nil, UIParent, "SecureActionButtonTemplate")
     secure:RegisterForClicks("AnyUp", "AnyDown")
     secure:SetAttribute("type", "macro")
-    secure:SetScript("PreClick", function(self)
+    secure:SetScript("PreClick", function(self, _, down)
         if InCombatLockdown() then return end
+        if down then pressedAt = GetTime() end
         C_FriendList.SetWhoToUi(true)
         local text = Query():gsub("[\r\n]", " ")
         self:SetAttribute("macrotext", text ~= "" and ("/who " .. text) or "")
@@ -167,6 +186,10 @@ local function BuildSecure()
     secure:SetScript("OnLeave", function()
         sendLeave(send)
         SecureShown(false)
+    end)
+    secure:SetScript("OnEvent", function(self)
+        self:UnregisterEvent("PLAYER_REGEN_ENABLED")
+        if Win.current == "who" and Win.IsOpen() and send:IsMouseOver() then Cover() else self:Hide() end
     end)
     secure:Hide()
     sendEnter, sendLeave = send:GetScript("OnEnter"), send:GetScript("OnLeave")
@@ -241,8 +264,20 @@ local function Paint(row, e)
     row.race:SetText(e.race)
     row.guild:SetText(e.guild ~= "" and ("<" .. e.guild .. ">") or "")
     row.zone:SetText(e.zone)
-    row.whisper:Show()
-    row.invite:SetShown(G.CanInvite())
+end
+
+-- The row's buttons, while the pointer is on it.
+local function Actions(row)
+    local on = row.over and row.entry ~= nil or false
+    local invite = on and canInvite or false
+    if row.whisperShown ~= on then
+        row.whisperShown = on
+        row.whisper:SetShown(on)
+    end
+    if row.inviteShown ~= invite then
+        row.inviteShown = invite
+        row.invite:SetShown(invite)
+    end
 end
 
 local function QuickChip(key, text, tip)
@@ -313,6 +348,7 @@ function Who.Build(page)
         onClick = function(e, button)
             if button == "RightButton" then G.PlayerMenu(e.name) end
         end,
+        actions = Actions,
         onDoubleClick = function(e) G.Whisper(e.name) end,
         onSort = function(key, reverse)
             local p = G.db.profile
@@ -342,12 +378,12 @@ end
 
 function Who.OnEvent(event)
     if event == "WHO_LIST_UPDATE" then
-        waiting, asked = false, true
+        waiting, asked, answeredAt = false, true, GetTime()
+        -- Read when the tab shows.
+        if Win.current ~= "who" then return end
         ReadResults()
-        if Win.current == "who" then Show() end
+        Show()
     elseif event == "PLAYER_REGEN_DISABLED" then
         SecureShown(false)
-    elseif event == "PLAYER_REGEN_ENABLED" then
-        if send and Win.IsOpen() and send:IsMouseOver() then Cover() end
     end
 end

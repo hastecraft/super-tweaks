@@ -2067,6 +2067,120 @@ Section('Super Auction House: auction mail', function()
 end)
 '''
 
+# Group Finder: 40 dungeons, 100 listings of one to five players, and 50 players on Who.
+GROUP_FINDER_MOCKS = r'''
+PERMISSIVE_FRAMES = true
+local classes = { 'WARRIOR', 'MAGE', 'PRIEST', 'ROGUE', 'DRUID' }
+local roles = { 'TANK', 'HEALER', 'DAMAGER', 'DAMAGER', 'DAMAGER' }
+LFG_ACTIVITIES, LFG_IDS, LFG_RESULTS = {}, {}, {}
+for id = 1, 40 do LFG_ACTIVITIES[id] = id end
+for id = 1, 100 do
+    LFG_IDS[id] = id
+    local count = id % 5 + 1
+    local players = {}
+    for i = 1, count do
+        players[i] = { name = 'Player' .. id .. '-' .. i, classFilename = classes[i], level = 8 + i, assignedRole = roles[i],
+            areaName = 'Elwynn Forest', isLeader = i == 1, lfgRoles = { tank = false, healer = i == 2, dps = true } }
+    end
+    LFG_RESULTS[id] = { info = { searchResultID = id, leaderName = 'Leader' .. id, numMembers = count,
+        activityIDs = { id % 40 + 1, (id + 7) % 40 + 1 }, partyGUID = 'Party-' .. id, generalPlaystyle = id % 4 + 1,
+        comment = id % 3 == 0 and 'Need a healer' or '', voiceMode = 0, newPlayerFriendly = id % 7 == 0,
+        numGuildMates = 0, numCharFriends = 0, numBNetFriends = 0, isDelisted = false, hasSelf = false, age = id * 30 },
+        players = players }
+end
+C_LFGList = {
+    Search = function() end,
+    GetSearchResultInfo = function(id) return LFG_RESULTS[id] and LFG_RESULTS[id].info end,
+    GetSearchResultPlayerInfo = function(id, i) return LFG_RESULTS[id] and LFG_RESULTS[id].players[i] end,
+    GetFilteredSearchResults = function() return #LFG_IDS, LFG_IDS end,
+    GetSearchResultMemberCounts = function() return { TANK_REMAINING = 1, HEALER_REMAINING = 0, DAMAGER_REMAINING = 1 } end,
+    GetActivityInfoTable = function(id)
+        return { fullName = 'Dungeon ' .. id, shortName = '', categoryID = 2, maxNumPlayers = 5,
+            minLevelSuggestion = id % 2 == 0 and 5 or 20, maxLevelSuggestion = id % 2 == 0 and 15 or 30 }
+    end,
+    GetAvailableCategories = function() return { 2, 6 } end,
+    GetLfgCategoryInfo = function(id) return { name = id == 2 and 'Dungeons' or 'Custom' } end,
+    GetAvailableActivities = function() return LFG_ACTIVITIES end,
+    HasActiveEntryInfo = function() return false end,
+    GetActiveEntryInfo = function() return nil end,
+    IsPlayerAuthenticatedForLFG = function() return true end,
+}
+C_LFGListRoles = { GetRoles = function() return { tank = false, healer = false, dps = true } end, SetRoles = function() end }
+WHO_RESULTS = {}
+for i = 1, 50 do
+    WHO_RESULTS[i] = { fullName = 'Who' .. i, level = i, filename = 'MAGE', classStr = 'Mage', raceStr = 'Human',
+        fullGuildName = i % 2 == 0 and 'Guild' or '', area = 'Stormwind City' }
+end
+C_FriendList = {
+    SendWho = function() end, SetWhoToUi = function() end,
+    GetNumWhoResults = function() return #WHO_RESULTS, #WHO_RESULTS end,
+    GetWhoInfo = function(i) return WHO_RESULTS[i] end,
+}
+function UnitIsGroupLeader() return false end
+function UnitIsGroupAssistant() return false end
+function UnitGroupRolesAssigned() return 'DAMAGER' end
+function InCombatLockdown() return false end
+function GetZoneText() return 'Elwynn Forest' end
+LE_PARTY_CATEGORY_HOME = 1
+UISpecialFrames = UISpecialFrames or {}
+'''
+
+GROUP_FINDER = r'''
+local G = HST:GetModule('GroupFinder', true)
+if not G or G.info.unavailable then return end
+Section('Group Finder (100 listings, 50 players on Who)', function()
+    Only({ 'GroupFinder' })
+    Measure('Window closed: group roster change', 300, function() Dispatch('GROUP_ROSTER_UPDATE') end)
+    local Win = G.Window
+    G.db.profile.searchOnOpen = false
+    G.db.profile.hideFull = false
+    -- The mocks don't run OnShow or OnSizeChanged, where the game lays a list out.
+    local function LayOut()
+        for _, f in ipairs(ALL_FRAMES) do
+            if rawget(f, 'Layout') and rawget(f, 'Render') and rawget(f, 'shown') then f:Layout() end
+        end
+    end
+    Win.Open('find', true)
+    LayOut()
+    Seconds(1)
+    Measure('Search: 100 listings received', 30, function()
+        G.Find.Search()
+        Dispatch('LFG_LIST_SEARCH_RESULTS_RECEIVED')
+    end)
+    Measure('One listing updated, then a frame', 300, function()
+        Dispatch('LFG_LIST_SEARCH_RESULT_UPDATED', 5)
+        RenderFrame(FRAME)
+    end)
+    Measure('20 listings updated in one frame', 50, function()
+        for id = 1, 20 do Dispatch('LFG_LIST_SEARCH_RESULT_UPDATED', id) end
+        RenderFrame(FRAME)
+    end)
+    Measure('Group roster change, then a frame', 300, function()
+        Dispatch('GROUP_ROSTER_UPDATE')
+        RenderFrame(FRAME)
+    end)
+    local edit = G.Find.filter.edit
+    local typed = false
+    Measure('Filter box: a letter typed or erased', 300, function()
+        typed = not typed
+        edit:SetText(typed and 'n' or '')
+        Script(edit, 'OnTextChanged', true)
+    end)
+    edit:SetText('')
+    Script(edit, 'OnTextChanged', true)
+    Win.Select('who')
+    LayOut()
+    Measure('Who results: 50 players', 100, function() Dispatch('WHO_LIST_UPDATE') end)
+    Win.Select('find')
+    Measure('Who results with Find open', 100, function() Dispatch('WHO_LIST_UPDATE') end)
+    Measure('Switch to My Listing and back to Find', 50, function()
+        Win.Select('listing')
+        Win.Select('find')
+    end)
+    Win.Close()
+end)
+'''
+
 def runtime(prelude, scenario, start=True, measure_load=False):
     """Loads the addon on these mocks and runs a scenario script; a failure is reported, and the other runtimes go on."""
     quiet = "print = function(...) io.stderr:write(table.concat({ ... }, '\\t'), '\\n') end\n" if JSON else ''
@@ -2107,6 +2221,7 @@ def main():
     runtime(DRUID_MOCKS, DRUID)
     runtime(ZONE_MOCKS, ZONES)
     runtime(SUPER_AH_MOCKS, SUPER_AH)
+    runtime(GROUP_FINDER_MOCKS, GROUP_FINDER)
     if JSON:
         json.dump(REPORT.results, sys.stdout, indent=1)
         print()
