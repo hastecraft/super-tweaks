@@ -879,17 +879,6 @@ local function FilterChanged()
     Show()
 end
 
-local function AddChip(text, isOn, toggle, tip)
-    local c = Win.Chip(rail.child, text, function()
-        toggle(G.db.profile)
-        FilterChanged()
-    end)
-    c.isOn = isOn
-    c.tipTitle = tip
-    chips[#chips + 1] = c
-    return c
-end
-
 local function PaintActivityRow(r)
     local p = G.db.profile
     local chosen = p.activities[p.category]
@@ -957,40 +946,54 @@ function F.PaintClear()
     F.clearActivities:SetShown(chosen ~= nil and next(chosen) ~= nil)
 end
 
-local NO_CHIPS = {}
+local NONE = {}
 local function LayoutRail()
     if not rail then return end
     local p = G.db.profile
     local width = RAIL - 26
-    local y = -10
+    local y = -8
+    local activitiesOpen
     for _, section in ipairs(F.sections) do
         -- A role filter for groups or players shows only while they're shown.
         local shown = not section.only or p.show == "both" or p.show == section.only
-        section.label:SetShown(shown)
-        if section.select then section.select:SetShown(shown) end
-        for _, chip in ipairs(section.chips or NO_CHIPS) do chip:SetShown(shown) end
+        local open = shown and not p.railCollapsed[section.key]
+        section.head:SetShown(shown)
+        if section.select then section.select:SetShown(open) end
+        for _, chip in ipairs(section.chips or NONE) do chip:SetShown(open) end
+        for _, row in ipairs(section.rows or NONE) do row:SetShown(open and p.show ~= row.hiddenFor) end
         if shown then
-            section.label:ClearAllPoints()
-            section.label:SetPoint("TOPLEFT", rail.child, "TOPLEFT", 12, y)
-            y = y - 18
+            section.head:ClearAllPoints()
+            section.head:SetPoint("TOPLEFT", rail.child, "TOPLEFT", 8, y)
+            section.head:SetWidth(width + 4)
+            section.head:Paint()
+            y = y - 22
+        end
+        if open then
             if section.select then
                 section.select:ClearAllPoints()
                 section.select:SetPoint("TOPLEFT", rail.child, "TOPLEFT", 12, y)
                 section.select:SetWidth(width)
-                y = y - section.select:GetHeight() - 12
-            else
-                local Place = section.fill and Win.FillChips or Win.FlowChips
-                y = y - Place(section.chips, rail.child, 12, y, width) - 12
+                y = y - section.select:GetHeight() - 4
             end
+            if section.chips then y = y - Win.FillChips(section.chips, rail.child, 12, y, width) - 4 end
+            for _, row in ipairs(section.rows or NONE) do
+                if row:IsShown() then
+                    row:ClearAllPoints()
+                    row:SetPoint("TOPLEFT", rail.child, "TOPLEFT", 12, y)
+                    row:SetWidth(width)
+                    y = y - row:GetHeight()
+                end
+            end
+            y = y - 8
         end
+        activitiesOpen = open
     end
-    F.clearActivities:ClearAllPoints()
-    F.clearActivities:SetPoint("RIGHT", F.sections[#F.sections].label, "LEFT", RAIL - 26, 0)
-    y = y + 6
-    local ids = G.Activities(p.category, p.allLevels)
+    F.PaintClear()
+    -- The category's activities, under the last section while it's open.
+    local ids = activitiesOpen and G.Activities(p.category, p.allLevels) or NONE
     -- Picked activities stay listed when they're outside your level.
     local chosen = p.activities[p.category]
-    if chosen and not p.allLevels then
+    if activitiesOpen and chosen and not p.allLevels then
         local listed = {}
         for _, id in ipairs(ids) do listed[id] = true end
         local copied
@@ -1001,6 +1004,7 @@ local function LayoutRail()
             end
         end
     end
+    if activitiesOpen then y = y + 6 end
     for i, id in ipairs(ids) do
         local r = ActivityRow(i)
         r.id = id
@@ -1014,7 +1018,7 @@ local function LayoutRail()
         y = y - 22
     end
     for i = #ids + 1, #activityRows do activityRows[i]:Hide() end
-    if #ids == 0 then
+    if activitiesOpen and #ids == 0 then
         F.noActivities:ClearAllPoints()
         F.noActivities:SetPoint("TOPLEFT", rail.child, "TOPLEFT", 12, y - 2)
         F.noActivities:Show()
@@ -1022,8 +1026,63 @@ local function LayoutRail()
     else
         F.noActivities:Hide()
     end
-    F.PaintClear()
     rail:SetContentHeight(-y + 10)
+end
+
+-- A section's header: click it to fold the section away or open it again. While folded, it says how many of its
+-- filters are on.
+local function PaintHead(h)
+    local p = G.db.profile
+    local folded = p.railCollapsed[h.section.key]
+    h.chevron:Point(folded and "RIGHT" or "DOWN")
+    W.Paint(h.chevron, h.lit and P.accent or P.muted)
+    W.Paint(h.label, h.lit and P.bright or P.header)
+    local n = folded and h.section.count and h.section.count(p) or 0
+    h.count:SetText(n > 0 and n or "")
+end
+local function SectionHead(section)
+    local h = CreateFrame("Button", nil, rail.child)
+    h:SetHeight(20)
+    h.section = section
+    h.chevron = W.Chevron(h, 9, P.muted)
+    h.chevron:SetPoint("LEFT", 4, 0)
+    h.label = K.Text(h, "GameFontHighlightSmall", P.header)
+    h.label:SetPoint("LEFT", 18, 0)
+    h.label:SetText(section.title)
+    h.count = K.Text(h, "GameFontHighlightSmall", P.accent, "RIGHT")
+    h.count:SetPoint("RIGHT", -4, 0)
+    h.Paint = PaintHead
+    h:SetScript("OnEnter", function(self) self.lit = true; PaintHead(self) end)
+    h:SetScript("OnLeave", function(self) self.lit = false; PaintHead(self) end)
+    h:SetScript("OnClick", function(self)
+        local folded = G.db.profile.railCollapsed
+        folded[self.section.key] = not folded[self.section.key] or nil
+        LayoutRail()
+    end)
+    return h
+end
+
+-- A line with a switch at its right: get(profile) reads it, set(profile, on) changes it.
+local function SwitchRow(text, get, set)
+    local r = CreateFrame("Button", nil, rail.child)
+    r:SetHeight(24)
+    r.label = K.Text(r, "GameFontHighlightSmall", P.body)
+    r.label:SetPoint("LEFT", 2, 0)
+    r.label:SetText(text)
+    r.switch = W.Switch(r)
+    r.switch:SetPoint("RIGHT")
+    r.switch.onClick = function(on)
+        r.switch:SetOn(on, true)
+        set(G.db.profile, on)
+    end
+    r.switch.onEnter = function() W.Paint(r.label, P.bright) end
+    r.switch.onLeave = function() W.Paint(r.label, P.body) end
+    r:SetScript("OnClick", function() r.switch:Click() end)
+    r:SetScript("OnEnter", function() r.switch:SetLit(true); W.Paint(r.label, P.bright) end)
+    r:SetScript("OnLeave", function() r.switch:SetLit(false); W.Paint(r.label, P.body) end)
+    function r:Refresh() self.switch:SetOn(get(G.db.profile)) end
+    selects[#selects + 1] = r
+    return r
 end
 
 local function BuildRail(page)
@@ -1037,16 +1096,24 @@ local function BuildRail(page)
     edge:SetPoint("BOTTOMLEFT", page, "BOTTOMLEFT", RAIL, 0)
     W.Line(edge, true)
 
+    -- section: key (where its folding is saved), title, and what it holds: select, chips, rows. only: "groups" or
+    -- "players" while it's only for them. count(profile): how many of its filters are on.
     F.sections = {}
-    local function Section(label, list, select, only)
-        local section = { label = Win.Label(rail.child, label), chips = list, select = select, only = only,
-            fill = list and list.fill }
+    local function Section(section)
+        section.head = SectionHead(section)
         F.sections[#F.sections + 1] = section
+    end
+    local function Picked(set)
+        return function(p)
+            local n = 0
+            for _ in pairs(p[set]) do n = n + 1 end
+            return n
+        end
     end
 
     -- Buttons that toggle the keys of a profile set: art(key) is the icon, name(key) the label.
     local function Toggles(set, keys, art, name, pixel, color)
-        local list = { fill = true }
+        local list = {}
         for _, key in ipairs(keys) do
             local c = Win.Toggle(rail.child, art(key), pixel, name(key), color and color(key), function()
                 local t = G.db.profile[set]
@@ -1071,28 +1138,32 @@ local function BuildRail(page)
         end, 22, true)
     function show:Refresh() self:Choose(G.db.profile.show) end
     selects[#selects + 1] = show
-    Section("Show", nil, show)
-    Section("Groups that need", Toggles("need", G.ROLE_ORDER, RoleArt, RoleName), nil, "groups")
-    Section("Players who play", Toggles("plays", G.ROLE_ORDER, RoleArt, RoleName), nil, "players")
-    Section("Class", Toggles("classes", G.CLASSES, G.ClassAtlas, G.ClassName, false, ClassColor))
-    Section("Playstyle", Toggles("playstyles", G.PLAYSTYLES, function(value) return G.PLAYSTYLE_ART[value] end,
-        G.PlaystyleName, true))
-    Section("Groups", {
-        AddChip("Hide full", function(p) return p.hideFull end, function(p) p.hideFull = not p.hideFull end),
-    }, nil, "groups")
-    local levels = Win.Chip(rail.child, "All levels", function()
-        local p = G.db.profile
-        p.allLevels = not p.allLevels
-        PaintChips()
+    local hideFull = SwitchRow("Hide full groups", function(p) return p.hideFull end, function(p, on)
+        p.hideFull = on
+        FilterChanged()
+    end)
+    hideFull.hiddenFor = "players"
+    Section({ key = "show", title = "Show", select = show, rows = { hideFull },
+        count = function(p) return (p.show ~= "both" and 1 or 0) + (p.hideFull and p.show ~= "players" and 1 or 0) end })
+    Section({ key = "need", title = "Groups that need", only = "groups", count = Picked("need"),
+        chips = Toggles("need", G.ROLE_ORDER, RoleArt, RoleName) })
+    Section({ key = "plays", title = "Players who play", only = "players", count = Picked("plays"),
+        chips = Toggles("plays", G.ROLE_ORDER, RoleArt, RoleName) })
+    Section({ key = "classes", title = "Class", count = Picked("classes"),
+        chips = Toggles("classes", G.CLASSES, G.ClassAtlas, G.ClassName, false, ClassColor) })
+    Section({ key = "playstyles", title = "Playstyle", count = Picked("playstyles"),
+        chips = Toggles("playstyles", G.PLAYSTYLES, function(value) return G.PLAYSTYLE_ART[value] end,
+            G.PlaystyleName, true) })
+    local levels = SwitchRow("All levels", function(p) return p.allLevels end, function(p, on)
+        p.allLevels = on
         LayoutRail()
         PicksChanged()
     end)
-    levels.isOn = function(p) return p.allLevels end
-    levels.tipTitle = "Lists activities for every level, not only yours"
-    chips[#chips + 1] = levels
-    Section("Activities", { levels })
+    local activities = { key = "activities", title = "Activities", rows = { levels } }
+    Section(activities)
 
-    F.clearActivities = K.Close(rail.child)
+    F.clearActivities = K.Close(activities.head)
+    F.clearActivities:SetPoint("RIGHT", -2, 0)
     F.clearActivities:HookScript("OnEnter", function(self) W.ShowTooltip(self, "Clear") end)
     F.clearActivities:HookScript("OnLeave", function(self) W.HideTooltip(self) end)
     F.clearActivities:SetScript("OnClick", function()
