@@ -16,6 +16,27 @@ local HST = ns.HST
 -- that tweak's settings (its page at path, flashing the setting), so name one when it's about one tweak.
 HST.patchNotes = {
     {
+        version = "6.1.0", date = "2026-12-07",
+        new = {
+            { "Filter by class, by the role a group needs or a player plays, and by playstyle, with icon buttons. Click a section's header to fold it away.",
+                title = "Group Finder: Icon Filters", module = "GroupFinder" },
+            { "Shows only groups that aren't full, have room for a role your class can take, and run something for your level.",
+                title = "Group Finder: Groups I Can Join", module = "GroupFinder" },
+        },
+        changed = {
+            { "Group Finder: activities show their dungeon or raid icon. Click the icon to pick the activity.", module = "GroupFinder" },
+            { "Group Finder: group rows show where the group is, and \"Clear filters\" turns every filter off.", module = "GroupFinder" },
+            { "Group Finder: Whisper and Invite are icons on the row you point at.", module = "GroupFinder" },
+            { "Group Finder: searches again when you open it after your group changed.", module = "GroupFinder" },
+            "Close and clear buttons are an X in a circle, and title bar close buttons are as big as the cog beside them.",
+        },
+        fixed = {
+            { "Group Finder: you can write a note when you list your group.", module = "GroupFinder" },
+            { "Group Finder: activities you picked stay picked when your listing updates.", module = "GroupFinder" },
+            { "Consumable Macros: Feed Pet no longer feeds your pet food a quest in your log asks for.", module = "ConsumableMacros" },
+        },
+    },
+    {
         version = "6.0.0", date = "2026-12-06",
         new = {
             { "In Scarlet Monastery, Blackrock Spire, Stratholme and Dire Maul, the timer shows the wing you're in, with its name and bosses, and keeps a best time for each wing.",
