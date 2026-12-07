@@ -2,9 +2,9 @@
 -- groups and players looking for a group with filters, sorting and every member's class, level and role; My Listing
 -- lists you in one click; Who finds players with quick filters and sortable columns.
 -- The game's window opens as before (its key, the eye button, /who), and this one takes its place: the game's window is
--- hidden the moment it shows. Nothing is built until it first opens. While it's closed this tweak costs two rare events
--- (an addon loading, your listing changing). Other files in this folder hang their parts off this module: G.Window,
--- G.Find, G.Listing and G.Who.
+-- hidden the moment it shows. Nothing is built until it first opens. While it's closed this tweak costs three rare
+-- events (an addon loading, your listing changing, the activities you can use changing). Other files in this folder hang
+-- their parts off this module: G.Window, G.Find, G.Listing and G.Who.
 -- SPDX-License-Identifier: MPL-2.0
 local ADDON, ns = ...
 local HST = ns.HST
@@ -15,7 +15,7 @@ local G = HST:NewFeature("GroupFinder", {
     summary = "A Looking For Group window that sorts and filters groups.",
     examples = { "searchOnOpen", "groupWhisper", "sendWhispers" },
     description = "Opens its own window in place of the Looking For Group window. Find shows each group's members "
-        .. "with their classes, levels and roles, filters by the role they need, playstyle and level, and marks new "
+        .. "with their classes, levels and roles, filters by the role a group needs or a player plays, by class, playstyle and level, and marks new "
         .. "listings. My Listing lists you in one click. Who has quick filters and sortable columns. Double-click a "
         .. "player to invite them, or a group to whisper its leader.",
 })
@@ -33,7 +33,8 @@ local defaults = {
     scale = 1, width = 880, height = 580, locked = false, lastTab = "find",
     -- Find
     searchOnOpen = true, markNew = true, category = 0, activities = {}, allLevels = false, show = "both",
-    need = {}, playstyles = {}, hideFull = true, sortKey = "best", sortReverse = false,
+    need = {}, plays = {}, classes = {}, playstyles = {}, hideFull = true, fitsMe = false, railCollapsed = {},
+    sortKey = "best", sortReverse = false,
     -- My Listing
     listCategory = 0, listActivities = {}, listPlaystyle = 2, newPlayers = false,
     -- Who
@@ -75,23 +76,44 @@ function G.ClassColor(classFile)
 end
 
 -- The game's icons for classes and roles in its group finder.
+local classAtlases = {}
 function G.ClassAtlas(classFile)
-    return not IsSecret(classFile) and classFile and ("groupfinder-icon-class-" .. classFile:lower()) or nil
+    if IsSecret(classFile) or not classFile then return nil end
+    local atlas = classAtlases[classFile]
+    if not atlas then
+        atlas = "groupfinder-icon-class-" .. classFile:lower()
+        classAtlases[classFile] = atlas
+    end
+    return atlas
 end
 G.ROLE_ATLAS = { TANK = "groupfinder-icon-role-micro-tank", HEALER = "groupfinder-icon-role-micro-heal",
     DAMAGER = "groupfinder-icon-role-micro-dps" }
 G.ROLE_NAMES = { TANK = TANK or "Tank", HEALER = HEALER or "Healer", DAMAGER = DAMAGER or "Damage" }
 G.ROLE_ORDER = { "TANK", "HEALER", "DAMAGER" }
 
--- Playstyles a listing can have, as the game names them.
+-- The classes players can be, in the game's order.
+G.CLASSES = { "WARRIOR", "PALADIN", "PRIEST", "SHAMAN", "DRUID", "ROGUE", "MAGE", "WARLOCK", "HUNTER" }
+function G.ClassName(classFile)
+    return LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[classFile] or classFile
+end
+
+-- Playstyles a listing can have, as the game names them, and their icons in the Art folder.
 G.PLAYSTYLES = { 1, 2, 3, 4 }
+G.PLAYSTYLE_ART = { "Learning", "Relaxed", "Competitive", "Expert" }
+local PLAYSTYLE_NAMES = { "Learning", "Relaxed", "Competitive", "Expert" }
+local playstyleNames = {}
 function G.PlaystyleName(value)
     if not value or value == 0 then return nil end
-    if GetGeneralPlaystyleString then
-        local ok, text = pcall(GetGeneralPlaystyleString, value)
-        if ok and type(text) == "string" and text ~= "" then return text end
+    local name = playstyleNames[value]
+    if name == nil then
+        name = PLAYSTYLE_NAMES[value] or false
+        if GetGeneralPlaystyleString then
+            local ok, text = pcall(GetGeneralPlaystyleString, value)
+            if ok and type(text) == "string" and text ~= "" then name = text end
+        end
+        playstyleNames[value] = name
     end
-    return ({ "Learning", "Relaxed", "Competitive", "Expert" })[value]
+    return name or nil
 end
 
 -- An activity's name, the short one when it has one; and its suggested levels ("50-56").
@@ -123,14 +145,70 @@ function G.ActivityLevels(activityID)
     return text
 end
 
+-- The game's dungeon and raid icons, by the instance's map. Blackrock Spire's upper half shares its map with the
+-- lower one.
+local INSTANCE_ICONS = {
+    [389] = "RagefireChasm", [43] = "WailingCaverns", [36] = "Deadmines", [33] = "ShadowfangKeep",
+    [48] = "BlackfathomDeeps", [34] = "StormwindStockades", [90] = "Gnomeregan", [47] = "RazorfenKraul",
+    [189] = "ScarletMonastery", [129] = "RazorfenDowns", [70] = "Uldaman", [209] = "ZulFarak", [349] = "Maraudon",
+    [109] = "SunkenTemple", [230] = "BlackrockDepths", [229] = "BlackrockSpire", [429] = "DireMaul",
+    [329] = "Stratholme", [289] = "Scholomance", [409] = "MoltenCore", [249] = "OnyxiaEncounter",
+    [469] = "BlackwingLair", [309] = "ZulGurub", [509] = "AQRuins", [531] = "AQTemple", [533] = "Naxxramas",
+    [489] = "WarsongGulch", [529] = "ArathiBasin",
+}
+local ICON_PATH = "Interface\\LFGFrame\\LFGIcon-"
+-- The same icons by their names' letters, longest first ("upperblackrockspire" before "blackrockspire"), for an
+-- activity whose map isn't listed or is shared: "Lower Blackrock Spire" holds "blackrockspire".
+local iconsByName
+local function IconByName(fullName)
+    if not iconsByName then
+        iconsByName = { "upperblackrockspire" }
+        for _, name in pairs(INSTANCE_ICONS) do iconsByName[#iconsByName + 1] = name:lower() end
+        table.sort(iconsByName, function(a, b) return #a > #b end)
+    end
+    local letters = fullName:lower():gsub("[^%a]", "")
+    for _, name in ipairs(iconsByName) do
+        if letters:find(name, 1, true) then return name end
+    end
+end
+local activityIcons = {}
+-- An activity's icon: its dungeon's, raid's or battleground's, else the game's plain one for a dungeon, raid,
+-- battleground or quest.
+function G.ActivityIcon(activityID)
+    local icon = activityIcons[activityID]
+    if icon == nil then
+        icon = false
+        local info = C_LFGList.GetActivityInfoTable(activityID)
+        if info then
+            local name = IconByName(info.fullName or "") or INSTANCE_ICONS[info.mapID or 0]
+            if not name then
+                local category = info.categoryID and C_LFGList.GetLfgCategoryInfo(info.categoryID)
+                name = (info.isPvpActivity and "Battleground") or ((info.maxNumPlayers or 0) > 5 and "Raid")
+                    or (category and category.preferCurrentArea and "Quest") or "Dungeon"
+            end
+            icon = ICON_PATH .. name
+        end
+        activityIcons[activityID] = icon
+    end
+    return icon or nil
+end
+
 -- Whether an activity's suggested levels take in yours.
+local fits, fitsLevel = {}, nil
 function G.ForMyLevel(activityID)
-    local info = C_LFGList.GetActivityInfoTable(activityID)
-    if not info then return false end
     local level = UnitLevel("player")
-    if info.minLevelSuggestion > 0 and info.minLevelSuggestion > level then return false end
-    if info.maxLevelSuggestion > 0 and info.maxLevelSuggestion < level then return false end
-    return true
+    if level ~= fitsLevel then
+        wipe(fits)
+        fitsLevel = level
+    end
+    local fit = fits[activityID]
+    if fit == nil then
+        local info = C_LFGList.GetActivityInfoTable(activityID)
+        fit = info and not (info.minLevelSuggestion > 0 and info.minLevelSuggestion > level)
+            and not (info.maxLevelSuggestion > 0 and info.maxLevelSuggestion < level) or false
+        fits[activityID] = fit
+    end
+    return fit
 end
 
 -- The categories you can search or list in, in the game's order: { { id, name } }.
@@ -144,23 +222,40 @@ function G.Categories()
     return list
 end
 
--- The activities in a category, the ones for your level only unless all, sorted by suggested level then name.
+-- The activities in a category, the ones for your level only unless all, sorted by suggested level then name. The
+-- list is kept until your level or the activities you can use change (G.ForgetActivities): don't change it.
+local minLevels, activityLists = {}, {}
+local function MinLevel(id)
+    local level = minLevels[id]
+    if not level then
+        local info = C_LFGList.GetActivityInfoTable(id)
+        level = info and info.minLevelSuggestion or 0
+        minLevels[id] = level
+    end
+    return level
+end
 local function ActivityOrder(a, b)
-    local ia, ib = C_LFGList.GetActivityInfoTable(a), C_LFGList.GetActivityInfoTable(b)
-    local la, lb = ia and ia.minLevelSuggestion or 0, ib and ib.minLevelSuggestion or 0
+    local la, lb = MinLevel(a), MinLevel(b)
     if la ~= lb then return la < lb end
     return G.ActivityName(a) < G.ActivityName(b)
 end
+local NONE = {}
 function G.Activities(categoryID, all)
-    local list = {}
-    if not categoryID or categoryID == 0 then return list end
-    local ids = C_LFGList.GetAvailableActivities and C_LFGList.GetAvailableActivities(categoryID) or {}
+    if not categoryID or categoryID == 0 then return NONE end
+    local key = categoryID * 2000 + (all and 1000 or UnitLevel("player"))
+    local list = activityLists[key]
+    if list then return list end
+    list = {}
+    local ids = C_LFGList.GetAvailableActivities and C_LFGList.GetAvailableActivities(categoryID) or NONE
     for _, id in ipairs(ids) do
         if all or G.ForMyLevel(id) then list[#list + 1] = id end
     end
     table.sort(list, ActivityOrder)
+    activityLists[key] = list
     return list
 end
+
+function G.ForgetActivities() wipe(activityLists) end
 
 -- The roles you've picked in the game's group finder.
 function G.MyRoles()
@@ -169,11 +264,15 @@ function G.MyRoles()
 end
 
 -- The roles your class can take.
+local TANKS = { WARRIOR = true, PALADIN = true, DRUID = true, SHAMAN = true }
+local HEALERS = { PRIEST = true, PALADIN = true, DRUID = true, SHAMAN = true }
+local classRoles
 function G.ClassRoles()
-    local _, classFile = UnitClass("player")
-    local tanks = { WARRIOR = true, PALADIN = true, DRUID = true, SHAMAN = true }
-    local healers = { PRIEST = true, PALADIN = true, DRUID = true, SHAMAN = true }
-    return { tank = tanks[classFile] or false, healer = healers[classFile] or false, dps = true }
+    if not classRoles then
+        local _, classFile = UnitClass("player")
+        classRoles = { tank = TANKS[classFile] or false, healer = HEALERS[classFile] or false, dps = true }
+    end
+    return classRoles
 end
 
 -- What a whisper template says, with {level}, {class}, {role}, {activity} and {name} filled in.
@@ -316,10 +415,12 @@ local function ListingChanged()
     if G.Window.frame and G.Window.frame:IsShown() then G.Window.ListingChanged() end
 end
 
-ns.Listen(G, { "ADDON_LOADED", "LFG_LIST_ACTIVE_ENTRY_UPDATE" }, function(self, event, name)
+ns.Listen(G, { "ADDON_LOADED", "LFG_LIST_ACTIVE_ENTRY_UPDATE", "LFG_LIST_AVAILABILITY_UPDATE" }, function(self, event, name)
     if self.info.unavailable then return end
     if event == "ADDON_LOADED" then
         if name == GAME_ADDON then HookGame() end
+    elseif event == "LFG_LIST_AVAILABILITY_UPDATE" then
+        G.ForgetActivities()
     else
         ListingChanged()
     end

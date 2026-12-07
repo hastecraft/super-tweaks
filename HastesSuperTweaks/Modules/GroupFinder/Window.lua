@@ -8,10 +8,10 @@ local W = ns.Widgets
 local Win = {}
 G.Window = Win
 
-local floor, max, min = math.floor, math.max, math.min
+local ceil, floor, max, min = math.ceil, math.floor, math.max, math.min
 local K, P
 local HEAD, FOOT = 42, 30
-local MIN_W, MIN_H, MAX_W, MAX_H = 760, 460, 1500, 1100
+local MIN_W, MIN_H, MAX_W, MAX_H = 760, 520, 1500, 1100
 local TAB_ORDER = { "find", "listing", "who" }
 local TAB_NAMES = { find = "Find", listing = "My Listing", who = "Who" }
 
@@ -24,16 +24,50 @@ end
 
 function Win.IsOpen() return Win.frame ~= nil and Win.frame:IsShown() end
 
-function Win.Status(text)
-    if Win.status then Win.status:SetText(text or "") end
+-- The footer's text, and with link a link at its right that runs onLink (none without).
+function Win.Status(text, link, onLink)
+    text = text or ""
+    if Win.status and Win.statusText ~= text then
+        Win.statusText = text
+        Win.status:SetText(text)
+    end
+    if Win.footLink then
+        Win.footLink.onClick = onLink
+        if link then Win.footLink:SetLabel(link) end
+        Win.footLink:SetShown(link ~= nil)
+    end
+end
+
+-- A line of accent text that runs onClick(link) when clicked. link:SetLabel(text) changes it.
+local function PaintLink(b) W.Paint(b.label, b.lit and P.bright or P.accent) end
+function Win.Link(parent, text, onClick)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetHeight(18)
+    b.label = K.Text(b, "GameFontHighlightSmall", P.accent)
+    b.label:SetPoint("CENTER")
+    function b:SetLabel(label)
+        if label == self.text then return end
+        self.text = label
+        self.label:SetText(label)
+        self:SetWidth(ceil(self.label:GetStringWidth()) + 4)
+    end
+    b:SetLabel(text)
+    b.onClick = onClick
+    b:SetScript("OnEnter", function(self) self.lit = true; PaintLink(self) end)
+    b:SetScript("OnLeave", function(self) self.lit = false; PaintLink(self) end)
+    b:SetScript("OnClick", function(self) if self.onClick then self.onClick(self) end end)
+    return b
 end
 
 ---------------------------------------------------------------------------
 -- The list: rows of a fixed height under a header of sortable columns, drawing only the rows in view. spec: rowHeight,
 -- columns ({ key, title, width or fill, justify, noSort }), build(row, list) makes a row's parts once, paint(row,
 -- entry, list) fills them, and onClick(entry, button, row), onDoubleClick(entry, row), onEnter(entry, row), onLeave,
--- dim(entry), empty (text with no rows), onSort(key, reverse) when a header is clicked.
+-- dim(entry), empty (text with no rows), onSort(key, reverse) when a header is clicked, actions(row) when the
+-- pointer reaches or leaves a row (row.over).
 -- list.colX[key] and list.colW[key] say where each column sits, for build and paint.
+-- A row is painted again only when its entry, the entry's rev, or the list's gen (list:Invalidate) changed. Each entry
+-- keeps one row while it's in view, so scrolling paints only the rows coming into view.
 ---------------------------------------------------------------------------
 local HEADER_H = 22
 local List = {}
@@ -49,7 +83,8 @@ local function NewRow(list)
         if list.onEnter and self.entry then list.onEnter(self.entry, self) end
     end)
     row:SetScript("OnLeave", function(self)
-        self.over = false
+        -- Still over it when the pointer went onto one of its buttons.
+        self.over = self:IsMouseOver() and true or false
         list:PaintTint(self)
         if list.onLeave then list.onLeave(self.entry, self) end
     end)
@@ -77,7 +112,26 @@ function List:PaintTint(row)
         row.tintColor = tint
         row.tint:SetFill(tint)
     end
-    row.tint:SetShown(tint and true or false)
+    local lit = tint and true or false
+    if row.tintShown ~= lit then
+        row.tintShown = lit
+        row.tint:SetShown(lit)
+    end
+    if self.actions then self.actions(row) end
+end
+
+-- Paints every row again on the next render: something they all show changed.
+function List:Invalidate()
+    self.gen = (self.gen or 0) + 1
+    self:Render()
+end
+
+local function HideRow(row)
+    if row.entry ~= nil or row.visible ~= false then
+        row.entry = nil
+        row.visible = false
+        row:Hide()
+    end
 end
 
 -- The scroll area's size. Right after it's made the game may not have worked it out yet, so it's taken from the
@@ -113,7 +167,7 @@ function List:Layout()
         if self.place then self.place(row, self) end
     end
     self:PaintHeaders()
-    self:Render()
+    self:Invalidate()
 end
 
 function List:PaintHeaders()
@@ -148,40 +202,43 @@ function List:Render()
         area:SetContentHeight(self.contentHeight)
     end
     local first = floor((area:GetVerticalScroll() or 0) / rowH)
-    local count = min(floor(height / rowH) + 2, #entries - first)
+    local count = max(0, min(floor(height / rowH) + 2, #entries - first))
     while #self.rows < count do
         local row = NewRow(self)
         if self.place then self.place(row, self) end
     end
-    for i, row in ipairs(self.rows) do
-        local entry = entries[first + i]
-        if i > count or entry == nil then
-            if row.entry ~= nil or row:IsShown() then
-                row.entry = nil
-                row:Hide()
-            end
-        else
-            row.entry = entry
-            local y = -(first + i - 1) * rowH
-            if row.placedY ~= y then
-                row.placedY = y
-                row:ClearAllPoints()
-                row:SetPoint("TOPLEFT", area.child, "TOPLEFT", 0, y)
-            end
-            if row.placedW ~= width then
-                row.placedW = width
-                row:SetWidth(width)
-            end
+    -- Entry k is drawn by row (k - 1) % n + 1, so it keeps its row while the list scrolls.
+    local rows, n, gen = self.rows, #self.rows, self.gen
+    for k = first + 1, first + count do
+        local row, entry = rows[(k - 1) % n + 1], entries[k]
+        local moved = row.entry ~= entry
+        row.entry = entry
+        local y = -(k - 1) * rowH
+        if row.placedY ~= y then
+            row.placedY = y
+            row:ClearAllPoints()
+            row:SetPoint("TOPLEFT", area.child, "TOPLEFT", 0, y)
+        end
+        if row.placedW ~= width then
+            row.placedW = width
+            row:SetWidth(width)
+        end
+        if moved or row.paintedRev ~= entry.rev or row.paintedGen ~= gen then
+            row.paintedRev, row.paintedGen = entry.rev, gen
             self.paint(row, entry, self)
-            self:PaintTint(row)
             local alpha = self.dim and self.dim(entry) and 0.45 or 1
             if row.shownAlpha ~= alpha then
                 row.shownAlpha = alpha
                 row:SetAlpha(alpha)
             end
-            if not row:IsShown() then row:Show() end
+        end
+        self:PaintTint(row)
+        if not row.visible then
+            row.visible = true
+            row:Show()
         end
     end
+    for j = count, n - 1 do HideRow(rows[(first + j) % n + 1]) end
     local none = #entries == 0
     self.emptyText:SetShown(none and not self.loading)
     if self.loader then self.loader:SetShown(none and self.loading or false) end
@@ -197,15 +254,22 @@ end
 
 function List:Redraw() self:Render() end
 
-function List:SetEmpty(text) self.emptyText:SetText(text or "") end
+function List:SetEmpty(text)
+    text = text or ""
+    if self.emptyValue == text then return end
+    self.emptyValue = text
+    self.emptyText:SetText(text)
+end
 
+-- The spinner over an empty list. Drawn at the next render (SetEntries).
 function List:SetLoading(on)
+    on = on and true or false
+    if self.loading == on then return end
     self.loading = on
     if on and not self.loader then
         self.loader = K.Loader(self)
         self.loader:SetPoint("CENTER", self.area)
     end
-    self:Render()
 end
 
 function List:SetSort(key, reverse)
@@ -218,6 +282,7 @@ function Win.List(parent, spec)
     for key, value in pairs(List) do list[key] = value end
     for key, value in pairs(spec) do list[key] = value end
     list.entries, list.rows, list.headers, list.colX, list.colW = {}, {}, {}, {}, {}
+    list.gen = 0
     local divider = W.Fill(list, P.divider, "ARTWORK")
     divider:SetPoint("TOPLEFT", 0, -HEADER_H)
     divider:SetPoint("TOPRIGHT", -10, -HEADER_H)
@@ -259,12 +324,70 @@ function Win.List(parent, spec)
     return list
 end
 
--- A small button on a row. tip: its tooltip title.
-function Win.RowButton(parent, text, tip)
-    local b = K.Button(parent, text, "ghost")
-    b:SetHeight(20)
-    b:Fit(40, 16)
+-- An activity's icon, cut round in a thin ring like the members' class icons: icon:SetActivity(id) shows it.
+local function SetActivity(f, id)
+    local path = id and G.ActivityIcon(id)
+    if path == f.path then return end
+    f.path = path
+    if path then f.art:SetTexture(path) end
+    f:SetShown(path ~= nil)
+end
+-- As a checkbox: in color with an accent ring and dot while picked, gray while not (in color while lit).
+local function SetPicked(f, on, lit)
+    local color = on or lit
+    f.art:SetDesaturated(not color)
+    f.art:SetAlpha(color and 1 or 0.55)
+    W.Paint(f.ring, on and P.accent or lit and P.bright or P.line)
+    if on and not f.dot then
+        f.dot = W.Dot(f, 7, P.accent, nil, "OVERLAY", 2)
+        f.dot:SetPoint("BOTTOMRIGHT", 1, -1)
+    end
+    if f.dot then f.dot:SetShown(on) end
+end
+function Win.ActivityIcon(parent, size)
+    local f = CreateFrame("Frame", nil, parent)
+    f:SetSize(size, size)
+    f.art = f:CreateTexture(nil, "ARTWORK")
+    f.art:SetAllPoints()
+    f.art:SetTexCoord(0.1, 0.9, 0.1, 0.9)
+    local mask = f:CreateMaskTexture()
+    mask:SetAllPoints()
+    mask:SetTexture("Interface\\CHARACTERFRAME\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+    f.art:AddMaskTexture(mask)
+    f.ring = W.Ring(f, size, P.line, "OVERLAY")
+    f.ring:SetPoint("CENTER")
+    f.SetActivity = SetActivity
+    f.SetPicked = SetPicked
+    f:Hide()
+    return f
+end
+
+-- A small icon button on a row: art is the icon's name in the Art folder, tip its tooltip.
+local ROW_BUTTON, ROW_ICON = 24, 14
+local function PaintRowButton(b)
+    b.hover:SetShown(b.lit == true)
+    W.Paint(b.icon, b.lit and P.bright or P.muted)
+end
+function Win.RowButton(parent, art, tip)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(ROW_BUTTON, ROW_BUTTON)
+    b.hover = W.Dot(b, ROW_BUTTON, P.hover)
+    b.hover:SetDrawLayer("BACKGROUND")
+    b.hover:SetPoint("CENTER")
+    b.icon = W.PixelIcon(b, W.ART .. art, ROW_ICON, P.muted)
+    b.icon:SetPoint("CENTER")
     b.tipTitle = tip
+    b:SetScript("OnEnter", function(self)
+        self.lit = true
+        PaintRowButton(self)
+        W.ShowTooltip(self, self.tipTitle, nil, "ANCHOR_TOP")
+    end)
+    b:SetScript("OnLeave", function(self)
+        self.lit = false
+        PaintRowButton(self)
+        W.HideTooltip(self)
+    end)
+    PaintRowButton(b)
     b:Hide()
     return b
 end
@@ -305,6 +428,99 @@ function Win.Chip(parent, text, onClick)
     return c
 end
 
+-- A button that toggles a filter: an icon and a label. art is the game's atlas, or with pixel one of the addon's
+-- icons in the Art folder; color, if given, is the label's color while on. onClick(toggle) runs on a click;
+-- toggle:SetOn(on) paints it. Laid out by Win.FillChips, which sets its width.
+local TOGGLE_H, TOGGLE_ICON, TOGGLE_GAP, TOGGLE_PAD, CHIP_GAP = 24, 14, 4, 8, 4
+local function PaintToggle(c)
+    c.box:SetFill(c.on and P.wash or c.lit and P.buttonLit or P.field)
+    c.box:SetRim(c.on and P.accent or c.lit and P.line or P.border)
+    local lit = c.on or c.lit
+    if c.pixel then
+        W.Paint(c.icon, c.on and P.accent or lit and P.bright or P.muted)
+    else
+        c.icon:SetDesaturated(not lit)
+        c.icon:SetAlpha(lit and 1 or 0.6)
+    end
+    W.Paint(c.label, c.on and (c.color or P.accent) or c.lit and P.bright or P.body)
+end
+local function Natural(c)
+    return ceil(c.label:GetStringWidth()) + TOGGLE_ICON + TOGGLE_GAP + 2 * TOGGLE_PAD
+end
+function Win.Toggle(parent, art, pixel, text, color, onClick)
+    local c = CreateFrame("Button", nil, parent)
+    c:SetHeight(TOGGLE_H)
+    c.box = K.Box(c, P.field, P.border, { radius = 5 })
+    c.pixel = pixel
+    if pixel then
+        c.icon = W.PixelIcon(c, W.ART .. art, TOGGLE_ICON, P.muted)
+    else
+        c.icon = c:CreateTexture(nil, "ARTWORK")
+        c.icon:SetSize(TOGGLE_ICON, TOGGLE_ICON)
+        c.icon:SetAtlas(art)
+    end
+    c.icon:SetPoint("LEFT", TOGGLE_PAD, 0)
+    c.label = K.Text(c, "GameFontHighlightSmall", P.body)
+    c.label:SetPoint("LEFT", c.icon, "RIGHT", TOGGLE_GAP, 0)
+    c.label:SetWordWrap(false)
+    c.label:SetText(text)
+    c.color = color
+    c:SetScript("OnEnter", function(self) self.lit = true; PaintToggle(self) end)
+    c:SetScript("OnLeave", function(self) self.lit = false; PaintToggle(self) end)
+    c:SetScript("OnClick", function(self) onClick(self) end)
+    function c:SetOn(on)
+        on = on and true or false
+        if self.on == on then return end
+        self.on = on
+        PaintToggle(self)
+    end
+    c.on = false
+    PaintToggle(c)
+    return c
+end
+
+-- One line of toggles from chips[from] to chips[to], stretched to fill width, their icons and labels centered.
+local function FillLine(chips, from, to, used, parent, x, y, width)
+    local count = 0
+    for i = from, to do
+        if chips[i]:IsShown() then count = count + 1 end
+    end
+    local extra = (width - used) / count
+    for i = from, to do
+        local c = chips[i]
+        if c:IsShown() then
+            local natural = Natural(c)
+            local w = natural + extra
+            c:ClearAllPoints()
+            c:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+            c:SetWidth(w)
+            c.icon:SetPoint("LEFT", floor(extra / 2) + TOGGLE_PAD, 0)
+            x = x + w + CHIP_GAP
+        end
+    end
+end
+
+-- Toggles from (x, y) in parent, as many to a line as fit whole in width, each line stretched to fill it. Returns
+-- the height used.
+function Win.FillChips(chips, parent, x, y, width)
+    local from, used, top = 1, 0, 0
+    for i, c in ipairs(chips) do
+        if c:IsShown() then
+            local w = Natural(c)
+            local need = used > 0 and used + CHIP_GAP + w or w
+            if used > 0 and need > width then
+                FillLine(chips, from, i - 1, used, parent, x, y - top, width)
+                top = top + TOGGLE_H + CHIP_GAP
+                from, need = i, w
+            end
+            used = need
+        end
+    end
+    if used == 0 then return 0 end
+    FillLine(chips, from, #chips, used, parent, x, y - top, width)
+    return top + TOGGLE_H
+end
+
 -- Chips laid out left to right from (x, y) in parent, wrapping at width. Returns the height used.
 function Win.FlowChips(chips, parent, x, y, width)
     local cx, cy, line = 0, 0, 20
@@ -322,6 +538,34 @@ function Win.FlowChips(chips, parent, x, y, width)
     return cy + line
 end
 
+-- The category pills a tab's toolbar starts with: rebuilt when the categories you can use change (they may not be
+-- known yet when the window is first built, and a level can unlock one). holder:Choose(key) picks one.
+function Win.CategoryPills(parent, onSelect)
+    local holder = CreateFrame("Frame", nil, parent)
+    holder:SetHeight(24)
+    function holder:Update()
+        local categories = G.Categories()
+        local key = ""
+        for _, c in ipairs(categories) do key = key .. c[1] .. "," end
+        if key == self.key then return false end
+        self.key = key
+        if self.pills then self.pills:Hide() end
+        local items = {}
+        for _, c in ipairs(categories) do items[#items + 1] = { c[1], c[2] } end
+        self.pills = K.Pills(self, items, onSelect)
+        self.pills:SetPoint("LEFT")
+        self:SetWidth(max(1, self.pills:GetWidth()))
+        if self.value then self.pills:Choose(self.value) end
+        return true
+    end
+    function holder:Choose(key)
+        self.value = key
+        self.pills:Choose(key)
+    end
+    holder:Update()
+    return holder
+end
+
 -- A small label over a group of filters.
 function Win.Label(parent, text)
     local t = K.Text(parent, "GameFontHighlightSmall", P.header)
@@ -335,7 +579,7 @@ end
 local EVENTS = {
     "LFG_LIST_SEARCH_RESULTS_RECEIVED", "LFG_LIST_SEARCH_FAILED", "LFG_LIST_SEARCH_RESULT_UPDATED",
     "LFG_LIST_AVAILABILITY_UPDATE", "LFG_LIST_ROLE_UPDATE", "LFG_LIST_ENTRY_CREATION_FAILED", "GROUP_ROSTER_UPDATE",
-    "PLAYER_ROLES_ASSIGNED", "WHO_LIST_UPDATE", "PLAYER_LEVEL_UP", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
+    "PLAYER_ROLES_ASSIGNED", "WHO_LIST_UPDATE", "PLAYER_LEVEL_UP", "PLAYER_REGEN_DISABLED",
 }
 
 local function OnEvent(_, event, ...)
@@ -552,6 +796,9 @@ local function Build()
     Win.status:SetPoint("LEFT", 12, 0)
     Win.status:SetPoint("RIGHT", -30, 0)
     Win.status:SetWordWrap(false)
+    Win.footLink = Win.Link(foot, "")
+    Win.footLink:SetPoint("RIGHT", -30, 0)
+    Win.footLink:Hide()
     BuildGrip(f)
 
     Win.body = CreateFrame("Frame", nil, f)

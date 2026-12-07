@@ -13,7 +13,7 @@ local Read = G.Read
 local IsSecret = ns.IsSecret
 local floor, max, min = math.floor, math.max, math.min
 local K, P
-local RAIL = 200
+local RAIL = 240
 local TOOLBAR = 40
 local ROW_H = 40
 local SEARCH_TIMEOUT = 10
@@ -25,11 +25,19 @@ local byID = {}
 local seenBy, lastSeen, seenNow = {}, nil, {}
 local searchCategory
 local searching, searchedAt, failed = false, nil, false
+-- A search that timed out: its results may still come, and are this tab's.
+local late = false
 local hiddenBySecret = 0
 local redrawQueued = false
 -- Results the game updated, read again on the next redraw; results that weren't ready to read yet.
 local dirty, unready = {}, {}
 local filterText = ""
+-- The entries are sorted again only when they or the sort changed (filtering keeps their order).
+local needSort = true
+-- What every row's look depends on beyond its entry: whether you can invite, and whether new listings are marked.
+local canInvite, marking
+-- Your group and roles as the last redraw saw them, so a burst of roster events that changes neither costs nothing.
+local seenGroup, seenRoles = nil, ""
 
 ---------------------------------------------------------------------------
 -- Reading results.
@@ -85,8 +93,14 @@ local function ReadResult(id, entry)
     entry.activityLower = entry.activity:lower()
     entry.max = max(MaxPlayers(entry.activityIDs), count)
     entry.playstyle = Read(info.generalPlaystyle) or 0
-    entry.comment = Read(info.comment) or ""
-    if entry.comment ~= "" and Read(info.censored) then entry.comment = "" end
+    local comment = Read(info.comment) or ""
+    if comment ~= "" and Read(info.censored) then comment = "" end
+    -- A note of only spaces or line breaks is none; on a row it's one line.
+    if comment ~= "" then comment = comment:match("^%s*(.-)%s*$") end
+    if entry.comment ~= comment then
+        entry.comment = comment
+        entry.commentLine = comment ~= "" and ("|cffd8d8d8" .. comment:gsub("%s*[\r\n]+%s*", " ") .. "|r") or nil
+    end
     entry.voice = Read(info.voiceMode) or 0
     entry.newPlayers = Read(info.newPlayerFriendly) and true or false
     entry.guild = Read(info.numGuildMates) or 0
@@ -99,7 +113,7 @@ local function ReadResult(id, entry)
     local members = entry.members or {}
     entry.members = members
     local low, high, levels = nil, nil, 0
-    local leaderClass
+    local leaderClass, zone
     for i = 1, count do
         local m = members[i] or {}
         members[i] = m
@@ -118,6 +132,8 @@ local function ReadResult(id, entry)
         m.healer = roles and Read(roles.healer) and true or false
         m.dps = roles and Read(roles.dps) and true or false
         if m.leader or (i == 1 and not leaderClass) then leaderClass = m.class end
+        -- Where the group is: its leader's zone, else the first one the game gives.
+        if m.zone and (m.leader or not zone) then zone = m.zone end
         if m.level then
             low = low and min(low, m.level) or m.level
             high = high and max(high, m.level) or m.level
@@ -136,6 +152,7 @@ local function ReadResult(id, entry)
     entry.leader = leader
     entry.leaderLower = leader:lower()
     entry.class = leaderClass
+    entry.zone = zone
     entry.low, entry.high = low, high
     entry.avg = count > 0 and levels / count or 0
     -- What the group still needs. The game's documentation doesn't list this function; its own group window calls it.
@@ -150,6 +167,7 @@ local function ReadResult(id, entry)
     entry.full = not entry.solo and entry.max > 0 and count >= entry.max
     entry.isNew = lastSeen ~= nil and not lastSeen[entry.guid]
     entry.search = nil
+    entry.rev = (entry.rev or 0) + 1
     return entry
 end
 
@@ -202,6 +220,28 @@ local function Searched(e)
     return false
 end
 
+-- Whether a group has room for a role you've picked.
+local function RoomForMe(e, roles)
+    return (roles.tank and e.needTank) or (roles.healer and e.needHealer) or (roles.dps and e.needDps) or false
+end
+
+-- Whether you could join a group: it isn't full, has room for a role your class can take, and lists an activity for
+-- your level.
+local function FitsMe(e)
+    if e.solo or e.full or not RoomForMe(e, G.ClassRoles()) then return false end
+    for _, id in ipairs(e.activityIDs) do
+        if G.ForMyLevel(id) then return true end
+    end
+    return false
+end
+
+-- Whether any filter is on, the filter box's text included.
+local function Filtering()
+    local p = G.db.profile
+    return filterText ~= "" or p.fitsMe or p.show ~= "both" or next(p.need) ~= nil or next(p.plays) ~= nil
+        or next(p.classes) ~= nil or next(p.playstyles) ~= nil
+end
+
 -- Whether a searched listing gets past the filters.
 local function Passes(e)
     local p = G.db.profile
@@ -209,21 +249,28 @@ local function Passes(e)
     if p.show == "groups" and e.solo then return false end
     if p.show == "players" and not e.solo then return false end
     if p.hideFull and e.full then return false end
-    local need = p.need
-    if need.TANK or need.HEALER or need.DAMAGER then
-        if not ((need.TANK and e.needTank) or (need.HEALER and e.needHealer) or (need.DAMAGER and e.needDps)) then
+    if p.fitsMe and not FitsMe(e) then return false end
+    -- A group needs the roles picked under "Groups that need"; a player plays one picked under "Players who play".
+    local roles = e.solo and p.plays or p.need
+    if roles.TANK or roles.HEALER or roles.DAMAGER then
+        if not ((roles.TANK and e.needTank) or (roles.HEALER and e.needHealer) or (roles.DAMAGER and e.needDps)) then
             return false
         end
     end
     local styles = p.playstyles
     if next(styles) and not styles[e.playstyle] then return false end
+    -- A player of a class picked, or a group with one.
+    local classes = p.classes
+    if next(classes) then
+        local found = false
+        for i = 1, e.count do
+            local class = e.members[i] and e.members[i].class
+            if class and classes[class] then found = true; break end
+        end
+        if not found then return false end
+    end
     if filterText ~= "" and not SearchText(e):find(filterText, 1, true) then return false end
     return true
-end
-
--- Whether a group has room for a role you've picked.
-local function RoomForMe(e, roles)
-    return (roles.tank and e.needTank) or (roles.healer and e.needHealer) or (roles.dps and e.needDps) or false
 end
 
 local sortKey, sortReverse, myRoles, inGroup, myLevel
@@ -267,6 +314,9 @@ local function ByColumn(a, b)
 end
 
 local searchedCount = 0 -- listings for the activities picked (or for your level), shown or hidden by filters
+-- How many were in your group at the last search: once that changes, the window searches again when it next opens.
+local searchedGroup = 0
+local function GroupSize() return IsInGroup() and GetNumGroupMembers() or 0 end
 -- The activities the search under way asks for and the ones the last finished search asked for, as sets; and whether
 -- that one asked for everything wanted now (see PicksChanged). What it didn't ask for isn't among its listings.
 local asking, searchedFor, covered = nil, nil, false
@@ -291,6 +341,8 @@ local function Status()
         if hidden > 0 then text = text .. " (" .. hidden .. " hidden by filters)" end
         if hiddenBySecret > 0 then text = text .. ". The game hides " .. hiddenBySecret .. " more right now" end
     end
+    local clear = Filtering()
+    if F.clearFilters then F.clearFilters:SetShown(clear) end
     if failed or searching then
         list:SetEmpty("")
     elseif not searchedAt then
@@ -303,12 +355,18 @@ local function Status()
     else
         list:SetEmpty("Nothing matches these filters.")
     end
-    Win.Status(text)
+    Win.Status(text, clear and hidden > 0 and covered and not searching and "Clear filters" or nil, F.ClearFilters)
 end
 
 -- Filters and sorts the entries into the list.
 local function Show(keepScroll)
     local p = G.db.profile
+    if needSort then
+        needSort = false
+        sortKey, sortReverse = p.sortKey, p.sortReverse
+        myRoles, inGroup, myLevel = G.MyRoles(), IsInGroup(), UnitLevel("player")
+        table.sort(entries, (sortKey == "best" or not SORTS[sortKey]) and Best or ByColumn)
+    end
     wipe(shown)
     LevelActivities()
     searchedCount = 0
@@ -318,12 +376,24 @@ local function Show(keepScroll)
             if Passes(e) then shown[#shown + 1] = e end
         end
     end
-    sortKey, sortReverse = p.sortKey, p.sortReverse
-    myRoles, inGroup, myLevel = G.MyRoles(), IsInGroup(), UnitLevel("player")
-    table.sort(shown, (sortKey == "best" or not SORTS[sortKey]) and Best or ByColumn)
+    local invite, mark = G.CanInvite() and true or false, p.markNew and true or false
+    if invite ~= canInvite or mark ~= marking then
+        canInvite, marking = invite, mark
+        list.gen = list.gen + 1
+    end
     list:SetLoading(searching)
     list:SetEntries(shown, keepScroll)
     Status()
+end
+
+-- Whether your group or roles changed since the last redraw (they decide the best matches and Invite).
+local function GroupChanged()
+    local group = IsInGroup() and (G.CanInvite() and 2 or 1) or 0
+    local r = G.MyRoles()
+    local roles = (r.tank and "t" or "") .. (r.healer and "h" or "") .. (r.dps and "d" or "")
+    if group == seenGroup and roles == seenRoles then return false end
+    seenGroup, seenRoles = group, roles
+    return true
 end
 
 local function ReadDirty()
@@ -332,6 +402,7 @@ local function ReadDirty()
         local e = byID[id]
         if e then
             ReadResult(id, e)
+            needSort = true
         elseif unready[id] then
             local hidden
             e, hidden = ReadResult(id)
@@ -341,6 +412,7 @@ local function ReadDirty()
                 byID[id] = e
                 seenNow[e.guid] = true
                 added = true
+                needSort = true
             elseif hidden then
                 unready[id] = nil
                 hiddenBySecret = hiddenBySecret + 1
@@ -351,9 +423,18 @@ local function ReadDirty()
     if added and F.built then F.CountActivities() end
 end
 
+local groupQueued = false
 local function Redraw()
     redrawQueued = false
     if F.built and Win.current == "find" and Win.IsOpen() then
+        local changed = next(dirty) ~= nil
+        if groupQueued then
+            groupQueued = false
+            if GroupChanged() then
+                needSort, changed = true, true
+            end
+        end
+        if not changed then return end
         ReadDirty()
         Show(true)
     end
@@ -373,6 +454,7 @@ local function ReadAll()
     wipe(unready)
     hiddenBySecret = 0
     local _, results = C_LFGList.GetFilteredSearchResults()
+    needSort = true
     for _, id in ipairs(results or {}) do
         local e, hidden = ReadResult(id)
         if e then
@@ -391,9 +473,23 @@ end
 
 local Covers
 
+-- Someone else's search (the game's own window searches when you list) replaced the results the game holds: the
+-- ones shown here can't be read or updated any more.
+local function Replaced()
+    wipe(entries)
+    wipe(byID)
+    wipe(unready)
+    wipe(dirty)
+    hiddenBySecret = 0
+    searchedFor, covered = nil, false
+    if F.CountActivities and F.built then F.CountActivities() end
+    if Win.current == "find" and Win.IsOpen() then Show() end
+end
+
 -- The search's results, read once they're in (or once the timeout passes with the window closed, its event missed).
 local function Received()
-    searching, failed, searchedAt = false, false, GetTime()
+    searching, failed, late, searchedAt = false, false, false, GetTime()
+    searchedGroup = GroupSize()
     searchedFor = asking or searchedFor
     covered = Covers()
     F.searchButton:SetDisabled(false)
@@ -456,7 +552,7 @@ function F.Search()
     searchCategory = category
     lastSeen = seenBy[category]
     seenNow = {}
-    searching, failed = true, false
+    searching, failed, late = true, false, false
     F.searchButton:SetDisabled(true)
     local token = {}
     F.searchToken = token
@@ -464,7 +560,7 @@ function F.Search()
         if F.searchToken == token and searching then
             local _, results = C_LFGList.GetFilteredSearchResults()
             if results and #results > 0 then return Received() end
-            searching, failed = false, true
+            searching, failed, late = false, true, true
             F.searchButton:SetDisabled(false)
             if Win.current == "find" then Show(true) end
         end
@@ -502,35 +598,35 @@ local function Badge(row, i)
     return b
 end
 
+-- Badges after the leader's name, while they fit in room: n is how many are placed so far. Returns n and the room left.
+local function AddBadge(row, n, room, text, color)
+    if room <= 0 then return n, room end
+    local b = Badge(row, n + 1)
+    b.label:SetText(text)
+    local width = floor(b.label:GetStringWidth() + 12)
+    room = room - width - (n == 0 and 6 or 4)
+    if room < 0 then return n, room end
+    n = n + 1
+    W.Paint(b.label, color or P.accent)
+    b:SetWidth(width)
+    b:ClearAllPoints()
+    if n == 1 then
+        b:SetPoint("LEFT", row.name, "RIGHT", 6, 0)
+    else
+        b:SetPoint("LEFT", row.badges[n - 1], "RIGHT", 4, 0)
+    end
+    b:Show()
+    return n, room
+end
+
 local function SetBadges(row, e, room)
     local n = 0
-    local function add(text, color)
-        if room <= 0 then return end
-        n = n + 1
-        local b = Badge(row, n)
-        b.label:SetText(text)
-        W.Paint(b.label, color or P.accent)
-        local width = floor(b.label:GetStringWidth() + 12)
-        room = room - width - (n == 1 and 6 or 4)
-        if room < 0 then
-            n = n - 1
-            return
-        end
-        b:SetWidth(width)
-        b:ClearAllPoints()
-        if n == 1 then
-            b:SetPoint("LEFT", row.name, "RIGHT", 6, 0)
-        else
-            b:SetPoint("LEFT", row.badges[n - 1], "RIGHT", 4, 0)
-        end
-        b:Show()
-    end
-    if e.self then add(e.solo and "You" or "Your group") end
-    if e.delisted then add("Delisted", P.muted) end
-    if e.isNew and G.db.profile.markNew then add("New") end
-    if e.guild > 0 then add(e.guild .. " guild") end
-    if e.friends > 0 then add(e.friends == 1 and "Friend" or (e.friends .. " friends")) end
-    if e.newPlayers then add("New players welcome", P.muted) end
+    if e.self then n, room = AddBadge(row, n, room, e.solo and "You" or "Your group") end
+    if e.delisted then n, room = AddBadge(row, n, room, "Delisted", P.muted) end
+    if e.isNew and marking then n, room = AddBadge(row, n, room, "New") end
+    if e.guild > 0 then n, room = AddBadge(row, n, room, e.guild .. " guild") end
+    if e.friends > 0 then n, room = AddBadge(row, n, room, e.friends == 1 and "Friend" or (e.friends .. " friends")) end
+    if e.newPlayers then n, room = AddBadge(row, n, room, "New players welcome", P.muted) end
     for i = n + 1, #row.badges do row.badges[i]:Hide() end
 end
 
@@ -599,11 +695,11 @@ local function Paint(row, e)
         if roles ~= "" then parts[#parts + 1] = roles end
     end
     if VOICE[e.voice] then parts[#parts + 1] = VOICE[e.voice] end
-    if e.comment ~= "" then parts[#parts + 1] = "|cffd8d8d8" .. e.comment:gsub("[\r\n]+", " ") .. "|r" end
+    if e.commentLine then parts[#parts + 1] = e.commentLine end
     row.sub:SetText(table.concat(parts, "  ·  "))
     row.activity:SetText(e.activity)
-    local lead = e.members[1]
-    row.zone:SetText(e.solo and lead and lead.zone or "")
+    row.icon:SetActivity(e.activityIDs[1])
+    row.zone:SetText(e.zone or "")
     Members(row, e)
     row.more:SetText(not e.solo and e.max > 5 and (e.count .. "/" .. e.max) or "")
     if e.low then
@@ -615,17 +711,20 @@ local function Paint(row, e)
     F.ShowActions(row)
 end
 
--- The row's buttons: Whisper, and Invite for a player you can invite.
+-- The row's buttons, while the pointer is on it: Whisper, and Invite for a player you can invite. None for your own
+-- listing, or one whose leader's name the game hasn't sent yet.
 function F.ShowActions(row)
     local e = row.entry
-    -- No one to whisper or invite: your own listing, and one whose leader's name the game hasn't sent yet.
-    if not e or e.self or e.leader == "" then
-        row.whisper:Hide()
-        row.invite:Hide()
-        return
+    local whisper = row.over and e ~= nil and not e.self and e.leader ~= ""
+    local invite = whisper and e.solo and canInvite and not e.delisted or false
+    if row.whisperShown ~= whisper then
+        row.whisperShown = whisper
+        row.whisper:SetShown(whisper)
     end
-    row.whisper:Show()
-    row.invite:SetShown(e.solo and G.CanInvite() and not e.delisted)
+    if row.inviteShown ~= invite then
+        row.inviteShown = invite
+        row.invite:SetShown(invite)
+    end
 end
 
 local function Tooltip(row, e)
@@ -647,11 +746,12 @@ local function Tooltip(row, e)
             local right = (m.level and ("Level " .. m.level) or "") .. (role and ("  " .. role) or "")
             tip:AddDoubleLine(left, right, 1, 1, 1, 0.8, 0.8, 0.8)
         end
-        local need = {}
+        local need = soloRoles
+        wipe(need)
         if e.needTank then need[#need + 1] = G.ROLE_NAMES.TANK end
         if e.needHealer then need[#need + 1] = G.ROLE_NAMES.HEALER end
         if e.needDps then need[#need + 1] = G.ROLE_NAMES.DAMAGER end
-        if #need > 0 and not e.full then tip:AddLine("Needs: " .. table.concat(need, ", "), 0.5, 0.9, 0.5) end
+        if #need > 0 and not e.full then tip:AddLine("Room for " .. table.concat(need, ", "), 0.5, 0.9, 0.5) end
     end
     local style = G.PlaystyleName(e.playstyle)
     if style then tip:AddLine(style, 0.8, 0.8, 0.8) end
@@ -705,6 +805,7 @@ local function BuildRow(row)
     row.name:SetWordWrap(false)
     row.sub = K.Text(row, "GameFontHighlightSmall", P.muted)
     row.sub:SetWordWrap(false)
+    row.icon = Win.ActivityIcon(row, 26)
     row.activity = K.Text(row, "GameFontHighlight", P.text)
     row.activity:SetWordWrap(false)
     row.zone = K.Text(row, "GameFontHighlightSmall", P.muted)
@@ -725,7 +826,7 @@ local function BuildRow(row)
         slot.empty:Hide()
         row.slots[i] = slot
     end
-    row.whisper = Win.RowButton(row, "Whisper")
+    row.whisper = Win.RowButton(row, "Whisper", "Whisper")
     row.whisper:SetScript("OnClick", function()
         local e = row.entry
         if not e then return end
@@ -733,7 +834,7 @@ local function BuildRow(row)
         local sent = G.Whisper(e.leader, e.solo and p.playerWhisper or p.groupWhisper, e.activity)
         if sent then Win.Status("Whispered " .. e.leader) end
     end)
-    row.invite = Win.RowButton(row, "Invite")
+    row.invite = Win.RowButton(row, "Invite", "Invite")
     row.invite:SetScript("OnClick", function()
         local e = row.entry
         if not e or e.leader == "" then return end
@@ -742,7 +843,10 @@ local function BuildRow(row)
     end)
     -- The row's buttons keep it lit while pointed at.
     for _, b in ipairs({ row.whisper, row.invite }) do
-        b:HookScript("OnEnter", function() row.over = true; list:PaintTint(row) end)
+        b:HookScript("OnEnter", function()
+            row.over = true
+            list:PaintTint(row)
+        end)
         b:HookScript("OnLeave", function()
             if not row:IsMouseOver() then
                 row.over = false
@@ -759,12 +863,14 @@ local function PlaceRow(row, l)
     row.sub:ClearAllPoints()
     row.sub:SetPoint("TOPLEFT", row, "TOPLEFT", x.name + 8, -22)
     row.sub:SetWidth(max(10, w.name - 12))
+    row.icon:ClearAllPoints()
+    row.icon:SetPoint("LEFT", row, "LEFT", x.activity + 6, 0)
     row.activity:ClearAllPoints()
-    row.activity:SetPoint("TOPLEFT", row, "TOPLEFT", x.activity + 6, -6)
-    row.activity:SetWidth(max(10, w.activity - 10))
+    row.activity:SetPoint("TOPLEFT", row, "TOPLEFT", x.activity + 40, -6)
+    row.activity:SetWidth(max(10, w.activity - 44))
     row.zone:ClearAllPoints()
-    row.zone:SetPoint("TOPLEFT", row, "TOPLEFT", x.activity + 6, -22)
-    row.zone:SetWidth(max(10, w.activity - 10))
+    row.zone:SetPoint("TOPLEFT", row, "TOPLEFT", x.activity + 40, -22)
+    row.zone:SetWidth(max(10, w.activity - 44))
     for i, slot in ipairs(row.slots) do
         slot:ClearAllPoints()
         slot:SetPoint("LEFT", row, "LEFT", x.members + 6 + (i - 1) * 26, 0)
@@ -784,7 +890,7 @@ local function PlaceRow(row, l)
 end
 
 ---------------------------------------------------------------------------
--- The rail: role, show, playstyle and hide filters, and the category's activities.
+-- The rail: show, role, class, playstyle and hide filters, and the category's activities.
 ---------------------------------------------------------------------------
 local chips = {}
 local activityRows = {}
@@ -803,26 +909,14 @@ local function FilterChanged()
     Show()
 end
 
-local function AddChip(text, isOn, toggle, tip)
-    local c = Win.Chip(rail.child, text, function()
-        toggle(G.db.profile)
-        FilterChanged()
-    end)
-    c.isOn = isOn
-    c.tipTitle = tip
-    chips[#chips + 1] = c
-    return c
-end
-
 local function PaintActivityRow(r)
     local p = G.db.profile
     local chosen = p.activities[p.category]
     local on = chosen and chosen[r.id] or false
-    r.check:SetShown(on)
-    r.box:SetRim(on and P.accent or P.line)
+    r.icon:SetPicked(on, r.lit)
     W.Paint(r.label, on and P.bright or r.lit and P.text or P.body)
     local n = activityCounts[r.id]
-    r.label:SetText(n and n > 0 and (r.name .. " (" .. n .. ")") or r.name)
+    r.count:SetText(n and n > 0 and n or "")
 end
 
 local function ActivityRow(i)
@@ -830,19 +924,18 @@ local function ActivityRow(i)
     if r then return r end
     r = CreateFrame("Button", nil, rail.child)
     r:SetHeight(22)
-    local square = CreateFrame("Frame", nil, r)
-    square:SetSize(12, 12)
-    r.box = K.Box(square, P.field, P.line, { radius = 3 })
-    square:SetPoint("LEFT", 2, 0)
-    r.check = W.Fill(square, P.accent, "ARTWORK")
-    r.check:SetPoint("TOPLEFT", 3, -3)
-    r.check:SetPoint("BOTTOMRIGHT", -3, 3)
+    -- The activity's icon is its checkbox.
+    r.icon = Win.ActivityIcon(r, 18)
+    r.icon:SetPoint("LEFT", 2, 0)
     r.label = K.Text(r, "GameFontHighlightSmall", P.body)
-    r.label:SetPoint("LEFT", square, "RIGHT", 7, 0)
-    r.label:SetPoint("RIGHT", -40, 0)
+    r.label:SetPoint("LEFT", 28, 0)
+    r.label:SetPoint("RIGHT", -64, 0)
     r.label:SetWordWrap(false)
     r.levels = K.Text(r, "GameFontHighlightSmall", P.muted, "RIGHT")
     r.levels:SetPoint("RIGHT", -2, 0)
+    -- How many listings the last search found for it.
+    r.count = K.Text(r, "GameFontHighlightSmall", P.accent, "RIGHT")
+    r.count:SetPoint("RIGHT", -40, 0)
     r:SetScript("OnEnter", function(self) self.lit = true; PaintActivityRow(self) end)
     r:SetScript("OnLeave", function(self) self.lit = false; PaintActivityRow(self) end)
     r:SetScript("OnClick", function(self)
@@ -878,39 +971,70 @@ function F.PaintClear()
     F.clearActivities:SetShown(chosen ~= nil and next(chosen) ~= nil)
 end
 
+local NONE = {}
 local function LayoutRail()
     if not rail then return end
     local p = G.db.profile
     local width = RAIL - 26
-    local y = -10
+    local y = -8
+    local activitiesOpen
     for _, section in ipairs(F.sections) do
-        section.label:ClearAllPoints()
-        section.label:SetPoint("TOPLEFT", rail.child, "TOPLEFT", 12, y)
-        y = y - 18
-        if section.select then
-            section.select:ClearAllPoints()
-            section.select:SetPoint("TOPLEFT", rail.child, "TOPLEFT", 12, y)
-            section.select:SetWidth(width)
-            y = y - section.select:GetHeight() - 12
-        else
-            y = y - Win.FlowChips(section.chips, rail.child, 12, y, width) - 12
+        -- A role filter for groups or players shows only while they're shown.
+        local shown = not section.only or p.show == "both" or p.show == section.only
+        local open = shown and not p.railCollapsed[section.key]
+        section.head:SetShown(shown)
+        if section.select then section.select:SetShown(open) end
+        for _, chip in ipairs(section.chips or NONE) do chip:SetShown(open) end
+        for _, row in ipairs(section.rows or NONE) do row:SetShown(open and p.show ~= row.hiddenFor) end
+        if shown then
+            section.head:ClearAllPoints()
+            section.head:SetPoint("TOPLEFT", rail.child, "TOPLEFT", 8, y)
+            section.head:SetWidth(width + 4)
+            section.head:Paint()
+            y = y - 22
         end
+        if open then
+            if section.select then
+                section.select:ClearAllPoints()
+                section.select:SetPoint("TOPLEFT", rail.child, "TOPLEFT", 12, y)
+                section.select:SetWidth(width)
+                y = y - section.select:GetHeight() - 4
+            end
+            if section.chips then y = y - Win.FillChips(section.chips, rail.child, 12, y, width) - 4 end
+            for _, row in ipairs(section.rows or NONE) do
+                if row:IsShown() then
+                    row:ClearAllPoints()
+                    row:SetPoint("TOPLEFT", rail.child, "TOPLEFT", 12, y)
+                    row:SetWidth(width)
+                    y = y - row:GetHeight()
+                end
+            end
+            y = y - 8
+        end
+        activitiesOpen = open
     end
-    F.clearActivities:ClearAllPoints()
-    F.clearActivities:SetPoint("RIGHT", F.sections[#F.sections].label, "LEFT", RAIL - 26, 0)
-    y = y + 6
-    local ids = G.Activities(p.category, p.allLevels)
+    F.PaintClear()
+    -- The category's activities, under the last section while it's open.
+    local ids = activitiesOpen and G.Activities(p.category, p.allLevels) or NONE
     -- Picked activities stay listed when they're outside your level.
     local chosen = p.activities[p.category]
-    if chosen and not p.allLevels then
+    if activitiesOpen and chosen and not p.allLevels then
         local listed = {}
         for _, id in ipairs(ids) do listed[id] = true end
-        for id in pairs(chosen) do if not listed[id] then ids[#ids + 1] = id end end
+        local copied
+        for id in pairs(chosen) do
+            if not listed[id] then
+                if not copied then copied = { unpack(ids) }; ids = copied end
+                ids[#ids + 1] = id
+            end
+        end
     end
+    if activitiesOpen then y = y + 6 end
     for i, id in ipairs(ids) do
         local r = ActivityRow(i)
         r.id = id
-        r.name = G.ActivityName(id)
+        r.label:SetText(G.ActivityName(id))
+        r.icon:SetActivity(id)
         r.levels:SetText(G.ActivityLevels(id))
         r:ClearAllPoints()
         r:SetPoint("TOPLEFT", rail.child, "TOPLEFT", 10, y)
@@ -920,7 +1044,7 @@ local function LayoutRail()
         y = y - 22
     end
     for i = #ids + 1, #activityRows do activityRows[i]:Hide() end
-    if #ids == 0 then
+    if activitiesOpen and #ids == 0 then
         F.noActivities:ClearAllPoints()
         F.noActivities:SetPoint("TOPLEFT", rail.child, "TOPLEFT", 12, y - 2)
         F.noActivities:Show()
@@ -928,8 +1052,80 @@ local function LayoutRail()
     else
         F.noActivities:Hide()
     end
-    F.PaintClear()
     rail:SetContentHeight(-y + 10)
+end
+
+-- A section's header: click it to fold the section away or open it again. While folded, it says how many of its
+-- filters are on.
+local function PaintHead(h)
+    local p = G.db.profile
+    local folded = p.railCollapsed[h.section.key]
+    h.chevron:Point(folded and "RIGHT" or "DOWN")
+    W.Paint(h.chevron, h.lit and P.accent or P.muted)
+    W.Paint(h.label, h.lit and P.bright or P.header)
+    local n = folded and h.section.count and h.section.count(p) or 0
+    h.count:SetText(n > 0 and n or "")
+end
+
+-- Turns every filter off, the filter box's text too.
+function F.ClearFilters()
+    local p = G.db.profile
+    p.show, p.fitsMe = "both", false
+    wipe(p.need)
+    wipe(p.plays)
+    wipe(p.classes)
+    wipe(p.playstyles)
+    if filterText ~= "" then
+        filterText = ""
+        F.filter:SetText("")
+    end
+    PaintChips()
+    LayoutRail()
+    Show()
+end
+local function SectionHead(section)
+    local h = CreateFrame("Button", nil, rail.child)
+    h:SetHeight(20)
+    h.section = section
+    h.chevron = W.Chevron(h, 9, P.muted)
+    h.chevron:SetPoint("LEFT", 4, 0)
+    h.label = K.Text(h, "GameFontHighlightSmall", P.header)
+    h.label:SetPoint("LEFT", 18, 0)
+    h.label:SetText(section.title)
+    h.count = K.Text(h, "GameFontHighlightSmall", P.accent, "RIGHT")
+    h.count:SetPoint("RIGHT", -4, 0)
+    h.Paint = PaintHead
+    h:SetScript("OnEnter", function(self) self.lit = true; PaintHead(self) end)
+    h:SetScript("OnLeave", function(self) self.lit = false; PaintHead(self) end)
+    h:SetScript("OnClick", function(self)
+        local folded = G.db.profile.railCollapsed
+        folded[self.section.key] = not folded[self.section.key] or nil
+        LayoutRail()
+    end)
+    return h
+end
+
+-- A line with a switch at its right: get(profile) reads it, set(profile, on) changes it.
+local function SwitchRow(text, get, set)
+    local r = CreateFrame("Button", nil, rail.child)
+    r:SetHeight(24)
+    r.label = K.Text(r, "GameFontHighlightSmall", P.body)
+    r.label:SetPoint("LEFT", 2, 0)
+    r.label:SetText(text)
+    r.switch = W.Switch(r)
+    r.switch:SetPoint("RIGHT")
+    r.switch.onClick = function(on)
+        r.switch:SetOn(on, true)
+        set(G.db.profile, on)
+    end
+    r.switch.onEnter = function() W.Paint(r.label, P.bright) end
+    r.switch.onLeave = function() W.Paint(r.label, P.body) end
+    r:SetScript("OnClick", function() r.switch:Click() end)
+    r:SetScript("OnEnter", function() r.switch:SetLit(true); W.Paint(r.label, P.bright) end)
+    r:SetScript("OnLeave", function() r.switch:SetLit(false); W.Paint(r.label, P.body) end)
+    function r:Refresh() self.switch:SetOn(get(G.db.profile)) end
+    selects[#selects + 1] = r
+    return r
 end
 
 local function BuildRail(page)
@@ -943,67 +1139,86 @@ local function BuildRail(page)
     edge:SetPoint("BOTTOMLEFT", page, "BOTTOMLEFT", RAIL, 0)
     W.Line(edge, true)
 
+    -- section: key (where its folding is saved), title, and what it holds: select, chips, rows. only: "groups" or
+    -- "players" while it's only for them. count(profile): how many of its filters are on.
     F.sections = {}
-    local function Section(label, list, select)
-        local section = { label = Win.Label(rail.child, label), chips = list, select = select }
+    local function Section(section)
+        section.head = SectionHead(section)
         F.sections[#F.sections + 1] = section
     end
+    local function Picked(set)
+        return function(p)
+            local n = 0
+            for _ in pairs(p[set]) do n = n + 1 end
+            return n
+        end
+    end
 
-    -- A dropdown. keys and names: its entries in order. With a set (a profile table), several can be picked, and
-    -- none picked reads "Any"; else get() and set(key) hold the one picked.
-    local function Dropdown(keys, names, set, get, put)
-        local values = {}
-        for i, key in ipairs(keys) do values[key] = names[i] end
-        local source = { getEntries = function() return values, keys end }
-        if set then
-            source.isChosen = function(key) return G.db.profile[set][key] == true end
-            source.onSelect = function(key)
+    -- Buttons that toggle the keys of a profile set: art(key) is the icon, name(key) the label.
+    local function Toggles(set, keys, art, name, pixel, color)
+        local list = {}
+        for _, key in ipairs(keys) do
+            local c = Win.Toggle(rail.child, art(key), pixel, name(key), color and color(key), function()
                 local t = G.db.profile[set]
                 t[key] = not t[key] or nil
                 FilterChanged()
-            end
-        else
-            source.getValue = function() return get(G.db.profile) end
-            source.onSelect = function(key)
-                put(G.db.profile, key)
-                FilterChanged()
-            end
+            end)
+            c.isOn = function(p) return p[set][key] == true end
+            chips[#chips + 1] = c
+            list[#list + 1] = c
         end
-        local d = W.Select(rail.child, source)
-        function d:Refresh()
-            if not set then return self:SetText(values[get(G.db.profile)] or "") end
-            local picked, chosen = {}, G.db.profile[set]
-            for _, key in ipairs(keys) do if chosen[key] then picked[#picked + 1] = values[key] end end
-            self:SetText(#picked > 0 and table.concat(picked, ", ") or "Any")
-        end
-        selects[#selects + 1] = d
-        return d
+        return list
     end
+    local function RoleArt(role) return G.ROLE_ATLAS[role] end
+    local function RoleName(role) return G.ROLE_NAMES[role] end
+    local function ClassColor(class) return { G.ClassColor(class) } end
 
-    local roleNames = {}
-    for i, role in ipairs(G.ROLE_ORDER) do roleNames[i] = G.ROLE_NAMES[role] end
-    Section("Room for", nil, Dropdown(G.ROLE_ORDER, roleNames, "need"))
-    Section("Show", nil, Dropdown({ "both", "groups", "players" }, { "Everyone", "Groups", "Players" }, nil,
-        function(p) return p.show end, function(p, key) p.show = key end))
-    local styleNames = {}
-    for i, value in ipairs(G.PLAYSTYLES) do styleNames[i] = G.PlaystyleName(value) end
-    Section("Playstyle", nil, Dropdown(G.PLAYSTYLES, styleNames, "playstyles"))
-    Section("Groups", {
-        AddChip("Hide full", function(p) return p.hideFull end, function(p) p.hideFull = not p.hideFull end),
-    })
-    local levels = Win.Chip(rail.child, "All levels", function()
-        local p = G.db.profile
-        p.allLevels = not p.allLevels
-        PaintChips()
+    local show = K.Pills(rail.child, { { "both", "Everyone" }, { "groups", "Groups" }, { "players", "Players" } },
+        function(key)
+            G.db.profile.show = key
+            LayoutRail()
+            FilterChanged()
+        end, 22, true)
+    function show:Refresh() self:Choose(G.db.profile.show) end
+    selects[#selects + 1] = show
+    local fitsMe = SwitchRow("Groups I can join", function(p) return p.fitsMe end, function(p, on)
+        p.fitsMe = on
+        FilterChanged()
+    end)
+    fitsMe.hiddenFor = "players"
+    local hideFull = SwitchRow("Hide full groups", function(p) return p.hideFull end, function(p, on)
+        p.hideFull = on
+        FilterChanged()
+    end)
+    hideFull.hiddenFor = "players"
+    local showSection = { key = "show", title = "Show", select = show, rows = { fitsMe, hideFull },
+        count = function(p) return (p.show ~= "both" and 1 or 0) + (p.fitsMe and 1 or 0) end }
+    Section(showSection)
+    -- Shown while any filter is on.
+    F.clearFilters = Win.Link(showSection.head, "Clear filters", F.ClearFilters)
+    F.clearFilters:SetPoint("RIGHT", -2, 0)
+    F.clearFilters:Hide()
+    showSection.head.count:ClearAllPoints()
+    showSection.head.count:SetPoint("RIGHT", F.clearFilters, "LEFT", -8, 0)
+    Section({ key = "need", title = "Groups that need", only = "groups", count = Picked("need"),
+        chips = Toggles("need", G.ROLE_ORDER, RoleArt, RoleName) })
+    Section({ key = "plays", title = "Players who play", only = "players", count = Picked("plays"),
+        chips = Toggles("plays", G.ROLE_ORDER, RoleArt, RoleName) })
+    Section({ key = "classes", title = "Class", count = Picked("classes"),
+        chips = Toggles("classes", G.CLASSES, G.ClassAtlas, G.ClassName, false, ClassColor) })
+    Section({ key = "playstyles", title = "Playstyle", count = Picked("playstyles"),
+        chips = Toggles("playstyles", G.PLAYSTYLES, function(value) return G.PLAYSTYLE_ART[value] end,
+            G.PlaystyleName, true) })
+    local levels = SwitchRow("All levels", function(p) return p.allLevels end, function(p, on)
+        p.allLevels = on
         LayoutRail()
         PicksChanged()
     end)
-    levels.isOn = function(p) return p.allLevels end
-    levels.tipTitle = "Lists activities for every level, not only yours"
-    chips[#chips + 1] = levels
-    Section("Activities", { levels })
+    local activities = { key = "activities", title = "Activities", rows = { levels } }
+    Section(activities)
 
-    F.clearActivities = K.Close(rail.child)
+    F.clearActivities = K.Close(activities.head)
+    F.clearActivities:SetPoint("RIGHT", -2, 0)
     F.clearActivities:HookScript("OnEnter", function(self) W.ShowTooltip(self, "Clear") end)
     F.clearActivities:HookScript("OnLeave", function(self) W.HideTooltip(self) end)
     F.clearActivities:SetScript("OnClick", function()
@@ -1030,10 +1245,7 @@ local function BuildToolbar(page)
     rule:SetPoint("BOTTOMRIGHT")
     W.Line(rule)
 
-    local categories = G.Categories()
-    local items = {}
-    for _, c in ipairs(categories) do items[#items + 1] = { c[1], c[2] } end
-    F.categories = K.Pills(toolbar, items, function(key)
+    F.categories = Win.CategoryPills(toolbar, function(key)
         G.db.profile.category = key
         LayoutRail()
         -- Another category's results aren't this one's: search it (this runs inside the click).
@@ -1050,7 +1262,9 @@ local function BuildToolbar(page)
     F.filter = K.Input(toolbar, {
         placeholder = "Filter by name, activity, note or zone", clear = true,
         onChange = function(text)
-            filterText = (text or ""):lower()
+            text = (text or ""):lower()
+            if text == filterText then return end
+            filterText = text
             Show()
         end,
     })
@@ -1073,7 +1287,7 @@ function F.Build(page)
             { key = "members", title = "Members", width = 180 },
             { key = "level", title = "Level", width = 64, justify = "CENTER" },
             { key = "seen", title = "Listed", width = 64, justify = "RIGHT" },
-            { key = "actions", width = 140, noSort = true },
+            { key = "actions", width = 72, noSort = true },
         },
         build = BuildRow,
         place = PlaceRow,
@@ -1085,6 +1299,7 @@ function F.Build(page)
         onClick = function(e, button, row)
             if button == "RightButton" then Menu(row, e) end
         end,
+        actions = function(row) F.ShowActions(row) end,
         onDoubleClick = function(e) Act(e) end,
         onSort = function(key, reverse)
             local p = G.db.profile
@@ -1094,6 +1309,7 @@ function F.Build(page)
             end
             p.sortKey, p.sortReverse = key, reverse
             list:SetSort(key ~= "best" and key or nil, reverse)
+            needSort = true
             Show()
         end,
     })
@@ -1116,18 +1332,21 @@ function F.Shown()
     LayoutRail()
     covered = Covers()
     Show()
-    if Win.fromInput and G.db.profile.searchOnOpen and not searching then F.Search() end
+    -- Opened by a key or click: search then (with the setting on, or when your group changed since).
+    local regrouped = searchedAt and GroupSize() ~= searchedGroup
+    if Win.fromInput and not searching and (G.db.profile.searchOnOpen or regrouped) then F.Search() end
 end
 
 function F.Apply()
     covered = Covers() -- another profile has picks of its own
+    needSort = true
     if Win.current == "find" then Show(true) end
 end
 
 function F.OnEvent(event, id)
-    -- Only this tab's searches: other addons can search too.
+    -- Only this tab's searches: other addons and the game's own window search too.
     if event == "LFG_LIST_SEARCH_RESULTS_RECEIVED" then
-        if searching then Received() end
+        if searching or late then Received() elseif searchedAt then Replaced() end
     elseif event == "LFG_LIST_SEARCH_FAILED" then
         if not searching then return end
         searching, failed = false, true
@@ -1139,13 +1358,19 @@ function F.OnEvent(event, id)
             if Win.current == "find" then QueueRedraw() end
         end
     elseif event == "LFG_LIST_AVAILABILITY_UPDATE" or event == "PLAYER_LEVEL_UP" then
-        -- The activities for your level may be others now.
+        -- The activities for your level may be others now, and the categories too.
+        levelKey = nil
+        needSort = true
         covered = Covers()
+        if F.categories:Update() then F.categories:Choose(CurrentCategory()) end
         if Win.current == "find" then
             LayoutRail()
             Show(true)
         end
     elseif event == "GROUP_ROSTER_UPDATE" or event == "LFG_LIST_ROLE_UPDATE" or event == "PLAYER_ROLES_ASSIGNED" then
-        if Win.current == "find" then QueueRedraw() end
+        if Win.current == "find" then
+            groupQueued = true
+            QueueRedraw()
+        end
     end
 end
