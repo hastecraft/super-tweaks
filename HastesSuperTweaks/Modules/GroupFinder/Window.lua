@@ -8,7 +8,7 @@ local W = ns.Widgets
 local Win = {}
 G.Window = Win
 
-local floor, max, min = math.floor, math.max, math.min
+local ceil, floor, max, min = math.ceil, math.floor, math.max, math.min
 local K, P
 local HEAD, FOOT = 42, 30
 local MIN_W, MIN_H, MAX_W, MAX_H = 760, 520, 1500, 1100
@@ -365,11 +365,11 @@ end
 
 -- A button that toggles a filter: an icon and a label. art is the game's atlas, or with pixel one of the addon's
 -- icons in the Art folder; color, if given, is the label's color while on. onClick(toggle) runs on a click;
--- toggle:SetOn(on) paints it. Laid out by Win.GridChips, which sets its width.
-local TOGGLE_H, TOGGLE_ICON = 24, 14
+-- toggle:SetOn(on) paints it. Laid out by Win.FillChips, which sets its width.
+local TOGGLE_H, TOGGLE_ICON, TOGGLE_GAP, TOGGLE_PAD, CHIP_GAP = 24, 14, 4, 8, 4
 local function PaintToggle(c)
-    c.box:SetFill(c.on and P.wash or c.lit and P.buttonLit or P.buttonFill)
-    c.box:SetRim(c.on and P.accent or c.lit and P.rimLit or P.line)
+    c.box:SetFill(c.on and P.wash or c.lit and P.buttonLit or P.field)
+    c.box:SetRim(c.on and P.accent or c.lit and P.line or P.border)
     local lit = c.on or c.lit
     if c.pixel then
         W.Paint(c.icon, c.on and P.accent or lit and P.bright or P.muted)
@@ -379,10 +379,13 @@ local function PaintToggle(c)
     end
     W.Paint(c.label, c.on and (c.color or P.accent) or c.lit and P.bright or P.body)
 end
+local function Natural(c)
+    return ceil(c.label:GetStringWidth()) + TOGGLE_ICON + TOGGLE_GAP + 2 * TOGGLE_PAD
+end
 function Win.Toggle(parent, art, pixel, text, color, onClick)
     local c = CreateFrame("Button", nil, parent)
     c:SetHeight(TOGGLE_H)
-    c.box = K.Box(c, P.buttonFill, P.line, { radius = 5 })
+    c.box = K.Box(c, P.field, P.border, { radius = 5 })
     c.pixel = pixel
     if pixel then
         c.icon = W.PixelIcon(c, W.ART .. art, TOGGLE_ICON, P.muted)
@@ -391,10 +394,9 @@ function Win.Toggle(parent, art, pixel, text, color, onClick)
         c.icon:SetSize(TOGGLE_ICON, TOGGLE_ICON)
         c.icon:SetAtlas(art)
     end
-    c.icon:SetPoint("LEFT", 6, 0)
+    c.icon:SetPoint("LEFT", TOGGLE_PAD, 0)
     c.label = K.Text(c, "GameFontHighlightSmall", P.body)
-    c.label:SetPoint("LEFT", c.icon, "RIGHT", 5, 0)
-    c.label:SetPoint("RIGHT", -4, 0)
+    c.label:SetPoint("LEFT", c.icon, "RIGHT", TOGGLE_GAP, 0)
     c.label:SetWordWrap(false)
     c.label:SetText(text)
     c.color = color
@@ -412,22 +414,46 @@ function Win.Toggle(parent, art, pixel, text, color, onClick)
     return c
 end
 
--- Chips in a grid of equal cells from (x, y) in parent, columns across width. Returns the height used.
-function Win.GridChips(chips, parent, x, y, width, columns)
-    local gap = 4
-    local w = (width - (columns - 1) * gap) / columns
-    local n, line = 0, 0
-    for _, c in ipairs(chips) do
+-- One line of toggles from chips[from] to chips[to], stretched to fill width, their icons and labels centered.
+local function FillLine(chips, from, to, used, parent, x, y, width)
+    local count = 0
+    for i = from, to do
+        if chips[i]:IsShown() then count = count + 1 end
+    end
+    local extra = (width - used) / count
+    for i = from, to do
+        local c = chips[i]
         if c:IsShown() then
-            local col, row = n % columns, floor(n / columns)
+            local natural = Natural(c)
+            local w = natural + extra
             c:ClearAllPoints()
-            c:SetPoint("TOPLEFT", parent, "TOPLEFT", x + col * (w + gap), y - row * (c:GetHeight() + gap))
+            c:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
             c:SetWidth(w)
-            line = row * (c:GetHeight() + gap) + c:GetHeight()
-            n = n + 1
+            c.icon:SetPoint("LEFT", floor(extra / 2) + TOGGLE_PAD, 0)
+            x = x + w + CHIP_GAP
         end
     end
-    return line
+end
+
+-- Toggles from (x, y) in parent, as many to a line as fit whole in width, each line stretched to fill it. Returns
+-- the height used.
+function Win.FillChips(chips, parent, x, y, width)
+    local from, used, top = 1, 0, 0
+    for i, c in ipairs(chips) do
+        if c:IsShown() then
+            local w = Natural(c)
+            local need = used > 0 and used + CHIP_GAP + w or w
+            if used > 0 and need > width then
+                FillLine(chips, from, i - 1, used, parent, x, y - top, width)
+                top = top + TOGGLE_H + CHIP_GAP
+                from, need = i, w
+            end
+            used = need
+        end
+    end
+    if used == 0 then return 0 end
+    FillLine(chips, from, #chips, used, parent, x, y - top, width)
+    return top + TOGGLE_H
 end
 
 -- Chips laid out left to right from (x, y) in parent, wrapping at width. Returns the height used.
