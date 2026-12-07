@@ -113,7 +113,7 @@ local function ReadResult(id, entry)
     local members = entry.members or {}
     entry.members = members
     local low, high, levels = nil, nil, 0
-    local leaderClass
+    local leaderClass, zone
     for i = 1, count do
         local m = members[i] or {}
         members[i] = m
@@ -132,6 +132,8 @@ local function ReadResult(id, entry)
         m.healer = roles and Read(roles.healer) and true or false
         m.dps = roles and Read(roles.dps) and true or false
         if m.leader or (i == 1 and not leaderClass) then leaderClass = m.class end
+        -- Where the group is: its leader's zone, else the first one the game gives.
+        if m.zone and (m.leader or not zone) then zone = m.zone end
         if m.level then
             low = low and min(low, m.level) or m.level
             high = high and max(high, m.level) or m.level
@@ -150,6 +152,7 @@ local function ReadResult(id, entry)
     entry.leader = leader
     entry.leaderLower = leader:lower()
     entry.class = leaderClass
+    entry.zone = zone
     entry.low, entry.high = low, high
     entry.avg = count > 0 and levels / count or 0
     -- What the group still needs. The game's documentation doesn't list this function; its own group window calls it.
@@ -672,8 +675,7 @@ local function Paint(row, e)
     row.sub:SetText(table.concat(parts, "  ·  "))
     row.activity:SetText(e.activity)
     row.icon:SetActivity(e.activityIDs[1])
-    local lead = e.members[1]
-    row.zone:SetText(e.solo and lead and lead.zone or "")
+    row.zone:SetText(e.zone or "")
     Members(row, e)
     row.more:SetText(not e.solo and e.max > 5 and (e.count .. "/" .. e.max) or "")
     if e.low then
