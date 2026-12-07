@@ -363,70 +363,85 @@ function Win.Chip(parent, text, onClick)
     return c
 end
 
--- An icon that toggles, for filters: art is the game's atlas, or with pixel one of the addon's icons in the Art
--- folder. onClick(toggle) runs on a click; toggle:SetOn(on) paints it. Faded while off.
-local ICON_TILE, ICON_SIZE = 22, 16
-local function PaintIconToggle(c)
+-- A button that toggles a filter: an icon and a label. art is the game's atlas, or with pixel one of the addon's
+-- icons in the Art folder; color, if given, is the label's color while on. onClick(toggle) runs on a click;
+-- toggle:SetOn(on) paints it. Laid out by Win.GridChips, which sets its width.
+local TOGGLE_H, TOGGLE_ICON = 24, 14
+local function PaintToggle(c)
+    c.box:SetFill(c.on and P.wash or c.lit and P.buttonLit or P.buttonFill)
+    c.box:SetRim(c.on and P.accent or c.lit and P.rimLit or P.line)
     local lit = c.on or c.lit
-    c.box:SetFill(c.on and P.wash or c.lit and P.hover or P.clear)
-    c.box:SetRim(c.on and P.accent or P.clear)
     if c.pixel then
-        W.Paint(c.icon, c.on and P.accent or c.lit and P.bright or P.muted)
+        W.Paint(c.icon, c.on and P.accent or lit and P.bright or P.muted)
     else
         c.icon:SetDesaturated(not lit)
-        c.icon:SetAlpha(lit and 1 or 0.55)
+        c.icon:SetAlpha(lit and 1 or 0.6)
     end
+    W.Paint(c.label, c.on and (c.color or P.accent) or c.lit and P.bright or P.body)
 end
-function Win.IconToggle(parent, art, pixel, onClick)
+function Win.Toggle(parent, art, pixel, text, color, onClick)
     local c = CreateFrame("Button", nil, parent)
-    c:SetSize(ICON_TILE, ICON_TILE)
-    c.box = K.Box(c, P.clear, P.clear, { radius = 5 })
+    c:SetHeight(TOGGLE_H)
+    c.box = K.Box(c, P.buttonFill, P.line, { radius = 5 })
     c.pixel = pixel
     if pixel then
-        c.icon = W.PixelIcon(c, W.ART .. art, ICON_SIZE, P.muted)
+        c.icon = W.PixelIcon(c, W.ART .. art, TOGGLE_ICON, P.muted)
     else
         c.icon = c:CreateTexture(nil, "ARTWORK")
-        c.icon:SetSize(ICON_SIZE, ICON_SIZE)
+        c.icon:SetSize(TOGGLE_ICON, TOGGLE_ICON)
         c.icon:SetAtlas(art)
     end
-    c.icon:SetPoint("CENTER")
-    c:SetScript("OnEnter", function(self)
-        self.lit = true
-        PaintIconToggle(self)
-        W.ShowTooltip(self, self.tipTitle, nil, "ANCHOR_TOP")
-    end)
-    c:SetScript("OnLeave", function(self)
-        self.lit = false
-        PaintIconToggle(self)
-        W.HideTooltip(self)
-    end)
+    c.icon:SetPoint("LEFT", 6, 0)
+    c.label = K.Text(c, "GameFontHighlightSmall", P.body)
+    c.label:SetPoint("LEFT", c.icon, "RIGHT", 5, 0)
+    c.label:SetPoint("RIGHT", -4, 0)
+    c.label:SetWordWrap(false)
+    c.label:SetText(text)
+    c.color = color
+    c:SetScript("OnEnter", function(self) self.lit = true; PaintToggle(self) end)
+    c:SetScript("OnLeave", function(self) self.lit = false; PaintToggle(self) end)
     c:SetScript("OnClick", function(self) onClick(self) end)
     function c:SetOn(on)
         on = on and true or false
         if self.on == on then return end
         self.on = on
-        PaintIconToggle(self)
+        PaintToggle(self)
     end
     c.on = false
-    PaintIconToggle(c)
+    PaintToggle(c)
     return c
 end
 
--- Chips laid out left to right from (x, y) in parent, wrapping at width, gap apart (4 if nil). Returns the height
--- used.
-function Win.FlowChips(chips, parent, x, y, width, gap)
-    gap = gap or 4
-    local cx, cy, line = 0, 0, 0
+-- Chips in a grid of equal cells from (x, y) in parent, columns across width. Returns the height used.
+function Win.GridChips(chips, parent, x, y, width, columns)
+    local gap = 4
+    local w = (width - (columns - 1) * gap) / columns
+    local n, line = 0, 0
+    for _, c in ipairs(chips) do
+        if c:IsShown() then
+            local col, row = n % columns, floor(n / columns)
+            c:ClearAllPoints()
+            c:SetPoint("TOPLEFT", parent, "TOPLEFT", x + col * (w + gap), y - row * (c:GetHeight() + gap))
+            c:SetWidth(w)
+            line = row * (c:GetHeight() + gap) + c:GetHeight()
+            n = n + 1
+        end
+    end
+    return line
+end
+
+-- Chips laid out left to right from (x, y) in parent, wrapping at width. Returns the height used.
+function Win.FlowChips(chips, parent, x, y, width)
+    local cx, cy, line = 0, 0, 20
     for _, c in ipairs(chips) do
         if c:IsShown() then
             local w = c:GetWidth()
             if cx > 0 and cx + w > width then
-                cx, cy, line = 0, cy + line + 4, 0
+                cx, cy = 0, cy + line + 4
             end
             c:ClearAllPoints()
             c:SetPoint("TOPLEFT", parent, "TOPLEFT", x + cx, y - cy)
-            cx = cx + w + gap
-            line = max(line, c:GetHeight())
+            cx = cx + w + 4
         end
     end
     return cy + line
