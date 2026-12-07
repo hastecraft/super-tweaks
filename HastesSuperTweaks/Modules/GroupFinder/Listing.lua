@@ -1,5 +1,5 @@
--- The My Listing tab: pick activities (the ones for your level first), your roles and a playstyle, then list yourself or
--- your group in one click. While you're listed it shows what for and how long, and Update and Delist.
+-- The My Listing tab: pick activities (the ones for your level first), your roles, a playstyle and a note, then list
+-- yourself or your group in one click. While you're listed it shows what for and how long, and Update and Delist.
 -- SPDX-License-Identifier: MPL-2.0
 local ADDON, ns = ...
 local G = ns.GroupFinder
@@ -19,6 +19,7 @@ local picked = {}
 local category
 local roleChips, styleChips = {}, {}
 local newPlayersChip
+local noteHolder
 
 local function Profile() return G.db.profile end
 
@@ -150,7 +151,70 @@ local function LayoutRows()
 end
 
 ---------------------------------------------------------------------------
--- The side: roles, playstyle, the listing's state and its buttons.
+-- The note. The game takes a listing's note only from its own window's note box (LFGListingComment, which addons can't
+-- write to), so that box is lent to this tab while it shows and given back when it hides. The game fills it with your
+-- listing's note, and keeps what you typed after you delist.
+---------------------------------------------------------------------------
+local NOTE_H = 56
+local BORDER = { "TopLeftTex", "TopRightTex", "TopTex", "BottomLeftTex", "BottomRightTex", "BottomTex", "LeftTex",
+    "RightTex", "MiddleTex" }
+local lent -- the game's parent for the note box while it's here
+local hooked
+
+local function PlaceNote()
+    local box = LFGListingComment
+    box:ClearAllPoints()
+    box:SetPoint("TOPLEFT", noteHolder, "TOPLEFT", 8, -6)
+    box:SetPoint("BOTTOMRIGHT", noteHolder, "BOTTOMRIGHT", -8, 6)
+    -- Room on the right for the scroll bar, as the game leaves.
+    box.EditBox:SetWidth(SIDE - 32 - 16 - 18)
+    box.EditBox.Instructions:SetWidth(SIDE - 32 - 16 - 18)
+end
+
+local function PaintNote()
+    if not lent then return end
+    local edit = LFGListingComment.EditBox
+    local secured = C_LFGList.IsPlayerAuthenticatedForLFG(category)
+    edit:SetEnabled(secured and CanEdit())
+    edit.Instructions:SetText(secured and DESCRIPTION_OF_YOUR_GROUP or LFG_AUTHENTICATOR_DESCRIPTION_BOX)
+end
+
+local function BorrowNote()
+    local box = LFGListingComment
+    if lent or not box or not box.EditBox or box:IsProtected() then return end
+    lent = box:GetParent()
+    box:SetParent(noteHolder)
+    box:SetFrameLevel(noteHolder:GetFrameLevel() + 2)
+    for _, key in ipairs(BORDER) do if box[key] then box[key]:Hide() end end
+    PlaceNote()
+    box:Show()
+    noteHolder:Show()
+    L.noteLabel:Show()
+    -- The game places the box again whenever its own listing shows.
+    local view = LFGListingFrame and LFGListingFrame.ActivityView
+    if view and not hooked then
+        hooked = true
+        view:HookScript("OnShow", function() if lent then PlaceNote() end end)
+    end
+end
+
+local function ReturnNote()
+    if not lent then return end
+    local box = LFGListingComment
+    box.EditBox:ClearFocus()
+    box:SetParent(lent)
+    lent = nil
+    for _, key in ipairs(BORDER) do if box[key] then box[key]:Show() end end
+    box:ClearAllPoints()
+    box:SetPoint("BOTTOM", 0, 19)
+    box:SetHeight(47)
+    box.EditBox:SetWidth(box:GetWidth() - 18)
+    box.EditBox.Instructions:SetWidth(box:GetWidth())
+    box.EditBox:SetEnabled(true)
+end
+
+---------------------------------------------------------------------------
+-- The side: roles, playstyle, note, the listing's state and its buttons.
 ---------------------------------------------------------------------------
 local ROLE_KEYS = { TANK = "tank", HEALER = "healer", DAMAGER = "dps" }
 
@@ -214,6 +278,7 @@ function L.PaintSide()
     for value, chip in pairs(styleChips) do chip:SetOn(p.listPlaystyle == value) end
     newPlayersChip:SetOn(p.newPlayers)
     PaintRoles()
+    PaintNote()
     local count = #PickedList()
     if active then
         local names = {}
@@ -316,6 +381,23 @@ local function BuildSide()
     end)
     newPlayersChip:SetPoint("TOPLEFT", 16, y)
     y = y - 40
+
+    -- Shown once the game's note box is here.
+    L.noteLabel = Win.Label(side, "Note")
+    L.noteLabel:SetPoint("TOPLEFT", 16, y)
+    L.noteLabel:Hide()
+    noteHolder = CreateFrame("Frame", nil, side)
+    noteHolder:SetPoint("TOPLEFT", 16, y - 20)
+    noteHolder:SetPoint("TOPRIGHT", -16, y - 20)
+    noteHolder:SetHeight(NOTE_H)
+    K.Box(noteHolder, P.field, P.border, { radius = 3 })
+    noteHolder:Hide()
+    -- A click anywhere in it types in the note.
+    noteHolder:EnableMouse(true)
+    noteHolder:SetScript("OnMouseDown", function()
+        if lent and LFGListingComment.EditBox:IsEnabled() then LFGListingComment.EditBox:SetFocus() end
+    end)
+    y = y - 20 - NOTE_H - 14
 
     local rule = W.Fill(side, P.divider, "ARTWORK")
     rule:SetPoint("TOPLEFT", 12, y)
@@ -423,12 +505,14 @@ end
 
 function L.Shown()
     category = nil
+    BorrowNote()
     L.Refresh()
     -- The time listed counts up while the tab is open.
     if not L.ticker then L.ticker = C_Timer.NewTicker(15, function() L.PaintSide() end) end
 end
 
 function L.Hidden()
+    ReturnNote()
     if L.ticker then
         L.ticker:Cancel()
         L.ticker = nil
