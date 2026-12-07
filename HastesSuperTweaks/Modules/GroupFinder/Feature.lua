@@ -157,20 +157,35 @@ local INSTANCE_ICONS = {
     [489] = "WarsongGulch", [529] = "ArathiBasin",
 }
 local ICON_PATH = "Interface\\LFGFrame\\LFGIcon-"
+-- The same icons by their names' letters, longest first ("upperblackrockspire" before "blackrockspire"), for an
+-- activity whose map isn't listed or is shared: "Lower Blackrock Spire" holds "blackrockspire".
+local iconsByName
+local function IconByName(fullName)
+    if not iconsByName then
+        iconsByName = { "upperblackrockspire" }
+        for _, name in pairs(INSTANCE_ICONS) do iconsByName[#iconsByName + 1] = name:lower() end
+        table.sort(iconsByName, function(a, b) return #a > #b end)
+    end
+    local letters = fullName:lower():gsub("[^%a]", "")
+    for _, name in ipairs(iconsByName) do
+        if letters:find(name, 1, true) then return name end
+    end
+end
 local activityIcons = {}
--- An activity's icon: its dungeon's or raid's, else the game's plain dungeon, raid or battleground one. nil for
--- activities in no instance.
+-- An activity's icon: its dungeon's, raid's or battleground's, else the game's plain one for a dungeon, raid,
+-- battleground or quest.
 function G.ActivityIcon(activityID)
     local icon = activityIcons[activityID]
     if icon == nil then
         icon = false
         local info = C_LFGList.GetActivityInfoTable(activityID)
-        local map = info and info.mapID or 0
-        if map > 0 then
-            local name = INSTANCE_ICONS[map]
-            if name == "BlackrockSpire" and (info.fullName or ""):find("Upper") then name = "UpperBlackrockSpire" end
-            name = name or (info.isPvpActivity and "Battleground") or ((info.maxNumPlayers or 0) > 5 and "Raid")
-                or "Dungeon"
+        if info then
+            local name = IconByName(info.fullName or "") or INSTANCE_ICONS[info.mapID or 0]
+            if not name then
+                local category = info.categoryID and C_LFGList.GetLfgCategoryInfo(info.categoryID)
+                name = (info.isPvpActivity and "Battleground") or ((info.maxNumPlayers or 0) > 5 and "Raid")
+                    or (category and category.preferCurrentArea and "Quest") or "Dungeon"
+            end
             icon = ICON_PATH .. name
         end
         activityIcons[activityID] = icon

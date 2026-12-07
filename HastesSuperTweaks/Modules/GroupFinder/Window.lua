@@ -297,21 +297,29 @@ function Win.List(parent, spec)
     return list
 end
 
--- An activity's dungeon icon: icon:SetActivity(id) shows it, or hides it for an activity in no instance.
-local function SetActivity(t, id)
+-- An activity's icon, cut round in a thin ring like the members' class icons: icon:SetActivity(id) shows it.
+local function SetActivity(f, id)
     local path = id and G.ActivityIcon(id)
-    if path == t.path then return end
-    t.path = path
-    if path then t:SetTexture(path) end
-    t:SetShown(path ~= nil)
+    if path == f.path then return end
+    f.path = path
+    if path then f.art:SetTexture(path) end
+    f:SetShown(path ~= nil)
 end
 function Win.ActivityIcon(parent, size)
-    local t = parent:CreateTexture(nil, "ARTWORK")
-    t:SetSize(size, size)
-    t:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-    t.SetActivity = SetActivity
-    t:Hide()
-    return t
+    local f = CreateFrame("Frame", nil, parent)
+    f:SetSize(size, size)
+    f.art = f:CreateTexture(nil, "ARTWORK")
+    f.art:SetAllPoints()
+    f.art:SetTexCoord(0.1, 0.9, 0.1, 0.9)
+    local mask = f:CreateMaskTexture()
+    mask:SetAllPoints()
+    mask:SetTexture("Interface\\CHARACTERFRAME\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+    f.art:AddMaskTexture(mask)
+    f.ring = W.Ring(f, size, P.line, "OVERLAY")
+    f.ring:SetPoint("CENTER")
+    f.SetActivity = SetActivity
+    f:Hide()
+    return f
 end
 
 -- A small icon button on a row: art is the icon's name in the Art folder, tip its tooltip.
