@@ -406,11 +406,20 @@ def sizes_atlas(draw):
 
 
 def close_x(n):
-    """An n-by-n X: both diagonals through pixel centers, cut square by the box, so it has all eight symmetries of the
-    square. Lines are one and a half pixel diagonals wide (on-line pixels solid, their neighbors mostly), twice that
-    from 20 pixels, and weighted as the cog is, so the two weigh the same side by side."""
-    half = (1.5 if n < 20 else 3) * math.sqrt(2) / 2
-    return weighted(coverage(n, n, lambda x, y: min(abs(x - y), abs(x + y - n)) / math.sqrt(2) <= half, samples=16))
+    """An n-by-n X in a circle: a ring a pixel wide (two from 20 pixels) touching the box, and inside it both diagonals
+    through the center, a pixel and a half wide (two and a half from 20), reaching a fifth of the way out. Centered on
+    the box, so it has all eight symmetries of the square, and weighted as the cog is."""
+    c = n / 2
+    ring = 1 if n < 20 else 2
+    arm = n * 0.19
+    half = 0.75 if n < 20 else 1.25
+
+    def inside(x, y):
+        dx, dy = x - c, y - c
+        if (c - ring) ** 2 < dx * dx + dy * dy <= c * c:
+            return True
+        return max(abs(dx), abs(dy)) <= arm + half * 0.7 and min(abs(dx - dy), abs(dx + dy)) / math.sqrt(2) <= half
+    return weighted(coverage(n, n, inside, samples=16))
 
 
 def magnifier(size=64, samples=4, radius=0.27, stroke=0.085, handle=0.105):

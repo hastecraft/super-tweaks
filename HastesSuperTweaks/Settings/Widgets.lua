@@ -564,9 +564,9 @@ function W.Chevron(parent, size, color, layer)
     return t
 end
 
--- A close X, crisp and symmetrical at every size.
+-- A close X in a circle, crisp and symmetrical at every size. size is the X's: the circle around it is 4 more.
 function W.CloseIcon(parent, size, color)
-    local t = Icon(parent, ART .. "Close", nil, size, color or C.header)
+    local t = Icon(parent, ART .. "Close", nil, size + 4, color or C.header)
     t:SetPoint("CENTER")
     t:Fit()
     return t
