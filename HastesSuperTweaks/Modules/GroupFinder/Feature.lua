@@ -33,7 +33,7 @@ local defaults = {
     scale = 1, width = 880, height = 580, locked = false, lastTab = "find",
     -- Find
     searchOnOpen = true, markNew = true, category = 0, activities = {}, allLevels = false, show = "both",
-    need = {}, plays = {}, classes = {}, playstyles = {}, hideFull = true, railCollapsed = {},
+    need = {}, plays = {}, classes = {}, playstyles = {}, hideFull = true, fitsMe = false, railCollapsed = {},
     sortKey = "best", sortReverse = false,
     -- My Listing
     listCategory = 0, listActivities = {}, listPlaystyle = 2, newPlayers = false,
@@ -194,13 +194,21 @@ function G.ActivityIcon(activityID)
 end
 
 -- Whether an activity's suggested levels take in yours.
+local fits, fitsLevel = {}, nil
 function G.ForMyLevel(activityID)
-    local info = C_LFGList.GetActivityInfoTable(activityID)
-    if not info then return false end
     local level = UnitLevel("player")
-    if info.minLevelSuggestion > 0 and info.minLevelSuggestion > level then return false end
-    if info.maxLevelSuggestion > 0 and info.maxLevelSuggestion < level then return false end
-    return true
+    if level ~= fitsLevel then
+        wipe(fits)
+        fitsLevel = level
+    end
+    local fit = fits[activityID]
+    if fit == nil then
+        local info = C_LFGList.GetActivityInfoTable(activityID)
+        fit = info and not (info.minLevelSuggestion > 0 and info.minLevelSuggestion > level)
+            and not (info.maxLevelSuggestion > 0 and info.maxLevelSuggestion < level) or false
+        fits[activityID] = fit
+    end
+    return fit
 end
 
 -- The categories you can search or list in, in the game's order: { { id, name } }.
