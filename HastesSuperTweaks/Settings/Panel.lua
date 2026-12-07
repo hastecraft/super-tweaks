@@ -1653,7 +1653,7 @@ function P:CreateTitleBar(f)
     close.hover:SetDrawLayer("BACKGROUND")
     close.hover:SetPoint("CENTER")
     close.hover:Hide()
-    close.icon = W.CloseIcon(close, 10)
+    close.icon = W.CloseIcon(close, 12) -- as big as the cog beside it
     close:SetScript("OnClick", function() f:Hide() end)
     close:SetScript("OnEnter", function()
         close.hover:Show()

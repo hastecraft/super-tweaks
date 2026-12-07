@@ -324,7 +324,7 @@ end
 
 function K.HeadClose(parent)
     local b = HeadFrame(parent, { 0.8, 0.25, 0.15, 0.25 })
-    b.icons = { W.CloseIcon(b, 10) }
+    b.icons = { W.CloseIcon(b, 12) } -- as big as the cog beside it
     b:SetScript("OnEnter", function(self) self.lit = true; PaintHead(self) end)
     b:SetScript("OnLeave", function(self) self.lit = false; PaintHead(self) end)
     return b
