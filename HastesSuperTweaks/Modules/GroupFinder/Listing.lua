@@ -20,6 +20,10 @@ local category
 local roleChips, styleChips = {}, {}
 local newPlayersChip
 local noteHolder
+-- Picks you changed in this category since you last listed: a listing update doesn't undo them.
+local edited
+-- You pressed List: "Listed" once the listing shows.
+local posting = false
 
 local function Profile() return G.db.profile end
 
@@ -49,7 +53,14 @@ local function ActiveCategory(active)
     return info and info.categoryID
 end
 
+-- A category whose listings are for all of it: you say what for in the note, which it needs.
+local function WholeCategory()
+    local info = category and category ~= 0 and C_LFGList.GetLfgCategoryInfo(category)
+    return info and info.autoChooseActivity and true or false
+end
+
 local function PickedList()
+    if WholeCategory() then return { unpack(G.Activities(category, true)) } end
     local ids = {}
     for id, on in pairs(picked) do if on then ids[#ids + 1] = id end end
     return ids
@@ -57,6 +68,8 @@ end
 
 -- What's picked starts as your listing, or what you picked last time in this category.
 local function LoadPicked()
+    if edited == category then return end
+    edited = nil
     wipe(picked)
     local active = Active()
     if active and active.activityIDs and active.activityIDs[1] then
@@ -85,7 +98,9 @@ local function PaintRow(r)
     r.check:SetShown(on)
     r.box:SetRim(on and P.accent or P.line)
     W.Paint(r.label, on and P.bright or r.lit and P.text or P.body)
-    r.mine:SetShown(G.ForMyLevel(r.id))
+    -- With only your level's activities listed, every one is (but the ones picked before).
+    r.mine:SetShown(Profile().allLevels and G.ForMyLevel(r.id))
+    r:SetAlpha(CanEdit() and 1 or 0.5)
 end
 
 local function Row(i)
@@ -115,6 +130,7 @@ local function Row(i)
     r:SetScript("OnClick", function(self)
         if not CanEdit() then return end
         picked[self.id] = not picked[self.id] or nil
+        edited = category
         SavePicked()
         PaintRow(self)
         L.PaintSide()
@@ -126,11 +142,23 @@ end
 local function LayoutRows()
     local p = Profile()
     local ids = G.Activities(category, p.allLevels)
+    local whole = WholeCategory()
+    if whole then
+        ids = {}
+        L.none:SetText("Your listing is for all of this category. Say what it's for in the note.")
+    else
+        L.none:SetText("Nothing for your level here. Try All levels.")
+    end
     -- What's picked stays listed even outside your level.
-    if not p.allLevels then
-        local listed = {}
+    if not p.allLevels and not whole then
+        local listed, copied = {}, false
         for _, id in ipairs(ids) do listed[id] = true end
-        for id in pairs(picked) do if not listed[id] then ids[#ids + 1] = id end end
+        for id in pairs(picked) do
+            if not listed[id] then
+                if not copied then copied, ids = true, { unpack(ids) } end
+                ids[#ids + 1] = id
+            end
+        end
     end
     local y = -6
     for i, id in ipairs(ids) do
@@ -179,9 +207,17 @@ local function PaintNote()
     edit.Instructions:SetText(secured and DESCRIPTION_OF_YOUR_GROUP or LFG_AUTHENTICATOR_DESCRIPTION_BOX)
 end
 
+local function NoteText()
+    return lent and LFGListingComment.EditBox:GetText() or nil
+end
+
 local function BorrowNote()
     local box = LFGListingComment
     if lent or not box or not box.EditBox or box:IsProtected() then return end
+    -- The game fills it from your listing only when its own window shows that listing.
+    if Active() and C_LFGList.CopyActiveEntryInfoToCreationFields then
+        C_LFGList.CopyActiveEntryInfoToCreationFields()
+    end
     lent = box:GetParent()
     box:SetParent(noteHolder)
     box:SetFrameLevel(noteHolder:GetFrameLevel() + 2)
@@ -191,10 +227,12 @@ local function BorrowNote()
     noteHolder:Show()
     L.noteLabel:Show()
     -- The game places the box again whenever its own listing shows.
-    local view = LFGListingFrame and LFGListingFrame.ActivityView
-    if view and not hooked then
+    if not hooked then
         hooked = true
-        view:HookScript("OnShow", function() if lent then PlaceNote() end end)
+        local view = LFGListingFrame and LFGListingFrame.ActivityView
+        if view then view:HookScript("OnShow", function() if lent then PlaceNote() end end) end
+        -- A category that needs a note can be listed once there's one.
+        box.EditBox:HookScript("OnTextChanged", function() if lent and WholeCategory() then L.PaintSide() end end)
     end
 end
 
@@ -241,8 +279,11 @@ local function PaintRoles()
     L.rolesLabel:SetText(group and "Your role" or "Your roles")
     for role, chip in pairs(roleChips) do
         local key = ROLE_KEYS[role]
-        chip:SetShown(can[key])
-        if group then chip:SetOn(assigned == role) else chip:SetOn(roles[key]) end
+        local on
+        if group then on = assigned == role else on = roles[key] end
+        -- A role your class doesn't take shows while it's picked, so it can be turned off.
+        chip:SetShown(can[key] or on)
+        chip:SetOn(on)
     end
     Win.FlowChips(L.roleList, side, 16, -34, SIDE - 32)
 end
@@ -301,21 +342,39 @@ function L.PaintSide()
         local group = IsInGroup(LE_PARTY_CATEGORY_HOME)
         L.list:SetText(active and "Update" or (group and "List my group" or "List me"))
         L.list:Fit(110)
-        local elsewhere = active and ActiveCategory(active) ~= category
-        L.list:SetDisabled(count == 0 or elsewhere)
-        L.list.tipTitle = elsewhere and "Delist first to list in another category"
-            or count == 0 and "Pick an activity first" or nil
+        local why = L.CantList(active, count)
+        L.list:SetDisabled(why ~= nil)
+        L.list.tipTitle = why
     end
+    for _, chip in pairs(styleChips) do chip:SetAlpha(edit and 1 or 0.5) end
+    newPlayersChip:SetAlpha(edit and 1 or 0.5)
     W.Paint(L.state, active and P.accent or P.text)
+end
+
+-- Why List or Update can't go ahead, as the game's own window checks; nil when it can.
+function L.CantList(active, count)
+    if active and ActiveCategory(active) ~= category then return "Delist first to list in another category" end
+    if count == 0 then return "Pick an activity first" end
+    local cap = Constants and Constants.LFGConstsExposed and Constants.LFGConstsExposed.GROUP_FINDER_MAX_ACTIVITY_CAPACITY
+    if cap and count > cap and not WholeCategory() then return "Pick " .. cap .. " activities at most" end
+    if WholeCategory() and NoteText() == "" then return "Write a note first" end
+    if IsInGroup(LE_PARTY_CATEGORY_HOME) then
+        local members = GetNumGroupMembers(LE_PARTY_CATEGORY_HOME)
+        for id, on in pairs(picked) do
+            local info = on and C_LFGList.GetActivityInfoTable(id)
+            local most = info and info.maxNumPlayers or 0
+            if most > 0 and members >= most then return "Your group is already full for " .. G.ActivityName(id) end
+        end
+    end
+    return nil
 end
 
 local function ListOrUpdate()
     if not CanEdit() then return end
     local p = Profile()
     local ids = PickedList()
-    if #ids == 0 then return end
     local active = Active()
-    if active and ActiveCategory(active) ~= category then return end
+    if L.CantList(active, #ids) then return end
     local ok, result
     if active then
         ok, result = pcall(C_LFGList.UpdateListing, { activityIDs = ids, newPlayerFriendly = p.newPlayers,
@@ -333,12 +392,15 @@ local function ListOrUpdate()
         C_LFGListRoles.SetRoles(draftRoles)
         draftRoles = nil
     end
+    edited = nil
+    posting = not active
     Win.Status(active and "Listing updated" or "Listing...")
 end
 
 local function Delist()
     if not CanEdit() or not Active() then return end
     C_LFGList.RemoveListing()
+    posting = false
     Win.Status("Delisted")
 end
 
@@ -366,6 +428,7 @@ local function BuildSide()
     local list = {}
     for _, value in ipairs(G.PLAYSTYLES) do
         local chip = Win.Chip(side, G.PlaystyleName(value), function()
+            if not CanEdit() then return end
             Profile().listPlaystyle = value
             L.PaintSide()
         end)
@@ -375,6 +438,7 @@ local function BuildSide()
     local used = Win.FlowChips(list, side, 16, -90, SIDE - 32)
     local y = -90 - used - 12
     newPlayersChip = Win.Chip(side, "New players welcome", function()
+        if not CanEdit() then return end
         local p = Profile()
         p.newPlayers = not p.newPlayers
         L.PaintSide()
@@ -454,9 +518,7 @@ function L.Build(frame)
     rule:SetPoint("BOTTOMLEFT")
     rule:SetPoint("BOTTOMRIGHT")
     W.Line(rule)
-    local items = {}
-    for _, c in ipairs(G.Categories()) do items[#items + 1] = { c[1], c[2] } end
-    L.categories = K.Pills(toolbar, items, function(key)
+    L.categories = Win.CategoryPills(toolbar, function(key)
         Profile().listCategory = key
         category = key
         LoadPicked()
@@ -484,6 +546,10 @@ end
 
 function L.Refresh()
     if not page or not page:IsVisible() then return end
+    if posting and Active() then
+        posting = false
+        Win.Status("Listed")
+    end
     category = CurrentCategory()
     L.categories:Choose(category)
     L.levels:SetOn(Profile().allLevels)
@@ -505,6 +571,8 @@ end
 
 function L.Shown()
     category = nil
+    -- Your roles may have changed in the game's window since.
+    draftRoles = nil
     BorrowNote()
     L.Refresh()
     -- The time listed counts up while the tab is open.
@@ -543,6 +611,8 @@ function L.OnEvent(event)
     elseif event == "LFG_LIST_ENTRY_CREATION_FAILED" then
         Win.Status("Couldn't list you. Try again in a moment.")
     elseif event == "LFG_LIST_AVAILABILITY_UPDATE" or event == "PLAYER_LEVEL_UP" then
+        if L.categories:Update() then L.categories:Choose(CurrentCategory()) end
         LayoutRows()
+        L.PaintSide()
     end
 end
