@@ -1069,6 +1069,29 @@ function ns.SetFont(fontString, font, size, flags)
     if not (ok and applied) then fontString:SetFont(ns.FALLBACK_FONT, size, flags) end
 end
 
+-- Gives a font string a drop shadow (shadow true) or none, as EllesmereUI does: through a font object, since the game
+-- draws the shadow a string's font object carries and ignores SetShadowOffset and SetShadowColor on the string. With
+-- an outline a string needs none: one under an outline makes it look twice as thick. Taking the object replaces the
+-- string's font, so it's set again by the next ns.SetFont; the string keeps its color.
+local shadowFonts = {}
+function ns.SetFontShadow(fontString, shadow)
+    shadow = shadow and true or false
+    if fontString.hstShadow == shadow then return end
+    fontString.hstShadow = shadow
+    local font = shadowFonts[shadow]
+    if not font then
+        font = CreateFont(shadow and "HastesSuperTweaksShadowFont" or "HastesSuperTweaksNoShadowFont")
+        font:SetFont(ns.FALLBACK_FONT, 12, "")
+        font:SetShadowColor(0, 0, 0, shadow and 1 or 0)
+        font:SetShadowOffset(shadow and 1 or 0, shadow and -1 or 0)
+        shadowFonts[shadow] = font
+    end
+    local r, g, b, a = fontString:GetTextColor()
+    fontString:SetFontObject(font)
+    fontString:SetTextColor(r, g, b, a)
+    fontString.hstFont = nil
+end
+
 -- EllesmereUI's global font outline as font flags ("" is its drop shadow, Slug included as it chooses), or nil without
 -- it. EllesmereUI asks for a reload when its outline changes, so callers read it when their settings apply.
 function ns.EllesmereOutline()

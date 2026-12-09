@@ -16,6 +16,17 @@ local HST = ns.HST
 -- that tweak's settings (its page at path, flashing the setting), so name one when it's about one tweak.
 HST.patchNotes = {
     {
+        version = "6.2.0", date = "2026-12-09",
+        highlights = {
+            { "Shows your farming session on screen: mobs killed, items looted, quest and looted gold, what the loot is worth and gold an hour. Right-click it for your stats by day and zone. It starts off.",
+                title = "Farm Tracker", module = "FarmTracker" },
+        },
+        fixed = {
+            { "Group Finder: a /who result no longer causes a blocked action error.", module = "GroupFinder" },
+            { "Dungeon Timer: text with no outline has a drop shadow.", module = "DungeonTimer" },
+        },
+    },
+    {
         version = "6.1.0", date = "2026-12-07",
         new = {
             { "Filter by class, by the role a group needs or a player plays, and by playstyle, with icon buttons. Click a section's header to fold it away.",

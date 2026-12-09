@@ -338,16 +338,14 @@ local function Style(p)
 end
 
 local function StyleText(text)
-    ns.SetFont(text, look.font, text.hstSize, look.flags)
     -- No outline is a drop shadow.
-    local shadow = look.flags == "" and 1 or 0
-    text:SetShadowOffset(shadow, -shadow)
+    ns.SetFontShadow(text, look.flags == "")
+    ns.SetFont(text, look.font, text.hstSize, look.flags)
 end
 
 -- A text of the panel (v), on parent (the panel, unless given).
 local function NewText(v, size, justify, parent)
     local text = (parent or v):CreateFontString(nil, "OVERLAY")
-    text:SetShadowColor(0, 0, 0, 1)
     text.hstSize = size
     StyleText(text)
     text:SetJustifyH(justify)

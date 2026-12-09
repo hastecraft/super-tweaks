@@ -139,6 +139,13 @@ function ns.AuctionValue(item)
     return (S.Prices.PriceForLink(item))
 end
 
+-- For other tweaks: what disenchanting an item (by link) is worth at the materials' auction prices. Nil when it can't
+-- be disenchanted, a material has no price, or while this tweak is off.
+function ns.DisenchantValue(link)
+    if not (S.db and S:IsEnabled()) or S.info.unavailable then return nil end
+    return S.Tooltip.DisenchantValue(link)
+end
+
 ns.Listen(S, EVENTS, function(self, event, ...)
     if self.info.unavailable then return end
     if event == "AUCTION_HOUSE_SHOW" then self:AuctionHouseOpened()
