@@ -2,6 +2,17 @@
 
 Generated from `HastesSuperTweaks/PatchNotes.lua` by `tools/changelog.py`; don't edit it by hand. The same notes show in game: click the version beside the settings window's title.
 
+## 6.2.0 (2026-12-09)
+
+### Farm Tracker
+
+Shows your farming session on screen: mobs killed, items looted, quest and looted gold, what the loot is worth and gold an hour. Right-click it for your stats by day and zone. It starts off.
+
+### Bug Fixes
+
+- Group Finder: a /who result no longer causes a blocked action error.
+- Dungeon Timer: text with no outline has a drop shadow.
+
 ## 6.1.0 (2026-12-07)
 
 ### New Features
