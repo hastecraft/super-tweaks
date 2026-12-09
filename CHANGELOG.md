@@ -2,6 +2,12 @@
 
 Generated from `HastesSuperTweaks/PatchNotes.lua` by `tools/changelog.py`; don't edit it by hand. The same notes show in game: click the version beside the settings window's title.
 
+## 6.3.0 (2026-12-09)
+
+### Better Ready Check
+
+When a ready check starts, shows each member's answer, food, flask and raid buffs, with how many are missing each. Click a column to say who's missing it in chat. It starts off.
+
 ## 6.2.0 (2026-12-09)
 
 ### Farm Tracker
