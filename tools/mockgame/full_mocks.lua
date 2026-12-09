@@ -307,3 +307,18 @@ Enum.StartTimerType = { PvPBeginTimer = 0 }
 SOUNDKIT.PVP_THROUGH_QUEUE, SOUNDKIT.READY_CHECK = 8459, 8960
 C_PvP = { GetPostMatchCurrencyRewards = function() return { { currencyType = 1792, quantityChanged = 214 } } end }
 C_CurrencyInfo.GetCurrencyInfo = function() return { name = 'Honor' } end
+
+-- Better Ready Check: the answers by unit (READY), gear durability, the raid roster, addon messages, and each unit's
+-- buffs (UNITS[unit].buffs, in buff order).
+READY = {}
+function GetReadyCheckStatus(unit) return READY[unit] end
+function GetReadyCheckTimeLeft() return 30 end
+function UnitResistance() return 10, 50, 50, 40 end
+function GetInventoryItemDurability(slot) if slot <= 10 then return 80, 100 end end
+function GetRaidRosterInfo(i) return 'Member' .. i, 0, math.ceil(i / 5) end
+C_ChatInfo.SendAddonMessage = function() return 0 end
+C_ChatInfo.RegisterAddonMessagePrefix = function() return true end
+C_UnitAuras.GetAuraDataByIndex = function(unit, index)
+    local d = UNITS[unit]
+    return d and d.buffs and d.buffs[index]
+end
