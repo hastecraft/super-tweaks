@@ -300,6 +300,52 @@ Section('Dungeon Timer', function()
     Enable({ 'DungeonTimer' }, false)
 end)
 
+Section('Better Ready Check', function()
+    Enable({ 'ReadyCheck' }, true)
+    local R = mod('ReadyCheck')
+    state.groupSize = 5
+    -- A party of five priests with Fortitude and food; each counted buff an aura instance.
+    local buffs = {
+        { spellId = 21562, name = 'Prayer of Fortitude', icon = 135941, expirationTime = 3600, auraInstanceID = 1 },
+        { spellId = 19705, name = 'Well Fed', icon = 136000, expirationTime = 1800, auraInstanceID = 2 },
+        { spellId = 1, name = 'Something Else', icon = 1, expirationTime = 0, auraInstanceID = 3 },
+    }
+    for i = 1, 4 do UNITS['party' .. i] = { guid = 'Player-' .. (30 + i), player = true, class = 'PRIEST', buffs = buffs } end
+    UNITS.player.buffs = buffs
+    local other = { addedAuras = { { spellId = 1, name = 'Something Else', auraInstanceID = 4 } } }
+    local counted = { updatedAuraInstanceIDs = { 1 } }
+    Measure("Better Ready Check, no window: a member's aura change", 100, function()
+        Send('ReadyCheck', 'UNIT_AURA', 'party1', other)
+    end)
+    Measure('Better Ready Check: a ready check opens and closes, party of five', 20, function()
+        Send('ReadyCheck', 'READY_CHECK', 'Thrall', 30)
+        RenderFrame(FRAME)
+        R:Close()
+    end)
+    Send('ReadyCheck', 'READY_CHECK', 'Thrall', 30)
+    RenderFrame(FRAME)
+    Measure("Better Ready Check: an aura change that isn't counted, then a frame", 100, function()
+        Send('ReadyCheck', 'UNIT_AURA', 'party1', other)
+        RenderFrame(FRAME)
+    end)
+    Measure('Better Ready Check: a counted buff changes, then a frame', 100, function()
+        Send('ReadyCheck', 'UNIT_AURA', 'party1', counted)
+        RenderFrame(FRAME)
+    end)
+    Measure('Better Ready Check: an answer, then a frame', 100, function()
+        READY.party2 = READY.party2 == 'ready' and 'notready' or 'ready'
+        Send('ReadyCheck', 'READY_CHECK_CONFIRM', 'party2', true)
+        RenderFrame(FRAME)
+    end)
+    Measure('Better Ready Check: one second open', 20, function() Seconds(1) end)
+    R:Close()
+    READY.party2 = nil
+    UNITS.player.buffs = nil
+    for i = 1, 4 do UNITS['party' .. i] = nil end
+    state.groupSize = nil
+    Enable({ 'ReadyCheck' }, false)
+end)
+
 Section('Farm Tracker', function()
     Enable({ 'FarmTracker' }, true)
     ITEMS[2169] = { name = 'Buzzer Blade' }
