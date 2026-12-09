@@ -16,6 +16,13 @@ local HST = ns.HST
 -- that tweak's settings (its page at path, flashing the setting), so name one when it's about one tweak.
 HST.patchNotes = {
     {
+        version = "6.3.0", date = "2026-12-09",
+        highlights = {
+            { "When a ready check starts, shows each member's answer, food, flask and raid buffs, with how many are missing each. Click a column to say who's missing it in chat. It starts off.",
+                title = "Better Ready Check", module = "ReadyCheck" },
+        },
+    },
+    {
         version = "6.2.0", date = "2026-12-09",
         highlights = {
             { "Shows your farming session on screen: mobs killed, items looted, quest and looted gold, what the loot is worth and gold an hour. Right-click it for your stats by day and zone. It starts off.",
