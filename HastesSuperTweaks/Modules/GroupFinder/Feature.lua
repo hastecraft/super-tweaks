@@ -343,7 +343,7 @@ end
 -- The game picks its tab after its window shows, so this window opens on its last tab and changes it a frame later.
 ---------------------------------------------------------------------------
 local GAME_TABS = { [1] = "listing", [2] = "find", [3] = "who" }
-local hooked, showingGame, requestedTab, viaShowFrame, toggled, wasOpen, pending
+local hooked, showingGame, requestedTab, viaShowFrame, toggled, wasOpen, pending, whoNext
 
 -- Shows the game's own window, once, past this one.
 function G.ShowGameWindow(tab)
@@ -377,6 +377,8 @@ local function Finish()
 end
 
 local function GameShown(game)
+    local who = whoNext
+    whoNext = false
     if showingGame or not G:IsEnabled() or G.info.unavailable then return end
     game:SetAlpha(0)
     -- Finish first: it puts the game's window back even if opening this one fails.
@@ -385,7 +387,11 @@ local function GameShown(game)
         C_Timer.After(0, Finish)
     end
     wasOpen = G.Window.IsOpen()
-    if not wasOpen then G.Window.Open(nil, true) end
+    -- A /who result shows the game's window from its event, not a key press or click: open on Who, with no search
+    -- (the game blocks one outside a key press or click).
+    if not wasOpen then
+        if who then G.Window.Open("who") else G.Window.Open(nil, true) end
+    end
 end
 
 local function HookGame()
@@ -393,6 +399,10 @@ local function HookGame()
     hooked = true
     LFGParentFrame:HookScript("OnShow", GameShown)
     LFGParentFrame:HookScript("OnHide", function() showingGame = false end)
+    -- The game picks Who just before showing its window for a /who result.
+    hooksecurefunc("PanelTemplates_SetTab", function(frame, id)
+        if frame == LFGParentFrame and id == 3 and not frame:IsShown() then whoNext = true end
+    end)
     if LFGVanilla_ShowFrame then
         hooksecurefunc("LFGVanilla_ShowFrame", function(tab)
             if pending then requestedTab, viaShowFrame = tab, true end
