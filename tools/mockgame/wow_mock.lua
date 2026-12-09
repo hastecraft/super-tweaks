@@ -322,6 +322,9 @@ methods.SetText = setText
 function methods:GetText() return self.text end
 function methods:SetHyperlink(link) self.hyperlink = link end
 function methods:GetParent() return self.parent end
+function methods:SetFontObject(font) self.fontObject = font end
+function methods:GetTextColor() local c = self.color or {}; return c[1] or 1, c[2] or 1, c[3] or 1, c[4] or 1 end
+function CreateFont(name) return CreateFrame('Font', name) end
 function methods:GetFont() return self.font or 'Fonts\\FRIZQT__.TTF', self.fontsize or 12, self.flags or '' end
 function methods:GetID() return self.id or 0 end
 function methods:SetParent(parent) self.parent = parent end
