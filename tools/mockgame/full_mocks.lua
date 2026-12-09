@@ -39,11 +39,22 @@ end
 state.power, state.powerMax, state.powerType = 2600, 3000, 'MANA'
 
 -- Right-click menus: Menu.ModifyMenu (the menu fixtures) with a root description to add to.
+-- A button is a description too: its own entries are its submenu.
+local function MenuDescription()
+    local d = { entries = {} }
+    function d:CreateTitle(text) self.entries[#self.entries + 1] = { 'title', text } end
+    function d:CreateButton(text, fn)
+        local button = MenuDescription()
+        button[1], button[2], button[3] = 'button', text, fn
+        function button:SetEnabled(enabled) self.enabled = enabled end
+        self.entries[#self.entries + 1] = button
+        return button
+    end
+    function d:CreateDivider() self.entries[#self.entries + 1] = { 'divider' } end
+    return d
+end
 function MenuUtil.CreateContextMenu(owner, generator)
-    local root = { entries = {} }
-    function root:CreateTitle(text) self.entries[#self.entries + 1] = { 'title', text } end
-    function root:CreateButton(text, fn) self.entries[#self.entries + 1] = { 'button', text, fn } end
-    function root:CreateDivider() self.entries[#self.entries + 1] = { 'divider' } end
+    local root = MenuDescription()
     generator(owner, root)
     LAST_MENU = root
     return root

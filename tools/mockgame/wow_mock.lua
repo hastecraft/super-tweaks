@@ -22,6 +22,7 @@ bit = { band = function(a, b) return 0 end }
 function GetLocale() return "enUS" end
 function GetRealmName() return "TestRealm" end
 function UnitName() return "Haste" end
+function UnitNameFromGUID(guid) return guid:find('^Creature') and 'Kobold Miner' or 'Haste' end
 UNKNOWNOBJECT = "Unknown"
 YES, NO, WHISPER = "Yes", "No", "Whisper"
 function UnitClass() return "Warrior", "WARRIOR" end
@@ -55,7 +56,9 @@ function CursorHasItem() return false end
 function GetSubZoneText() return '' end
 function UnitIsVisible() return true end
 function UnitGUID(unit) if unit == "player" then return "Player-0" end end
-function time() return 1000000 end
+function time(at) if at then return os.time(at) end return 1000000 end
+-- The mock's clock is in January 1970: a time before it is the start of 1970 (Windows can't write earlier ones).
+function date(format, at) return os.date(format, math.max(at or time(), 0)) end
 function IsInRaid() return state.raidGroup end
 function IsInGroup() return state.raidGroup end
 function IsShiftKeyDown() return state.shift == true end

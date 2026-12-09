@@ -113,6 +113,7 @@ Modules\InstanceTracker.lua
 Modules\InstanceTrackerWindow.lua
 Modules\DungeonTimerData.lua
 Modules\DungeonTimer.lua
+Modules\FarmTracker.lua
 Modules\GroupFinder\Feature.lua
 Modules\GroupFinder\Window.lua
 Modules\GroupFinder\Find.lua

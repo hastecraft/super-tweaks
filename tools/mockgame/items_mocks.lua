@@ -153,7 +153,7 @@ end }
 
 -- Mail. INBOX = { { money, itemCount, daysLeft } }; INBOX.total counts mail the inbox doesn't show.
 NOW = 1000000
-function time() return NOW end
+function time(at) if at then return os.time(at) end return NOW end
 INBOX = {}
 function GetInboxNumItems() return #INBOX, INBOX.total or #INBOX end
 function GetInboxHeaderInfo(i) local m = INBOX[i]; return nil, nil, 'Sender', 'Subject', m[1], 0, m[3], m[2] end

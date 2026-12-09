@@ -300,6 +300,42 @@ Section('Dungeon Timer', function()
     Enable({ 'DungeonTimer' }, false)
 end)
 
+Section('Farm Tracker', function()
+    Enable({ 'FarmTracker' }, true)
+    ITEMS[2169] = { name = 'Buzzer Blade' }
+    Send('FarmTracker', 'PLAYER_ENTERING_WORLD', false, false)
+    Measure('Farm Tracker: one-second tick', 300, function() AdvanceTime(1) end)
+    Measure('Farm Tracker: coin looted', 100, function()
+        Send('FarmTracker', 'CHAT_MSG_MONEY', Chat('You loot 2 Silver, 15 Copper'))
+    end)
+    Measure('Farm Tracker: a loot message', 100, function()
+        Send('FarmTracker', 'CHAT_MSG_LOOT', Chat('You receive loot: |cff1eff00|Hitem:2169::::::::30:::::|h[Buzzer Blade]|h|r.'))
+    end)
+    Measure("Farm Tracker: someone else's loot message", 100, function()
+        Send('FarmTracker', 'CHAT_MSG_LOOT', Chat('Thrall receives loot: |cff1eff00|Hitem:2169::::::::30:::::|h[Buzzer Blade]|h|r.'))
+    end)
+    UNITS.nameplate1 = { guid = 'Creature-0-4372-0-12-40-00002A1', player = false }
+    Measure("Farm Tracker: a living mob's nameplate goes", 300, function()
+        Send('FarmTracker', 'NAME_PLATE_UNIT_REMOVED', 'nameplate1')
+    end)
+    UNITS.nameplate1.dead = true
+    Measure("Farm Tracker: a dead mob's nameplate goes", 300, function()
+        Send('FarmTracker', 'NAME_PLATE_UNIT_REMOVED', 'nameplate1')
+    end)
+    UNITS.nameplate1 = nil
+    local target = UNITS.target
+    UNITS.target = { guid = 'Creature-0-4372-0-12-40-00002A2', player = false }
+    Send('FarmTracker', 'PLAYER_TARGET_CHANGED')
+    Measure("Farm Tracker: your living target's health", 300, function() Send('FarmTracker', 'UNIT_HEALTH', 'target') end)
+    UNITS.target = target
+    Send('FarmTracker', 'PLAYER_TARGET_CHANGED')
+    Measure('Farm Tracker: a kill', 300, function()
+        Send('FarmTracker', 'PARTY_KILL', 'Player-4372-0001', 'Creature-0-4372-0-12-40-00002A3')
+    end)
+    ITEMS[2169] = nil
+    Enable({ 'FarmTracker' }, false)
+end)
+
 local tip = GameTooltip
 -- The game redrawing its tooltip for a unit: cleared, filled in (the post-call hooks), shown.
 local function hover(unit, lines)
