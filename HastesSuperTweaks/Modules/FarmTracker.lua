@@ -7,9 +7,9 @@
 -- Kills: the game says when you or your group kill something (PARTY_KILL). Until a character first hears that, a kill
 -- is also a mob you tagged that is dead when its nameplate goes, or when your target's health changes; after it, those
 -- events stop. Looted coin is read from the game's money loot messages, quest gold from the turn-in.
--- Loot is read from the game's "You receive loot" messages and valued by its quality, at what a vendor pays or (with
--- Super Auction House on) its auction price at that moment, or what disenchanting it brings when that's more and
--- chosen, except items listed to count at vendor price or not at all.
+-- Loot is read from the game's "You receive loot" messages and valued by its quality, at what a vendor pays or its
+-- auction price at that moment when that's more (from Super Auction House, or TradeSkillMaster without it), or what
+-- disenchanting it brings when that's more and chosen, except items listed to count at vendor price or not at all.
 -- Loot of a chosen quality or value can say so in chat, with a sound.
 -- While on this costs the loot, money, quest and kill events (and the nameplate-removed, target and target health
 -- events until a kill is heard), and a one-second tick that writes the time.
@@ -36,7 +36,7 @@ F.QUALITIES = { [-1] = "Off", [0] = "Poor", "Common", "Uncommon", "Rare", "Epic"
 F.QUALITY_ORDER = { -1, 0, 1, 2, 3, 4, 5 }
 F.DEFAULT_X, F.DEFAULT_Y = -420, 120
 F.defaults = { profile = {
-    price0 = "vendor", price1 = "vendor", price2 = "vendor", price3 = "vendor", price4 = "vendor", price5 = "vendor",
+    price0 = "vendor", price1 = "auction", price2 = "auction", price3 = "auction", price4 = "auction", price5 = "auction",
     disenchant = false, vendorItems = {}, ignoreItems = {},
     alertQuality = -1, alertValue = 0, alertSound = false,
     newAfter = 30, newZone = false, keepDays = 60, menu = true,
@@ -249,6 +249,27 @@ local LOOT = (LOOT_ITEM_SELF or "You receive loot: %s."):match("^(.-)%%s")
 local LootCount = ns.InstanceTracker.LootCount
 local GetInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
 
+-- TradeSkillMaster's market value in copper, when that addon is loaded: nil without it or without a price. Its item
+-- keys ("i:2589") are kept, so a loot builds no string.
+local tsmKeys = {}
+local function TSMValue(id, link)
+    local api = TSM_API
+    if type(api) ~= "table" or not api.GetCustomPriceValue then return nil end
+    local key = tsmKeys[id]
+    if not key then
+        key = "i:" .. id
+        tsmKeys[id] = key
+    end
+    -- Gear with a suffix has its own key, by its link.
+    if link and api.ToItemString then
+        local ok, own = pcall(api.ToItemString, link)
+        if ok and type(own) == "string" then key = own end
+    end
+    local ok, value = pcall(api.GetCustomPriceValue, "dbmarket", key)
+    if ok and type(value) == "number" and value > 0 then return value end
+    return nil
+end
+
 -- What an item counts for, by its quality's price or its list: nil while the game hasn't loaded the item.
 function F:Value(id, link)
     local name, _, quality, _, _, _, _, _, _, _, price = GetInfo(id)
@@ -261,8 +282,9 @@ function F:Value(id, link)
     if source == "none" then return 0, quality end
     local value = vendor
     if source == "auction" then
-        -- Gear with a suffix has its own price, by its link.
-        value = link and ns.AuctionValue(link) or ns.AuctionValue(id) or vendor
+        -- Gear with a suffix has its own price, by its link. Counts only when it's more than a vendor pays.
+        local market = link and ns.AuctionValue(link) or ns.AuctionValue(id) or TSMValue(id, link)
+        if market and market > vendor then value = market end
     end
     -- Gear that brings more disenchanted counts at that, unless it's listed to count at vendor price.
     if p.disenchant and quality >= 2 and not p.vendorItems[id] then
@@ -856,7 +878,8 @@ ns.LazyOptions(F, function(m)
     for quality = 0, 5 do
         prices["price" .. quality] = option("select", "price" .. quality, m.QUALITIES[quality], quality + 1,
             { values = m.PRICES, sorting = m.PRICE_ORDER, desc = quality == 1
-                and "Auction prices need Super Auction House on. An item with no auction price counts at its vendor price."
+                and "Auction prices come from Super Auction House or TradeSkillMaster. An item counts at its vendor "
+                    .. "price when that's higher."
                 or nil })
     end
     prices.disenchant = option("toggle", "disenchant", "Count the disenchant value when it's higher", 7,
