@@ -2,6 +2,13 @@
 
 Generated from `HastesSuperTweaks/PatchNotes.lua` by `tools/changelog.py`; don't edit it by hand. The same notes show in game: click the version beside the settings window's title.
 
+## 6.4.0 (2026-12-12)
+
+### Changes
+
+- Farm Tracker: loot counts at its auction price when that's higher than its vendor price, and Common and better loot now does so by default.
+- Farm Tracker: auction prices can also come from TradeSkillMaster.
+
 ## 6.3.0 (2026-12-09)
 
 ### Better Ready Check

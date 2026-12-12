@@ -16,6 +16,13 @@ local HST = ns.HST
 -- that tweak's settings (its page at path, flashing the setting), so name one when it's about one tweak.
 HST.patchNotes = {
     {
+        version = "6.4.0", date = "2026-12-12",
+        changed = {
+            { "Farm Tracker: loot counts at its auction price when that's higher than its vendor price, and Common and better loot now does so by default.", module = "FarmTracker" },
+            { "Farm Tracker: auction prices can also come from TradeSkillMaster.", module = "FarmTracker" },
+        },
+    },
+    {
         version = "6.3.0", date = "2026-12-09",
         highlights = {
             { "When a ready check starts, shows each member's answer, food, flask and raid buffs, with how many are missing each. Click a column to say who's missing it in chat. It starts off.",
