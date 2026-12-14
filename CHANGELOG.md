@@ -2,6 +2,12 @@
 
 Generated from `HastesSuperTweaks/PatchNotes.lua` by `tools/changelog.py`; don't edit it by hand. The same notes show in game: click the version beside the settings window's title.
 
+## 6.5.0 (2026-12-13)
+
+### Changes
+
+- Better Ready Check: click the window's title to minimize it.
+
 ## 6.4.0 (2026-12-12)
 
 ### Changes
