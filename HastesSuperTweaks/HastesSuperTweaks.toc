@@ -130,6 +130,7 @@ Modules\PetChatter.lua
 Modules\BattlegroundAlerts.lua
 Modules\BattlegroundCountdown.lua
 Modules\FactionTracker.lua
+Modules\EnemyAlerter.lua
 Modules\NameplateMarkers.lua
 Modules\NameplateComboPoints.lua
 Modules\ErrorFilter.lua

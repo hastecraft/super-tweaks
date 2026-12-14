@@ -28,5 +28,6 @@ globals = {
     "SLASH_HSTSUPERAH1",                         -- Super Auction House's /ah
     "SLASH_HSTINSTANCES1",                       -- Instance Tracker's /hit
     "SLASH_HSTFARM1",                            -- Farm Tracker's /hft
+    "SLASH_HSTENEMIES1",                         -- Enemy Alerter's /hea
     "SlashCmdList",                              -- where the game looks for their functions
 }
