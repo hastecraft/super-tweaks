@@ -27,5 +27,6 @@ globals = {
     "HastesSuperTweaks_OpenSuperAuctionHouse",   -- Super Auction House's key binding (Bindings.xml)
     "SLASH_HSTSUPERAH1",                         -- Super Auction House's /ah
     "SLASH_HSTINSTANCES1",                       -- Instance Tracker's /hit
-    "SlashCmdList",                              -- where the game looks for /ah's and /hit's functions
+    "SLASH_HSTFARM1",                            -- Farm Tracker's /hft
+    "SlashCmdList",                              -- where the game looks for their functions
 }

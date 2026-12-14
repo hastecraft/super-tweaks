@@ -17,8 +17,7 @@ local Q = HST:NewFeature("QuestSounds", {
     summary = "Plays a sound when you finish a quest objective or a whole quest.",
     examples = { { "objectiveSound", "Objective sound" }, { "questSound", "Quest sound" }, "message", "channel" },
     description = "Plays a sound when you finish one of a quest's objectives, and another when the whole quest is ready "
-        .. "to turn in, and can show \"Quest complete: The Defias Brotherhood\" at the top of the screen. Choose the "
-        .. "game's sounds or those your other addons share.",
+        .. "to turn in. It can also say the quest is complete at the top of the screen.",
 })
 ns.QuestSounds = Q
 

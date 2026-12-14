@@ -9,9 +9,9 @@ local A = HST:NewFeature("AuraSounds", {
     name = "Aura Sounds", category = "sound", order = 3, enabledByDefault = false,
     summary = "Plays a sound when buffs or debuffs you choose appear or fade.",
     examples = { "feared", { "gained", "Your auras when gained" }, { "gainedSound", "Sound when gained" }, "channel" },
-    description = "Plays a sound when a buff or debuff you choose appears on you, gains a stack or fades: a proc such "
-        .. "as Clearcasting, Inner Fire running out, or being feared. Pick from your class's auras or add any by its "
-        .. "spell ID. The game plays the sounds itself, so they work in combat and in dungeons too.",
+    description = "Plays a sound when a buff or debuff you choose appears on you, gains a stack or fades, such as "
+        .. "Clearcasting or a fear. Pick from your class's auras or add any by its spell ID. Works in combat and "
+        .. "in dungeons.",
 })
 ns.AuraSounds = A
 

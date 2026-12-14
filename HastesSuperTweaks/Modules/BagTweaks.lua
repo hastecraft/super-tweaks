@@ -9,9 +9,8 @@ local B = HST:NewFeature("BagTweaks", {
     name = "Bag Tweaks", category = "gear", order = 5, command = "bags", enabledByDefault = false,
     summary = "Lets you move the combined bags and counts only usable free slots.",
     examples = { "move", "scale", "freeSlots", "sortRight", "insertLeft" },
-    description = "Lets you drag the combined bags anywhere and size them, counts only slots any item fits in on the "
-        .. "backpack button (not quivers or soul bags), keeps the Clean Up and new-item directions you choose, and "
-        .. "adds a Clean Up button whenever the game's own is missing.",
+    description = "Lets you drag and size the combined bags, counts only the slots any item fits in on the backpack "
+        .. "button, and adds a Clean Up button when the game's own is missing.",
 })
 ns.BagTweaks = B
 

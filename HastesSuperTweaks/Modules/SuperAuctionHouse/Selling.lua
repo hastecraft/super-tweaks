@@ -1745,14 +1745,14 @@ local function DoPost()
     -- A warning from the game shows its own popup, which reads what's about to be posted from the game's sell frames.
     if cur.commodity then
         needsConfirm = AH.PostCommodity(location, duration, quantity, price)
-        if needsConfirm and game.CommoditiesSellFrame then
+        if needsConfirm and game and game.CommoditiesSellFrame then
             game.CommoditiesSellFrame:CachePendingPost(location, duration, quantity, price)
         end
     else
         local buyout = price > 0 and price or nil
         local start = bid > 0 and bid or nil
         needsConfirm = AH.PostItem(location, duration, quantity, start, buyout)
-        if needsConfirm and game.ItemSellFrame then
+        if needsConfirm and game and game.ItemSellFrame then
             game.ItemSellFrame:CachePendingPost(location, duration, quantity, start, buyout)
         end
     end
@@ -2610,11 +2610,22 @@ function build.Events(frame)
     local E = Enum.AuctionHouseError
     local notPost = E and { [E.HigherBid or -1] = true, [E.BidIncrement or -1] = true, [E.BidOwn or -1] = true,
         [E.DoubleBid or -1] = true, [E.ItemHasQuote or -1] = true } or {}
+    local function refused(job)
+        if post ~= job then return end
+        EndPost(job, true)
+        Status("The auction house refused the post.")
+    end
     local function failed(event, err)
         if event == "AUCTION_HOUSE_SHOW_ERROR" and err ~= nil and notPost[err] then return end
-        if not post then return end
-        EndPost(post, true)
-        Status("The auction house refused the post.")
+        local job = post
+        if not job then return end
+        if event ~= "AUCTION_HOUSE_SHOW_ERROR" then return refused(job) end
+        -- This error can be about something else (a buy from the prices list): the post is only given up when it
+        -- hasn't moved on a moment later.
+        local state, created = job.state, job.created
+        C_Timer.After(1.5, function()
+            if job.state == state and job.created == created then refused(job) end
+        end)
     end
     N.On("AUCTION_HOUSE_POST_ERROR", failed)
     N.On("AUCTION_HOUSE_SHOW_ERROR", failed)

@@ -14,9 +14,8 @@ local IsSecret = ns.IsSecret
 local R = HST:NewFeature("AuraReminders", {
     name = "Aura Reminders", category = "combat", order = 3, enabledByDefault = false,
     summary = "Blinks your own text when a buff is missing or running out, or a proc is up.",
-    description = "Shows your own text, with the aura's icon, in the middle of the screen when a buff you choose is "
-        .. "missing or running out, or while a proc is on you. Each reminder can be for in combat, out of combat or "
-        .. "always, in a group or solo, with its own color and sound.",
+    description = "Shows your own text in the middle of the screen when a buff you choose is missing or running out, or "
+        .. "while a proc is on you. Each reminder has its own conditions, color and sound.",
 })
 ns.AuraReminders = R
 
@@ -552,19 +551,21 @@ function Update()
     Draw()
 end
 
--- Casting a reminder's aura yourself renews it, for as long as it lasted before.
+-- Casting a reminder's aura yourself renews it, for as long as it lasted before. Returns whether the cast was one.
 local function Cast(spellID)
     if IsSecret(spellID) or type(spellID) ~= "number" then return end
     local name = SpellName(spellID)
     if not name then return end
-    local now = GetTime()
+    local now, renewed = GetTime(), false
     for i = 1, #list do
         local r = list[i]
         if r.name == name or r.wide == name then
             r.has, r.other = true, false
             r.ends = r.lasts and now + r.lasts or nil
+            renewed = true
         end
     end
+    return renewed
 end
 
 ---------------------------------------------------------------------------
@@ -678,7 +679,8 @@ local function OnEvent(_, event, a, b, c)
     elseif event == "PLAYER_REGEN_ENABLED" then
         Listen(false)
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
-        Cast(c)
+        -- Every other cast of yours changes nothing here.
+        if not Cast(c) then return end
     elseif event == "GROUP_ROSTER_UPDATE" then
         grouped = IsInGroup() and true or false
     elseif event == "PLAYER_DEAD" or event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST" then

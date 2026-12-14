@@ -931,13 +931,16 @@ function D:Tick()
     local tracker = ns.InstanceTracker
     local theirs = tracker and tracker.run
     if theirs and theirs.map == run.map then
+        -- The run put aside is kept until it's taken back or a new one starts: Instance Tracker may learn which copy
+        -- this is only from your first cast, ticks after you entered.
         local replaced = self.replaced
-        self.replaced = nil
         if theirs.t > run.t then
+            self.replaced = nil
             self:NewRun(run.name, run.map, theirs.t)
             run = self.run
         elseif theirs.t < run.t and not run.own then
             if replaced and replaced.t == theirs.t then
+                self.replaced = nil
                 replaced.left, replaced.gh, replaced.name = nil, nil, run.name
                 run = replaced
                 self.db.char.run, self.run = run, run
@@ -949,6 +952,10 @@ function D:Tick()
         end
     end
     run.seen = time()
+    -- Nothing to draw on while the panel is hidden or was never made (the quest tracker has its place): what changed
+    -- stays marked, and is drawn when the panel shows.
+    local f = self.frame
+    if not (f and f.visible) then return end
     -- A finished run's clock stands still: only what was looted since is drawn.
     if run.done then
         if self.dirty then self:Paint(run.done); self:SyncTargets() end

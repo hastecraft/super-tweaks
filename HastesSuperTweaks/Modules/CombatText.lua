@@ -844,7 +844,8 @@ function S:WatchPlates(watch)
     local showing = {}
     if watch and C_NamePlate and C_NamePlate.GetNamePlates then
         for _, plate in ipairs(C_NamePlate.GetNamePlates()) do
-            local unit = plate.unitToken
+            -- The game's nameplate code keeps each one's unit on it (by another name on Classic Era).
+            local unit = plate.unitToken or plate.namePlateUnitToken
             if type(unit) == "string" then showing[plate] = unit end
         end
     end

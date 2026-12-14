@@ -12,9 +12,9 @@ local IsSecret, Money = ns.IsSecret, ns.Money
 local S = HST:NewFeature("SellClutter", {
     name = "Sell Clutter Automatically", category = "loot", order = 5, enabledByDefault = false, command = "clutter",
     summary = "Sells monster parts, outleveled food and other items you won't use.", examples = { "cooking", "gear", { "levels", "Outleveled by (levels)" }, { "cloth", "Sell cloth" }, "tooltip" },
-    description = "Sells leveling clutter you won't use at vendors: cooking ingredients if you don't cook, monster "
-        .. "parts, gear your class can't use, outleveled food and potions, and the materials you choose. Anything your "
-        .. "professions or quests need is kept, and so are valuable materials. Hold Shift to skip.",
+    description = "Sells leveling clutter at vendors: monster parts, gear your class can't use, outleveled food and "
+        .. "potions, and the materials you choose. Anything your professions or quests need is kept, and so are "
+        .. "valuable materials. Hold Shift to skip.",
 })
 ns.SellClutter = S
 
@@ -159,14 +159,19 @@ end
 -- The lists as one string, " id=kind id=kind ... ", made the first time an item is looked up: found with one search,
 -- it costs far less memory than a table of every ID.
 local listed
+local listedAs = {} -- answers given, by item (false: on no list)
 local function Listed(itemID)
+    local kind = listedAs[itemID]
+    if kind ~= nil then return kind end
     if not listed then
         local parts = {}
         for i, list in ipairs(S.LISTS) do parts[i] = (list[2]:gsub("%d+", "%0=" .. list[1])) end
         listed = " " .. table.concat(parts, " ") .. " "
     end
     local _, stop = listed:find(" " .. itemID .. "=", 1, true)
-    return stop and listed:match("^%a+", stop + 1)
+    kind = stop and listed:match("^%a+", stop + 1) or false
+    listedAs[itemID] = kind
+    return kind
 end
 
 -- Forever's trade goods subclasses and the kind each holds; Era has none of them. Elementals, enchanting materials
@@ -418,14 +423,8 @@ function S:PrepareSale()
     end
     return ctx.complete, ctx -- the scan shares this snapshot; each sale step asks for the facts again (see Context)
 end
--- Your bags changing (as they do with every item sold) only changes which crates you hold: those are looked up again
--- when next asked for, and the rest of the facts stay.
-function S:InvalidateProtection(event)
-    if event ~= "BAG_UPDATE_DELAYED" then self.context = nil
-    elseif self.context then self.context.crates = nil end
-end
-S.protectionEvents = { "QUEST_LOG_UPDATE", "QUEST_DATA_LOAD_RESULT", "SKILL_LINES_CHANGED", "SPELLS_CHANGED",
-    "EQUIPMENT_SETS_CHANGED", "BAG_UPDATE_DELAYED", "PLAYER_LEVEL_UP", "PLAYER_ENTERING_WORLD" }
+-- The facts are dropped when a vendor opens and when the tweak is turned on; otherwise they last CONTEXT_AGE seconds.
+function S:InvalidateProtection() self.context = nil end
 
 -- Whether a quest in your log needs this item (named in one of its objectives). Answers are kept for the context.
 local function Needed(ctx, itemID, name)

@@ -848,8 +848,9 @@ function Win.Select(key)
     if not page then
         page = CreateFrame("Frame", nil, Win.body)
         page:SetAllPoints()
-        Win.pages[key] = page
+        -- Kept only once built: a build that fails is tried again the next time the tab opens.
         tab.Build(page)
+        Win.pages[key] = page
         tab.built = true
     end
     page:Show()
@@ -877,6 +878,6 @@ end
 -- Your listing changed (or the window opened): the My Listing tab's badge and page follow.
 function Win.ListingChanged()
     if not Win.frame then return end
-    Win.SetBadge("listing", C_LFGList.HasActiveEntryInfo() and "Listed" or nil)
+    Win.SetBadge("listing", G.Listed() and "Listed" or nil)
     if G.Listing.built then G.Listing.RefreshSoon() end
 end

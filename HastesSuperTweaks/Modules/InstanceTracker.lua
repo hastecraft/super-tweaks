@@ -19,9 +19,9 @@ local I = HST:NewFeature("InstanceTracker", {
     name = "Instance Tracker", category = "pvp", order = 1,
     summary = "Keeps a history of your dungeon and raid runs and counts your instances an hour.",
     examples = { "sayEnter", "sayLeave", "limitHour" },
-    description = "Records each dungeon and raid run: how long it took, the XP, gold, kills, deaths, reputation and "
-        .. "loot it gave, and who came along. Its window shows your runs, totals per instance, and how many instances "
-        .. "you've entered against the game's hourly limit. /hit opens it.",
+    description = "Records each dungeon and raid run: its time, XP, gold, kills, loot and who came along. Its window "
+        .. "shows your runs and how many instances you've entered against the game's hourly limit. /hit opens "
+        .. "it.",
 })
 ns.InstanceTracker = I
 

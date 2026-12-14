@@ -120,7 +120,8 @@ function X:UpdateQuestXP()
                 if not complete and Q.ReadyForTurnIn then complete = Q.ReadyForTurnIn(id) end
                 if complete then
                     local reward, source = ns.QuestRewardXP(id)
-                    if reward then
+                    -- WoW Forever answers 0 for every quest: without Questie that's not a known reward.
+                    if reward and not (reward == 0 and source == "game" and ns.QuestXP and ns.QuestXP.info.unavailable) then
                         total, estimated = total + reward, estimated or source == "questie"
                     else available = false end
                 end
@@ -938,9 +939,10 @@ function X:StartTicker()
         -- anything else only the time readouts.
         if self.faded or not self.frame:IsShown() then return end
         if self.hovered then return self:Render() end
-        if self.questDirty and self.questShown then
+        -- The quest log changes with every objective counted: it's walked at most every few seconds.
+        if self.questDirty and self.questShown and now - (self.questScanned or 0) >= 3 then
             local quest, known, estimated = self.questXP, self.questAvailable, self.questEstimated
-            self.questDirty = false
+            self.questDirty, self.questScanned = false, now
             self:UpdateQuestXP()
             if self.questXP ~= quest or self.questAvailable ~= known or self.questEstimated ~= estimated then return self:Render() end
         end

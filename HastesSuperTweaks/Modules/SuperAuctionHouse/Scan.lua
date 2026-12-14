@@ -169,22 +169,23 @@ function Scan.HoldsBrowse() return phase == "browse" or phase == "quick" end
 function Scan.Start(mode)
     if phase ~= "idle" or S.Window.mode == "saved" then return end
     mode = mode or S.db.profile.scanMode
+    local replicate = mode == "replicate" and AH.ReplicateItems
+    if replicate and not Scan.CanReplicate() then
+        local wait = REPLICATE_GAP - (time() - S.Prices.LastReplicate())
+        local minutes = math.ceil(wait / 60)
+        local text = "The game allows a replicate scan once in 15 minutes. Next one in " .. minutes
+            .. K.Plural(minutes, " minute.", " minutes.")
+        HST:Print(text)
+        if S.Window.frame then S.Window.Status(text) end
+        return
+    end
     seen = 0
     S.Prices.ForgetPlain()
     savedBefore = CountSaved()
     expected = S.Prices.LastScanSize()
     if expected < MIN_EXPECTED then expected = savedBefore end
     if expected < MIN_EXPECTED then expected = nil end
-    if mode == "replicate" and AH.ReplicateItems then
-        if not Scan.CanReplicate() then
-            local wait = REPLICATE_GAP - (time() - S.Prices.LastReplicate())
-            local minutes = math.ceil(wait / 60)
-            local text = "The game allows a replicate scan once in 15 minutes. Next one in " .. minutes
-                .. K.Plural(minutes, " minute.", " minutes.")
-            HST:Print(text)
-            if S.Window.frame then S.Window.Status(text) end
-            return
-        end
+    if replicate then
         local token = {}
         phase, scan, replicateAt = "replicateAsked", token, nil
         Say("Scanning the auction house.")

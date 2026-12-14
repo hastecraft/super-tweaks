@@ -36,18 +36,52 @@ local function Recents() return S.db.global.recents end
 local function Status(text) S.Window.Status(text) end
 
 ---------------------------------------------------------------------------
--- What you buy waits in your mailbox, where the game can't count it. It's counted here until you next open your
--- mail, so a list knows what it still needs.
+-- What you buy waits in your mailbox, where the game can't count it. It's counted here until you take it from your
+-- mail, so a list knows what it still needs. Kept for the character: bought[itemID] = { q = how many, t = when }.
 ---------------------------------------------------------------------------
-local bought = {}
+local MAIL_KEPT = 30 * 86400 -- the game returns or deletes a letter by then
+local atMail = {} -- how many of each you had when the mailbox opened
 
 function Sh.NoteBought(itemID, quantity)
-    if itemID and quantity then bought[itemID] = (bought[itemID] or 0) + quantity end
+    if not (itemID and quantity) then return end
+    local bought = S.db.char.bought
+    local e = bought[itemID]
+    if e then
+        e.q, e.t = e.q + quantity, time()
+    else
+        bought[itemID] = { q = quantity, t = time() }
+    end
 end
 
-function Sh.Bought(itemID) return bought[itemID] or 0 end
+function Sh.Bought(itemID)
+    local e = S.db.char.bought[itemID]
+    return e and e.q or 0
+end
 
-S.On("MAIL_SHOW", function() wipe(bought) end)
+S.On("MAIL_SHOW", function()
+    local bought, now = S.db.char.bought, time()
+    wipe(atMail)
+    for itemID, e in pairs(bought) do
+        if now - e.t > MAIL_KEPT then
+            bought[itemID] = nil
+        else
+            atMail[itemID] = C_Item.GetItemCount(itemID) or 0
+        end
+    end
+end)
+-- What your bags gained at the mailbox was taken from it.
+S.On("MAIL_CLOSED", function()
+    local bought = S.db.char.bought
+    for itemID, had in pairs(atMail) do
+        local e = bought[itemID]
+        local took = (C_Item.GetItemCount(itemID) or 0) - had
+        if e and took > 0 then
+            e.q = e.q - took
+            if e.q <= 0 then bought[itemID] = nil end
+        end
+    end
+    wipe(atMail)
+end)
 
 ---------------------------------------------------------------------------
 -- Lists
@@ -204,7 +238,7 @@ local function HaveOf(e)
     local have = e.have
     if have == nil then
         local itemID = not e.isPet and ItemIDOf(e)
-        have = itemID and (S.Have(itemID) + (bought[itemID] or 0)) or 0
+        have = itemID and (S.Have(itemID) + Sh.Bought(itemID)) or 0
         e.have = have
     end
     return have
@@ -916,7 +950,9 @@ function Sh.Import(text)
         local list
         for line in (text .. "\n"):gmatch("(.-)\n") do
             local name = line:match("^%*%*(.+)$")
-            if name then
+            if name and strtrim(name) == "" then
+                list = nil
+            elseif name then
                 list = CreateList(strtrim(name), {})
                 imported = imported + 1
             elseif list and strtrim(line) ~= "" then
@@ -930,8 +966,10 @@ function Sh.Import(text)
                 local name = table.remove(parts, 1)
                 local terms = {}
                 for _, part in ipairs(parts) do if part ~= "" then terms[#terms + 1] = part end end
-                CreateList(strtrim(name), terms)
-                imported = imported + 1
+                if strtrim(name) ~= "" then
+                    CreateList(strtrim(name), terms)
+                    imported = imported + 1
+                end
             end
         end
     end
@@ -1374,12 +1412,12 @@ local function BuildFilters()
     go:SetScript("OnClick", function()
         if v.most:HasProblem() then return Status("The formula can't be read.") end
         local text = compose()
+        if text == "" then return AskForText() end
         if v.editList then
             v.editList.terms[v.editIndex] = text
             RefreshSide()
         end
         close()
-        if text == "" then return AskForText() end
         RunTerm(text)
     end)
     local add = K.Button(card, "Add to list")
@@ -1389,6 +1427,7 @@ local function BuildFilters()
         if v.most:HasProblem() then return Status("The formula can't be read.") end
         local text = compose()
         if v.editList then
+            if text == "" then return AskForText() end
             v.editList.terms[v.editIndex] = text
             RefreshSide()
             close()

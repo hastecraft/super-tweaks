@@ -394,7 +394,11 @@ end
 local function TakingLetter(i)
     if not letters or type(i) ~= "number" then return end
     local subject = select(4, GetInboxHeaderInfo(i))
-    if IsSaleOrPurchase(subject) and not GetInboxInvoiceInfo(i) then GetInboxText(i) end
+    if not IsSaleOrPurchase(subject) then return end
+    -- Read in full already when the inbox was: only a letter whose invoice or other player was missing is read again.
+    local invoice, _, player = GetInboxInvoiceInfo(i)
+    if invoice and player and player ~= "" then return end
+    if not invoice then GetInboxText(i) end
     ReadMail()
 end
 local takeHooked = false

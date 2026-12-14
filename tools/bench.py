@@ -340,9 +340,28 @@ Section('Better Ready Check', function()
     Measure('Better Ready Check: one second open', 20, function() Seconds(1) end)
     R:Close()
     READY.party2 = nil
-    UNITS.player.buffs = nil
     for i = 1, 4 do UNITS['party' .. i] = nil end
-    state.groupSize = nil
+    -- A raid of forty, the window open on a check.
+    state.groupSize, state.raidGroup = 40, true
+    for i = 1, 40 do UNITS['raid' .. i] = { guid = 'Player-' .. (100 + i), player = true, class = 'PRIEST', buffs = buffs } end
+    Send('ReadyCheck', 'GROUP_ROSTER_UPDATE')
+    Send('ReadyCheck', 'READY_CHECK', 'Thrall', 30)
+    RenderFrame(FRAME)
+    Measure('Better Ready Check, raid of forty: a counted buff changes, then a frame', 50, function()
+        Send('ReadyCheck', 'UNIT_AURA', 'raid7', counted)
+        RenderFrame(FRAME)
+    end)
+    Measure('Better Ready Check, raid of forty: one second open', 10, function() Seconds(1) end)
+    if R.Minimize then
+        R:Minimize(true)
+        Measure('Better Ready Check, raid of forty: one second open, minimized', 10, function() Seconds(1) end)
+        R:Minimize(false)
+    end
+    R:Close()
+    for i = 1, 40 do UNITS['raid' .. i] = nil end
+    UNITS.player.buffs = nil
+    state.groupSize, state.raidGroup = nil, nil
+    Send('ReadyCheck', 'GROUP_ROSTER_UPDATE')
     Enable({ 'ReadyCheck' }, false)
 end)
 
@@ -1144,6 +1163,7 @@ Section('Faction Tracker', function()
     UNITS.nameplate1, UNITS.nameplate2 = nil, nil
 end)
 
+-- Enemy Alerter out in the world: nameplates showing and going, spell casts, an enemy turning to you, and its tick.
 -- Better World Refresh with a refresh waiting ten minutes: its one-second tick reads the time left and, refreshing by
 -- itself, checks whether it's safe; out of combat it counts down a 5-second notice, refreshes and is done.
 Section('Better World Refresh', function()

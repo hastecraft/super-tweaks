@@ -17,9 +17,8 @@ local IsSecret = ns.IsSecret
 local U = HST:NewFeature("GearUpgrades", {
     name = "Gear Upgrades", category = "gear", order = 1, enabledByDefault = false,
     summary = "Shows how much an item would improve on the gear you wear.",
-    description = "Item tooltips show how much better or worse an item is than what you wear in its slot, scored "
-        .. "with stat weights for your talents. Upgrades in your bags get a green arrow, and so does the best quest "
-        .. "reward to pick. Hit, expertise and defense are worth less past their caps, counted from your own stats.",
+    description = "Item tooltips show how much better or worse an item is than what you wear, scored with stat weights "
+        .. "for your talents. Upgrades in your bags and the best quest reward get a green arrow.",
 })
 ns.GearUpgrades = U
 
@@ -875,15 +874,17 @@ local bags = {}
 
 local function MarkBag(frame)
     if not U:IsEnabled() then return end
-    local on = U.db.profile.bags
-    for _, button in frame:EnumerateValidItems() do
-        local link
-        if on then
-            local bag = button:GetBagID()
-            link = bag and GetLink(bag, button:GetID())
+    if U.db.profile.bags then
+        for button, link in pairs(ns.SlotLinks(frame, U)) do
+            link = link or nil
+            arrowLinks[button] = link
+            SetArrow(button, link and U:IsUpgrade(link))
         end
-        arrowLinks[button] = link
-        SetArrow(button, link and U:IsUpgrade(link))
+        return
+    end
+    for _, button in frame:EnumerateValidItems() do
+        arrowLinks[button] = nil
+        SetArrow(button, nil)
     end
 end
 

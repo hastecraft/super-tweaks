@@ -199,9 +199,14 @@ local function PaintBar()
     view.split:SetPoint("BOTTOMRIGHT", -12, target and 84 or 10)
     if not target then return end
     view.barName:SetText(e.label)
-    view.stock:SetText(target.stock)
-    view.profit:SetKey(e.itemID)
-    view.profit:SetSpec(target.profit)
+    -- A box you're typing in keeps what you typed, unless another recipe was picked.
+    local same = view.barFor == selected
+    view.barFor = selected
+    if not (same and view.stock:HasFocus()) then view.stock:SetText(target.stock) end
+    if not (same and view.profit:HasFocus()) then
+        view.profit:SetKey(e.itemID)
+        view.profit:SetSpec(target.profit)
+    end
 end
 
 local function Fill(keepScroll)
@@ -509,7 +514,10 @@ local function Watch(on)
             if event == "PLAYER_REGEN_DISABLED" then
                 Unbind()
             elseif event == "PLAYER_REGEN_ENABLED" then
-                BindCraft()
+                if open then return BindCraft() end
+                -- The window closed during a fight, when the key couldn't be given back.
+                Unbind()
+                watcher:UnregisterEvent(event)
             else
                 RefreshCraft()
             end
@@ -522,6 +530,7 @@ local function Watch(on)
         watcher:RegisterEvent("PLAYER_REGEN_ENABLED")
     else
         watcher:UnregisterAllEvents()
+        if boundKey and InCombatLockdown() then watcher:RegisterEvent("PLAYER_REGEN_ENABLED") end
     end
 end
 

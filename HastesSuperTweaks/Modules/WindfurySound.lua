@@ -12,9 +12,8 @@ local W = HST:NewFeature("WindfurySound", {
     name = "Windfury Sound", category = "sound", order = 5, enabledByDefault = false,
     summary = "Plays a lightsaber swing when you get an extra attack, such as Windfury.",
     examples = { "sound", "channel" },
-    description = "Plays a sound each time you get an extra attack: Windfury, and also Sword Specialization, Hand of "
-        .. "Justice and other procs that give one. Pick the lightsaber swing, one of the game's sounds, one your other "
-        .. "addons share, or a sound file of your own.",
+    description = "Plays a sound each time you get an extra attack, from Windfury, Sword Specialization, Hand of "
+        .. "Justice and other procs. Pick the lightsaber swing, a game sound or a sound file of your own.",
 })
 ns.WindfurySound = W
 if not C_SwingTimer then W.info.unavailable = "This client doesn't say when you swing." end
