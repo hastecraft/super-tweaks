@@ -374,6 +374,7 @@ function HST:AboutOptions()
             { "/hst sort", "Clean up your bags" },
             { "/hst refresh now", "Refresh the world now, when a refresh is waiting" },
             { "/hft", "Show or hide the Farm Tracker panel" },
+            { "/hea", "Show or hide the Enemy Alerter panel" },
         }),
         xp = card("XP Tracker", 4, {
             { "/hxp", "Open XP Tracker settings" },
@@ -566,7 +567,7 @@ function HST:Command(message)
     end
     table.sort(words)
     self:Print("/hst opens settings; /hst <tweak> opens a tweak's settings (" .. table.concat(words, ", ")
-        .. "). Also: /hst clutter list, /hst keep <item>, /hst sell <item>, /hst mail check, /hst sort, /hst refresh now, /hft (shows or hides Farm Tracker). XP bar commands: /hxp help.")
+        .. "). Also: /hst clutter list, /hst keep <item>, /hst sell <item>, /hst mail check, /hst sort, /hst refresh now, /hft (shows or hides Farm Tracker), /hea (shows or hides Enemy Alerter). XP bar commands: /hxp help.")
 end
 
 -- The About page's /hst commands: the window, then each module's settings word in alphabetical order.

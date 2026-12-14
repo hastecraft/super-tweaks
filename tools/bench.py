@@ -127,6 +127,7 @@ for i = 1, 20 do state.quests[i] = { questID = 700 + i, title = 'Quest ' .. i, r
 Enable({ 'FastLoot', 'LootWindow', 'ConsumableMacros', 'SpellRanks' }, true)
 -- On in its own section only: it answers the target and mouseover events other sections send to every frame.
 Enable({ 'FactionTracker' }, false)
+if HST:GetModule('EnemyAlerter', true) then Enable({ 'EnemyAlerter' }, false) end -- not in older copies
 Dispatch('PLAYER_ENTERING_WORLD', true, false)
 AdvanceTime(10)
 local X, T, K = mod('XPTracker'), mod('Tooltip'), mod('KillsToLevel')
@@ -1164,6 +1165,41 @@ Section('Faction Tracker', function()
 end)
 
 -- Enemy Alerter out in the world: nameplates showing and going, spell casts, an enemy turning to you, and its tick.
+Section('Enemy Alerter', function()
+    if not HST:GetModule('EnemyAlerter', true) then return end -- a copy of the addon from before this tweak
+    local E = mod('EnemyAlerter')
+    local faction = UnitFactionGroup
+    UnitFactionGroup = function(unit) local u = UNITS[unit]; return u and u.faction or 'Alliance' end
+    Enable({ 'EnemyAlerter' }, true)
+    UNITS.nameplate1 = { guid = 'Creature-0-4372-0-12-40-00002A1', player = false }
+    UNITS.nameplate2 = { guid = 'Player-4372-00ABCDEF', player = true, class = 'ROGUE', faction = 'Horde', name = 'Zulrokh' }
+    UNITS.nameplate3 = { guid = 'Player-4372-00ABCDF0', player = true, class = 'MAGE', name = 'Jaina' }
+    local function show(unit) Send('EnemyAlerter', 'NAME_PLATE_UNIT_ADDED', unit) end
+    local function gone(unit) Send('EnemyAlerter', 'NAME_PLATE_UNIT_REMOVED', unit) end
+    show('nameplate2')
+    Measure('Enemy Alerter: nameplate of a mob', 300, function() show('nameplate1') end)
+    Measure('Enemy Alerter: nameplate of a player of your faction', 300, function() show('nameplate3') end)
+    Measure('Enemy Alerter: nameplate of a listed enemy, gone and shown', 300, function() gone('nameplate2'); show('nameplate2') end)
+    Measure('Enemy Alerter: a listed enemy changes target', 300, function() Send('EnemyAlerter', 'UNIT_TARGET', 'nameplate2') end)
+    Measure("Enemy Alerter: a spell cast by a unit that isn't a listed enemy", 300, function()
+        Send('EnemyAlerter', 'UNIT_SPELLCAST_SUCCEEDED', 'player', 'Cast-3-0-0-0-78-0', 78)
+    end)
+    Measure('Enemy Alerter: a spell cast by a listed enemy', 300, function()
+        Send('EnemyAlerter', 'UNIT_SPELLCAST_SUCCEEDED', 'nameplate2', 'Cast-3-0-0-0-78-1', 78)
+    end)
+    Measure('Enemy Alerter: its tick, one enemy listed', 300, function() E:Tick() end)
+    -- Taken off the list before each run, so each lists and announces them again.
+    Measure('Enemy Alerter: nameplate of a new enemy', 100, function()
+        gone('nameplate2')
+        E:Clear()
+        show('nameplate2')
+    end)
+    E:Reset()
+    Enable({ 'EnemyAlerter' }, false)
+    UnitFactionGroup = faction
+    UNITS.nameplate1, UNITS.nameplate2, UNITS.nameplate3 = nil, nil, nil
+end)
+
 -- Better World Refresh with a refresh waiting ten minutes: its one-second tick reads the time left and, refreshing by
 -- itself, checks whether it's safe; out of combat it counts down a 5-second notice, refreshes and is done.
 Section('Better World Refresh', function()
