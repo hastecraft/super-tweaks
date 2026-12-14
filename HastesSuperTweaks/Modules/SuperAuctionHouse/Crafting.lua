@@ -74,7 +74,8 @@ local function Update(panel)
     if not (form.GetRecipeInfo and form:GetRecipeInfo()) then return panel:Hide() end
     local cost, unknown, schematic = C.Cost(form)
     if not cost then return panel:Hide() end
-    panel:Show()
+    -- Showing it runs this again (OnShow), which fills it in.
+    if not panel:IsShown() then return panel:Show() end
     panel.cost:SetMoney(cost, "Materials: ", unknown and " + unknown" or nil)
     local sale = C.Sale(form, schematic)
     if sale then

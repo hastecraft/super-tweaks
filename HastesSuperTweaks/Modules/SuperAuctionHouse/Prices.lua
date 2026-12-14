@@ -161,6 +161,12 @@ function P.PriceForLink(link)
     return key and P.Get(key) or nil, key
 end
 
+-- An item's history as it's saved: the same text means nothing about it changed.
+function P.HistoryText(key)
+    local r = realm or P.Activate()
+    return r and r.h[key]
+end
+
 function P.ReadHistory(key)
     local r = realm or P.Activate()
     local text = r and r.h[key]
@@ -329,6 +335,7 @@ local function Trim(text, today)
 end
 
 local trimRealm, trimKey
+local trimAgain = false -- a new item was saved: the trim starts over, once the writes stop
 
 local function Day(today, high, low, available, typical)
     return today .. ":" .. high .. ":" .. low .. ":" .. available .. (typical and (":" .. typical) or "")
@@ -342,7 +349,7 @@ local function Write(r, key, price, available, today, typical)
     if not text then
         r.h[key] = Day(today, price, price, available, typical)
         -- A new key can move the others in the table, so a trim walking it starts over.
-        if trimRealm == r then trimKey = nil end
+        if trimRealm == r then trimKey, trimAgain = nil, true end
         return
     end
     local day, high, low, seen, was, rest = match(text, "^(%d+):(%d+):(%d+):(%d+):?(%d*)(.*)$")
@@ -460,6 +467,10 @@ end
 local function TrimStep()
     local r = trimRealm
     if r ~= realm or not S:IsEnabled() then trimRealm, trimKey = nil, nil; return end
+    if trimAgain then
+        trimAgain = false
+        return C_Timer.After(1, TrimStep)
+    end
     local h, key, today = r.h, trimKey, Today()
     local cutoff = today - HistoryDays()
     for _ = 1, BATCH do

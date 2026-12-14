@@ -269,12 +269,14 @@ local function FillRange()
     page.days:SetEntries(points)
 end
 
+local filledFrom -- the saved history the page was last filled from
 local function Fill()
     local Prices = S.Prices
     local key, name = shown.key, shown.name
     local named = name ~= ""
     epoch = floor(GetServerTime() / DAY) - Prices.Today()
     days = Prices.ReadHistory(key)
+    filledFrom = Prices.HistoryText(key)
 
     local level = type(key) == "string" and key:match("^g:%d+:(%d+)$")
     local title = named and name or shown.itemID and ("Item " .. shown.itemID) or "Unknown item"
@@ -306,7 +308,8 @@ local function PricesChanged()
     refillQueued = true
     C_Timer.After(0.5, function()
         refillQueued = false
-        if page:IsVisible() and shown then Fill() end
+        -- A scan writes thousands of other items' prices.
+        if page:IsVisible() and shown and S.Prices.HistoryText(shown.key) ~= filledFrom then Fill() end
     end)
 end
 
