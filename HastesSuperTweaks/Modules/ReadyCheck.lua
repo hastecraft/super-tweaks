@@ -23,7 +23,7 @@ local R = HST:NewFeature("ReadyCheck", {
         .. "group's classes can give and Soulstones, with how many are missing each. Click a column to "
         .. "say who's missing it in chat. Buffs about to run out show their minutes left. Members with this tweak on "
         .. "also show their gear's durability and the resistance you choose. /hst ready check opens it without a "
-        .. "ready check. Move it in Edit Mode.",
+        .. "ready check. Click its title to minimize it. Move it in Edit Mode.",
 })
 ns.ReadyCheck = R
 
@@ -31,7 +31,7 @@ local defaults = {
     showFor = "all", party = true, keep = 10, expiring = 5, share = true,
     food = true, flask = true, fort = true, spirit = true, shadow = true, mark = true, intellect = true,
     blessings = true, world = false, soulstone = true, resist = "", durability = true,
-    font = "Inter Semi Bold", fontSize = 12, outline = "", background = 0.88, x = 0, y = 300,
+    font = "Inter Semi Bold", fontSize = 12, outline = "", background = 0.88, x = 0, y = 300, minimized = false,
 }
 ns.Configure(R, defaults, function(m) return m:BuildOptions() end, "Apply")
 
@@ -285,7 +285,8 @@ end
 
 ---------------------------------------------------------------------------
 -- The window: a title with the count of members ready, a bar running down the time left, a row of column icons with
--- how many miss each, and a line per member. Every setter skips a value already shown.
+-- how many miss each, and a line per member. A click on the title minimizes it to the title and bar. Every setter
+-- skips a value already shown.
 ---------------------------------------------------------------------------
 local function ShowTexture(tex, file)
     if tex.hstFile == file then return end
@@ -603,7 +604,7 @@ local function Layout(v, rows, ctx)
         head:ClearAllPoints()
         head:SetPoint("CENTER", v, "TOPLEFT", colX[c.key] + colW[c.key] / 2, headY - headH / 2)
         ShowTexture(head.icon, c.file)
-        head:Show()
+        head:SetShown(not v.min)
     end
 
     local y = headY - headH - 3
@@ -661,11 +662,11 @@ local function Layout(v, rows, ctx)
                 cell.text:SetPoint("BOTTOMRIGHT", cell.icon, "BOTTOMRIGHT", 3, -2)
             end
         end
-        l:Show()
+        l:SetShown(not v.min)
         y = y - rowH
     end
     for i = #rows + 1, #v.lines do v.lines[i]:Hide() end
-    v:SetSize(floor(width + 0.5), floor(-y + PAD + 0.5))
+    v:SetSize(floor(width + 0.5), v.min and titleH + 3 or floor(-y + PAD + 0.5))
 end
 
 local function PaintCell(cell, row, c, now, p, ctx)
@@ -985,6 +986,13 @@ function R:CreateWindow()
     f.tick = 0
     f.canReport = true
     f.close:SetScript("OnClick", function() R:Close() end)
+    -- The title, up to the close button.
+    f.header = CreateFrame("Button", nil, f)
+    f.header:SetPoint("TOPLEFT", f.titleBg)
+    f.header:SetPoint("BOTTOMRIGHT", f.titleBg, "BOTTOMRIGHT", -21, 0)
+    f.header:SetScript("OnClick", function() R:Minimize(not R.db.profile.minimized) end)
+    f.header:SetScript("OnEnter", function() f.titleBg:SetColorTexture(1, 1, 1, 0.1) end)
+    f.header:SetScript("OnLeave", function() f.titleBg:SetColorTexture(1, 1, 1, 0.05) end)
     f:SetScript("OnUpdate", OnUpdate)
     -- Escape closes it, as it does the game's windows.
     f:SetScript("OnHide", function() if R.mode then R:Close() end end)
@@ -999,6 +1007,16 @@ function R:Place()
     if not f then return end
     f:ClearAllPoints()
     f:SetPoint("TOP", UIParent, "CENTER", p.x, p.y)
+end
+
+-- Shrinks the window to its title and bar, or back. Edit Mode always shows it whole.
+function R:Minimize(on)
+    self.db.profile.minimized = on
+    local f = self.frame
+    if not f then return end
+    f.min = on and self.mode ~= "edit"
+    self.relayout = true
+    if f:IsShown() then self:Refresh() end
 end
 
 -- Your own durability and resistances, as members with this tweak on send theirs.
@@ -1042,6 +1060,7 @@ function R:Open(mode, initiator, seconds)
         f.title:SetText("Ready check")
     end
     self:Statuses()
+    f.min = self.db.profile.minimized and mode ~= "edit"
     self.relayout = true
     f:Show()
     self:Refresh()
@@ -1231,6 +1250,7 @@ function R:Apply()
     local f = self.frame
     if not f then return end
     Style(f, self.db.profile)
+    f.min = self.db.profile.minimized and self.mode ~= "edit"
     f.mask = nil
     self:Place()
     if f:IsShown() then self:Refresh() end
