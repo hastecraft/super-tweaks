@@ -140,6 +140,14 @@ local function Round(copper, commodity, up)
     return max(100, (up and ceil(copper / 100) or floor(copper / 100)) * 100)
 end
 
+-- Whether an auction ends sooner than a rule's "short" choice lets count. Gear's rows carry the game's band of time
+-- left, materials' rows the seconds.
+local SHORT_SECONDS = { 1800, 7200, 28800 }
+local function EndsSoon(row, short)
+    if row.band then return row.band < short end
+    return row.seconds ~= nil and row.seconds < SHORT_SECONDS[short]
+end
+
 -- The price an item's rules give it against what's listed. rows: its auctions, cheapest first; final: all of them have
 -- come; same(row): whether a row is the same item as yours; undercut(price): what undercutting a price comes to.
 -- Returns whether the rules priced it (false: the caller prices it its own way), the price (nil: leave it as it is),
@@ -158,7 +166,7 @@ function R.Price(item, rows, final, same, undercut)
                 lowest, mine = price, true
                 break
             end
-            if not ((rule.short and row.band and row.band < rule.short) or (rule.ignoreLow and least and price < least)) then
+            if not ((rule.short and EndsSoon(row, rule.short)) or (rule.ignoreLow and least and price < least)) then
                 lowest = price
                 break
             end
@@ -210,13 +218,15 @@ function R.RepostPrice(item, price, nextPrice, percent, commodity, read)
     local target
     if nextPrice then
         target = R.Undercut(nextPrice, commodity)
-        if rule and rule.max and target > rule.max then target = rule.max end
     elseif rule then
         target = rule[rule.alone or "normal"]
     end
+    if target and rule and rule.max and target > rule.max then target = rule.max end
+    -- As it would be posted: gear in whole silver.
+    if target then target = Round(target, commodity) end
     if not target or target <= price then return nil end
     if price >= target * (100 - percent) / 100 then return nil end
-    return floor(target)
+    return target
 end
 
 ---------------------------------------------------------------------------

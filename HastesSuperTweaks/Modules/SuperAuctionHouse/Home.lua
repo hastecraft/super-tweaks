@@ -206,8 +206,10 @@ end
 
 function M.Show(parent)
     if not frame then Build(parent) end
+    -- Showing it refreshes it (OnShow); already shown, it's refreshed here.
+    local shown = frame:IsShown()
     frame:Show()
-    M.Refresh()
+    if shown then M.Refresh() end
 end
 
 function M.Hide()

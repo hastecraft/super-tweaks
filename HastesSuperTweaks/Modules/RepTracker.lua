@@ -642,7 +642,10 @@ function R:OnListen()
     HST.LSM.RegisterCallback(self, "LibSharedMedia_Registered", function(_, kind, name)
         if self:UsesMedia(kind, name) then self:Apply() end
     end)
-    if not self.loginHandled and HST.worldEntry then self:EnteredWorld(HST.worldEntry.initial, HST.worldEntry.reload) end
+    if not self.loginHandled and HST.worldEntry then
+        self:EnteredWorld(HST.worldEntry.initial, HST.worldEntry.reload)
+        self:Render() -- the session may have started over
+    end
 end
 
 function R:EnteredWorld(initial, reload)

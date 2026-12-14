@@ -28,6 +28,7 @@ local FRESH = 60 -- seconds a deal counts as new
 local view -- the side panel's view
 local running, holding = false, false -- searching; and waiting for the buy screen to close
 local waiting = false -- between two passes
+local pause = 0 -- counts the waits, so a wait cut short by a new pass does nothing when its time comes
 local run -- the pass that's out
 local deals, order = {}, {} -- by item key, and as the table's rows
 local labels = {} -- where each term's price comes from, by the term's text
@@ -254,8 +255,8 @@ local function Ended(status)
     Paint(status)
 end
 
-local function Again()
-    if not waiting then return end
+local function Again(mine)
+    if mine ~= pause or not waiting then return end
     waiting = false
     if not running or holding then return end
     -- Another search started between two passes: its results are under this view.
@@ -269,6 +270,8 @@ end
 
 -- One pass over the items, from where the last one stopped.
 Pass = function()
+    waiting = false
+    pause = pause + 1
     local source = Source()
     wipe(labels)
     local terms = Targets(source, labels)
@@ -300,7 +303,9 @@ Pass = function()
             start = 0
             if not running then return end
             waiting = true
-            C_Timer.After(PAUSE, Again)
+            pause = pause + 1
+            local mine = pause
+            C_Timer.After(PAUSE, function() Again(mine) end)
         end,
         -- Something else took the search's results (a scan, the game's own window).
         onStop = function(r)
@@ -507,8 +512,9 @@ view = {
     end,
     hide = function()
         if not Sn.frame then return end
-        if S.Buy.IsOpen() then S.Buy.Close() end
+        -- Stopped first: closing the buy screen would start another pass.
         Sn.Stop()
+        if S.Buy.IsOpen() then S.Buy.Close() end
         Sn.frame:Hide()
         S.Window.BindKeys()
     end,

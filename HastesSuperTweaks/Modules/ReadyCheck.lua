@@ -19,11 +19,8 @@ local R = HST:NewFeature("ReadyCheck", {
     name = "Better Ready Check", category = "pvp", order = 1.7, command = "ready", enabledByDefault = false,
     summary = "Shows who's ready in a ready check, with their food, flasks and raid buffs.",
     examples = { "showFor", "expiring", "share" },
-    description = "When a ready check starts, shows each member's answer, food, flask or elixirs, the raid buffs your "
-        .. "group's classes can give and Soulstones, with how many are missing each. Click a column to "
-        .. "say who's missing it in chat. Buffs about to run out show their minutes left. Members with this tweak on "
-        .. "also show their gear's durability and the resistance you choose. /hst ready check opens it without a "
-        .. "ready check. Click its title to minimize it. Move it in Edit Mode.",
+    description = "When a ready check starts, shows each member's answer, food, flask and raid buffs. Click a column to "
+        .. "say who's missing it in chat. /hst ready check opens it without a ready check. Move it in Edit Mode.",
 })
 ns.ReadyCheck = R
 
@@ -91,6 +88,9 @@ local COLUMNS = {
 }
 R.COLUMNS = COLUMNS
 local MANA = { PRIEST = true, MAGE = true, WARLOCK = true, DRUID = true, PALADIN = true, SHAMAN = true, HUNTER = true }
+-- The blessing a class has no use for, by its number in BLESSINGS: Wisdom without mana, Might for a caster. Of the
+-- four a raid's paladins hand out (Might, Wisdom, Kings, Salvation) those classes are expected to have three.
+local USELESS_BLESSING = { WARRIOR = 2, ROGUE = 2, PRIEST = 1, MAGE = 1, WARLOCK = 1 }
 local STATUS = {
     ready = "Interface\\RaidFrame\\ReadyCheck-Ready",
     notready = "Interface\\RaidFrame\\ReadyCheck-NotReady",
@@ -230,7 +230,15 @@ local function Needed(row, c) return not (c.mana and not MANA[row.class]) end
 local function Missing(row, c, ctx)
     if row.state or c.info then return false end
     local key = c.key
-    if key == "blessings" then return (row.count.blessings or 0) < ctx.blessExpected end
+    if key == "blessings" then
+        -- A blessing the class has no use for isn't expected, and having it doesn't make up for another.
+        local have, expected, useless = row.count.blessings or 0, ctx.blessExpected, USELESS_BLESSING[row.class]
+        if useless then
+            if row.multi[useless] then have = have - 1 end
+            expected = min(expected, 3)
+        end
+        return have < expected
+    end
     if key == "flask" then return not row.t.flask and row.elixirs == 0 end
     return not row.t[key] and Needed(row, c)
 end
@@ -839,6 +847,9 @@ end
 
 local function Release(row)
     row.status, row.state, row.hidden, row.durability, row.resist, row.sample, row.me = nil, nil, nil, nil, nil, nil, nil
+    -- The next member to get the row may not be read at once (offline, dead, far).
+    wipe(row.t); wipe(row.inst); wipe(row.multi); wipe(row.count); wipe(row.elixirNames)
+    row.elixirs = 0
     pool[#pool + 1] = row
 end
 
@@ -946,7 +957,7 @@ end
 local function OnUpdate(f, elapsed)
     local self = R
     local now = GetTime()
-    if self.checking then
+    if self.checking and self.endTime then
         local left = self.endTime - now
         f.bar:SetValue(left > 0 and left or 0)
         if self.mode == "sample" then
@@ -962,7 +973,7 @@ local function OnUpdate(f, elapsed)
     if f.tick >= 1 then
         f.tick = 0
         if self.mode == "check" or self.mode == "buffs" then self:UpdateStates() end
-        self.dirty = true -- minutes left move on
+        if not f.min then self.dirty = true end -- minutes left move on
         if self.closeAt and now >= self.closeAt and not f:IsMouseOver() then return self:Close() end
     end
     if self.dirty then self:Refresh() end
@@ -1044,13 +1055,15 @@ function R:Open(mode, initiator, seconds)
     else
         SampleRows(rows, #SAMPLES, GetTime(), mode == "edit")
     end
-    self.checking = (mode == "check" or mode == "sample") and type(seconds) == "number" and seconds > 0
-    if self.checking then
-        self.endTime = GetTime() + seconds
+    -- A check counts answers even when the game doesn't say how long it runs.
+    local timed = type(seconds) == "number" and seconds > 0
+    self.checking = mode == "check" or (mode == "sample" and timed)
+    self.endTime = timed and GetTime() + seconds or nil
+    if timed then
         f.bar:SetMinMaxValues(0, seconds)
         f.bar:SetValue(seconds)
     end
-    f.bar:SetShown(self.checking)
+    f.bar:SetShown(self.endTime ~= nil)
     if mode == "buffs" then
         f.title:SetText("Buffs")
     elseif mode == "check" and (IsSecret(initiator) or type(initiator) == "string" and initiator ~= "") then
@@ -1163,6 +1176,8 @@ end
 function R:Aura(unit, info)
     local row = byUnit[unit]
     if not row or row.dirty or (row.state and row.state ~= "hidden") then return end
+    -- Buffs that can't be read stay that way through the fight; the row is read again each second after it.
+    if row.state == "hidden" and InCombatLockdown() then return end
     if not info or info.isFullUpdate then
         row.dirty, self.dirty = true, true
         return

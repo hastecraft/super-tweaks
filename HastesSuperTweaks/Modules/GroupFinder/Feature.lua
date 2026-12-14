@@ -14,10 +14,9 @@ local G = HST:NewFeature("GroupFinder", {
     name = "Group Finder", category = "pvp", order = 0, command = "lfg", enabledByDefault = false,
     summary = "A Looking For Group window that sorts and filters groups.",
     examples = { "searchOnOpen", "groupWhisper", "sendWhispers" },
-    description = "Opens its own window in place of the Looking For Group window. Find shows each group's members "
-        .. "with their classes, levels and roles, filters by the role a group needs or a player plays, by class, playstyle and level, and marks new "
-        .. "listings. My Listing lists you in one click. Who has quick filters and sortable columns. Double-click a "
-        .. "player to invite them, or a group to whisper its leader.",
+    description = "Opens its own window in place of the Looking For Group window, with each group's members, classes "
+        .. "and roles, and filters by role, class and level. Double-click a player to invite them, or a group to "
+        .. "whisper its leader.",
 })
 ns.GroupFinder = G
 
@@ -419,8 +418,14 @@ end
 -- When you were listed: set as your listing appears, for "Listed for".
 G.listedAt = nil
 
-local function ListingChanged()
+-- Whether you have a listing (false when the game hides it).
+function G.Listed()
     local listed = C_LFGList.HasActiveEntryInfo()
+    return not ns.IsSecret(listed) and listed and true or false
+end
+
+local function ListingChanged()
+    local listed = G.Listed()
     if listed and not G.listedAt then G.listedAt = GetTime() elseif not listed then G.listedAt = nil end
     if G.Window.frame and G.Window.frame:IsShown() then G.Window.ListingChanged() end
 end
@@ -439,7 +444,8 @@ end)
 function G:OnListen()
     if self.info.unavailable then return end
     HookGame()
-    if C_LFGList.HasActiveEntryInfo() and not self.listedAt then self.listedAt = GetTime() end
+    -- A listing that ended while this was off left its time behind.
+    self.listedAt = G.Listed() and (self.listedAt or GetTime()) or nil
 end
 
 function G:OnUnlisten()

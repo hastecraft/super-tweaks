@@ -10,9 +10,8 @@ local F = HST:NewFeature("AutoInvite", {
     name = "Auto-Invite Customers", category = "social", order = 4, command = "customers", enabledByDefault = false,
     summary = "Invites and whispers players who ask in trade chat for what you offer.",
     examples = { "portals", "enchanting", "whisper" },
-    description = "Invites players who ask in trade and other public channels for what you offer, such as a portal, "
-        .. "an enchant or a craft, and whispers them. Choose what you offer and the words that ask for it. "
-        .. "/hst customers on and /hst customers off turn it on and off.",
+    description = "Invites and whispers players who ask in trade and other public channels for what you offer, such as "
+        .. "a portal, an enchant or a craft. /hst customers on and /hst customers off turn it on and off.",
 })
 ns.AutoInvite = F
 

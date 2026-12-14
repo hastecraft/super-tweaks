@@ -2,6 +2,36 @@
 
 Generated from `HastesSuperTweaks/PatchNotes.lua` by `tools/changelog.py`; don't edit it by hand. The same notes show in game: click the version beside the settings window's title.
 
+## 6.6.0 (2026-12-14)
+
+### Enemy Alerter
+
+Lists the enemy players near you and alerts you when one shows up, goes into stealth or is on your Kill on sight list. Click a row to target the player, or right-click it to put them on Kill on sight, ignore them or add a note. It starts off.
+
+### New Features
+
+- Farm Tracker: Hide the Panel. /hft shows or hides the panel, and there's a "Hide the panel" setting. The session keeps counting while it's hidden.
+
+### Changes
+
+- Better Ready Check: warriors and rogues no longer show Blessing of Wisdom as missing, and priests, mages and warlocks no longer show Blessing of Might.
+- Super Auction House: what you bought with Buy Next is remembered until you take it from your mail, so a list doesn't offer it again.
+- Shorter descriptions for 24 tweaks.
+- Less work in the background for Sell Clutter, Bag Cleaner, Loot Window, XP Tracker, Better Ready Check and Super Auction House.
+
+### Bug Fixes
+
+- Better Ready Check: a check could stay open when the game didn't say how long it runs, and a row could show the buffs of the member who had it before.
+- Super Auction House: "Ignore auctions with less time left than" now works for materials.
+- Super Auction House: "Could post at" is rounded the way it posts and respects the rule's maximum.
+- Super Auction House: the Sniper stopped when you picked another source between passes.
+- Super Auction House: the craft key stayed bound after closing professions in combat, and the queue's target boxes overwrote what you typed.
+- Super Auction House: a post could be reported as refused after an unrelated auction house error.
+- Campfire Helper: timers follow a camp buff that refreshes in place.
+- Group Finder: My Listing stayed on "posting" after a listing failed.
+- XP Tracker: completed quest XP shows as unknown on WoW Forever without Questie, not 0.
+- Rep Tracker: the session readout showed the last session's gain right after turning the tweak on.
+
 ## 6.5.0 (2026-12-13)
 
 ### Changes

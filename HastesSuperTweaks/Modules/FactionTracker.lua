@@ -19,11 +19,9 @@ local P = HST:NewFeature("FactionTracker", {
     name = "Faction Tracker", category = "pvp", order = 4, command = "factions", enabledByDefault = false,
     summary = "Counts the Alliance and Horde players you come across in each zone.",
     examples = { "show", "sayEnter" },
-    description = "Counts the Alliance and Horde players you come across in each zone: players whose nameplate shows, "
-        .. "players you target or mouse over, and players the mobs and enemies near you are fighting. Each counts once "
-        .. "per zone. The count for the zone you're in shows "
-        .. "on screen; move it in Edit Mode, and right-click it out of combat to reset that zone's count. /hst factions "
-        .. "shows every zone's count.",
+    description = "Counts the Alliance and Horde players you come across in each zone and shows the count for the zone "
+        .. "you're in. Right-click it out of combat to reset that zone. /hst factions shows every zone. Move it "
+        .. "in Edit Mode.",
 })
 ns.FactionTracker = P
 

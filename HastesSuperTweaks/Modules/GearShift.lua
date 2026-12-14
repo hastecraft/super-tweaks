@@ -14,9 +14,8 @@ local G = HST:NewFeature("GearShift", {
     name = "Gear Shift", category = "gear", order = 2, enabledByDefault = false,
     summary = "Swap gear from a bar, rotate trinkets, and change gear when you mount.",
     examples = { "size", "menus" },
-    description = "A bar of the gear slots you pick. Hover a slot to put on another item from your bags, or the set "
-        .. "button to put on one of your gear sets. A slot's queue puts on the next ready item when the one you wear "
-        .. "goes on cooldown. Swaps in combat wait for it to end, except weapons. Move it in Edit Mode.",
+    description = "A bar of the gear slots you pick. Hover a slot to put on another item from your bags, or give it a "
+        .. "queue that puts on the next ready item when yours goes on cooldown. Move it in Edit Mode.",
 })
 ns.GearShift = G
 
@@ -390,15 +389,25 @@ G.SITUATIONS = {
         end },
     { key = "swimming", name = "Swimming", check = function() return Has(IsSwimming) end },
     { key = "eating", name = "Eating or drinking", check = function()
-        if not DRINK then DRINK, FOOD = SpellName(430) or "", SpellName(433) or "" end
+        if not DRINK then
+            -- Kept once the game knows both names; until then it's asked again.
+            local drink, food = SpellName(430), SpellName(433)
+            if not (drink and food) then return false end
+            DRINK, FOOD = drink, food
+        end
         return AuraNamed(DRINK) or AuraNamed(FOOD)
     end },
     { key = "zone", name = "In these zones", check = function()
         if not next(zones) then return false end
         local zone, sub = GetRealZoneText(), GetSubZoneText()
+        if IsSecret(zone) or type(zone) ~= "string" then zone = nil end
+        if IsSecret(sub) or type(sub) ~= "string" then sub = nil end
         return (zone and zones[zone:lower()]) or (sub and sub ~= "" and zones[sub:lower()]) or false
     end },
-    { key = "pvp", name = "In a battleground", check = function() return select(2, IsInInstance()) == "pvp" end },
+    { key = "pvp", name = "In a battleground", check = function()
+        local _, kind = IsInInstance()
+        return not IsSecret(kind) and kind == "pvp"
+    end },
     { key = "resting", name = "Resting", check = function() return Has(IsResting) end },
 }
 

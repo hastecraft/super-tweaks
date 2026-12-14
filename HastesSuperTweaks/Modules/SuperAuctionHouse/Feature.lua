@@ -12,13 +12,9 @@ local S = HST:NewFeature("SuperAuctionHouse", {
     name = "Super Auction House", category = "loot", order = 8, command = "ah", enabledByDefault = false,
     summary = "Replaces the auction house window and puts prices on item tooltips.",
     examples = { "openOn", "tipAuction", "undercutPercent", "autoScan" },
-    description = "Opens its own window at the auction house, with shopping lists, the materials for every recipe and "
-        .. "enchant to buy, a selling screen that undercuts for you, a check for undercut auctions and a history of what you've made and spent. "
-        .. "Groups of items can have rules for how they're posted, mailed and sold to vendors, with prices typed as "
-        .. "amounts or formulas. The Sniper lists auctions at or under your prices, the crafting queue keeps recipes in "
-        .. "stock and the Disenchant view lists gear worth more as materials. Scan the auction house to fill "
-        .. "its price database, which item tooltips read anywhere in the game. Tooltips can also count what your other "
-        .. "characters have. Prices stay on your computer, per realm.",
+    description = "Opens its own window at the auction house for buying, selling, sniping and crafting, with shopping "
+        .. "lists and rules for groups of items. Scan the auction house to put prices on item tooltips anywhere "
+        .. "in the game.",
 })
 ns.SuperAuctionHouse = S
 
@@ -71,6 +67,8 @@ S.defaults.global = {
     realms = {}, lists = {}, recents = {}, favourites = {}, groups = {}, hidden = {}, posting = {}, vendor = {}, names = {},
     ledger = {}, ledgerFrom = {},
 }
+-- What this character bought and hasn't taken from the mail yet (Shopping.lua).
+S.defaults.char = { bought = {} }
 
 -- The game's own words for its three auction lengths.
 function S.DurationNames()

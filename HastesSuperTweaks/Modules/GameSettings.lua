@@ -12,10 +12,9 @@ local G = HST:NewFeature("GameSettings", {
     name = "Game Settings", category = "interface", order = 5, command = "game", enabledByDefault = false,
     summary = "Camera distance and other hidden game settings, and an Edit Mode backup.",
     examples = { "camera", "nameplates", "threat", "actionCam", "spellQueue", "outline", "weather" },
-    description = "Sets console settings players share, such as a farther camera, nameplates from farther away and less "
-        .. "weather, and settings WoW Forever's options don't show, such as threat percentages, outlines and a map "
-        .. "that doesn't fade. Sets them again every time you log in, and puts them back when switched off. Also backs "
-        .. "up your Edit Mode layouts.",
+    description = "Sets game settings the options don't show, such as a farther camera, nameplates from farther away "
+        .. "and a map that doesn't fade, and sets them again at every login. Also backs up your Edit Mode "
+        .. "layouts.",
 })
 ns.GameSettings = G
 

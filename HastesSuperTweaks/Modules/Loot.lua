@@ -1433,15 +1433,28 @@ end
 -- While auto looting, what's still there once looting stalls or fails (bags full, items being rolled on) is shown
 -- to take by hand. Each call waits again, so looting that's slow but moving isn't interrupted.
 L.STALL = 1.5
-function L:CheckLeft(delay)
+local function CheckLeftNow()
+    local self = L
+    self.leftTimer = nil
     local session = self.session
-    session.check = (session.check or 0) + 1
-    local check = session.check
-    C_Timer.After(delay, function()
-        if self.session ~= session or session.check ~= check or not session.open or LOOTING[self.mode] then return end
-        local items, money = self:Remaining()
-        if #items > 0 or money then self:ShowManual(items, money) end
-    end)
+    if not (session and session.checkAt) then return end
+    -- Asked for again since: one timer waits out the rest.
+    local wait = session.checkAt - GetTime()
+    if wait > 0.01 then
+        self.leftTimer = true
+        return C_Timer.After(wait, CheckLeftNow)
+    end
+    session.checkAt = nil
+    if not session.open or LOOTING[self.mode] then return end
+    local items, money = self:Remaining()
+    if #items > 0 or money then self:ShowManual(items, money) end
+end
+
+function L:CheckLeft(delay)
+    self.session.checkAt = GetTime() + delay
+    if self.leftTimer then return end
+    self.leftTimer = true
+    C_Timer.After(delay, CheckLeftNow)
 end
 
 function L:OnEvent(event, arg, message)

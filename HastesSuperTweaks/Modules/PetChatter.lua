@@ -68,6 +68,8 @@ local CHAT_EVENTS = { "CHAT_MSG_MONSTER_SAY", "CHAT_MSG_MONSTER_YELL", "CHAT_MSG
 -- Events that can put a demon's words in a bubble, and those that can put someone else's in a bubble the game reuses
 -- (listened to only while a bubble is hidden).
 local MONSTER_EVENTS = { "CHAT_MSG_MONSTER_SAY", "CHAT_MSG_MONSTER_YELL", "CHAT_MSG_MONSTER_PARTY" }
+local MONSTER_CHAT = {}
+for _, event in ipairs(CHAT_EVENTS) do MONSTER_CHAT[event] = true end
 local PLAYER_EVENTS = { "CHAT_MSG_SAY", "CHAT_MSG_YELL", "CHAT_MSG_PARTY", "CHAT_MSG_PARTY_LEADER" }
 
 local known, knownCount = {}, 0 -- GUID: whether it's a demon
@@ -161,7 +163,7 @@ local function StartScan()
 end
 
 local function OnEvent(_, event, text, ...)
-    if event:find("^CHAT_MSG_MONSTER_") and IsDemon((select(11, ...))) then
+    if MONSTER_CHAT[event] and IsDemon((select(11, ...))) then
         if not IsSecret(text) and type(text) == "string" then
             wanted[text] = true
             StartScan()

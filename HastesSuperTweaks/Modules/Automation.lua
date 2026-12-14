@@ -857,13 +857,14 @@ end
 -- Listens for vendor visits on behalf of a selling module: the first of them that's on starts the sale; Shift skips it.
 function Sale:Listen(seller)
     self.sellers[#self.sellers + 1] = seller
-    local events = { "MERCHANT_SHOW", "MERCHANT_CLOSED" }
-    for _, event in ipairs(seller.protectionEvents or {}) do events[#events + 1] = event end
-    Listen(seller, events, function(module, event)
+    -- A seller's facts are read anew for each sale and are a few seconds old at most otherwise, so what changes them
+    -- (quests, skills, bags) isn't listened for.
+    Listen(seller, { "MERCHANT_SHOW", "MERCHANT_CLOSED" }, function(module, event)
         if event == "MERCHANT_CLOSED" then self:Close()
         elseif event == "MERCHANT_SHOW" then
+            if module.InvalidateProtection then module:InvalidateProtection() end
             if not IsShiftKeyDown() and self:Leads(module) then self:Open() end
-        elseif module.InvalidateProtection then module:InvalidateProtection(event) end
+        end
     end)
     function seller:OnUnlisten() Sale:Left() end
 end
