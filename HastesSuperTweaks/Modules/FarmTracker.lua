@@ -23,10 +23,9 @@ local F = HST:NewFeature("FarmTracker", {
     name = "Farm Tracker", category = "loot", order = 9, command = "farm", enabledByDefault = false,
     summary = "Shows the gold, loot and kills of your farming session on screen.",
     examples = { "price2", "alertQuality", "showQuality" },
-    description = "Shows a panel with your farming session: how long it's run, mobs killed, items looted, gold from "
-        .. "quests and looted coin, what the loot is worth, and gold an hour. With Instance Tracker on, it also shows "
-        .. "the instances you've entered today and this hour. Right-click it out of combat for your stats by day and "
-        .. "zone, to pause, or to start a new session. Move it in Edit Mode.",
+    description = "Shows a panel with your farming session: time, mobs killed, items looted, gold and gold an hour. "
+        .. "Right-click it out of combat for your stats, to pause or to start a new session. /hft shows or hides "
+        .. "it. Move it in Edit Mode.",
 })
 ns.FarmTracker = F
 
@@ -39,7 +38,7 @@ F.defaults = { profile = {
     price0 = "vendor", price1 = "auction", price2 = "auction", price3 = "auction", price4 = "auction", price5 = "auction",
     disenchant = false, vendorItems = {}, ignoreItems = {},
     alertQuality = -1, alertValue = 0, alertSound = false,
-    newAfter = 30, newZone = false, keepDays = 60, menu = true,
+    newAfter = 30, newZone = false, keepDays = 60, menu = true, hidden = false,
     showInstances = true, showKills = true, showItems = true, showQuests = true, showCoin = true, showLoot = true,
     showQuality = false, showRate = true, showTotal = true,
     x = F.DEFAULT_X, y = F.DEFAULT_Y, font = "Inter Semi Bold", fontSize = 12, outline = "OUTLINE", background = 0.6,
@@ -841,8 +840,13 @@ function F:Apply()
         Style(f, p)
         Place(f, p)
         self.counted = nil
-        f:Show()
-        self:Paint()
+        -- Hidden, the session still counts; only the panel goes.
+        if p.hidden then
+            f:Hide()
+        else
+            f:Show()
+            self:Paint()
+        end
     elseif f then
         f:Hide()
     end
@@ -850,7 +854,25 @@ function F:Apply()
     if self.UpdateEditMode then self:UpdateEditMode(on and nil) end
 end
 
-function F:EditFrame() return self:IsEnabled() and self.frame or nil end
+-- /hft shows or hides the panel ("show" and "hide" choose which); with "settings", the settings. /hst farm takes the
+-- same words, and on its own opens the settings.
+local function Command(rest)
+    rest = (rest or ""):lower():match("^%s*(.-)%s*$")
+    if rest == "settings" then return HST:OpenSettings("FarmTracker") end
+    if not F:IsEnabled() then return HST:Print("Farm Tracker is off.") end
+    local p = F.db.profile
+    if rest == "show" then p.hidden = false elseif rest == "hide" then p.hidden = true else p.hidden = not p.hidden end
+    F:Apply()
+    HST:RefreshSettings()
+end
+HST.commands.farm = function(rest)
+    if (rest or ""):match("^%s*$") then return HST:OpenSettings("FarmTracker") end
+    Command(rest)
+end
+SLASH_HSTFARM1 = "/hft"
+SlashCmdList.HSTFARM = Command
+
+function F:EditFrame() return self:IsEnabled() and not self.db.profile.hidden and self.frame or nil end
 function F:GetPosition() local p = self.db.profile; return p.x, p.y end
 function F:SetPosition(x, y) local p = self.db.profile; p.x, p.y = floor(x + 0.5), floor(y + 0.5) end
 function F:EditSize() local f = self.frame; return f:GetWidth(), f:GetHeight() end
@@ -898,6 +920,8 @@ ns.LazyOptions(F, function(m)
                 newAfter = ns.Option(profile, "range", "newAfter", "Start a new session after logging out for (minutes)", 4,
                     { min = 0, max = 720, step = 5, desc = "0: every login and reload starts one." }),
                 newZone = ns.Option(profile, "toggle", "newZone", "Start a new session in another zone", 5),
+                hidden = option("toggle", "hidden", "Hide the panel", 6,
+                    { desc = "The session keeps counting. /hft shows or hides the panel too." }),
             }),
             rows = ns.Section("Rows", 2, {
                 showInstances = option("toggle", "showInstances", "Instances today and this hour", 1,
