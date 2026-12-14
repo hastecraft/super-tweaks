@@ -16,6 +16,12 @@ local HST = ns.HST
 -- that tweak's settings (its page at path, flashing the setting), so name one when it's about one tweak.
 HST.patchNotes = {
     {
+        version = "6.5.0", date = "2026-12-13",
+        changed = {
+            { "Better Ready Check: click the window's title to minimize it.", module = "ReadyCheck" },
+        },
+    },
+    {
         version = "6.4.0", date = "2026-12-12",
         changed = {
             { "Farm Tracker: loot counts at its auction price when that's higher than its vendor price, and Common and better loot now does so by default.", module = "FarmTracker" },
