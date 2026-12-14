@@ -12,9 +12,8 @@ local A = HST:NewFeature("Appearances", {
     name = "Appearance Collector", category = "gear", order = 3,
     summary = "Marks gear whose look you haven't collected yet.",
     examples = { "bags", "vendors", "loot", "tooltip", "alts" },
-    description = "Puts a mark on gear in your bags, at vendors and in the Loot Window whose appearance you haven't "
-        .. "collected, and item tooltips say so. WoW Forever collects appearances even before you turn on transmog, "
-        .. "but doesn't show what you're missing.",
+    description = "Marks gear in your bags, at vendors and in the Loot Window whose appearance you haven't collected, "
+        .. "and item tooltips say so.",
 })
 ns.Appearances = A
 
@@ -197,14 +196,12 @@ local bags = {} -- the bag frames hooked (frame -> true)
 
 local function MarkBag(frame)
     if not A:IsEnabled() then return end
-    local on = A.db.profile.bags
+    if A.db.profile.bags then
+        for button, link in pairs(ns.SlotLinks(frame, A)) do A:Mark(button, link or nil, "bags") end
+        return
+    end
     for _, button in frame:EnumerateValidItems() do
-        if on then
-            local bag = button:GetBagID()
-            A:Mark(button, bag and GetLink(bag, button:GetID()), "bags")
-        elseif marks[button] then
-            A:Mark(button, nil, "bags")
-        end
+        if marks[button] then A:Mark(button, nil, "bags") end
     end
 end
 

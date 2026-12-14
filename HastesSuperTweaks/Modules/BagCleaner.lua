@@ -12,10 +12,9 @@ local B = HST:NewFeature("BagCleaner", {
     name = "Bag Cleaner", category = "gear", order = 6, command = "cleaner", enabledByDefault = false,
     summary = "Shows free bag slots and deletes your cheapest items with one click.",
     examples = { { "count", "Items to show" }, "lowAt", { "quality", "Highest quality" }, "shift" },
-    description = "Shows your free bag slots and, once they run low, your cheapest items by vendor price. Click one to "
-        .. "delete it, or right-click it to never see it here again. Rare items, quest items, equipment sets, your class's "
-        .. "reagents and anything your quests or professions need stay, along with your Never sell list. With "
-        .. "\"Auction prices\" on, an item's auction price counts when it's higher. Move it in Edit Mode.",
+    description = "Shows your free bag slots and, once they run low, your cheapest items: click one to delete it. Rare "
+        .. "items, quest items, equipment sets, reagents and anything your quests or professions need stay. Move "
+        .. "it in Edit Mode.",
 })
 ns.BagCleaner = B
 
@@ -418,7 +417,7 @@ function B:Watch(watch)
     self.watching = watch
     if watch then
         self.events:RegisterEvent("QUEST_LOG_UPDATE")
-        self.events:RegisterEvent("QUEST_DATA_LOAD_RESULT")
+        pcall(self.events.RegisterEvent, self.events, "QUEST_DATA_LOAD_RESULT") -- not on every client
     else
         self.events:UnregisterEvent("QUEST_LOG_UPDATE")
         self.events:UnregisterEvent("QUEST_DATA_LOAD_RESULT")
@@ -613,7 +612,8 @@ end)
 
 function B:OnListen()
     self:Frame()
-    if not self.inWorld then
+    -- Turned on after logging in, your quests are there already.
+    if not (self.inWorld or HST.worldEntry) then
         self.questsPending = true
         C_Timer.After(self.QUEST_WAIT, function()
             if self.questsPending then

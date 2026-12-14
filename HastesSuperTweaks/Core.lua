@@ -373,6 +373,7 @@ function HST:AboutOptions()
             { "/hst mail check", "Mail expiring soon on your characters" },
             { "/hst sort", "Clean up your bags" },
             { "/hst refresh now", "Refresh the world now, when a refresh is waiting" },
+            { "/hft", "Show or hide the Farm Tracker panel" },
         }),
         xp = card("XP Tracker", 4, {
             { "/hxp", "Open XP Tracker settings" },
@@ -565,7 +566,7 @@ function HST:Command(message)
     end
     table.sort(words)
     self:Print("/hst opens settings; /hst <tweak> opens a tweak's settings (" .. table.concat(words, ", ")
-        .. "). Also: /hst clutter list, /hst keep <item>, /hst sell <item>, /hst mail check, /hst sort, /hst refresh now. XP bar commands: /hxp help.")
+        .. "). Also: /hst clutter list, /hst keep <item>, /hst sell <item>, /hst mail check, /hst sort, /hst refresh now, /hft (shows or hides Farm Tracker). XP bar commands: /hxp help.")
 end
 
 -- The About page's /hst commands: the window, then each module's settings word in alphabetical order.
@@ -721,6 +722,24 @@ end
 -- doesn't have is skipped (registering it would raise an error), so a module can list each client's name for one.
 -- The module's OnListen, when it has one, runs after each enable; its OnUnlisten after each disable, to drop
 -- work still waiting on a timer (the events that would have ended it no longer arrive).
+-- The item link in each slot a bag frame is drawing (button -> link, false for an empty slot). Two tweaks mark bag
+-- slots from the same redraw: the second to ask (`who` differs) gets what the first read.
+local slotLinks, slotsOf, slotsBy, slotsFresh = {}, nil, nil, false
+function ns.SlotLinks(frame, who)
+    if slotsFresh and slotsOf == frame and slotsBy ~= who then
+        slotsFresh = false
+        return slotLinks
+    end
+    wipe(slotLinks)
+    local GetLink = C_Container.GetContainerItemLink
+    for _, button in frame:EnumerateValidItems() do
+        local bag = button:GetBagID()
+        slotLinks[button] = bag and GetLink(bag, button:GetID()) or false
+    end
+    slotsOf, slotsBy, slotsFresh = frame, who, true
+    return slotLinks
+end
+
 function ns.Listen(module, events, handler)
     function module:OnEnable()
         if not self.events then
