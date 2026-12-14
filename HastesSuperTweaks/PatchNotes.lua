@@ -16,6 +16,35 @@ local HST = ns.HST
 -- that tweak's settings (its page at path, flashing the setting), so name one when it's about one tweak.
 HST.patchNotes = {
     {
+        version = "6.6.0", date = "2026-12-14",
+        highlights = {
+            { "Lists the enemy players near you and alerts you when one shows up, goes into stealth or is on your Kill on sight list. Click a row to target the player, or right-click it to put them on Kill on sight, ignore them or add a note. It starts off.",
+                title = "Enemy Alerter", module = "EnemyAlerter" },
+        },
+        new = {
+            { "/hft shows or hides the panel, and there's a \"Hide the panel\" setting. The session keeps counting while it's hidden.",
+                title = "Farm Tracker: Hide the Panel", module = "FarmTracker", setting = "hidden" },
+        },
+        changed = {
+            { "Better Ready Check: warriors and rogues no longer show Blessing of Wisdom as missing, and priests, mages and warlocks no longer show Blessing of Might.", module = "ReadyCheck" },
+            { "Super Auction House: what you bought with Buy Next is remembered until you take it from your mail, so a list doesn't offer it again.", module = "SuperAuctionHouse" },
+            "Shorter descriptions for 24 tweaks.",
+            "Less work in the background for Sell Clutter, Bag Cleaner, Loot Window, XP Tracker, Better Ready Check and Super Auction House.",
+        },
+        fixed = {
+            { "Better Ready Check: a check could stay open when the game didn't say how long it runs, and a row could show the buffs of the member who had it before.", module = "ReadyCheck" },
+            { "Super Auction House: \"Ignore auctions with less time left than\" now works for materials.", module = "SuperAuctionHouse" },
+            { "Super Auction House: \"Could post at\" is rounded the way it posts and respects the rule's maximum.", module = "SuperAuctionHouse" },
+            { "Super Auction House: the Sniper stopped when you picked another source between passes.", module = "SuperAuctionHouse" },
+            { "Super Auction House: the craft key stayed bound after closing professions in combat, and the queue's target boxes overwrote what you typed.", module = "SuperAuctionHouse" },
+            { "Super Auction House: a post could be reported as refused after an unrelated auction house error.", module = "SuperAuctionHouse" },
+            { "Campfire Helper: timers follow a camp buff that refreshes in place.", module = "CampfireHelper" },
+            { "Group Finder: My Listing stayed on \"posting\" after a listing failed.", module = "GroupFinder" },
+            { "XP Tracker: completed quest XP shows as unknown on WoW Forever without Questie, not 0.", module = "XPTracker" },
+            { "Rep Tracker: the session readout showed the last session's gain right after turning the tweak on.", module = "RepTracker" },
+        },
+    },
+    {
         version = "6.5.0", date = "2026-12-13",
         changed = {
             { "Better Ready Check: click the window's title to minimize it.", module = "ReadyCheck" },
