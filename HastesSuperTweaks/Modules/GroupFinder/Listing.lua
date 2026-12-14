@@ -572,7 +572,11 @@ function L.Shown()
     BorrowNote()
     L.Refresh()
     -- The time listed counts up while the tab is open.
-    if not L.ticker then L.ticker = C_Timer.NewTicker(15, function() L.PaintSide() end) end
+    if not L.ticker then
+        L.ticker = C_Timer.NewTicker(15, function()
+            if G.listedAt and Active() then L.since:SetText("For " .. Ago(GetTime() - G.listedAt)) end
+        end)
+    end
 end
 
 function L.Hidden()
@@ -605,6 +609,7 @@ function L.OnEvent(event)
     if event == "LFG_LIST_ROLE_UPDATE" or event == "GROUP_ROSTER_UPDATE" or event == "PLAYER_ROLES_ASSIGNED" then
         PaintSoon()
     elseif event == "LFG_LIST_ENTRY_CREATION_FAILED" then
+        posting = false
         Win.Status("Couldn't list you. Try again in a moment.")
     elseif event == "LFG_LIST_AVAILABILITY_UPDATE" or event == "PLAYER_LEVEL_UP" then
         if L.categories:Update() then L.categories:Choose(CurrentCategory()) end

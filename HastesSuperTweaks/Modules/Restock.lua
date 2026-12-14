@@ -10,9 +10,8 @@ local R = HST:NewFeature("Restock", {
     name = "Restock at Vendors", category = "loot", order = 7, command = "restock", enabledByDefault = false,
     summary = "Buys your ammo and reagents back up to the amounts you choose.",
     examples = { "items", "recipes", { "limit", "Spend at most (gold)" }, "ammoWarning" },
-    description = "Buys the items on your list (ammo, reagents, poisons and the like) at any vendor that sells them, up "
-        .. "to the amount you choose for each, within a gold limit. It can also buy the reagents vendors sell for the "
-        .. "recipes you track. Warns you when your ammo runs low. Hold Shift to skip.",
+    description = "Buys the items on your list, such as ammo, reagents and poisons, at any vendor that sells them, up "
+        .. "to the amount you choose for each. Warns you when your ammo runs low. Hold Shift to skip.",
 })
 ns.Restock = R
 

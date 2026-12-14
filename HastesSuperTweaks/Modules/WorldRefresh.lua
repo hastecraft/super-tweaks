@@ -15,9 +15,8 @@ local R = HST:NewFeature("WorldRefresh", {
     name = "Better World Refresh", category = "interface", order = 3, command = "refresh", enabledByDefault = false,
     summary = "Counts down to the world refresh and can refresh at a safe moment.",
     examples = { "autoRefresh", { "warnAt", "Last warning" }, "flash", { "width", "Bar width" } },
-    description = "Replaces the game's world refresh notice with a countdown bar you can move in Edit Mode. Click it "
-        .. "(or press its key) to refresh now, or let it refresh for you once you're out of combat and somewhere "
-        .. "safe, before the game moves you at a bad moment. Warns you as time runs out.",
+    description = "Replaces the game's world refresh notice with a countdown bar. Click it or press its key to refresh "
+        .. "now, or let it refresh for you once you're out of combat and somewhere safe. Move it in Edit Mode.",
 })
 if not (Confirm and GetEvictionTimeRemaining) then R.info.unavailable = "Only WoW Forever refreshes the world." end
 ns.WorldRefresh = R

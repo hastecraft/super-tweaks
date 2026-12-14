@@ -171,7 +171,9 @@ function B:CreateFrame()
     self.pool = {}
     self.onUpdate = function()
         local now = GetTime()
-        for _, timer in ipairs(timers) do
+        -- Backwards: a sample that stops takes itself off the list.
+        for i = #timers, 1, -1 do
+            local timer = timers[i]
             if not timer.paused and timer.bar.shownVisible then self:Draw(timer, now) end
             -- A sample stops itself; the game's timers stop with MIRROR_TIMER_STOP.
             if timer.sampleStart and now - timer.sampleStart >= B.SAMPLE_SECONDS then self:Stop(timer.name) end

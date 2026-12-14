@@ -14,9 +14,8 @@ local Q = HST:NewFeature("QuestItemButton", {
     name = "Quest Item Button", category = "quests", order = 4, enabledByDefault = false,
     summary = "One button and key for your current quest's item.",
     examples = { "size", "glow" },
-    description = "A button for the usable item of the quest you're on right now: the one whose area you're in, else "
-        .. "the one you follow on the map, else the nearest. Press it, or its key from the game's Key Bindings, to use "
-        .. "the item. Move it in Edit Mode.",
+    description = "A button for the usable item of the quest you're on right now. Press it, or its key from the game's "
+        .. "Key Bindings, to use the item. Move it in Edit Mode.",
 })
 ns.QuestItemButton = Q
 

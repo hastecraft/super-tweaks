@@ -35,8 +35,7 @@ local C = HST:NewFeature("CampfireHelper", {
     summary = "Timers for sitting by a campfire and for your camp buffs.",
     examples = { "style", "nearby", "keepShown", "warnAt" },
     description = "Shows when you're near a campfire, counts down while you sit by it, then shows how long your camp "
-        .. "buffs have left and blinks when they're about to run out. Show it as a ring, a bar or an icon, and move it "
-        .. "in Edit Mode. /hst camp check lists every camp timer.",
+        .. "buffs have left. /hst camp check lists every camp timer. Move it in Edit Mode.",
 })
 ns.CampfireHelper = C
 
@@ -1012,11 +1011,21 @@ function C:Unread()
     self:AfterCombat()
 end
 
--- Whether auras gained or lost can change the camp auras: a camp aura gained, one you have lost, or one that can't be
--- told apart.
+-- Whether auras gained, lost or changed can change the camp auras: a camp aura gained, one you have lost or that
+-- started over in place, or one that can't be told apart.
 local CAMP_AURAS = { [CAMP_BENEFITS] = true, [WELCOMING[1]] = true, [WELCOMING[2]] = true, [BOOSTED_REST] = true,
     [NEARBY] = true }
-function C:CampChange(added, removed)
+local function Tracked(self, ids)
+    local b, w, r, n = self.benefits, self.welcome, self.boosted, self.near
+    for i = 1, #ids do
+        local id = ids[i]
+        if IsSecret(id) or b.on and b.id == id or w.on and w.id == id or r.on and r.id == id or n.on and n.id == id then
+            return true
+        end
+    end
+    return false
+end
+function C:CampChange(added, removed, updated)
     if self.dirty then return true end
     if added then
         for i = 1, #added do
@@ -1026,16 +1035,7 @@ function C:CampChange(added, removed)
             if IsSecret(id) or CAMP_AURAS[id] then return true end
         end
     end
-    if removed then
-        local b, w, r, n = self.benefits, self.welcome, self.boosted, self.near
-        for i = 1, #removed do
-            local id = removed[i]
-            if IsSecret(id) or b.on and b.id == id or w.on and w.id == id or r.on and r.id == id or n.on and n.id == id then
-                return true
-            end
-        end
-    end
-    return false
+    return removed and Tracked(self, removed) or updated and Tracked(self, updated) or false
 end
 
 -- Your auras changed. Only camp auras gained or lost matter (most changes are other auras' updates), and nothing is read
@@ -1045,8 +1045,14 @@ function C:OnAura(info)
     if IsSecret(info) or type(info) ~= "table" then return self:Unread() end
     local full, added, removed = info.isFullUpdate, info.addedAuras, info.removedAuraInstanceIDs
     if IsSecret(full) or IsSecret(added) or IsSecret(removed) then return self:Unread() end
-    if not (full or added or removed) then return end
-    if full or self:CampChange(added, removed) then self:Check() end
+    -- Auras that changed in place (most events) only matter while a camp aura is up.
+    local updated
+    if self.benefits.on or self.welcome.on or self.boosted.on or self.near.on then
+        updated = info.updatedAuraInstanceIDs
+        if IsSecret(updated) then return self:Unread() end
+    end
+    if not (full or added or removed or updated) then return end
+    if full or self:CampChange(added, removed, updated) then self:Check() end
     if full then return self:CheckBuffs() end
     if removed and next(self.campBuffs) then
         for i = 1, #removed do
