@@ -542,11 +542,13 @@ def install():
         if TARGET.exists():
             # The shared record, or one a checkout kept before there was one (an older installer may still use them).
             snapshots = [path for path in [SNAPSHOT] + legacy_snapshots() if path.is_dir()]
-            if not snapshots:
-                sys.exit(f'{TARGET} exists but there is no record of installing it; review it first.')
+            # A copy this installer didn't put there (an addon manager's update, hand-copied files) is replaced like
+            # any other: the backup below keeps it.
             changed = [unrecorded(snapshot) for snapshot in snapshots]
-            if all(changed):
-                sys.exit(f'{changed[0]} changed since the last install; review it first. Nothing was installed.')
+            if not snapshots:
+                step(f'{TARGET} was not installed from here; replacing it (the backup keeps it)')
+            elif all(changed):
+                step(f'{changed[0]} changed since the last install; replacing it (the backup keeps it)')
         before = manifest(TARGET) if TARGET.exists() else None
         old_toc = (TARGET / TOC).read_bytes() if (TARGET / TOC).is_file() else None
         reasons = restart_reasons(before, expected, old_toc, (release / TOC).read_bytes())

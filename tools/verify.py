@@ -1,6 +1,7 @@
 """Runs what CI runs on a pull request, locally and in one go:
 
-- luacheck, when it is installed (https://github.com/lunarmodules/luacheck); CI runs it either way;
+- luacheck (https://github.com/lunarmodules/luacheck): the one installed, or else CI's container image when Docker
+  is running; CI runs it either way;
 - tools/check.py against the base branch (as a release, on a release/* branch);
 - the bench for this checkout and for the base branch, and their comparison (tools/bench_compare.py).
 
@@ -18,6 +19,9 @@ import tarfile
 import tempfile
 
 PROJECT = Path(__file__).resolve().parent.parent
+# luacheck 1.2.0, the image CI pins (.github/workflows/ci.yml): keep the two the same.
+LUACHECK_IMAGE = ('ghcr.io/lunarmodules/luacheck'
+                  '@sha256:46601a794d24e86dda2a94d957cfba6a451db7c0f4f61f8abe04c4fcd5184e0f')
 TOOLS = PROJECT / 'tools'
 
 
@@ -42,11 +46,20 @@ def main():
     failed = []
 
     print(f'== luacheck (base {ref} at {base[:7]})', flush=True)
-    luacheck = shutil.which('luacheck')
-    if not luacheck:
-        print('luacheck is not installed, so it was skipped; CI runs it.')
-    elif subprocess.run([luacheck, '.', '--formatter', 'plain'], cwd=PROJECT).returncode != 0:
-        failed.append('luacheck')
+    luacheck, docker = shutil.which('luacheck'), shutil.which('docker')
+    if luacheck:
+        if subprocess.run([luacheck, '.', '--formatter', 'plain'], cwd=PROJECT).returncode != 0:
+            failed.append('luacheck')
+    elif docker and subprocess.run([docker, 'info'], capture_output=True).returncode == 0:
+        # As CI runs it (.github/workflows/ci.yml): the same image, reading the checkout, with no network. Only the
+        # addon's folder: a working checkout holds backups and builds a fresh clone doesn't.
+        run = subprocess.run([docker, 'run', '--rm', '--network', 'none', '-v', f'{PROJECT}:/data:ro', '--entrypoint',
+                              'sh', LUACHECK_IMAGE, '-c',
+                              'test -f .luacheckrc && exec luacheck --no-cache HastesSuperTweaks --formatter plain'])
+        if run.returncode != 0:
+            failed.append('luacheck')
+    else:
+        print('luacheck is not installed and Docker is not running, so it was skipped; CI runs it.')
 
     print('== tools/check.py', flush=True)
     flags = ['--release'] if branch.startswith('release/') else []
