@@ -641,7 +641,7 @@ function S:SalePrice(info, bag, slot, ctx)
     local itemID, scan = info.itemID, ctx ~= nil
     ctx = ctx or self:Context()
     -- Guide steps may change without a game event; re-evaluate this item's guide decision at the action boundary.
-    ctx.guided[itemID] = nil
+    if not scan then ctx.guided[itemID] = nil end
     local category = self:Verdict(itemID, info, ctx, bag, slot)
     if not category then return nil end
     local look = GEAR[category] and self:KeepsLook(itemID, info.hyperlink)

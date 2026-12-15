@@ -267,11 +267,13 @@ end
 local picks = {}
 for i = 1, MAX_ITEMS do picks[i] = {} end
 local picked = 0
+-- Per-scan memoization by itemID (unit vendor price, or false when excluded by item-level checks).
+local scanPrice = {}
 
 -- What a stack in your bags sells for at a vendor, or nil and why it can't be offered for deleting; then, when Super
 -- Auction House has a price for it, what it sells for at auction. ctx is Sell Clutter's facts about your quests,
--- professions and sets.
-function B:Worth(info, bag, slot, ctx)
+-- professions and sets. cache: optional per-scan table keyed by itemID (nil when caller needs the reason string).
+function B:Worth(info, bag, slot, ctx, cache)
     if not (info and info.itemID) then return nil end
     if info.isLocked then return nil, "Locked" end
     if info.hasNoValue then return nil, "No vendor price" end
@@ -280,23 +282,40 @@ function B:Worth(info, bag, slot, ctx)
     if not info.quality then return nil, "Still loading" end
     if info.quality > QUALITY[p.quality] then return nil, "Above your Highest quality" end
     if p.keep[itemID] then return nil, "On your Never delete list" end
-    local name, _, _, _, _, _, _, _, equipLoc, _, price, classID, subclassID = ItemInfo(itemID)
-    if not name then
-        self.loading = true
-        if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(itemID) end
-        return nil, "Still loading"
+    local price = cache and cache[itemID]
+    if price == false then return nil end
+    if price == nil then
+        local name, _, _, _, _, _, _, _, equipLoc, _, unitPrice, classID, subclassID = ItemInfo(itemID)
+        if not name then
+            self.loading = true
+            if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(itemID) end
+            if cache then cache[itemID] = false end
+            return nil, "Still loading"
+        end
+        if (unitPrice or 0) <= 0 then
+            if cache then cache[itemID] = false end
+            return nil, "No vendor price"
+        end
+        if NEVER_CLASS[classID] then
+            if cache then cache[itemID] = false end
+            return nil, "Bags, ammo, quivers, quest items and keys"
+        end
+        local why = ns.SellClutter:MustKeep(itemID, name, ctx)
+        if why then
+            if cache then cache[itemID] = false end
+            return nil, why
+        end
+        -- Materials Sell Clutter doesn't know as clutter (enchanting materials, elementals, gems; on Classic Era, any it
+        -- doesn't know by ID) are never sold, and which professions use them can't be told: they aren't deleted either.
+        if classID == TRADE_GOODS and ns.SellClutter:KindOf(itemID, classID, subclassID, equipLoc) == false then
+            if cache then cache[itemID] = false end
+            return nil, "A material Sell Clutter never sells"
+        end
+        price = unitPrice
+        if cache then cache[itemID] = price end
     end
-    if (price or 0) <= 0 then return nil, "No vendor price" end
-    if NEVER_CLASS[classID] then return nil, "Bags, ammo, quivers, quest items and keys" end
     local quest = C_Container.GetContainerItemQuestInfo and C_Container.GetContainerItemQuestInfo(bag, slot)
     if quest and (quest.isQuestItem or quest.questID) then return nil, "Quest item" end
-    local why = ns.SellClutter:MustKeep(itemID, name, ctx)
-    if why then return nil, why end
-    -- Materials Sell Clutter doesn't know as clutter (enchanting materials, elementals, gems; on Classic Era, any it
-    -- doesn't know by ID) are never sold, and which professions use them can't be told: they aren't deleted either.
-    if classID == TRADE_GOODS and ns.SellClutter:KindOf(itemID, classID, subclassID, equipLoc) == false then
-        return nil, "A material Sell Clutter never sells"
-    end
     -- Gear Sell Clutter keeps for its look ("Keep new appearances") isn't deleted either.
     local look = ns.SellClutter:KeepsLook(itemID, info.hyperlink)
     if look then
@@ -362,12 +381,13 @@ function B:Scan()
         return
     end
     if ctx.hidden then return end
+    wipe(scanPrice)
     local n = self.db.profile.count
     for bag = 0, NUM_BAG_SLOTS or 4 do
         if IsRegular(bag) then
             for slot = 1, C_Container.GetContainerNumSlots(bag) do
                 local info = C_Container.GetContainerItemInfo(bag, slot)
-                local worth, _, auction = self:Worth(info, bag, slot, ctx)
+                local worth, _, auction = self:Worth(info, bag, slot, ctx, scanPrice)
                 if worth then Offer(n, auction and auction > worth and auction or worth, worth, auction, bag, slot, info) end
             end
         end

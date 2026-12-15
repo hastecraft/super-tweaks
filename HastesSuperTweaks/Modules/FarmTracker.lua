@@ -49,15 +49,7 @@ function F:OnInitialize()
     ns.OnProfile(self, "Apply")
 end
 
-local function Number(value)
-    if IsSecret(value) or type(value) ~= "number" then return nil end
-    return value
-end
-
-local function Text(value)
-    if IsSecret(value) or type(value) ~= "string" or value == "" then return nil end
-    return value
-end
+local Number, Text = ns.Number, ns.Text
 
 ---------------------------------------------------------------------------
 -- Stats. A session, a day, a zone and all time each keep the same counts: d (seconds counted), kills, items, quests
@@ -857,7 +849,7 @@ end
 -- /hft shows or hides the panel ("show" and "hide" choose which); with "settings", the settings. /hst farm takes the
 -- same words, and on its own opens the settings.
 local function Command(rest)
-    rest = (rest or ""):lower():match("^%s*(.-)%s*$")
+    rest = ns.Trim((rest or ""):lower())
     if rest == "settings" then return HST:OpenSettings("FarmTracker") end
     if not F:IsEnabled() then return HST:Print("Farm Tracker is off.") end
     local p = F.db.profile

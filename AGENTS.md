@@ -20,7 +20,7 @@ When it finishes, tell the user whether `/reload` is enough or whether a full ga
 
 ## Branches and pull requests
 
-- Work in a git worktree of your own, on a branch from `origin/master`; never push to `master`. Several sessions often work on this repo at once, so never commit or revert changes you didn't make.
+- Work on a branch from `origin/master` (in the current checkout unless a separate worktree is requested); never push to `master`. Several sessions often work on this repo at once, so never commit or revert changes you didn't make.
 - Push and open or update a pull request only when the person you're working for asks you to. Until then, commit on your branch so the change can be tested in game.
 - One open pull request per tweak or area. Before opening one, look for an open pull request for the same tweak (`gh pr list --state open --limit 200`, by its scope; the default shows only 30); if there is one, push your commits to its branch instead. Settings previews, wording and review findings for a tweak with an open pull request are commits on that pull request, never a new one.
 - Never base a pull request on another pull request's branch, and don't use code that only exists in another open pull request. If your change needs it, add your change to that pull request, or wait until it merges.
@@ -39,8 +39,12 @@ The addon's promise is minimal performance impact: CPU per event and frame, garb
 
 - Prefer events over OnUpdate and polling. Register frequent events only while they're needed (vendor events only at a vendor), and use `RegisterUnitEvent` for one unit's events.
 - Make no garbage per event: no throwaway tables or closures, and no string building on hot paths. Build settings and option tables lazily.
-- Skip redundant widget calls: don't repeat SetText, SetPoint or Show when nothing changed.
-- A turned-off tweak should cost nothing: no events, hooks or OnUpdate.
+- Skip redundant widget calls: don't repeat SetText, SetPoint or Show when nothing changed. When caching fields in a dirty check (`if t.x ~= p.x or t.scale ~= p.scale`), update every checked field inside the branch.
+- A turned-off tweak should cost nothing: no events, hooks or OnUpdate. Permanent hooks (`hooksecurefunc` / `HookScript`) must guard `self:IsEnabled()`.
+- Reuse shared helpers in `Core.lua` instead of re-implementing them: `ns.Trim` (never `^%s*(.-)%s*$`, which backtracks quadratically on whitespace), `ns.Number`, `ns.Text`, `ns.FreeRegularBagSlots` (never `CalculateTotalNumberOfFreeBagSlots`, which counts specialty bags), and `ns.SoundMenu`. `tools/check.py` enforces these.
+- `OnHide` handlers that tear down a window must check `if f:IsShown() then return end` so hiding the UI (`Alt+Z` or cinematics) doesn't close active state; draggable/Edit Mode overlays must stop their `OnUpdate` in `OnHide`. `tools/check.py` enforces both the `OnHide` `IsShown()` check and dirty-cache field updates.
+- Guard optional `C_*` namespaces consistently across the file (e.g. `C_Macro and C_Macro.GetSelectedMacroIcon`).
+- Cache roster/community lookups (`ReadRoster` / `ReadCommunities` in `Modules/Blocks.lua`) and memoize per-scan item lookups (`BagCleaner.lua`) rather than walking every member or slot on every event.
 - Measure, don't guess. `python tools/bench.py` counts game API calls, widget calls, frames, regions, handlers run and garbage per operation on the hot paths (`--detail` lists the calls, and any game API the mocks lack). CI compares every pull request with its base and fails on a major regression (more work with every tweak off, new garbage on a hot path, or a count there up more than 10%), so run it before and after a change to a hot path. The hottest paths are unit tooltip redraws and the tooltip health poll, combat text, and bag and loot events. If you add a hot path, add a scenario for it to `tools/bench.py`.
 
 ## Know the game client

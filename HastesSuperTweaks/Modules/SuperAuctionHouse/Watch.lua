@@ -228,7 +228,7 @@ end
 
 -- The saved item a typed name means: the one with that name, or else the first whose name has a word starting with it.
 local function BestMatch(text)
-    text = text:match("^%s*(.-)%s*$")
+    text = ns.Trim(text)
     if text == "" then return nil end
     local Prices = S.Prices
     local found = Prices.FindNames(text, 20)

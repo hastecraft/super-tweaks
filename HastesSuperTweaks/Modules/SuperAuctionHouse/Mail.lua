@@ -119,7 +119,7 @@ local function Step()
         lastLetter, lastAttachment, lastLetters, tries = i, attachment, letters, 0
     end
     if attachment then
-        if C_Container.CalculateTotalNumberOfFreeBagSlots() == 0 then return Stop("Your bags are full.") end
+        if ns.FreeRegularBagSlots() == 0 then return Stop("Your bags are full.") end
         TakeInboxItem(i, attachment)
     else
         TakeInboxMoney(i)

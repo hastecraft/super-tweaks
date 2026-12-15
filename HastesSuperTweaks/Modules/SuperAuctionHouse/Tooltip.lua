@@ -225,7 +225,7 @@ local function Materials(tipLines)
     local n = 0
     for part in gmatch(text, "[^,]+") do
         local name, count = match(part, "^%s*(.-)%s*%((%d+)%)%s*$")
-        if not name then name = match(part, "^%s*(.-)%s*$") end
+        if not name then name = ns.Trim(part) end
         if not name or name == "" then return nil end
         n = n + 1
         materialNames[n], materialCounts[n] = name, tonumber(count) or 1

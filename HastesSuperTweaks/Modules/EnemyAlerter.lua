@@ -358,7 +358,7 @@ end
 
 -- A note on a player, shown with them: in their tooltip, in the Kill on sight alert and list.
 function E:SetNote(rec, text)
-    text = (text or ""):match("^%s*(.-)%s*$")
+    text = ns.Trim(text or "")
     rec.note = text ~= "" and text or nil
     HST:RefreshSettings()
 end
@@ -1017,7 +1017,7 @@ end
 
 -- A name typed in the settings or after a command, as the lists keep it.
 local function Typed(text)
-    text = (text or ""):match("^%s*(.-)%s*$")
+    text = ns.Trim(text or "")
     if text == "" then return nil end
     return ns.NameKey(text), text
 end

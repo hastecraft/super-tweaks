@@ -94,6 +94,41 @@ local function ReadRoster()
     rosterWatch:RegisterEvent("PLAYER_GUILD_UPDATE")
 end
 
+-- Community members, cached the same way as the guild roster so stranger checks don't walk every club every time.
+local clubGuids, clubNamesNoGuid, clubNames = {}, {}, {}
+local clubsRead, clubWatch = false, nil
+local CLUB_EVENTS = { "CLUB_MEMBER_ADDED", "CLUB_MEMBER_REMOVED", "CLUB_MEMBER_UPDATED", "CLUB_ADDED", "CLUB_REMOVED", "CLUB_STREAMS_LOADED" }
+local function ReadCommunities()
+    if clubsRead then return end
+    wipe(clubGuids); wipe(clubNamesNoGuid); wipe(clubNames)
+    local complete = true
+    for _, club in ipairs(C_Club.GetSubscribedClubs() or {}) do
+        if not (Enum and Enum.ClubType) or club.clubType == Enum.ClubType.Character then
+            for _, memberId in ipairs(C_Club.GetClubMembers(club.clubId) or {}) do
+                if IsSecret(memberId) then complete = false; break end
+                local member = C_Club.GetMemberInfo(club.clubId, memberId)
+                if member then
+                    local hasGuid = not IsSecret(member.guid) and member.guid
+                    if hasGuid then clubGuids[member.guid] = true end
+                    if IsSecret(member.name) or IsSecret(member.guid) then complete = false end
+                    if not IsSecret(member.name) and member.name and member.name ~= "" then
+                        local short, realm = Identity(member.name)
+                        AddName(clubNames, short, realm)
+                        if not hasGuid then AddName(clubNamesNoGuid, short, realm) end
+                    end
+                end
+            end
+        end
+    end
+    if not complete then return end
+    clubsRead = true
+    if not clubWatch then
+        clubWatch = CreateFrame("Frame")
+        clubWatch:SetScript("OnEvent", function(frame) clubsRead = false; frame:UnregisterAllEvents() end)
+    end
+    for _, event in ipairs(CLUB_EVENTS) do pcall(clubWatch.RegisterEvent, clubWatch, event) end
+end
+
 -- True when the player is a character or Battle.net friend, guild member or community member, checking
 -- only the groups asked for. With a GUID the game answers for each list itself; the lists are only gone through by
 -- name without one (or where the game has no such answer, or hides it).
@@ -133,15 +168,9 @@ local function IsIn(name, guid, friends, guild, communities)
     -- Community members can't be read while chat is locked down (in some instances): the game hides them from addons
     -- then, and asking about a hidden member is an error.
     if communities and C_Club and C_Club.GetSubscribedClubs and not ChatLockdown() then
-        for _, club in ipairs(C_Club.GetSubscribedClubs() or {}) do
-            if not (Enum and Enum.ClubType) or club.clubType == Enum.ClubType.Character then
-                for _, memberId in ipairs(C_Club.GetClubMembers(club.clubId) or {}) do
-                    if IsSecret(memberId) then break end
-                    local member = C_Club.GetMemberInfo(club.clubId, memberId)
-                    if member and Matches(short, realm, guid, member.name, member.guid) then return true end
-                end
-            end
-        end
+        ReadCommunities()
+        if guid and clubGuids[guid] then return true end
+        if HasName(guid and clubNamesNoGuid or clubNames, short, realm) then return true end
     end
     return false
 end

@@ -619,9 +619,9 @@ end
 M.icons = {}
 function M:HasIcon(index, name, icon)
     if self.icons[name] == icon then return true end
-    local id = C_Macro and C_Macro.GetSelectedMacroIcon and GetFileIDFromPath
-        and GetFileIDFromPath("Interface\\Icons\\" .. icon)
-    return id ~= nil and C_Macro.GetSelectedMacroIcon(index) == id
+    local getIcon = C_Macro and C_Macro.GetSelectedMacroIcon
+    local id = getIcon and GetFileIDFromPath and GetFileIDFromPath("Interface\\Icons\\" .. icon)
+    return id ~= nil and getIcon(index) == id
 end
 
 -- Writes a macro when its text or icon changed, creating it (account-wide) if it's missing. OWN_ICON keeps the icon
@@ -637,7 +637,9 @@ function M:SetMacro(name, body, icon)
         local _, _, current = GetMacroInfo(index)
         local changed = current ~= body and (current or ""):gsub("%s+$", "") ~= body
         if own then
-            if changed then EditMacro(index, name, C_Macro.GetSelectedMacroIcon(index), body)
+            if changed then
+                local currentIcon = C_Macro and C_Macro.GetSelectedMacroIcon and C_Macro.GetSelectedMacroIcon(index)
+                EditMacro(index, name, currentIcon, body)
             else verifiedBody[name], verifiedIcon[name] = body, icon end
             self.icons[name] = nil
             return

@@ -96,7 +96,7 @@ local function ReadResult(id, entry)
     local comment = Read(info.comment) or ""
     if comment ~= "" and Read(info.censored) then comment = "" end
     -- A note of only spaces or line breaks is none; on a row it's one line.
-    if comment ~= "" then comment = comment:match("^%s*(.-)%s*$") end
+    if comment ~= "" then comment = ns.Trim(comment) end
     if entry.comment ~= comment then
         entry.comment = comment
         entry.commentLine = comment ~= "" and ("|cffd8d8d8" .. comment:gsub("%s*[\r\n]+%s*", " ") .. "|r") or nil

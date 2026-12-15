@@ -488,7 +488,7 @@ local function Build(frame)
     local typed = 0
     view.search = K.Input(frame, { placeholder = "Search saved prices", width = 200, clear = true,
         onChange = function(text)
-            view.text = text:match("^%s*(.-)%s*$")
+            view.text = ns.Trim(text)
             view.fresh = false
             typed = typed + 1
             local mine = typed
@@ -497,7 +497,7 @@ local function Build(frame)
             end)
         end,
         onEnter = function(text)
-            view.text = text:match("^%s*(.-)%s*$")
+            view.text = ns.Trim(text)
             typed = typed + 1
             Query()
         end })
