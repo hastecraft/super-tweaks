@@ -2,6 +2,12 @@
 
 Generated from `HastesSuperTweaks/PatchNotes.lua` by `tools/changelog.py`; don't edit it by hand. The same notes show in game: click the version beside the settings window's title.
 
+## 6.6.2 (2026-12-15)
+
+### Bug Fixes
+
+- Enemy Alerter: "Off in cities and inns" now also pauses in neutral towns and sanctuaries (Gadgetzan, Booty Bay, Ratchet, Everlook, Cenarion Hold, Light's Hope Chapel and the rest).
+
 ## 6.6.1 (2026-12-15)
 
 ### Changes

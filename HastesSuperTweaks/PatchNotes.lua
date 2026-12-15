@@ -16,6 +16,12 @@ local HST = ns.HST
 -- that tweak's settings (its page at path, flashing the setting), so name one when it's about one tweak.
 HST.patchNotes = {
     {
+        version = "6.6.2", date = "2026-12-15",
+        fixed = {
+            { "Enemy Alerter: \"Off in cities and inns\" now also pauses in neutral towns and sanctuaries (Gadgetzan, Booty Bay, Ratchet, Everlook, Cenarion Hold, Light's Hope Chapel and the rest).", module = "EnemyAlerter", setting = "resting" },
+        },
+    },
+    {
         version = "6.6.1", date = "2026-12-15",
         changed = {
             "Patch Notes: patch releases now fold into their minor release in game so hotfixes don't hide a bigger update's notes, and the New Patch Dot only blinks for major and minor updates.",
