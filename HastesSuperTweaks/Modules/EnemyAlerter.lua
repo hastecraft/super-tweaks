@@ -462,6 +462,59 @@ function E:Plate(unit)
     See(self, TARGET_OF[unit])
 end
 
+-- Neutral towns and sanctuaries where IsResting() is false outside the inn, and the zones that hold them (so
+-- ZONE_CHANGED is only listened to while in a zone with a neutral town).
+local NEUTRAL_TOWNS = {
+    ["Booty Bay"] = true,
+    ["Gadgetzan"] = true,
+    ["Ratchet"] = true,
+    ["Everlook"] = true,
+    ["Steamwheedle Port"] = true,
+    ["Nighthaven"] = true,
+    ["Cenarion Hold"] = true,
+    ["Light's Hope Chapel"] = true,
+    ["Thorium Point"] = true,
+    ["Marshal's Refuge"] = true,
+    ["Emerald Sanctuary"] = true,
+    ["Timbermaw Hold"] = true,
+    ["Area 52"] = true,
+    ["Cenarion Refuge"] = true,
+    ["Shattrath City"] = true,
+    ["Dalaran"] = true,
+}
+
+local NEUTRAL_ZONES = {
+    ["Stranglethorn Vale"] = true,
+    ["Tanaris"] = true,
+    ["The Barrens"] = true,
+    ["Winterspring"] = true,
+    ["Moonglade"] = true,
+    ["Silithus"] = true,
+    ["Eastern Plaguelands"] = true,
+    ["Searing Gorge"] = true,
+    ["Un'Goro Crater"] = true,
+    ["Felwood"] = true,
+    ["Netherstorm"] = true,
+    ["Zangarmarsh"] = true,
+}
+
+local function InNeutralSubzone()
+    local sub = GetSubZoneText and GetSubZoneText()
+    return not IsSecret(sub) and type(sub) == "string" and NEUTRAL_TOWNS[sub] == true
+end
+
+local function InSafeZone(zone)
+    local resting = IsResting()
+    if not IsSecret(resting) and resting then return true end
+    local getPvp = (C_PvP and C_PvP.GetZonePVPInfo) or GetZonePVPInfo
+    if getPvp then
+        local pvp = getPvp()
+        if not IsSecret(pvp) and pvp == "sanctuary" then return true end
+    end
+    if zone and NEUTRAL_TOWNS[zone] then return true end
+    return InNeutralSubzone()
+end
+
 -- Where you are changed, or a setting did. Enemies are watched for out in the world, and outside cities and inns when
 -- that's chosen; the rest of the time the list is empty and hidden.
 function E:Arrive()
@@ -472,11 +525,17 @@ function E:Arrive()
         self.restful = restful
         if restful then events:RegisterEvent("PLAYER_UPDATE_RESTING") else events:UnregisterEvent("PLAYER_UPDATE_RESTING") end
     end
-    local inside, resting = IsInInstance(), restful and IsResting()
-    if IsSecret(resting) then resting = false end
-    local watch = on and self.faction and not (IsSecret(inside) or inside or resting) or false
     local zone = GetRealZoneText()
     self.zoneName = not IsSecret(zone) and type(zone) == "string" and zone ~= "" and zone or nil
+    local subWatch = restful and self.zoneName ~= nil and NEUTRAL_ZONES[self.zoneName] == true
+    if events and subWatch ~= (self.subWatch or false) then
+        self.subWatch = subWatch
+        if subWatch then events:RegisterEvent("ZONE_CHANGED") else events:UnregisterEvent("ZONE_CHANGED") end
+    end
+    self.inTown = subWatch and InNeutralSubzone() or false
+    local inside = IsInInstance()
+    local resting = restful and (self.inTown or InSafeZone(self.zoneName)) or false
+    local watch = on and self.faction and not (IsSecret(inside) or inside or resting) or false
     local casts = watch and p.stealth or false
     if events and casts ~= (self.casts or false) then
         self.casts = casts
@@ -568,6 +627,11 @@ ns.Listen(E, { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_E
         if not self:IsEnabled() then self.events:UnregisterEvent(event) end
         return
     end
+    if event == "ZONE_CHANGED" then
+        local town = InNeutralSubzone()
+        if town == (self.inTown or false) then return end
+        return self:Arrive()
+    end
     if event == "PLAYER_ENTERING_WORLD" and self.watching then
         -- Nameplates don't all say they went across a loading screen.
         local slots = self.slots
@@ -577,7 +641,8 @@ ns.Listen(E, { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_E
             if slots[i] then slots[i].plates = 0 end
         end
         self:Arrive()
-        return self:Scan()
+        if self.watching then return self:Scan() end
+        return
     end
     self:Arrive()
 end)
@@ -591,7 +656,7 @@ function E:OnListen()
 end
 
 function E:OnUnlisten()
-    self.restful, self.casts = false, false
+    self.restful, self.subWatch, self.inTown, self.casts = false, false, false, false
     self:Apply()
     if self.ticker then self.ticker:Cancel(); self.ticker = nil end
     -- The rows' buttons can't be hidden in a fight: they are when it ends.
