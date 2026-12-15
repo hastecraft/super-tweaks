@@ -979,24 +979,59 @@ function HST:SetNotesDot(on)
     if on then self.db.global.notesDot = nil else self.db.global.notesDot = false end
 end
 
--- Whether this account has yet to open the newest patch notes (saved account-wide, by version).
+-- Major.minor series ("7.0.1" -> "7.0"): patch releases fold into their minor release in game and don't re-blink the
+-- New Patch Dot, while HST.patchNotes keeps each X.Y.Z entry for CHANGELOG.md and per-tag release notes.
+local function MinorSeries(version)
+    return version and version:match("^(%d+%.%d+)") or version
+end
+
+local function AppendNotes(dst, src)
+    if not src or #src == 0 then return dst end
+    dst = dst or {}
+    for i = 1, #src do dst[#dst + 1] = src[i] end
+    return dst
+end
+
+local function MergeSeries(notes, first, last)
+    if first == last then return notes[first] end
+    local head = notes[first]
+    local merged = { version = head.version, date = head.date }
+    for i = first, last do
+        local entry = notes[i]
+        if not merged.summary and entry.summary then merged.summary = entry.summary end
+        merged.highlights = AppendNotes(merged.highlights, entry.highlights)
+        for _, kind in ipairs(HST.patchNoteKinds) do
+            merged[kind.key] = AppendNotes(merged[kind.key], entry[kind.key])
+        end
+    end
+    return merged
+end
+
+-- Whether this account has yet to open the newest major/minor release's notes (saved account-wide, by X.Y series).
 function HST:HasUnseenNotes()
     local latest = self.patchNotes[1]
-    return latest ~= nil and self.db.global.notesSeen ~= latest.version
+    if not latest then return false end
+    local seen = self.db.global.notesSeen
+    return not seen or MinorSeries(seen) ~= MinorSeries(latest.version)
 end
 
 function HST:MarkNotesSeen()
     local latest = self.patchNotes[1]
-    if latest then self.db.global.notesSeen = latest.version end
+    if latest then self.db.global.notesSeen = MinorSeries(latest.version) end
 end
 
--- The patch notes page, built the first time the settings window shows it: one "release" per entry, drawn by the
--- settings window (Settings/Panel.lua), which puts the New Patch Dot switch in the page's header.
+-- The patch notes page, built the first time the settings window shows it: one "release" per X.Y minor series (patch
+-- releases folded in), drawn by Settings/Panel.lua, which puts the New Patch Dot switch in the page's header.
 function HST:PatchNotesOptions()
     if self.patchNotesOptions then return self.patchNotesOptions end
-    local args = {}
-    for i, entry in ipairs(self.patchNotes) do
-        args["v" .. i] = { type = "release", order = i, index = i, release = entry }
+    local args, notes, n = {}, self.patchNotes, #self.patchNotes
+    local i, order = 1, 0
+    while i <= n do
+        local series, last = MinorSeries(notes[i].version), i
+        while last < n and MinorSeries(notes[last + 1].version) == series do last = last + 1 end
+        order = order + 1
+        args["v" .. order] = { type = "release", order = order, index = order, release = MergeSeries(notes, i, last) }
+        i = last + 1
     end
     self.patchNotesOptions = { type = "group", name = "Patch Notes", args = args }
     return self.patchNotesOptions

@@ -1005,8 +1005,8 @@ function R:CreateWindow()
     f.header:SetScript("OnEnter", function() f.titleBg:SetColorTexture(1, 1, 1, 0.1) end)
     f.header:SetScript("OnLeave", function() f.titleBg:SetColorTexture(1, 1, 1, 0.05) end)
     f:SetScript("OnUpdate", OnUpdate)
-    -- Escape closes it, as it does the game's windows.
-    f:SetScript("OnHide", function() if R.mode then R:Close() end end)
+    -- Escape closes it, as it does the game's windows. Hidden with the whole UI (Alt+Z, cinematic), keep it open.
+    f:SetScript("OnHide", function() if not f:IsShown() and R.mode then R:Close() end end)
     if UISpecialFrames then table.insert(UISpecialFrames, f:GetName()) end
     Style(f, self.db.profile)
     self.frame = f

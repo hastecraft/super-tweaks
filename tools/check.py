@@ -49,7 +49,46 @@ def toc_version(text):
     return match.group(1) if match else None
 
 
+CACHE_CMP = re.compile(r'\b([a-z]\w*)\.([a-z]\w*)\s*~=\s*[\w\.]+')
+CACHE_SKIP_OBJ = {'p', 'self', 'db', 'info', 'item', 'row', 'entry', 'record', 'slot', 'saved', 'old', 'was', 'cur', 'job', 'theirs'}
+CACHE_SKIP_FIELD = {'mode', 'state', 'kind', 'type', 'key', 'id', 'name', 'link', 'slot', 'index', 'count', 'size', 'width', 'height', 'map', 'faction', 'standing'}
+
+
+def check_lua_guards(addon):
+    """Static guards for known WoW/Lua pitfalls across addon Lua files (outside Libs)."""
+    for path in sorted(addon.rglob('*.lua')):
+        inside = path.relative_to(addon)
+        if inside.parts[0] == 'Libs':
+            continue
+        name = path.relative_to(PROJECT).as_posix()
+        lines = path.read_text(encoding='utf-8-sig').splitlines()
+        for lineno, line in enumerate(lines, 1):
+            code = line.split('--', 1)[0]
+            s = code.strip()
+            if '^%s*(.-)%s*$' in code:
+                error(f'{name}:{lineno}: use ns.Trim() instead of "^%s*(.-)%s*$" (backtracks quadratically on spaces)',
+                      name)
+            if 'CalculateTotalNumberOfFreeBagSlots' in code:
+                error(f'{name}:{lineno}: use ns.FreeRegularBagSlots() instead of CalculateTotalNumberOfFreeBagSlots '
+                      '(which includes specialty bags)', name)
+            if 'C_Macro.' in code and 'C_Macro and' not in code:
+                ctx = ' '.join(lines[max(0, lineno - 3):lineno])
+                if 'if C_Macro' not in ctx and 'not C_Macro' not in ctx:
+                    error(f'{name}:{lineno}: guard optional C_Macro with `C_Macro and C_Macro.*`', name)
+            if 'SetScript("OnHide"' in code and (':Close()' in code or 'CloseLoot()' in code):
+                if 'IsShown()' not in code:
+                    error(f'{name}:{lineno}: OnHide tearing down a window must guard `IsShown()` (Alt+Z / cinematics)', name)
+            if s.startswith('if ') and s.endswith(' then') and '~=' in s and ' return' not in s:
+                block = '\n'.join(lines[lineno:min(len(lines), lineno + 10)])
+                for obj, field in CACHE_CMP.findall(s):
+                    if obj in CACHE_SKIP_OBJ or field in CACHE_SKIP_FIELD:
+                        continue
+                    if re.search(rf'\b{obj}\.\w+\s*=', block) and not re.search(rf'\b{obj}\.{field}\b[^~=\n]*=', block):
+                        error(f'{name}:{lineno}: dirty-check `{obj}.{field} ~=` is never updated in its branch', name)
+
+
 def main():
+    check_lua_guards(ADDON)
     try:
         loaded = set(toc_files(ADDON))
     except AssertionError as missing:

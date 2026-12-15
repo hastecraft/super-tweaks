@@ -35,19 +35,11 @@ local function SoundFile(name)
     return file
 end
 
-local soundMenu
+local soundCache, SOUND_OPTS = { count = -1 }, { auraSounds = true }
 local function SoundChoices()
-    local names = HST.LSM:List("sound") or {}
-    if soundMenu and soundMenu.count == #names then return soundMenu end
-    soundMenu = { count = #names, values = {}, sorting = {} }
-    local function add(name)
-        if soundMenu.values[name] or name == "None" then return end
-        soundMenu.values[name] = name
-        soundMenu.sorting[#soundMenu.sorting + 1] = name
-    end
-    for _, choice in ipairs(ns.AuraSounds and ns.AuraSounds.SOUNDS or {}) do add(choice[1]) end
-    for _, name in ipairs(names) do add(name) end
-    return soundMenu
+    local _, order = ns.SoundMenu(soundCache, SOUND_OPTS)
+    soundCache.sorting = order
+    return soundCache
 end
 
 local lastSound = 0

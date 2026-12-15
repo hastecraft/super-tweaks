@@ -316,7 +316,11 @@ local function Release(f, index)
             if live[i] == f then index = i; break end
         end
     end
-    if index then table.remove(live, index) end
+    if index then
+        local last = #live
+        live[index] = live[last]
+        live[last] = nil
+    end
     local free = f.onWorld and worldPool or pool
     free[#free + 1] = f
 end

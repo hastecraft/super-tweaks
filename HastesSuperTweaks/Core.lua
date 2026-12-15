@@ -612,6 +612,59 @@ HST.links = {
 ns.IsSecret = issecretvalue or function() return false end
 local IsSecret = ns.IsSecret
 
+-- Secret-safe reads of a number or non-empty string from a game API.
+function ns.Number(value)
+    if IsSecret(value) or type(value) ~= "number" then return nil end
+    return value
+end
+
+function ns.Text(value)
+    if IsSecret(value) or type(value) ~= "string" or value == "" then return nil end
+    return value
+end
+
+-- Free slots across regular bags (excluding quivers, ammo pouches, soul/profession/reagent bags).
+function ns.FreeRegularBagSlots()
+    local free = 0
+    for bag = 0, NUM_BAG_SLOTS or 4 do
+        local count, family = C_Container.GetContainerNumFreeSlots(bag)
+        if (family or 0) == 0 then free = free + (count or 0) end
+    end
+    return free
+end
+
+-- Builds a cached sound dropdown list (values, order) from optional leading entries, SOUNDKIT pairs ({ key, label }),
+-- AuraSounds' built-in sounds, LibSharedMedia sounds, and optional trailing entries. Rebuilds only when LSM grows.
+function ns.SoundMenu(cache, opts)
+    local names = HST.LSM:List("sound") or {}
+    if cache.count == #names then return cache.values, cache.order end
+    local values, order = {}, {}
+    local function add(key, label)
+        if key == "None" or values[key] then return end
+        values[key] = label or key
+        order[#order + 1] = key
+    end
+    if opts and opts.first then
+        for _, entry in ipairs(opts.first) do add(entry[1], entry[2]) end
+    end
+    if opts and opts.gameSounds and SOUNDKIT then
+        for _, sound in ipairs(opts.gameSounds) do
+            if SOUNDKIT[sound[1]] then add(sound[1], sound[2]) end
+        end
+    end
+    if opts and opts.auraSounds and ns.AuraSounds and ns.AuraSounds.SOUNDS then
+        for _, choice in ipairs(ns.AuraSounds.SOUNDS) do add(choice[1], choice[1]) end
+    end
+    for _, name in ipairs(names) do
+        if name ~= "" then add(name, name) end
+    end
+    if opts and opts.last then
+        for _, entry in ipairs(opts.last) do add(entry[1], entry[2]) end
+    end
+    cache.count, cache.values, cache.order = #names, values, order
+    return values, order
+end
+
 -- Character names. On WoW Forever every character has a first name and a surname, unique across the region: the
 -- game gives the surname where other clients give a realm (UnitName's second return), shows "First Surname" and also
 -- takes "First-Surname". On other clients "Name-Realm" names a character on another realm.

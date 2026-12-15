@@ -82,22 +82,8 @@ end
 
 -- The sound menu's choices (key = name) and order. Media is never unregistered, so it changes only as sounds are added.
 local choices = { count = -1 }
-local function SoundChoices()
-    local names = HST.LSM:List("sound") or {}
-    if choices.count ~= #names then
-        local values, order = { Lightsaber = "Lightsaber" }, { "Lightsaber" }
-        for _, sound in ipairs(GAME_SOUNDS) do
-            if SOUNDKIT and SOUNDKIT[sound[1]] then values[sound[1]] = sound[2]; order[#order + 1] = sound[1] end
-        end
-        for _, name in ipairs(names) do
-            if name ~= "None" and name ~= "" and not values[name] then values[name] = name; order[#order + 1] = name end
-        end
-        values[CUSTOM] = "A file of your own"
-        order[#order + 1] = CUSTOM
-        choices.count, choices.values, choices.order = #names, values, order
-    end
-    return choices.values, choices.order
-end
+local SOUND_OPTS = { first = { { "Lightsaber", "Lightsaber" } }, gameSounds = GAME_SOUNDS, last = { { CUSTOM, "A file of your own" } } }
+local function SoundChoices() return ns.SoundMenu(choices, SOUND_OPTS) end
 
 -- Play sample: the chosen sound, stopping the one played before.
 function W:Sample()

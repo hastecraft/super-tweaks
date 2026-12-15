@@ -7,21 +7,25 @@ local MONEY_SLOT = Enum and Enum.LootSlotType and Enum.LootSlotType.Money or 2
 local Configure, Money = ns.Configure, ns.Money
 local GetCount = C_Item and C_Item.GetItemCount or GetItemCount
 
--- When a modifier key last went up or down, watched while a loot module is on.
-local lastModifier = -math.huge
+-- When the auto loot toggle key was last released, watched while a loot module is on.
+local lastToggleRelease = -math.huge
 local modifiers, watchers = CreateFrame("Frame"), {}
-modifiers:SetScript("OnEvent", function() lastModifier = GetTime() end)
+modifiers:SetScript("OnEvent", function(_, _, key, down)
+    if down ~= 0 or type(key) ~= "string" then return end
+    local toggle = GetModifiedClick and GetModifiedClick("AUTOLOOTTOGGLE") or "SHIFT"
+    if toggle ~= "NONE" and key:find(toggle, 1, true) then lastToggleRelease = GetTime() end
+end)
 local function WatchModifiers(module, on)
     watchers[module] = on or nil
     if next(watchers) then modifiers:RegisterEvent("MODIFIER_STATE_CHANGED") else modifiers:UnregisterAllEvents() end
 end
 
 -- Whether loot is being taken automatically. The game occasionally reports auto loot as looting by hand, so
--- Auto Loot being on without the auto loot key held counts too, except right after a modifier key changed: letting
--- go of the key you held to look first can come before the loot arrives, and then the game's answer stands.
+-- Auto Loot being on without the auto loot key held counts too, except right after the auto loot key was released:
+-- letting go of the key you held to look first can come before the loot arrives, and then the game's answer stands.
 local function IsAutoLoot(autoLoot)
     if autoLoot == true then return true end
-    if autoLoot == false and GetTime() - lastModifier < 1 then return false end
+    if autoLoot == false and GetTime() - lastToggleRelease < 0.4 then return false end
     return GetCVarBool("autoLootDefault") and not IsModifiedClick("AUTOLOOTTOGGLE") or false
 end
 
@@ -154,6 +158,8 @@ end
 -- loot window.
 function F:TakeAll(session)
     if not session or session ~= self.session or session.stopped or not self:IsEnabled() then return end
+    local loot = ns.LootWindow
+    if loot and loot:IsEnabled() and not loot.blizzard then loot:PrepareAutoLoot() end
     local threshold = MasterLooter() and GetLootThreshold and GetLootThreshold()
     for slot = 1, GetNumLootItems() do
         if not session[slot] and LootSlotHasItem(slot) then
@@ -987,6 +993,7 @@ end
 
 -- Loot in the open window, by slot: what GetLootSlotInfo says, kept so cleared slots can still be named.
 L.slots, L.notices, L.noticeMoney = {}, {}, 0
+L.slotNotified, L.chatNotified = {}, {}
 
 function L:ReadSlot(slot)
     local icon, name, quantity, _, quality, locked, isQuestItem, questID, _, isCoin = GetLootSlotInfo(slot)
@@ -1007,8 +1014,18 @@ function L:Capture(missing)
     local slots = self.slots
     for slot = 1, GetNumLootItems() do
         local read = missing and slots[slot]
-        if LootSlotHasItem(slot) and not (read and (read.link or read.coin)) then slots[slot] = self:ReadSlot(slot) end
+        if LootSlotHasItem(slot) and not (read and (read.link or read.coin)) then
+            local item = self:ReadSlot(slot)
+            if item then slots[slot] = item end
+        end
     end
+end
+
+-- Ensures this module has started an auto loot session and read the slots before Fast Loot empties them.
+function L:PrepareAutoLoot()
+    self:Start(true)
+    self.session.auto = true
+    self:Capture(true)
 end
 
 -- What's still in the loot window, in slot order, and the money in it for the bottom line.
@@ -1074,6 +1091,7 @@ function L:ShowManual(items, money)
     local auto = self.session ~= nil and self.session.auto
     local flash = not shown and (self.mode == "notices" or auto)
     self.mode, self.money = auto and "leftovers" or "loot", money
+    if self.session then self.session.auto = false end
     wipe(self.notices)
     self.noticeMoney = 0
     -- Already up with loot to take (only this puts it there), the window is set as it needs.
@@ -1365,7 +1383,11 @@ local EVENTS = { "LOOT_READY", "LOOT_OPENED", "LOOT_SLOT_CLEARED", "LOOT_SLOT_CH
     "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "PARTY_LOOT_METHOD_CHANGED", "GROUP_ROSTER_UPDATE" }
 -- Listened to only while a loot session lasts: away from loot, money changes with every sale and repair, and errors
 -- arrive with every ability that isn't ready.
-local SESSION_EVENTS = { "PLAYER_MONEY", "UI_ERROR_MESSAGE" }
+local SESSION_EVENTS = { "PLAYER_MONEY", "UI_ERROR_MESSAGE", "CHAT_MSG_LOOT" }
+local LOOT_SELF = (LOOT_ITEM_SELF or "You receive loot: %s."):match("^(.-)%%s")
+local QUEST_CLASS = Enum and Enum.ItemClass and Enum.ItemClass.Questitem or 12
+local GetInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
+local GetIcon = C_Item and C_Item.GetItemIconByID or GetItemIcon
 
 -- Which window loots: the game's own while this module is off, and while you're the master looter (the game's master
 -- loot menus are built on its window and read the item you clicked from it), else this one. Loot the game's window is
@@ -1420,14 +1442,55 @@ end
 -- A loot session lasts from opening loot until a moment after it closes, for money that arrives late.
 function L:Start(auto)
     if self.session and self.session.open then return end
-    self.session = { open = true, auto = auto, money = GetMoney() }
+    local money = GetMoney()
+    local prev = self.session
+    if prev and prev.auto and money > prev.money then self:NotifyMoney(money - prev.money) end
+    self.session = { open = true, auto = auto, money = money }
     wipe(self.slots)
     for _, event in ipairs(SESSION_EVENTS) do self.events:RegisterEvent(event) end
 end
 
 function L:EndSession()
     self.session = nil
+    wipe(self.slotNotified)
+    wipe(self.chatNotified)
     for _, event in ipairs(SESSION_EVENTS) do self.events:UnregisterEvent(event) end
+end
+
+-- Fallback when an auto-looted item arrives in chat without LOOT_SLOT_CLEARED (or before its slot was captured).
+function L:NotifyFromChat(message)
+    if not LOOT_SELF or ns.IsSecret(message) or type(message) ~= "string" then return end
+    if message:find(LOOT_SELF, 1, true) ~= 1 then return end
+    local link = message:match("(|c.-|Hitem:.-|h|r)") or message:match("(|Hitem:.-|h%[.-%]|h)")
+    if not link then return end
+    local id = tonumber(link:match("item:(%d+)"))
+    if not id then return end
+    local quantity = tonumber(message:match("|h|rx(%d+)")) or tonumber(message:match("|hx(%d+)")) or 1
+    local seen = self.slotNotified[id] or 0
+    if seen > 0 then
+        local matched = math.min(seen, quantity)
+        self.slotNotified[id] = seen - matched
+        quantity = quantity - matched
+        if quantity <= 0 then return end
+    end
+    self.chatNotified[id] = (self.chatNotified[id] or 0) + quantity
+    local name, _, quality, _, _, _, _, _, _, icon, price, classID
+    if GetInfo then name, _, quality, _, _, _, _, _, _, icon, price, classID = GetInfo(link) end
+    if not name then name = link:match("%[(.-)%]") end
+    if not icon then icon = GetIcon and GetIcon(id) or 134400 end
+    if not quality then
+        local getQuality = C_Item and C_Item.GetItemQualityByID
+        quality = getQuality and getQuality(id) or 1
+    end
+    self:Notify({
+        icon = icon,
+        name = name,
+        quantity = quantity,
+        quality = quality,
+        quest = classID == QUEST_CLASS,
+        link = link,
+        price = type(price) == "number" and price or nil,
+    })
 end
 
 -- While auto looting, what's still there once looting stalls or fails (bags full, items being rolled on) is shown
@@ -1461,29 +1524,54 @@ function L:OnEvent(event, arg, message)
     if (event == "LOOT_READY" or event == "LOOT_OPENED") and self.blizzard then
         return -- the game's own window has this loot
     elseif event == "LOOT_READY" then
-        self:Start(IsAutoLoot(arg))
+        local auto = IsAutoLoot(arg)
+        self:Start(auto)
+        if auto then self.session.auto = true end
         self:Capture()
     elseif event == "LOOT_OPENED" then
         local auto = IsAutoLoot(arg)
         self:Start(auto)
-        self.session.auto = auto
+        if auto then self.session.auto = true else auto = self.session.auto end
         self:Capture(true)
         LootSound(message) -- the second argument says whether the loot came from an item
         -- Loot opened by hand with nothing to show is closed, so it isn't left open unseen.
         if auto then self:CheckLeft(self.STALL) elseif not self:ShowManual() then CloseLoot() end
     elseif event == "LOOT_SLOT_CHANGED" then
-        if LootSlotHasItem(arg) then self.slots[arg] = self:ReadSlot(arg) end
+        if LootSlotHasItem(arg) then
+            local item = self:ReadSlot(arg)
+            if item then self.slots[arg] = item end
+        end
         if LOOTING[self.mode] then self:ShowManual() end
     elseif event == "LOOT_SLOT_CLEARED" then
         local item = self.slots[arg]
         self.slots[arg] = nil
         local session = self.session
-        if item and session and session.auto and not item.locked and not item.coin then self:Notify(item) end
-        if session and session.auto and session.open and not LOOTING[self.mode] then self:CheckLeft(self.STALL) end
-        if LOOTING[self.mode] then
+        -- A slot cleared while the manual window isn't even open was taken automatically.
+        if session and not LOOTING[self.mode] then
+            session.auto = true
+            if item and not item.locked and not item.coin then
+                local id = item.link and tonumber(item.link:match("item:(%d+)"))
+                local qty = item.quantity or 1
+                local seen = id and self.chatNotified[id] or 0
+                if seen > 0 then
+                    local matched = math.min(seen, qty)
+                    self.chatNotified[id] = seen - matched
+                    qty = qty - matched
+                end
+                if qty > 0 then
+                    if id then self.slotNotified[id] = (self.slotNotified[id] or 0) + qty end
+                    if qty ~= (item.quantity or 1) then item.quantity = qty end
+                    self:Notify(item)
+                end
+            end
+            if session.open then self:CheckLeft(self.STALL) end
+        elseif LOOTING[self.mode] then
             local items, money = self:Remaining()
             if #items == 0 and not money then self:HideWindow() else self:ShowManual(items, money) end
         end
+    elseif event == "CHAT_MSG_LOOT" then
+        local session = self.session
+        if session and session.auto and not LOOTING[self.mode] then self:NotifyFromChat(arg) end
     elseif event == "LOOT_CLOSED" then
         -- The game's window has closed the loot it kept (see SyncLootFrame): this one takes over once it has.
         if self.takeOver then C_Timer.After(0, function() if self.takeOver and self:IsEnabled() then self:SyncLootFrame() end end) end
@@ -1538,6 +1626,8 @@ function L:OnUnlisten()
     self:UpdateEditMode(false)
     if self.window then self:HideWindow() end
     self.session, self.watchingBags = nil, nil -- their events went with the rest
+    wipe(self.slotNotified)
+    wipe(self.chatNotified)
 end
 
 ---------------------------------------------------------------------------

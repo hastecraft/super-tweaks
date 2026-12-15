@@ -80,22 +80,8 @@ end
 
 -- The sound menus' choices (key = name) and order: none, the game's sounds this client has, then LibSharedMedia's.
 -- Media is never unregistered, so the lists only change when more sounds are registered.
-local choices = { count = -1 }
-local function SoundChoices()
-    local names = HST.LSM:List("sound") or {}
-    if choices.count ~= #names then
-        local values, order = { [""] = "None" }, { "" }
-        for _, sound in ipairs(GAME_SOUNDS) do
-            if SOUNDKIT and SOUNDKIT[sound[1]] then values[sound[1]] = sound[2]; order[#order + 1] = sound[1] end
-        end
-        for _, name in ipairs(names) do
-            -- LibSharedMedia's own "None" is the first choice already.
-            if name ~= "None" and name ~= "" and not values[name] then values[name] = name; order[#order + 1] = name end
-        end
-        choices.count, choices.values, choices.order = #names, values, order
-    end
-    return choices.values, choices.order
-end
+local choices, SOUND_OPTS = { count = -1 }, { first = { { "", "None" } }, gameSounds = GAME_SOUNDS }
+local function SoundChoices() return ns.SoundMenu(choices, SOUND_OPTS) end
 
 -- A sound setting's choice as the menu names it; a sound from an addon that's gone keeps its name.
 local function SoundName(key) return (SoundChoices())[key] or key end

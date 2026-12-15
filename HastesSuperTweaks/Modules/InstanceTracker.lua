@@ -326,15 +326,7 @@ function I:Live()
     return run, run.d + (GetTime() - self.since)
 end
 
-local function Number(value)
-    if IsSecret(value) or type(value) ~= "number" then return nil end
-    return value
-end
-
-local function Text(value)
-    if IsSecret(value) or type(value) ~= "string" or value == "" then return nil end
-    return value
-end
+local Number, Text = ns.Number, ns.Text
 
 -- Runs the game closed inside (a crash, a logout in the instance) never saw you leave: they end where they were last
 -- seen, unless this login is back inside one (Enter continues it).
@@ -925,7 +917,7 @@ end
 
 -- /hit and /hst instances open or close the window; with "settings", the settings.
 local function Command(rest)
-    rest = (rest or ""):lower():match("^%s*(.-)%s*$")
+    rest = ns.Trim((rest or ""):lower())
     if rest == "settings" then return HST:OpenSettings("InstanceTracker") end
     I:Toggle()
 end

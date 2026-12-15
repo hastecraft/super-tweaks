@@ -78,7 +78,9 @@ function Mixin:CreateSelection()
     end)
     s:SetScript("OnDragStart", function() self:BeginEditDrag() end)
     s:SetScript("OnDragStop", function() self:EndEditDrag(); paint(s:IsMouseOver() and SELECTED or HIGHLIGHT) end)
+    s:SetScript("OnHide", function() self:EndEditDrag(); paint(HIGHLIGHT) end)
     s:SetScript("OnMouseUp", function(_, button) if button == "RightButton" then HST:OpenSettings(self:GetName()) end end)
+    self.dragStep = function() self:UpdateEditDrag() end
 end
 
 -- Follows the cursor ourselves instead of StartMoving so the frame can snap while it moves.
@@ -88,7 +90,7 @@ function Mixin:BeginEditDrag()
     local x, y = self:GetPosition()
     self.editDrag = { x = x, y = y, grabX = cursorX / scale - x, grabY = cursorY / scale - y }
     ns.Widgets.HideTooltip(self.selection)
-    self.selection:SetScript("OnUpdate", function() self:UpdateEditDrag() end)
+    self.selection:SetScript("OnUpdate", self.dragStep)
 end
 
 function Mixin:UpdateEditDrag()

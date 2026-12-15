@@ -115,7 +115,7 @@ local function NewListWith(name)
     K.Dialog({ title = "New list", input = "List name", confirm = "Create", confirmDisabled = true,
         onInput = function(text, dialog) dialog.ok:SetDisabled(text:match("^%s*$") ~= nil) end,
         onConfirm = function(_, text)
-            local list = S.Lists.Create(text:match("^%s*(.-)%s*$"))
+            local list = S.Lists.Create(ns.Trim(text))
             S.Lists.AddItem(list, name)
             K.Toast("Added to " .. list.name)
         end })

@@ -793,7 +793,7 @@ function T:HookTooltip()
     if tip:HasScript("OnTooltipCleared") then tip:HookScript("OnTooltipCleared", function() self:Clear() end) end
     tip:HookScript("OnHide", function() self:Clear(); self:Watch(nil) end)
     -- Skins restyle the border when the tooltip shows, after the unit is set.
-    tip:HookScript("OnShow", function() if self.unit then self:UpdateBorder() end end)
+    tip:HookScript("OnShow", function() if self:IsEnabled() and self.unit then self:UpdateBorder() end end)
 end
 
 -- Roster updates only mark the guild notes stale (see GuildNotes), and what was read about the unit shown (its rank

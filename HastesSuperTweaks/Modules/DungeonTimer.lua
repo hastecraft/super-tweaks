@@ -149,15 +149,7 @@ local WINGS = {
 }
 local pending = {} -- [itemID] = count looted of an item the game hasn't loaded yet, waiting for its price
 
-local function Number(value)
-    if IsSecret(value) or type(value) ~= "number" then return nil end
-    return value
-end
-
-local function Text(value)
-    if IsSecret(value) or type(value) ~= "string" or value == "" then return nil end
-    return value
-end
+local Number, Text = ns.Number, ns.Text
 
 -- Reads a map's bosses from the game's table: self.bosses { { name, key }, ... } in order, self.byID
 -- { [encounterID] = key }, self.byName { [name] = key } and self.names { [key] = name }.
@@ -699,7 +691,7 @@ function D:SyncTargets()
     local resized = t.width ~= p.width or t.look ~= look.version
     t.look = look.version
     if resized or t.x ~= p.x or t.y ~= p.y or t.scale ~= p.scale then
-        t.x, t.y, t.width = p.x, p.y, p.width
+        t.x, t.y, t.width, t.scale = p.x, p.y, p.width, p.scale
         PlaceFrame(t, p)
         t:SetWidth(p.width)
     end
