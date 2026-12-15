@@ -1474,8 +1474,11 @@ function L:NotifyFromChat(message)
         if quantity <= 0 then return end
     end
     self.chatNotified[id] = (self.chatNotified[id] or 0) + quantity
-    local name, _, quality, _, _, _, _, _, _, icon, price, classID
-    if GetInfo then name, _, quality, _, _, _, _, _, _, icon, price, classID = GetInfo(link) end
+    local name, quality, icon, price, classID
+    if GetInfo then
+        local n, _, q, _, _, _, _, _, _, ic, pr, cid = GetInfo(link)
+        name, quality, icon, price, classID = n, q, ic, pr, cid
+    end
     if not name then name = link:match("%[(.-)%]") end
     if not icon then icon = GetIcon and GetIcon(id) or 134400 end
     if not quality then
