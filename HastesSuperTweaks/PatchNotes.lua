@@ -16,6 +16,20 @@ local HST = ns.HST
 -- that tweak's settings (its page at path, flashing the setting), so name one when it's about one tweak.
 HST.patchNotes = {
     {
+        version = "6.6.1", date = "2026-12-15",
+        changed = {
+            "Patch Notes: patch releases now fold into their minor release in game so hotfixes don't hide a bigger update's notes, and the New Patch Dot only blinks for major and minor updates.",
+            "Less work in the background for Sell Clutter Automatically, Bag Cleaner, Better Tooltips and Super Auction House.",
+        },
+        fixed = {
+            { "Loot Window: items and money picked up while auto-looting or looting quickly no longer go missing from the loot list.", module = "Loot" },
+            { "Bag Cleaner: bags stay in sync when items move or bags fill up.", module = "BagCleaner" },
+            { "Dungeon Timer: cached boss and wing text updates reliably during a run.", module = "DungeonTimer" },
+            { "Super Auction House: fixed stale item tooltips, watchlist updates and mail tracking edge cases.", module = "SuperAuctionHouse" },
+            "Hiding the UI (Alt+Z) or entering a cinematic no longer closes or resets open addon windows.",
+        },
+    },
+    {
         version = "6.6.0", date = "2026-12-14",
         highlights = {
             { "Lists the enemy players near you and alerts you when one shows up, goes into stealth or is on your Kill on sight list. Click a row to target the player, or right-click it to put them on Kill on sight, ignore them or add a note. It starts off.",

@@ -2,6 +2,21 @@
 
 Generated from `HastesSuperTweaks/PatchNotes.lua` by `tools/changelog.py`; don't edit it by hand. The same notes show in game: click the version beside the settings window's title.
 
+## 6.6.1 (2026-12-15)
+
+### Changes
+
+- Patch Notes: patch releases now fold into their minor release in game so hotfixes don't hide a bigger update's notes, and the New Patch Dot only blinks for major and minor updates.
+- Less work in the background for Sell Clutter Automatically, Bag Cleaner, Better Tooltips and Super Auction House.
+
+### Bug Fixes
+
+- Loot Window: items and money picked up while auto-looting or looting quickly no longer go missing from the loot list.
+- Bag Cleaner: bags stay in sync when items move or bags fill up.
+- Dungeon Timer: cached boss and wing text updates reliably during a run.
+- Super Auction House: fixed stale item tooltips, watchlist updates and mail tracking edge cases.
+- Hiding the UI (Alt+Z) or entering a cinematic no longer closes or resets open addon windows.
+
 ## 6.6.0 (2026-12-14)
 
 ### Enemy Alerter
