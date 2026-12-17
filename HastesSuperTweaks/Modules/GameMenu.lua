@@ -68,12 +68,30 @@ end
 
 local function Menu() return _G.GameMenuFrame end
 
+function M:WaitCombat(action)
+    self.pending = action
+    if not self.waiter then
+        self.waiter = CreateFrame("Frame")
+        self.waiter:SetScript("OnEvent", function(frame)
+            frame:UnregisterEvent("PLAYER_REGEN_ENABLED")
+            local todo = M.pending
+            M.pending = nil
+            if todo == "apply" then M:Apply()
+            elseif todo == "place" then M:Place()
+            elseif todo == "restore" then M:Restore() end
+        end)
+    end
+    self.waiter:RegisterEvent("PLAYER_REGEN_ENABLED")
+end
+
 function M:Place()
     local f = Menu()
     if not (f and self:IsEnabled()) then return end
+    if InCombatLockdown() then return self:WaitCombat("place") end
     local p = self.db.profile
+    self.placing = true
     if p.scale ~= 1 or self.scaled then
-        if f:GetScale() ~= p.scale then f:SetScale(p.scale) end
+        if math.abs(f:GetScale() - p.scale) > 0.001 then f:SetScale(p.scale) end
         self.scaled = p.scale ~= 1 or nil
     end
     if p.move and p.x then
@@ -86,6 +104,24 @@ function M:Place()
         f:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
         self.moved = nil
     end
+    self.placing = nil
+end
+
+function M:Restore()
+    local f = Menu()
+    if not f then return end
+    if InCombatLockdown() then return self:WaitCombat("restore") end
+    self.placing = true
+    if self.scaled then
+        f:SetScale(1)
+        self.scaled = nil
+    end
+    if self.moved then
+        f:ClearAllPoints()
+        f:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+        self.moved = nil
+    end
+    self.placing = nil
 end
 
 -- Kept as a center offset from UIParent's center, in UIParent's units, so scaling stays centered in place.
@@ -107,13 +143,23 @@ end
 function M:HookMenu()
     local f = Menu()
     if self.hooked or not f then return end
+    if InCombatLockdown() then return self:WaitCombat("apply") end
     self.hooked = true
     f:SetMovable(true)
     f:SetClampedToScreen(true)
     f:RegisterForDrag("LeftButton")
     f:HookScript("OnShow", function() if M:IsEnabled() then M:Place() end end)
+    -- Re-apply when Blizzard's UIPanel layout (UpdateScaleForFit / UpdateUIPanelPositions) resets scale or anchor.
+    hooksecurefunc(f, "SetScale", function()
+        if not M.placing and M:IsEnabled() then M:Place() end
+    end)
+    hooksecurefunc(f, "SetPoint", function()
+        if not M.placing and not M.dragging and M:IsEnabled() and M.db.profile.move and M.db.profile.x then
+            M:Place()
+        end
+    end)
     f:HookScript("OnDragStart", function(frame)
-        if M:IsEnabled() and M.db.profile.move then
+        if M:IsEnabled() and M.db.profile.move and not InCombatLockdown() then
             frame:StartMoving()
             M.dragging = true
         end
@@ -143,18 +189,14 @@ end
 function M:OnListen() self:Apply() end
 function M:OnUnlisten()
     local f = Menu()
+    if self.waiter then
+        self.waiter:UnregisterEvent("PLAYER_REGEN_ENABLED")
+        self.pending = nil
+    end
     if not f then return end
     if self.dragging then
         self.dragging = nil
         f:StopMovingOrSizing()
     end
-    if self.scaled then
-        f:SetScale(1)
-        self.scaled = nil
-    end
-    if self.moved then
-        f:ClearAllPoints()
-        f:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
-        self.moved = nil
-    end
+    self:Restore()
 end
