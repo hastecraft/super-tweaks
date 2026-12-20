@@ -228,6 +228,8 @@ local function FillPalette(into, theme)
     closeHover[1], closeHover[2], closeHover[3], closeHover[4] = 0.8, 0.25, 0.15, 0.25
     Fade(made("halo"), into.accent, 0.25)
     Fade(made("navGlow"), into.accent, 0.18)
+    -- A count's pill (W.Badge): the theme's text color, faint, so it reads as part of the surface it sits on.
+    Fade(made("badgeFill"), into.text, 0.07)
     -- The sidebar row under the mouse: the active row's glow in the theme's text color, fainter.
     Fade(made("navHoverGlow"), into.text, 0.09)
     -- The auction house window's quiet structure (S.Kit): the theme's text color at low strength, laid over whichever
@@ -1186,14 +1188,26 @@ table.insert(themed, 1, function() for i = 1, #boxes do boxes[i]:Shape() end end
 function W.Corner() return W.theme.round and BOX_RADIUS or 1 end
 
 -- A count in a small pill, as the sidebar shows them. SetText("") or nil hides it, the first call included.
-local BADGE_H, BADGE_PAD = 14, 5
+-- b:SetActive(on) gives it the accent, for the row that's chosen.
+local BADGE_H, BADGE_PAD = 16, 7
 function W.Badge(parent)
     local b = CreateFrame("Frame", nil, parent)
     b:SetHeight(BADGE_H)
-    W.Round(b)(C.trackOff)
+    b.fill = W.Round(b)
+    b.fill(C.badgeFill)
     b.label = W.Text(b, "GameFontNormalSmall", C.muted, "CENTER")
+    -- Flat: a drop shadow smears figures this small.
+    b.label:SetShadowOffset(0, 0)
     b.label:SetPoint("CENTER", 0, 0)
     b.text = false -- no text set yet
+    b.active = false
+    function b:SetActive(on)
+        on = on == true
+        if on == self.active then return end
+        self.active = on
+        self.fill(on and C.accentWash or C.badgeFill)
+        W.Paint(self.label, on and C.accent or C.muted)
+    end
     function b:SetText(text)
         if text == self.text then return end
         self.text = text

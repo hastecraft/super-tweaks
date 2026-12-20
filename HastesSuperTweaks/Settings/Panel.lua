@@ -1854,7 +1854,8 @@ local function NavButton(parent)
     b.label = W.Text(b, "GameFontNormal", C.text)
     b.label:SetWordWrap(false)
     b.label:SetPoint("LEFT", 16, 0)
-    b.label:SetPoint("RIGHT", -46, 0)
+    -- Clear of the count, "22/73" at its widest.
+    b.label:SetPoint("RIGHT", -56, 0)
     b.count = W.Badge(b)
     b.count:SetPoint("RIGHT", -8, 0)
     b:SetScript("OnEnter", function(self)
@@ -1873,6 +1874,7 @@ local function NavButton(parent)
         local on = entry.selected == true
         local color = entry.selected and C.bright or C.text
         if color ~= self.labelColor then self.labelColor = color; W.Paint(self.label, color) end
+        self.count:SetActive(on)
         if on then
             if P.navHoverTarget == self then PlaceNavHover(nil) end
             if P.navActiveTarget ~= self then PlaceNavActive(self) end
