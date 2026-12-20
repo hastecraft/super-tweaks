@@ -228,6 +228,8 @@ local function FillPalette(into, theme)
     closeHover[1], closeHover[2], closeHover[3], closeHover[4] = 0.8, 0.25, 0.15, 0.25
     Fade(made("halo"), into.accent, 0.25)
     Fade(made("navGlow"), into.accent, 0.18)
+    -- The sidebar row under the mouse: the active row's glow in the theme's text color, fainter.
+    Fade(made("navHoverGlow"), into.text, 0.09)
     -- The auction house window's quiet structure (S.Kit): the theme's text color at low strength, laid over whichever
     -- surface it lands on, so lines and tints keep each theme's temperature. The strengths are a touch above what pure
     -- white would need, since every theme's text is a little dimmer than white.
@@ -2633,7 +2635,8 @@ end
 ---------------------------------------------------------------------------
 -- Standalone window chrome and theme-following controls
 ---------------------------------------------------------------------------
-local HEAD_H, HEAD_BTN = 40, 36
+-- A title-bar button is narrower than it is tall: buttons side by side sit close, each keeping a tall target.
+local HEAD_H, HEAD_BTN, HEAD_BTN_W = 40, 36, 30
 -- The round hover behind a title-bar button: smaller than the button, which keeps its larger target for clicks, so
 -- the hover hugs a 16-unit icon instead of swallowing it.
 local HEAD_DOT = 28
@@ -2736,7 +2739,7 @@ end
 
 local function MakeHeadFrame(parent, hoverColor)
     local b = CreateFrame("Button", nil, parent)
-    b:SetSize(HEAD_BTN, HEAD_BTN)
+    b:SetSize(HEAD_BTN_W, HEAD_BTN)
     b.hoverColor = hoverColor
     b.hover = W.Dot(b, HEAD_DOT, hoverColor)
     b.hover:SetDrawLayer("BACKGROUND")
@@ -3015,7 +3018,7 @@ do
             head.title:SetText(title)
         end
         local close = W.HeadClose(head)
-        close:SetPoint("RIGHT", -4, 0)
+        close:SetPoint("RIGHT", -7, 0)
         close.hstWindow = f
         close:SetScript("OnClick", HideHeadWindow)
         local cog

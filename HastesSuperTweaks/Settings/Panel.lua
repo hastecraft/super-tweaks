@@ -30,7 +30,7 @@ local SIDE_LEAST, SIDE_MOST, TOP_LEAST, TOP_MOST = 260, 380, 92, 192
 -- struck-through logo (over the dimmed preview, or above the title without one).
 local OFF_PAD, OFF_WIDTH, OFF_PREVIEW, OFF_ICON = 20, 460, 190, 56
 -- Round boxes inside cards are a little less round; round hover and selection tints in lists are this round.
-local INNER, TINT, NAV_TINT = { radius = 6 }, { radius = 6 }, { radius = 6, x = 6, top = 1, bottom = 1 }
+local INNER, TINT = { radius = 6 }, { radius = 6 }
 
 -- How the window was left, saved account-wide: size, scale, place, sidebar width and whether previews show.
 local function State()
@@ -1525,9 +1525,10 @@ local function PinButton(parent)
     return b
 end
 
--- The sidebar's active-row glow, in the theme's accent: a gradient where the client draws one, else a flat tint.
-local function PaintNavGlow(tex)
-    local a = C.navGlow
+-- The sidebar's active-row glow, in the theme's accent (or with hover, the grey one of the row under the mouse): a
+-- gradient where the client draws one, else a flat tint.
+local function PaintNavGlow(tex, hover)
+    local a = hover and C.navHoverGlow or C.navGlow
     if tex.SetGradient and CreateColor then
         tex:SetColorTexture(1, 1, 1, 1)
         tex:SetGradient("HORIZONTAL", CreateColor(a[1], a[2], a[3], a[4] or 0.18), CreateColor(a[1], a[2], a[3], 0))
@@ -1603,6 +1604,7 @@ function P:Create()
     -- Single panel-level theme listener: repaints shared nav glow, rounded vs square stripe insets, and theme tile rules.
     W.OnTheme(function()
         if self.navActiveGlow then PaintNavGlow(self.navActiveGlow) end
+        if self.navHoverGlow then PaintNavGlow(self.navHoverGlow, true); W.Paint(self.navHoverBar, C.header) end
         if not self.mode then return end
         self:RefreshNav()
         for _, pg in pairs(self.pages) do pg.width = nil end
@@ -1731,7 +1733,7 @@ function P:CreateTitleBar(f)
     self.titleText = title
     -- Clean minimal header chrome: Cog (Appearance/Settings) + Close only; Scale lives in the clean footer bar.
     local close = W.HeadClose(bar)
-    close:SetPoint("RIGHT", -4, 0)
+    close:SetPoint("RIGHT", -7, 0)
     close:SetScript("OnClick", function() f:Hide() end)
     local cog = W.HeadButton(bar, W.ART .. "Cog", "Appearance & Settings", 16)
     self.cog = cog
@@ -1817,10 +1819,38 @@ local function PlaceNavActive(b)
     end
 end
 
+-- The row under the mouse looks like the active one in grey: a shorter rail and a fainter glow, one pair for the
+-- sidebar like the active row's. Not drawn over the active row itself.
+local function PlaceNavHover(b)
+    local bar, glow = P.navHoverBar, P.navHoverGlow
+    if not bar then
+        if not b then return end
+        local holder = P.navArea and P.navArea.child or b:GetParent()
+        glow = holder:CreateTexture(nil, "BACKGROUND", nil, 1)
+        PaintNavGlow(glow, true)
+        bar = W.Fill(holder, C.header, "ARTWORK")
+        bar:SetWidth(3)
+        P.navHoverGlow, P.navHoverBar = glow, bar
+    end
+    if b then
+        glow:ClearAllPoints()
+        glow:SetPoint("TOPLEFT", b, "TOPLEFT", 3, -1)
+        glow:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", -4, 1)
+        glow:Show()
+        bar:ClearAllPoints()
+        bar:SetPoint("TOPLEFT", b, "TOPLEFT", 0, -8)
+        bar:SetPoint("BOTTOMLEFT", b, "BOTTOMLEFT", 0, 8)
+        bar:Show()
+    else
+        glow:Hide()
+        bar:Hide()
+    end
+    P.navHoverTarget = b
+end
+
 local function NavButton(parent)
     local b = CreateFrame("Button", nil, parent)
     b:SetHeight(NAV_ROW)
-    b.highlight = W.Tint(b, C.hover, NAV_TINT)
     b.label = W.Text(b, "GameFontNormal", C.text)
     b.label:SetWordWrap(false)
     b.label:SetPoint("LEFT", 16, 0)
@@ -1828,12 +1858,12 @@ local function NavButton(parent)
     b.count = W.Badge(b)
     b.count:SetPoint("RIGHT", -8, 0)
     b:SetScript("OnEnter", function(self)
-        if not (self.entry and self.entry.selected == true) then self.highlight:Show() end
+        if not (self.entry and self.entry.selected == true) then PlaceNavHover(self) end
         self.labelColor = C.bright
         W.Paint(self.label, C.bright)
     end)
     b:SetScript("OnLeave", function(self)
-        self.highlight:Hide()
+        if P.navHoverTarget == self then PlaceNavHover(nil) end
         self:Paint()
     end)
     b:SetScript("OnClick", function(self) P:NavClick(self.entry) end)
@@ -1844,7 +1874,7 @@ local function NavButton(parent)
         local color = entry.selected and C.bright or C.text
         if color ~= self.labelColor then self.labelColor = color; W.Paint(self.label, color) end
         if on then
-            self.highlight:Hide()
+            if P.navHoverTarget == self then PlaceNavHover(nil) end
             if P.navActiveTarget ~= self then PlaceNavActive(self) end
         elseif P.navActiveTarget == self then
             PlaceNavActive(nil)

@@ -1715,7 +1715,7 @@ local function BuildHead()
     tag:SetPoint("LEFT", title, "RIGHT", 10, -1)
     tag:SetText("SETUP")
     local close = W.HeadClose(head)
-    close:SetPoint("RIGHT", -4, 0)
+    close:SetPoint("RIGHT", -7, 0)
     close:SetScript("OnClick", function() Welcome:Hide() end)
 
     -- The accent bar along the window's top, and the glint that crosses it.
