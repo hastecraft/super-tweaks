@@ -27,15 +27,6 @@ end
 S.AH_NET = 0.95
 -- The largest price the game accepts, in copper (Blizzard_AuctionData's MAXIMUM_BID_PRICE).
 S.PRICE_MOST = 99999999999
-local floor = math.floor
-
--- value as a whole copper amount between 0 and S.PRICE_MOST; nil for anything that isn't a number (NaN included).
-function S.Copper(value)
-    if type(value) ~= "number" or value ~= value then return nil end
-    if value <= 0 then return 0 end
-    if value >= S.PRICE_MOST then return S.PRICE_MOST end
-    return floor(value + 0.5)
-end
 
 -- S.db.global[name][realm], the realm's part of a store shared between characters. With create it's made when
 -- missing; without, nil until something is saved. Nil too while the game doesn't know the realm yet.
@@ -201,7 +192,8 @@ end
 
 ns.Listen(S, EVENTS, function(self, event, ...)
     if self.info.unavailable then return end
-    if event == "AUCTION_HOUSE_SHOW" then self:AuctionHouseOpened()
+    -- Opening runs on its own: should it fail, the parts below still hear that the auction house opened.
+    if event == "AUCTION_HOUSE_SHOW" then securecallfunction(self.AuctionHouseOpened, self)
     elseif event == "AUCTION_HOUSE_CLOSED" then self:AuctionHouseClosed()
     elseif event == "MERCHANT_SHOW" then self.Prices.ReadMerchant()
     elseif event == "MAIL_SHOW" then self.History.MailOpened()

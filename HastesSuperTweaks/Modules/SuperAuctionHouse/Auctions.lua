@@ -613,7 +613,7 @@ local function AskCancel(e, always)
     if costs and cost > GetMoney() then return Status("Not enough money to cancel.") end
     if always or costs then
         K.Dialog({ title = "Cancel " .. (e.name or "") .. "?",
-            text = costs and ("It costs " .. K.Money(cost) .. ", and you lose the deposit.") or "You lose the deposit.",
+            text = costs and ("It costs " .. K.Money(cost, "exact") .. ", and you lose the deposit.") or "You lose the deposit.",
             confirm = "Cancel auction", cancel = "Keep it", onConfirm = function() DoCancel(e) end })
     else
         DoCancel(e)

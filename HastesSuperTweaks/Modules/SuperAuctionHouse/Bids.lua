@@ -140,10 +140,10 @@ local function AskBid(e)
     local outbid = e.mine == false and "You've been outbid. " or ""
     K.Dialog({
         title = e.link or e.name,
-        text = outbid .. (hasBuyout and ("Buy it for " .. K.Money(buyout) .. "?") or ("Bid " .. K.Money(bid) .. "?")),
+        text = outbid .. (hasBuyout and ("Buy it for " .. K.Money(buyout, "exact") .. "?") or ("Bid " .. K.Money(bid, "exact") .. "?")),
         confirm = hasBuyout and "Buy" or "Bid",
         confirmDisabled = amount > money,
-        extra = (hasBuyout and canBid and bid <= money) and ("Bid " .. K.Money(bid)) or nil,
+        extra = (hasBuyout and canBid and bid <= money) and ("Bid " .. K.Money(bid, "exact")) or nil,
         onExtra = function(dialog)
             N.PlaceBid(e.auctionID, bid)
             dialog:Close()

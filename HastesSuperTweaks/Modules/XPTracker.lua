@@ -938,6 +938,12 @@ local function PaintFills(xp, rested, quest)
     end
 end
 
+-- A redraw starts the fills again from nothing: a sweep still going would read the record it wipes.
+function X:RedrawBars()
+    ns.Widgets.CancelTween(self.bars.xp, "sweep", false)
+    wipe(self.drawn)
+end
+
 local function SweepFills(_, t)
     local drawn = X.drawn
     PaintFills(fill.fromXP + (drawn.xp - fill.fromXP) * t, fill.fromRested + (drawn.rested - fill.fromRested) * t,

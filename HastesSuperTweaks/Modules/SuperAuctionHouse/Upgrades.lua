@@ -178,6 +178,7 @@ local buyState = nil    -- active prefetch / purchase state
 local spentGold = 0
 local lastStatus        -- what the scan or the last purchase is doing, for the bar along the bottom
 local ui                -- the tab's parts, once built
+local Sync              -- at an open auction house the tab hasn't heard of yet: arrives (defined with Arrive)
 
 local BROWSE_SORTS = { { sortOrder = Enum.AuctionHouseSortOrder and Enum.AuctionHouseSortOrder.Price or 0, reverseSort = false } }
 local ITEM_SORTS = { { sortOrder = Enum.AuctionHouseSortOrder and Enum.AuctionHouseSortOrder.Buyout or 4, reverseSort = false } }
@@ -878,6 +879,7 @@ local function IngestBrowse(results, isInitial)
 end
 
 function U.StartScan()
+    Sync()
     if not ahOpen then
         StatusText("Open the auction house to scan.")
         return
@@ -1099,6 +1101,12 @@ N.On("AUCTION_HOUSE_SHOW_ERROR", OnPurchaseError)
 local function Arrive()
     ahOpen = true
     spentGold = 0
+end
+
+-- The tab can show before AUCTION_HOUSE_SHOW reaches this file (the window opens on it), or after an open the game
+-- held back a frame: it arrives then.
+Sync = function()
+    if not ahOpen and On() and S.Window.IsLive() then Arrive() end
 end
 
 -- Away from the auction house, or the tab or the tweak went off.
@@ -1551,6 +1559,7 @@ function U.Build(frame)
 end
 
 function U.OnShow()
+    Sync()
     U.RefreshUI()
     if lastStatus and ahOpen then S.Window.Status(lastStatus) end
     -- TSM mode leaves auction house scans to the player: Quick scan still runs one.

@@ -62,7 +62,7 @@ ns.Configure(M, {
             }),
         } },
     } }
-end)
+end, function(m) if m:IsEnabled() then m:SyncPanel() end end)
 
 ---------------------------------------------------------------------------
 -- Settings preview

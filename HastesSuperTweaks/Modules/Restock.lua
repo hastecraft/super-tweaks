@@ -388,7 +388,7 @@ function R:CheckAmmo()
         local text = count == 0 and "You're out of ammo." or ("Low on ammo: " .. count .. " left.")
         HST:Print(text)
         if UIErrorsFrame then UIErrorsFrame:AddMessage(text, 1, 0.6, 0.1) end
-        ns.RaidWarningSound()
+        PlaySound(SOUNDKIT.RAID_WARNING)
     elseif not low then
         self.ammoWarned = nil
     end

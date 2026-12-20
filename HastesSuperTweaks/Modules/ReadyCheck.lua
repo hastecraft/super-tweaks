@@ -387,7 +387,9 @@ local ClassColor = ns.ClassColor
 
 local function Left(expires, now)
     if not expires or expires == 0 then return "" end
-    return ns.Duration(max(0, ceil((expires - now) / 60)) * 60)
+    local minutes = max(0, ceil((expires - now) / 60))
+    if minutes == 0 then return "0m" end
+    return ns.Duration(minutes * 60)
 end
 
 -- A member's tooltip: each column's buff and the time it has left, or that it's missing.

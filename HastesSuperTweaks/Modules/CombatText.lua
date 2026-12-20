@@ -1514,11 +1514,11 @@ end
 -- colors, movement and outline stay the game's. A font another addon registers may not be yet as settings load: the
 -- file last found for it is used.
 function S:UpdateDamageFont()
-    local p, font = self.db.profile, GAME_DAMAGE_FONT
+    local p, font = self.db.profile, ns.GAME_DAMAGE_FONT
     if self:IsEnabled() and p.enemyMode == "GAME" and p.font ~= "" then
         local files, found = self.db.global.fontFiles, HST.LSM:Fetch("font", p.font, true)
         if found and files[p.font] ~= found then files[p.font] = found end
-        font = found or files[p.font] or GAME_DAMAGE_FONT
+        font = found or files[p.font] or ns.GAME_DAMAGE_FONT
     end
     if DAMAGE_TEXT_FONT ~= font then DAMAGE_TEXT_FONT = font end
 end
@@ -1887,7 +1887,7 @@ local function GameLane(v, p)
     lane.anim, lane.duration, lane.align, lane.travel = "UP", 1.5, "CENTER", min(24, v.h * 0.3)
     lane.size = LiveSize(20 * p.gameDamageSize)
     lane.x, lane.y, lane.plate, lane.game = v.plateX, v.plateY + 12, true, true
-    lane.font = p.font ~= "" and ns.Media("font", p.font) or GAME_DAMAGE_FONT or ns.FALLBACK_FONT
+    lane.font = p.font ~= "" and ns.Media("font", p.font) or ns.GAME_DAMAGE_FONT or ns.FALLBACK_FONT
     lane.flags = "OUTLINE"
     return lane
 end

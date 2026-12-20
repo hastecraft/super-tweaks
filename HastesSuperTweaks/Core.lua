@@ -322,6 +322,10 @@ function HST:AdoptOne(spec, namespaces)
     namespaces[spec.into] = host
     host.profiles = host.profiles or {}
     for name in pairs(host.profiles) do names[name] = true end
+    -- AceDB drops a namespace's profile with nothing saved, so a profile both tweaks left at defaults is only known
+    -- from the main database's own lists: its profiles and every character's choice.
+    for name in pairs(self.db.sv.profiles or {}) do names[name] = true end
+    for _, name in pairs(self.db.sv.profileKeys or {}) do names[name] = true end
     names[self.db:GetCurrentProfile()] = true
     for name in pairs(names) do
         local saved = profiles[name] or {}
@@ -1709,6 +1713,7 @@ end
 -- ns.CombatFont(p): the font of a combat text setting p.font: the one chosen, or the game's combat text font (as it
 -- was before Better Scrolling Combat Text changed it).
 local GAME_DAMAGE_FONT = DAMAGE_TEXT_FONT
+ns.GAME_DAMAGE_FONT = GAME_DAMAGE_FONT
 function ns.CombatFont(p)
     if p.font ~= "" then return ns.Media("font", p.font) end
     local font = CombatTextFont and CombatTextFont:GetFont()

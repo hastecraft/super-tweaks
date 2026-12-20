@@ -228,7 +228,7 @@ function M:Capture(name)
                     if GetMacroInfo then
                         mName = GetMacroInfo(id)
                     end
-                    if not mName and GetActionText then mName = GetActionText(slot) end
+                    if not mName then mName = C_ActionBar.GetActionText(slot) end
                     bars[slot] = { t = "macro", n = mName or "" }
                 elseif kind == "equipmentset" then
                     bars[slot] = { t = "equipmentset", id = id }
@@ -370,7 +370,7 @@ function M:Restore(name, opts)
                     skipped = skipped + 1
                 end
                 ClearCursor()
-            elseif p.clearEmpty and PickupAction and HasAction and HasAction(slot) then
+            elseif p.clearEmpty and C_ActionBar.HasAction(slot) then
                 PickupAction(slot)
                 ClearCursor()
             end

@@ -697,8 +697,10 @@ local function Walk(c, link, compare)
     local inOff = off ~= nil and Plain(off) == key
     -- Wearing it already: in both hands, or in the only hand this item could go to (a one-hander's only hand is the
     -- main one when you can't dual-wield). A dual-wielder's second copy of a one-hander is still worth offering for
-    -- the hand that hasn't got one, unless the game lets you wear just one.
-    if (inMain and inOff) or (inMain and (where == "2H" or where == "MH")) or (inOff and where == "OH")
+    -- the hand that hasn't got one, unless the game lets you wear just one. The tooltip never compares a weapon you
+    -- wear with itself.
+    if (compare and (inMain or inOff)) or (inMain and inOff) or (inMain and (where == "2H" or where == "MH"))
+        or (inOff and where == "OH")
         or (inMain and where == "1H" and not CanDualWield())
         or ((inMain or inOff) and where == "1H" and WearOnce(link)) then
         return nil

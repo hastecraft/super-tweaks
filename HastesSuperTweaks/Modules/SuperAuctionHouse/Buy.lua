@@ -456,8 +456,8 @@ local function FinishPurchase(job, unit, total)
     -- A price that moves while the question is up changes the question: confirming buys at the newest price.
     job.total = total
     local raised = job.expected and total > job.expected
-    local text = "Buy " .. job.quantity .. " for " .. K.Money(total) .. " (" .. K.Money(unit) .. " each)?"
-    if raised then text = text .. "\nThe price went up by " .. K.Money(total - job.expected) .. "." end
+    local text = "Buy " .. job.quantity .. " for " .. K.Money(total, "exact") .. " (" .. K.Money(unit, "exact") .. " each)?"
+    if raised then text = text .. "\nThe price went up by " .. K.Money(total - job.expected, "exact") .. "." end
     local must = S.db.profile.confirmQuantity
     local dialog = K.Dialog({
         title = job.name, text = text .. HoldLine(), confirm = "Buy", confirmDisabled = must,
@@ -617,10 +617,10 @@ local function AskBuyItem(e)
     local plain = entry and entry.name or ""
     K.Dialog({
         title = e.quantity > 1 and (name .. " x" .. e.quantity) or name,
-        text = buying and ("Buy it for " .. K.Money(buyout) .. "?") or ("Bid " .. K.Money(bid or 0) .. "?"),
+        text = buying and ("Buy it for " .. K.Money(buyout, "exact") .. "?") or ("Bid " .. K.Money(bid or 0, "exact") .. "?"),
         confirm = buying and "Buy" or "Bid",
         confirmDisabled = amount <= 0 or amount > GetMoney(),
-        extra = (buying and bid and bid > 0) and ("Bid " .. K.Money(bid)) or nil,
+        extra = (buying and bid and bid > 0) and ("Bid " .. K.Money(bid, "exact")) or nil,
         kind = buying and "buy" or nil,
         onExtra = function(dialog)
             N.PlaceBid(e.auctionID, bid)
@@ -645,7 +645,7 @@ AskBidItem = function(e)
     if not (bid and bid > 0) then return end
     K.Dialog({
         title = e.quantity > 1 and ((e.link or "") .. " x" .. e.quantity) or (e.link or ""),
-        text = "Bid " .. K.Money(bid) .. "?",
+        text = "Bid " .. K.Money(bid, "exact") .. "?",
         confirm = "Bid",
         confirmDisabled = bid > GetMoney(),
         onConfirm = function() N.PlaceBid(e.auctionID, bid) end,
