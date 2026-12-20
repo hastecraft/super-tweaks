@@ -432,7 +432,7 @@ local RUN_COLUMNS = {
     { key = "t", title = "When", width = 118, text = function(r) return When(r.t) end, sort = function(r) return r.t end },
     { key = "n", title = "Instance", fill = 1, text = function(r) return r.n end, sort = function(r) return r.n end },
     { key = "char", title = "Character", width = 110, hide = function() return I.db.profile.scope ~= "all" end,
-        text = function(r) local c = owner[r]; return c and (ClassColor(c.class) .. CharacterName(keyOf[c]) .. "|r") or "" end,
+        text = function(r) local c = owner[r]; return c and (ns.ClassCode(c.class) .. CharacterName(keyOf[c]) .. "|r") or "" end,
         sort = function(r) local c = owner[r]; return c and keyOf[c] or "" end },
     { key = "lv", title = "Level", width = 72, justify = "CENTER", text = function(r) return r.lv2 and (r.lv .. " > " .. r.lv2) or tostring(r.lv) end,
         sort = function(r) return r.lv end },

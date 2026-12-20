@@ -699,7 +699,7 @@ function P.Metrics(key)
     local tsm = S.Compat.TSMData(key)
     -- In TSM mode TSM's figures stand for the item whenever it has a market value, its lowest price included; the
     -- saved history is read only for items TSM doesn't value.
-    if tsm and (tsm.market or tsm.regionMarket or tsm.historical) and C.TSMFirst() then
+    if tsm and (tsm.market or tsm.regionMarket or tsm.historical) and S.Compat.TSMFirst() then
         text = nil
         localPrice = tsm.minBuyout or localPrice
     end
