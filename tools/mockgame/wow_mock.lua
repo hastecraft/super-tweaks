@@ -272,10 +272,18 @@ function methods:UnregisterEvent(event) self.events[event] = nil end
 function methods:UnregisterAllEvents() for event in pairs(self.events) do self.events[event] = nil end end
 function methods:SetOwner(owner) self.owner = owner end
 function methods:IsOwned(owner) return self.owner == owner end
-function methods:SetSize(w, h) assert(w >= 0 and h >= 0); self.w, self.h = w, h end
-function methods:SetWidth(w) self.w = w end
-function methods:SetHeight(h) self.h = h end
 local width, height
+-- The game runs a frame's OnSizeChanged when its size changes: here when a size set on it changes (a size it takes
+-- from its anchors isn't followed). Pixel-exact shapes refit from it, so a window's resize pays for them.
+local function resized(self, w, h)
+    if w == self.w and h == self.h then return end
+    self.w, self.h = w, h
+    local fn = self.scripts and self.scripts.OnSizeChanged
+    if fn then fn(self, width(self), height(self)) end
+end
+function methods:SetSize(w, h) assert(w >= 0 and h >= 0); resized(self, w, h) end
+function methods:SetWidth(w) resized(self, w, self.h) end
+function methods:SetHeight(h) resized(self, self.w, h) end
 function width(self)
     if self.w then return self.w end
     if self.points.TOPLEFT and self.points.BOTTOMRIGHT then return width(self.parent) - 2 * (tonumber(self.points.TOPLEFT[4]) or 0) end

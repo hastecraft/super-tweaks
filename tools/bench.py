@@ -1770,6 +1770,10 @@ Section('Startup and settings (one cold run, then warmed navigation)', function(
         grow = -grow
         panel:SetSize(panel.width + grow, panel.height + grow)
     end
+    -- As after a while with the window open: every row pointed at once, so each has made its hover tint.
+    for _, row in ipairs(HST.settingsPanel.rows) do
+        if row:IsShown() then row.highlight:Show(); row.highlight:Hide() end
+    end
     Measure('Settings: tweak list, one frame of a resize drag', 64, resizeStep)
     Measure('Settings: XP and tooltip page navigation', 30, function()
         HST:OpenSettings('XPTracker'); HST:OpenSettings('Tooltip')

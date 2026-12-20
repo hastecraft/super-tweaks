@@ -938,10 +938,17 @@ local function FitRound(t, screen, width, height, scale)
         n = n - n % 2
     end
     n = math.max(2, math.min(n, ROUND_MAX))
-    local k = n / 2
-    local left = k * k - 1 -- the even sizes before n, each with its gap
     -- A ring's stroke is a unit, in whole pixels.
     local row = t.art == RING and (math.min(2, math.max(1, math.floor(1 / px + 0.5))) - 1) * 64 or 0
+    -- What's drawn depends on these alone. A frame that only got wider or narrower (a list row while its window is
+    -- resized: every frame of the drag) keeps its corners' size, so it's left as it is.
+    if n == t.fitN and px == t.fitPx and row == t.fitRow and x == t.fitX and top == t.fitTop
+        and bottom == t.fitBottom then
+        return
+    end
+    t.fitN, t.fitPx, t.fitRow, t.fitX, t.fitTop, t.fitBottom = n, px, row, x, top, bottom
+    local k = n / 2
+    local left = k * k - 1 -- the even sizes before n, each with its gap
     local w, h = ROUND_WIDTH, t.art.height
     local part, strip = PARTS[t.piece], STRIPS[t.piece]
     if part then
