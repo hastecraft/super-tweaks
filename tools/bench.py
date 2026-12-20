@@ -1763,6 +1763,14 @@ Section('Startup and settings (one cold run, then warmed navigation)', function(
     end, 0)
     Measure('Settings: first open', 1, function() HST:OpenSettings() end, 0)
     Measure('Settings: reopened modules list', 30, function() HST.settingsPanel.frame:Hide(); HST:OpenSettings() end)
+    -- Dragging the window's grip lays it out again once a frame: one step of a drag, a pixel bigger or smaller.
+    local grow = 1
+    local function resizeStep()
+        local panel = HST.settingsPanel
+        grow = -grow
+        panel:SetSize(panel.width + grow, panel.height + grow)
+    end
+    Measure('Settings: tweak list, one frame of a resize drag', 64, resizeStep)
     Measure('Settings: XP and tooltip page navigation', 30, function()
         HST:OpenSettings('XPTracker'); HST:OpenSettings('Tooltip')
     end)
@@ -1777,6 +1785,7 @@ Section('Startup and settings (one cold run, then warmed navigation)', function(
         HST:SetFeatureEnabled('AuraReminders', false)
     end
     HST:OpenSettings('XPTracker')
+    Measure('Settings: XP Tracker page, one frame of a resize drag', 64, resizeStep)
     Measure('Settings open on XP Tracker: combat start + end', 30, function()
         Dispatch('PLAYER_REGEN_DISABLED'); Dispatch('PLAYER_REGEN_ENABLED')
     end)

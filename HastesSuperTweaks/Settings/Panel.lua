@@ -2573,8 +2573,10 @@ function P:ListTop(sub)
     self.listTop = top + 8
 end
 
--- Draws a module's preview into its own 256 x 136 frame (one per place it shows in), scaled to fit.
-function P:Stage(set, parent, info, scale)
+-- Draws a module's preview into its own 256 x 136 frame (one per place it shows in), scaled to fit. keep: the window
+-- was only resized, so a stage already showing this preview is scaled and nothing else: drawing it again would start
+-- its animation over on every frame of the drag.
+function P:Stage(set, parent, info, scale, keep)
     local stage = set[info.key]
     if not stage then
         stage = CreateFrame("Frame", nil, parent)
@@ -2583,13 +2585,14 @@ function P:Stage(set, parent, info, scale)
         set[info.key] = stage
     end
     if scale ~= stage.shownScale then stage.shownScale = scale; stage:SetScale(scale) end
+    if keep and stage:IsShown() then return stage end
     stage:Show()
     info.preview(stage)
     return stage
 end
 
--- The details pane's picture for a module: its preview, or its icon.
-function P:ShowPreview(info)
+-- The details pane's picture for a module: its preview, or its icon. keep: see P:Stage.
+function P:ShowPreview(info, keep)
     local d = self.detail
     d.stages = d.stages or {}
     -- Of its stages, only the one shown last can be showing.
@@ -2597,7 +2600,7 @@ function P:ShowPreview(info)
     if info.preview then
         d.icon:Hide()
         d.shownStage = info.key
-        self:Stage(d.stages, d.preview, info, (self.detailWidth - 26) / W.PREVIEW_WIDTH)
+        self:Stage(d.stages, d.preview, info, (self.detailWidth - 26) / W.PREVIEW_WIDTH, keep)
     else
         d.icon:SetTexture(info.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
         d.icon:Show()
@@ -2909,7 +2912,9 @@ function P:LayoutModules(modules, welcome)
     elseif self.welcome then
         self.welcome:Hide()
     end
-    for _, header in pairs(self.headers) do header:Hide() end
+    -- Headers, like rows, are placed again only when they moved, and hidden at the end if no category took them.
+    local pass = (self.layoutPass or 0) + 1
+    self.layoutPass = pass
     -- A search's arrow-key highlight goes with it (P:PaintCursor draws it again when a search lays rows out).
     for _, row in ipairs(self.rows) do row.cursor:Hide() end
     self.categoryTop = {}
@@ -2930,10 +2935,14 @@ function P:LayoutModules(modules, welcome)
     local function Head(key, name)
         if y > 0 then y = y + 10 end
         local header = self:ListHeader(key, name)
-        header:ClearAllPoints()
-        header:SetPoint("TOPLEFT", 0, -y)
-        header:SetWidth(width)
-        header:Show()
+        header.pass = pass
+        if header.top ~= y or not header:IsShown() then
+            header.top = y
+            header:ClearAllPoints()
+            header:SetPoint("TOPLEFT", 0, -y)
+        end
+        if header.placedWidth ~= width then header.placedWidth = width; header:SetWidth(width) end
+        if not header:IsShown() then header:Show() end
         self.categoryTop[key] = y
         y = y + 30
     end
@@ -2957,6 +2966,9 @@ function P:LayoutModules(modules, welcome)
                 Place(module)
             end
         end
+    end
+    for _, header in pairs(self.headers) do
+        if header.pass ~= pass and header:IsShown() then header:Hide() end
     end
     for i = used + 1, shown do self.rows[i]:Hide() end
     self.rowCount = used
@@ -3016,6 +3028,8 @@ function P:ShowModules()
     if self.moreResults then self.moreResults:Hide() end
     self:RefreshRows()
     self.list:SetContentHeight(self.listHeight + 20)
+    -- Kept for laying the list out again at another size (P:Relayout).
+    self.overviewShown, self.overviewWelcome = shown, self.filter == "all" and not HST.db.global.welcomed
     self.detail:Show()
     if #shown == 0 then
         local showAll = { "Show all tweaks", function() self.filter = "all"; self:ShowModules() end }
@@ -3300,8 +3314,8 @@ function P:PageGeometry()
     return main, dock, side, content
 end
 
--- Places the header, tabs, preview and settings for the window's size.
-function P:LayoutPageView()
+-- Places the header, tabs, preview and settings for the window's size. resized: only the size changed (P:Stage's keep).
+function P:LayoutPageView(resized)
     if self.mode ~= "page" then return end
     local view, header = self.pageView, self.pageHeader
     local main, dock, side, content = self:PageGeometry()
@@ -3376,12 +3390,12 @@ function P:LayoutPageView()
         self:LayoutPage(self.page, content)
         area:SetContentHeight(self.page.height + PAD)
     end
-    self:DrawLivePreview()
+    self:DrawLivePreview(resized)
 end
 
 -- Draws the open module's live preview: its own (info.livePreview(frame, width, height, path)) when it has one,
--- else its preview sketch scaled up to fit. Every settings change draws it again.
-function P:DrawLivePreview()
+-- else its preview sketch scaled up to fit. Every settings change draws it again. resized: see P:LayoutPageView.
+function P:DrawLivePreview(resized)
     local live, info = self.live, self.pageInfo
     if not (live:IsShown() and info) then return end
     -- Of the live frames and stages, only the ones shown last can be showing.
@@ -3404,7 +3418,7 @@ function P:DrawLivePreview()
     else
         local scale = Clamp(math.min((width - 16) / W.PREVIEW_WIDTH, (height - 16) / W.PREVIEW_HEIGHT), 0.5, 1.6)
         self.shownStage = info.key
-        self:Stage(self.stages, live.area, info, scale)
+        self:Stage(self.stages, live.area, info, scale, resized)
     end
 end
 
@@ -4119,16 +4133,37 @@ function P:ShowTab(tab)
     self:ShowModules()
 end
 
--- Lays out whatever shows for the window's size.
+-- Lays out whatever shows for the window's new size, once a frame while its grip or the sidebar's edge is dragged:
+-- what the list, search or page shows stays as it is, and a preview playing goes on where it was. Filling them again
+-- (the list's rows, a whole search, a preview drawn from its start) is for when what they show changes.
 function P:Relayout()
     if not self.mode then return end
     if self.mode == "page" then
-        self:LayoutPageView()
+        self:LayoutPageView(true)
     elseif self.mode == "modules" then
-        self:ShowModules()
+        local shown = self.overviewShown
+        -- The empty list's message is laid out by P:ShowModules.
+        if not shown or #shown == 0 then return self:ShowModules() end
+        self:LayoutModules(shown, self.overviewWelcome)
+        self.list:SetContentHeight(self.listHeight + 20)
+        self:RelayoutDetail()
+        self:SpyNav()
     elseif self.mode == "search" then
-        self:Search(self.search:GetText(), true)
+        if not self.foundModules or #self.foundModules + #self.foundRanked == 0 then
+            return self:Search(self.search:GetText(), true)
+        end
+        self:LayoutResults(self.foundModules, self.foundRanked, self.foundWords)
+        self:PaintCursor()
+        self:RelayoutDetail()
     end
+end
+
+-- The details pane at a new width: its preview scaled, and as many of its tweak's settings as now fit.
+function P:RelayoutDetail()
+    local d = self.detail
+    local module = d.result and HST:GetModule(d.result.owner) or self.detailModule
+    if module then self:ShowPreview(module.info, true) end
+    self:ShowExamples(not d.result and module or nil)
 end
 
 ---------------------------------------------------------------------------
@@ -4316,6 +4351,8 @@ function P:Search(text, again)
         return a.order < b.order
     end)
     self:SetMode("search")
+    -- Kept for laying the results out again at another size (P:Relayout).
+    self.foundModules, self.foundRanked, self.foundWords = modules, ranked, words
     self:LayoutResults(modules, ranked, words)
     if not again then
         self.list:ScrollTo(0)
