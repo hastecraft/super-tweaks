@@ -2231,8 +2231,14 @@ function W.ScrollArea(parent)
         thumb:ClearAllPoints()
         thumb:SetPoint("TOP", track, "TOP", 0, -(trackHeight - size) * self:GetVerticalScroll() / range)
     end
+    -- UpdateScrollChildRect makes the game measure everything in the content there and then: 20 ms for the settings
+    -- window's list of tweaks. A layout that keeps the height (a window resized only wider or narrower, every frame
+    -- of the drag) has nothing to measure; the area's own height changing is OnScrollRangeChanged's.
     function area:SetContentHeight(height)
-        self.child:SetHeight(math.max(1, height))
+        height = math.max(1, height)
+        if height == self.contentHeight then return end
+        self.contentHeight = height
+        self.child:SetHeight(height)
         self:UpdateScrollChildRect()
         self:ScrollTo(self:GetVerticalScroll())
         self:UpdateThumb()
@@ -2245,7 +2251,12 @@ function W.ScrollArea(parent)
         self:UpdateThumb()
         if self.onScroll then self.onScroll() end
     end)
-    area:SetScript("OnScrollRangeChanged", function(self) self:UpdateThumb() end)
+    -- A taller area has less to scroll: a list scrolled past its new end comes back to it.
+    area:SetScript("OnScrollRangeChanged", function(self)
+        local range = self:GetVerticalScrollRange()
+        if self:GetVerticalScroll() > range then self:SetVerticalScroll(range) end
+        self:UpdateThumb()
+    end)
     area:SetScript("OnSizeChanged", function(self, width) self.child:SetWidth(width); self:UpdateThumb() end)
     area:SetScript("OnShow", function(self) self:UpdateThumb() end)
     area:SetScript("OnHide", function(self)
