@@ -1819,7 +1819,7 @@ local function PlaceNavActive(b)
     end
 end
 
--- The row under the mouse looks like the active one in grey: a shorter rail and a fainter glow, one pair for the
+-- The row under the mouse looks like the active one in grey: the same rail and a fainter glow, one pair for the
 -- sidebar like the active row's. Not drawn over the active row itself.
 local function PlaceNavHover(b)
     local bar, glow = P.navHoverBar, P.navHoverGlow
@@ -1838,8 +1838,8 @@ local function PlaceNavHover(b)
         glow:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", -4, 1)
         glow:Show()
         bar:ClearAllPoints()
-        bar:SetPoint("TOPLEFT", b, "TOPLEFT", 0, -8)
-        bar:SetPoint("BOTTOMLEFT", b, "BOTTOMLEFT", 0, 8)
+        bar:SetPoint("TOPLEFT", b, "TOPLEFT", 0, -2)
+        bar:SetPoint("BOTTOMLEFT", b, "BOTTOMLEFT", 0, 2)
         bar:Show()
     else
         glow:Hide()
