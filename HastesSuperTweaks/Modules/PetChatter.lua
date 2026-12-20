@@ -118,7 +118,7 @@ local function BubbleText(bubble)
 end
 
 local function Scan()
-    local bubbles = C_ChatBubbles and C_ChatBubbles.GetAllChatBubbles and C_ChatBubbles.GetAllChatBubbles(false)
+    local bubbles = C_ChatBubbles.GetAllChatBubbles(false)
     if not bubbles then return end
     scans = scans + 1
     for _, bubble in ipairs(bubbles) do

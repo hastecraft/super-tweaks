@@ -50,6 +50,8 @@ ContainerFrameContainer = { ContainerFrames = {} }
 -- The vendor window: a page of item buttons, the last item you sold under them, and its Buyback tab. MERCHANT lists
 -- the item IDs the vendor sells, BUYBACK those you sold it.
 MERCHANT_ITEMS_PER_PAGE, BUYBACK_ITEMS_PER_PAGE = 10, 12
+-- Every item's data is loaded.
+C_Item.IsItemDataCachedByID = function() return true end
 MERCHANT, BUYBACK = {}, {}
 MerchantFrame = CreateFrame('Frame', 'MerchantFrame', UIParent)
 MerchantFrame.page, MerchantFrame.selectedTab = 1, 1

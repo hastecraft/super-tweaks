@@ -1,10 +1,9 @@
 -- Rep Tracker: the XP Tracker's bar for a reputation, with rep per hour and time to the next standing. Right-click it
 -- to pick the faction (or follow the game's watched one) and to start the session over.
--- Position, Edit Mode, mouse and the game's bar hiding are the XP Tracker's own methods, borrowed below.
+-- The bar itself is the tracker bar shared with XP Tracker (ns.TrackerBar, XPTracker.lua).
 -- SPDX-License-Identifier: MPL-2.0
 local ADDON, ns = ...
 local HST = ns.HST
-local XP = ns.XPTracker
 local R = HST:NewFeature("RepTracker", {
     name = "Rep Tracker", category = "leveling", order = 1.5, command = "rep", enabledByDefault = false,
     summary = "A reputation bar with rep per hour and time to the next standing.",
@@ -15,15 +14,10 @@ local R = HST:NewFeature("RepTracker", {
         .. "Right-click it to choose the faction or reset the session. Move it in Edit Mode.",
 })
 ns.RepTracker = R
-local WHITE = ns.WHITE
-local min, max, floor = math.min, math.max, math.floor
+ns.MixTrackerBar(R)
+local min, max = math.min, math.max
+local textDefault = ns.TrackerLabel
 
-local function textDefault(template, point, x, y, size, align, outside)
-    return { enabled = true, template = template, point = point, x = x, y = y,
-        size = size, align = align, width = 0, font = "", fontPath = "",
-        outline = "INHERIT", shadow = true, color = outside and { 0.80, 0.82, 0.86, 1 } or { 0.93, 0.95, 1, 1 },
-        colorNumbers = outside or false }
-end
 R.defaults = { profile = {
     locked = true, width = 600, height = 24, scale = 1,
     x = 0, y = -290, strata = "MEDIUM", alpha = 1, combatAlpha = 1,
@@ -51,15 +45,20 @@ R.defaults = { profile = {
     },
 -- factionID 0 follows the game's watched faction. session.faction is the faction the session counts.
 }, char = { factionID = 0, session = { seconds = 0, gained = 0 } } }
-R.RATE_AFTER = 60
-R.blizzardKind = "Reputation"
 
--- The XP bar's methods that only use the module's own frame and settings.
-for _, method in ipairs({ "FormatNumber", "FormatTime", "InCombat", "UpdateMouse", "LayoutKey", "LayoutPosition",
-    "GetPosition", "SetPosition", "PlaceBar", "StyleLabel", "HookLayouts", "IsAFK", "BlizzardXPRegions",
-    "HookBlizzardBar", "UpdateBlizzardBar", "UsesMedia" }) do
-    R[method] = XP[method]
-end
+R.FRAME_NAME = "HastesSuperTweaksRepBar"
+R.FILLS = { "rep" }
+R.blizzardKind = "Reputation"
+R.SAMPLE_GAINED = 1400
+R.TIMED = { rate = true, ttl = true, session = true }
+R.QUEST, R.CLOCKS = {}, {}
+-- Names and standings are words, not numbers.
+R.NUMBER_KIND = { name = false, standing = false, next = false }
+R.TOOLTIP_ROWS = { { "Faction", "name" }, { "Standing", "standing" }, { "Reputation", "progress" },
+    { "Remaining", "remaining" }, { "Rep per hour", "rate" }, { "Time to next standing", "ttl" },
+    { "Session", "session" }, { "Session rep", "gained" } }
+R.AMOUNT = "rep"
+R.CLICK_TIP, R.DRAG_TIP = "Right-click to choose a faction", "Drag to move. Right-click to choose a faction"
 
 ---------------------------------------------------------------------------
 -- Factions. Forever has C_Reputation; Classic Era the older globals.
@@ -175,9 +174,9 @@ local function StandingName(standing)
     return standing and _G["FACTION_STANDING_LABEL" .. standing] or ""
 end
 
+-- The game's color for a standing ({ r, g, b }), or nil.
 local function StandingColor(standing)
-    local c = FACTION_BAR_COLORS and standing and FACTION_BAR_COLORS[standing]
-    return c and { c.r, c.g, c.b } or nil
+    return FACTION_BAR_COLORS and standing and FACTION_BAR_COLORS[standing] or nil
 end
 
 ---------------------------------------------------------------------------
@@ -211,31 +210,13 @@ function R:SampleRep()
     return changed
 end
 
-local tokens = {}
-local hexes, painted, paintedFrom = nil, {}, {}
-local state = {}
 local PERCENT = { [0] = "%.0f", "%.1f", "%.2f" }
-local TIMED = { rate = true, ttl = true, session = true }
-local function SetToken(token, text)
-    if tokens[token] == text then return false end
-    tokens[token] = text
-    return true
-end
--- What each time readout was last written from, as in XP Tracker: one is written again only when what it shows
--- changed. Apply clears it ("Short numbers").
-local timeShown = {}
-local function TimeChanged(token, seconds)
-    local shown = max(0, floor(seconds or 0))
-    if shown >= 3600 then shown = shown - shown % 60 end
-    if timeShown[token] == shown then return nil end
-    timeShown[token] = shown
-    return shown
-end
 
 -- Sample numbers stand in with Preview on, and in Edit Mode with no faction to show.
 function R:Sampling() return self.preview or (self.editMode and not faction.name) or false end
 
 function R:GetState()
+    local state, tokens = self.state, self.tokens
     local name, standing, low, high, value = faction.name, faction.standing, faction.low, faction.high, faction.value
     local sample = self:Sampling()
     if sample then name, standing, low, high, value = "Stormwind", 6, 9000, 21000, 15500 end
@@ -250,293 +231,84 @@ function R:GetState()
     tokens.name, tokens.standing = name, StandingName(standing)
     tokens.next = atMax and tokens.standing or StandingName(standing + 1)
     tokens.rep, tokens.max, tokens.remaining = self:FormatNumber(rep), self:FormatNumber(cap), self:FormatNumber(remaining)
-    tokens.gained = self:FormatNumber(sample and 1400 or self.db.char.session.gained)
+    tokens.gained = self:FormatNumber(sample and self.SAMPLE_GAINED or self.db.char.session.gained)
     tokens.percent = string.format(percent, cap > 0 and rep / cap * 100 or 100)
     tokens.remainingpercent = string.format(percent, cap > 0 and remaining / cap * 100 or 0)
     self:TimeTokens()
     return state
 end
 
-function R:TimeTokens(used)
-    local session = self.db.char.session
-    local seconds, gained = session.seconds, session.gained
-    if self:Sampling() then seconds, gained = 1800, 1400 end
-    local changed, shown = false, nil
-    if not used or used.rate or used.ttl then
-        local measured = seconds >= self.RATE_AFTER
-        local rate = measured and gained / seconds * 3600 or 0
-        local whole = measured and floor(rate + 0.5) or -1
-        if timeShown.rate ~= whole then
-            timeShown.rate = whole
-            changed = SetToken("rate", measured and self:FormatNumber(whole) or "--")
-        end
-        if state.atMax or rate <= 0 then
-            timeShown.ttl = nil
-            changed = SetToken("ttl", state.atMax and "MAX" or "--") or changed
-        else
-            shown = TimeChanged("ttl", state.remaining / rate * 3600)
-            if shown then changed = SetToken("ttl", self:FormatTime(shown)) or changed end
-        end
-    end
-    if not used or used.session then
-        shown = TimeChanged("session", seconds)
-        if shown then changed = SetToken("session", self:FormatTime(shown)) or changed end
-    end
-    return changed
-end
-
--- Why the bar is hidden ("none", "max", "dungeon", "raid" or "combat"), or nil.
-function R:HiddenReason()
-    if self.preview or self.editMode then return nil end
-    local p = self.db.profile
+-- "none" with no faction to track, "max" at Exalted when hiding there.
+function R:HiddenBy(p)
     if not faction.name then return "none" end
     if p.hideMax and faction.standing >= MAX_REACTION then return "max" end
-    if p.hideDungeon or p.hideRaid then
-        local _, instanceType = IsInInstance()
-        if p.hideDungeon and instanceType == "party" then return "dungeon" end
-        if p.hideRaid and instanceType == "raid" then return "raid" end
-    end
-    if p.hideCombat and self:InCombat() then return "combat" end
 end
+
+-- The session clock runs while there is a faction to track.
+function R:Counting() return faction.name ~= nil end
 
 ---------------------------------------------------------------------------
 -- The bar
 ---------------------------------------------------------------------------
-function R:CreateBar()
-    local f = CreateFrame("Frame", "HastesSuperTweaksRepBar", UIParent)
-    self.frame = f
-    -- Shown and hidden only by Render and OnUnlisten, which keep that here rather than ask the frame.
-    self.shown = true
-    f:SetMovable(true)
-    f:SetClampedToScreen(true)
-    f:RegisterForDrag("LeftButton")
-    f:SetScript("OnDragStart", function()
-        if not self.db.profile.locked then self.moving = true; f:StartMoving() end
-    end)
-    f:SetScript("OnDragStop", function()
-        if not self.moving then return end
-        self.moving = false
-        f:StopMovingOrSizing()
-        local cx, cy = f:GetCenter()
-        local scale = f:GetEffectiveScale() / UIParent:GetEffectiveScale()
-        self:SetPosition(cx * scale - UIParent:GetWidth() / 2, cy * scale - UIParent:GetHeight() / 2)
-        self:Apply()
-        HST:RefreshSettings()
-    end)
-    f:SetScript("OnMouseUp", function(_, button) if button == "RightButton" then self:OpenMenu() end end)
-    f:SetScript("OnEnter", function() self.hovered = true; self:ShowTooltip(self:Render()) end)
-    f:SetScript("OnLeave", function()
-        self.hovered = false
-        ns.Widgets.HideTooltip(f)
-        self:Render()
-    end)
-    self.background = f:CreateTexture(nil, "BACKGROUND")
-    self.border = ns.CreateEdges(f, "BORDER")
-    self.bar = CreateFrame("StatusBar", nil, f)
-    self.bar:SetFrameLevel(f:GetFrameLevel() + 1)
-    self.bar:SetMinMaxValues(0, 1)
-    self.overlay = CreateFrame("Frame", nil, f)
-    self.overlay:SetAllPoints(f)
-    self.overlay:SetFrameLevel(f:GetFrameLevel() + 5)
-    self.spark = self.overlay:CreateTexture(nil, "ARTWORK")
-    self.spark:SetTexture(WHITE)
-    self.ticks, self.texts = {}, {}
-    self.timedTexts, self.timedTokens = {}, {}
-    for key in pairs(self.defaults.profile.texts) do
-        self.texts[key] = self.overlay:CreateFontString(nil, "OVERLAY")
-    end
-end
-
--- What DrawBar last drew.
-local drawn = {}
-
-function R:Apply()
-    if not self.frame or not self:IsEnabled() then return end
-    hexes = nil
-    wipe(paintedFrom)
-    wipe(timeShown)
-    if self.ticker and self.tickerInterval ~= self.db.profile.updateInterval then self:StartTicker() end
-    local p, f = self.db.profile, self.frame
-    f:SetSize(p.width, p.height)
-    f:SetScale(p.scale)
-    self:PlaceBar()
-    f:SetFrameStrata(p.strata)
-    self:UpdateMouse()
-    self.border:Layout(f, p.border, false)
-    self.border:SetColor(unpack(p.borderColor))
-    self.border:SetShown(p.border > 0)
-    self.background:SetAllPoints(f)
-    self.background:SetTexture(ns.Media("statusbar", p.backgroundTexture, p.backgroundPath))
-    self.background:SetVertexColor(unpack(p.backgroundColor))
-    local inset = min(ns.Pixels(f, p.padding) + ns.Border(f, p.border), min(p.width, p.height) / 2 - 1)
-    local bar = self.bar
-    bar:ClearAllPoints()
-    bar:SetPoint("TOPLEFT", f, "TOPLEFT", inset, -inset)
-    bar:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -inset, inset)
-    bar:SetOrientation(p.orientation)
-    bar:SetReverseFill(p.reverse)
-    bar:SetStatusBarTexture(ns.Media("statusbar", p.texture, p.texturePath))
-    wipe(self.timedTexts); wipe(self.timedTokens)
-    for key, fontString in pairs(self.texts) do
-        local t = p.texts[key]
-        if t.enabled then
-            for token in t.template:gmatch("{(%a+)}") do
-                if TIMED[token] then self.timedTexts[key], self.timedTokens[token] = fontString, true end
-            end
-        end
-        self:StyleLabel(fontString, t, p, f)
-        fontString:SetShown(t.enabled)
-    end
-    local width, height = p.width - inset * 2, p.height - inset * 2
-    local thin = ns.Pixels(f, 1)
-    for i = 1, 39 do
-        local tick = self.ticks[i]
-        if i < p.ticks then
-            if not tick then tick = self.overlay:CreateTexture(nil, "ARTWORK"); self.ticks[i] = tick end
-            tick:SetTexture(WHITE)
-            tick:SetVertexColor(unpack(p.tickColor))
-            tick:ClearAllPoints()
-            if p.orientation == "HORIZONTAL" then
-                tick:SetSize(thin, height); tick:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", inset + width * i / p.ticks, inset)
-            else
-                tick:SetSize(width, thin); tick:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", inset, inset + height * i / p.ticks)
-            end
-            tick:Show()
-        elseif tick then tick:Hide() end
-    end
-    self.spark:SetVertexColor(unpack(p.sparkColor))
-    self:UpdateBlizzardBar()
-    wipe(drawn)
-    self:Render()
-end
-ns.OnPixels(function() if R.db then R:Apply() end end)
-
 -- The fill's color: the standing's, or the one chosen.
 function R:BarColor(standing)
     local p = self.db.profile
     if p.standingColor then
         local c = StandingColor(standing)
-        if c then c[4] = p.repColor[4]; return c end
+        if c then return { c.r, c.g, c.b, p.repColor[4] } end
     end
     return p.repColor
 end
 
-function R:Render(sameContent)
-    if not self.frame or not self:IsEnabled() then return end
-    if self:HiddenReason() then
-        self.hovered = false
-        if self.shown then self.shown = false; self.frame:Hide() end
-        return
-    end
-    local f = self.frame
-    local shown = self.shown
-    local inView = sameContent and not self.faded and shown
-    if not shown then self.shown = true; f:Show() end
-    local p = self.db.profile
-    local alpha = p.mouseover and not self.hovered and not self.preview and not self.editMode and p.locked and 0
-        or self:InCombat() and p.combatAlpha or p.alpha
-    if f.shownAlpha ~= alpha then f.shownAlpha = alpha; f:SetAlpha(alpha) end
-    self.faded = alpha == 0
-    if self.faded or (inView and not self.hovered) then return end
-    self:GetState()
-    self:DrawTexts()
-    self:DrawBar()
-    if self.hovered and GameTooltip:IsOwned(self.frame) then self:ShowTooltip(true) end
-    return true -- the readouts were read: a tooltip shown next needn't read them again
-end
-
-local function Hex(c)
-    return string.format("|cff%02x%02x%02x", floor(c[1] * 255 + 0.5), floor(c[2] * 255 + 0.5), floor(c[3] * 255 + 0.5))
-end
-
-local function PaintToken(token)
-    if not hexes then
-        local p = R.db.profile
-        local _, class = UnitClass("player")
-        local c = p.numberClassColor and not ns.IsSecret(class) and class and RAID_CLASS_COLORS[class]
-        hexes = { number = Hex(c and { c.r, c.g, c.b } or p.numberColor) }
-    end
-    -- Names and standings are words, not numbers.
-    if token == "name" or token == "standing" or token == "next" then return "{" .. token .. "}" end
-    return hexes.number .. "{" .. token .. "}|r"
-end
-
-function R:PaintTemplate(template)
-    return (template:gsub("{(%a+)}", PaintToken))
-end
-
-local function Painted(key, template)
-    if paintedFrom[key] ~= template then
-        paintedFrom[key] = template
-        painted[key] = R:PaintTemplate(template)
-    end
-    return painted[key]
-end
-
-function R:DrawTexts(timedOnly)
-    local texts = self.db.profile.texts
-    for key, fontString in pairs(timedOnly and self.timedTexts or self.texts) do
-        local t = texts[key]
-        if t.enabled then
-            local text = (t.colorNumbers and Painted(key, t.template) or t.template):gsub("{(%a+)}", tokens)
-            if fontString.hstText ~= text then fontString.hstText = text; fontString:SetText(text) end
+-- Draws the fill (a fraction of the bar) and the spark, at the size DrawBars last noted.
+local function PaintFill(bar, fill)
+    local p, drawn = R.db.profile, R.drawn
+    local width, height = drawn.width, drawn.height
+    drawn.shownFill = fill
+    bar:SetValue(fill)
+    if drawn.showSpark then
+        local at = p.reverse and 1 - fill or fill
+        -- Its only point is CENTER, so setting it replaces it.
+        if p.orientation == "HORIZONTAL" then
+            R.spark:SetPoint("CENTER", bar, "LEFT", width * at, 0)
+        else
+            R.spark:SetPoint("CENTER", bar, "BOTTOM", 0, height * at)
         end
     end
 end
 
--- A tick: the session time readouts, when one changed, and the bar until the frame reports its size.
-function R:RenderTimes()
-    if self.faded or not state.cap then return end
-    if self:TimeTokens(self.timedTokens) then self:DrawTexts(true) end
-    if not ((drawn.width or 0) > 0 and (drawn.height or 0) > 0) then self:DrawBar() end
-end
-
-function R:DrawBar()
-    local p = self.db.profile
+function R:DrawBars()
+    local p, state, drawn, bar = self.db.profile, self.state, self.drawn, self.bars.rep
     local fill = state.atMax and 1 or min(1, state.rep / max(1, state.cap))
     local standing = state.standing
-    local width, height = self.bar:GetWidth(), self.bar:GetHeight()
+    local width, height = bar:GetWidth(), bar:GetHeight()
     if drawn.fill == fill and drawn.standing == standing and drawn.width == width and drawn.height == height then return end
-    if drawn.standing ~= standing then self.bar:SetStatusBarColor(unpack(self:BarColor(standing))) end
+    -- Reputation gained within a standing glides the fill there (a texture growing; the numbers are written at once).
+    -- A new standing, a resize or a loss is drawn as it is.
+    local gained = drawn.fill ~= nil and fill > drawn.fill and drawn.standing == standing and drawn.width == width
+        and drawn.height == height
+    if drawn.standing ~= standing then bar:SetStatusBarColor(unpack(self:BarColor(standing))) end
     local wasSpark = drawn.showSpark
     drawn.fill, drawn.standing, drawn.width, drawn.height = fill, standing, width, height
-    self.bar:SetValue(fill)
     local showSpark = p.spark and fill > 0 and fill < 1
     drawn.showSpark = showSpark
     if wasSpark ~= showSpark then self.spark:SetShown(showSpark) end
     if showSpark then
-        local at = p.reverse and 1 - fill or fill
         local sparkWidth, sparkHeight = p.sparkWidth, height
         if p.orientation ~= "HORIZONTAL" then sparkWidth, sparkHeight = width, p.sparkWidth end
         if drawn.sparkWidth ~= sparkWidth or drawn.sparkHeight ~= sparkHeight then
             drawn.sparkWidth, drawn.sparkHeight = sparkWidth, sparkHeight
             self.spark:SetSize(sparkWidth, sparkHeight)
         end
-        if p.orientation == "HORIZONTAL" then
-            self.spark:SetPoint("CENTER", self.bar, "LEFT", width * at, 0)
-        else
-            self.spark:SetPoint("CENTER", self.bar, "BOTTOM", 0, height * at)
-        end
     end
-end
-function R:RedrawBars() wipe(drawn) end
-
-local TOOLTIP_ROWS = { { "Faction", "name" }, { "Standing", "standing" }, { "Reputation", "reputation" },
-    { "Remaining", "remaining" }, { "Rep per hour", "rate" }, { "Time to next standing", "ttl" },
-    { "Session", "session" }, { "Session rep", "gained" } }
-function R:ShowTooltip(fresh)
-    if not self.db.profile.tooltip then return end
-    if not fresh then self:GetState() end
-    local s = tokens
-    GameTooltip:SetOwner(self.frame, "ANCHOR_TOP")
-    GameTooltip:AddLine("Rep Tracker", 1, 0.82, 0.4)
-    for _, row in ipairs(TOOLTIP_ROWS) do
-        local value = row[2] == "reputation" and (s.rep .. " / " .. s.max .. " (" .. s.percent .. "%)") or s[row[2]]
-        GameTooltip:AddDoubleLine(row[1], value, 0.8, 0.8, 0.8, 1, 1, 1)
+    local W = ns.Widgets
+    if gained and drawn.shownFill and W.Animates() and self.frame:IsVisible() then
+        -- From where the fill is now: a glide still going on carries on from there.
+        W.Tween(bar, "sweep", drawn.shownFill, fill, 0.5, PaintFill)
+    else
+        W.CancelTween(bar, "sweep", false)
+        PaintFill(bar, fill)
     end
-    GameTooltip:AddLine(self.db.profile.locked and "Right-click to choose a faction"
-        or "Drag to move. Right-click to choose a faction", 1, 0.82, 0.4)
-    GameTooltip:Show()
 end
 
 ---------------------------------------------------------------------------
@@ -551,7 +323,7 @@ end
 
 local function Colored(entry)
     local c = StandingColor(entry.standing)
-    return c and (Hex(c) .. entry.name .. "|r") or entry.name
+    return c and (ns.ColorCode(c) .. entry.name .. "|r") or entry.name
 end
 
 function R:BuildMenu(root)
@@ -613,9 +385,8 @@ ns.Listen(R, { "UPDATE_FACTION", "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA
     if panel and panel.settingsOwner == "RepTracker" then HST:RefreshSettings() end
 end)
 
-function R:OnListen()
-    HST:EnsureCharacterKey()
-    if not self.frame then self:CreateBar() end
+-- Reads the faction afresh on being turned on.
+function R:Resample()
     self.settleRep = self.settleRep or function()
         if not self.repPending then return end -- turned off since, which read it
         self.repPending = nil
@@ -629,23 +400,25 @@ function R:OnListen()
             HST:RefreshSettings()
         end
     end
-    self.inCombat = InCombatLockdown()
     faction.read = false
     self:SampleRep()
-    self:Apply()
-    self.lastTick = GetTime()
-    self:StartTicker()
-    -- Joined the first time this is turned on: off, it doesn't follow Edit Mode.
-    if not self.UpdateEditMode then ns.EditMode.Add(self) end
-    self:UpdateEditMode()
-    self:HookLayouts()
-    HST.LSM.RegisterCallback(self, "LibSharedMedia_Registered", function(_, kind, name)
-        if self:UsesMedia(kind, name) then self:Apply() end
-    end)
+end
+
+function R:Listening()
     if not self.loginHandled and HST.worldEntry then
         self:EnteredWorld(HST.worldEntry.initial, HST.worldEntry.reload)
         self:Render() -- the session may have started over
     end
+end
+
+-- Rep that arrived while on and is still waiting to be read counts now; nothing is read after this. The reputation
+-- list isn't followed while off.
+function R:StopListening()
+    if self.repPending then
+        self.repPending = nil
+        self:SampleRep()
+    end
+    self.choices = nil
 end
 
 function R:EnteredWorld(initial, reload)
@@ -655,54 +428,3 @@ function R:EnteredWorld(initial, reload)
         self.db.char.session = NewSession(self.db.char.session.faction)
     end
 end
-
--- Counts session time and refreshes the time readouts every Refresh interval seconds (see XP Tracker's ticker).
-function R:StartTicker()
-    if self.ticker then self.ticker:Cancel() end
-    local interval = self.db.profile.updateInterval
-    self.tickerInterval = interval
-    self.ticker = C_Timer.NewTicker(interval, function()
-        local now, session = GetTime(), self.db.char.session
-        local elapsed = max(0, now - self.lastTick)
-        self.lastTick = now
-        if faction.name and not (self.db.profile.pauseAFK and self:IsAFK()) then
-            session.seconds = session.seconds + elapsed
-        end
-        if self.faded or not self.shown then return end
-        if self.hovered then return self:Render() end
-        self:RenderTimes()
-    end)
-end
-
-function R:OnUnlisten()
-    self:UpdateEditMode(false)
-    -- Rep that arrived while on and is still waiting to be read counts now; nothing is read after this.
-    if self.repPending then
-        self.repPending = nil
-        self:SampleRep()
-    end
-    if self.ticker then self.ticker:Cancel(); self.ticker = nil end
-    HST.LSM.UnregisterCallback(self, "LibSharedMedia_Registered")
-    self.preview, self.hovered, self.moving = false, false, false
-    self.choices = nil -- the reputation list isn't followed while off
-    if self.frame then
-        ns.Widgets.HideTooltip(self.frame)
-        self.frame:StopMovingOrSizing()
-        self.shown = false
-        self.frame:Hide()
-    end
-    self:UpdateBlizzardBar()
-end
-
--- Edit Mode (see EditMode.lua), joined in OnListen.
-function R:EditFrame() return self.frame end
-function R:EditSize()
-    local p = self.db.profile
-    return p.width * p.scale, p.height * p.scale
-end
-function R:EditPlace(x, y)
-    local p = self.db.profile
-    self.frame:ClearAllPoints()
-    self.frame:SetPoint("CENTER", UIParent, "CENTER", x / p.scale, y / p.scale)
-end
-function R:ApplyEditMode() self:Apply() end

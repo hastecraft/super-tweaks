@@ -174,14 +174,10 @@ local function PillCounts(undercut, expiring, sold, bids, low)
         if b.count ~= count then
             b.count = count
             b.label:SetText(count > 0 and (PILL_NAMES[key] .. " " .. count) or PILL_NAMES[key])
-            b:SetWidth(max(52, floor(b.label:GetStringWidth() + 28)))
             changed = true
         end
     end
-    if not changed then return end
-    local total = 0
-    for _, b in ipairs(pills.buttons) do total = total + b:GetWidth() end
-    pills:SetWidth(total)
+    if changed then pills:Refit() end
 end
 
 function A.Fill()
@@ -209,7 +205,7 @@ function A.Fill()
         e.timeText = e.sold and "Sold" or left <= 0 and "Ended" or K.Time(left)
         e.bidText = e.bidderName or e.hasBid and "Yes" or ""
         local place = e.row.place
-        e.placeText = place and Ordinal(place) or ""
+        e.placeText = e.row.csVerdict and S.CancelScan.PositionText(e.row) or (place and Ordinal(place) or "")
         if e.sold then
             sold, pending = sold + 1, pending + e.total
         elseif left > 0 then
@@ -318,7 +314,7 @@ local function FillRow(t, row, entry)
     local chevron = row.chevron
     if entry.group then
         if not chevron then
-            chevron = W.Chevron(row, 9, P.muted)
+            chevron = W.Chevron(row, 10, P.muted)
             chevron:SetPoint("LEFT", row, "LEFT", 8, 0)
             row.chevron = chevron
         end
@@ -401,6 +397,26 @@ local function Judge(list, results)
                 end
                 row.low = S.Rules.RepostPrice(ruleItem, mine, lowest, repost, e.isCommodity, read)
             end
+            -- Smart Cancel Scan classification: holds on bait/below-floor undercuts & catches profitable market spikes.
+            if S.CancelScan then
+                local cs = S.CancelScan.Classify(e, results)
+                -- Last look's verdict goes first: a row with no verdict now must not keep showing the old one.
+                row.csVerdict, row.csReason, row.csTarget = nil, nil, nil
+                row.csAheadMin, row.csAheadMax = nil, nil
+                if cs then
+                    row.csVerdict = cs.verdict
+                    row.csAheadMin, row.csAheadMax = cs.aheadMin, cs.aheadMax
+                    row.csTarget, row.csReason = cs.repostTarget, cs.reason
+                    if cs.verdict == "HOLD_BAIT" then
+                        row.undercut = nil
+                    -- Only marks it worth reposting while the player asked to be warned about low prices: row.low is
+                    -- what Cancel Next acts on, and nothing should cancel an auction they never asked about.
+                    elseif cs.verdict == "CANCEL_SPIKE" and repost > 0 and Checkable(e) and cs.repostTarget
+                        and (not lowest or lowest > mine) then
+                        row.low = row.low or cs.repostTarget
+                    end
+                end
+            end
             row.checked = now
         end
     end
@@ -431,9 +447,11 @@ local function ScanNext()
     end
     A.progress:SetProgress((scanAt - 1) / #scanQueue)
     local list = O.OfItem(key)
-    local itemKey = list and list[1] and list[1].itemKey
+    local first = list and list[1]
+    local itemKey = first and first.itemKey
     if not itemKey then return ScanNext() end
-    scanRequest = N.Listings(itemKey, nil, function(results, _, final, failed)
+    local opts = first.isCommodity ~= nil and { commodity = first.isCommodity } or nil
+    scanRequest = N.Listings(itemKey, opts, function(results, _, final, failed)
         if not final then return end
         -- Looked up again: your auctions may have been read anew while this waited. One the game didn't answer for is
         -- left unjudged.
@@ -552,7 +570,11 @@ function A.NextUndercut()
 end
 
 function A.UpdateNext()
-    if A.nextButton then A.nextButton:SetDisabled(A.NextUndercut() == nil) end
+    if not A.nextButton then return end
+    local ready = A.NextUndercut() ~= nil
+    A.nextButton:SetDisabled(not ready)
+    A.nextButton:SetStyle(ready and "primary" or nil)
+    A.nextButton:Fit(96)
 end
 
 -- A cancel the game never carried out: its auction looks on sale again.
@@ -630,16 +652,18 @@ local function BindKey()
     local key = S.db.profile.keyCancel
     if A.nextButton then
         A.nextButton:SetKey(key)
-        A.nextButton:Fit(90)
+        A.nextButton:Fit(96)
     end
     if key and key ~= "" and not saved and A.list and A.list:IsVisible() then
         SetOverrideBinding(A.frame, true, key, "CLICK HSTSuperAHCancelNext:LeftButton")
     end
 end
 
-local function UnbindKey()
+-- Also called by the window when the interface is hidden with this tab open.
+function A.UnbindKeys()
     if A.frame and not InCombatLockdown() then ClearOverrideBindings(A.frame) end
 end
+local UnbindKey = A.UnbindKeys
 
 -- What's marked "Priced low" was worked out from the rules and the setting as they were: the marks go, and the next
 -- check looks every item up again.
@@ -688,8 +712,10 @@ end
 -- A group with an auction undercut warns, wherever its best one stands.
 local function PlaceColor(e)
     local row = e.row
+    if row.csVerdict == "CANCEL_SPIKE" then return P.accent end
+    if row.csVerdict == "HOLD_BAIT" then return P.muted end
     if row.undercut then return P.warning end
-    if row.place == 1 then return K.GAIN end
+    if row.place == 1 or row.csVerdict == "TOP" then return K.GAIN end
     return P.text
 end
 
@@ -721,12 +747,6 @@ local function PaintMode()
     A.nextButton:SetShown(live)
     if A.shownSaved == saved then return end
     A.shownSaved = saved
-    A.pendingField:ClearAllPoints()
-    if live then
-        A.pendingField:SetPoint("RIGHT", A.refresh, "LEFT", -14, 0)
-    else
-        A.pendingField:SetPoint("TOPRIGHT", A.list, "TOPRIGHT", -12, -15)
-    end
     A.table:Layout()
 end
 
@@ -772,28 +792,25 @@ end
 
 local function BuildList(frame)
     A.list = frame
-    -- The first line, right of the pills that pick the view.
-    A.nextButton = K.Button(frame, "Cancel Next", "primary", "HSTSuperAHCancelNext")
-    A.nextButton:Fit(90)
-    A.nextButton:SetPoint("TOPRIGHT", -10, -12)
+    -- The first line, right of the pills that pick the view: actions only, so narrow windows never collide.
+    A.nextButton = K.Button(frame, "Cancel Next", nil, "HSTSuperAHCancelNext")
+    A.nextButton:Fit(96)
+    A.nextButton:SetPoint("TOPRIGHT", -16, -12)
     A.nextButton:SetScript("OnClick", CancelNext)
     A.scanButton = K.Button(frame, "Check for undercuts")
     A.scanButton:Fit(130)
-    A.scanButton:SetPoint("RIGHT", A.nextButton, "LEFT", -6, 0)
+    A.scanButton:SetPoint("RIGHT", A.nextButton, "LEFT", -8, 0)
     A.scanButton:SetScript("OnClick", function() A.StartScan() end)
     A.refresh = K.Button(frame, "Refresh")
     A.refresh:Fit(64)
-    A.refresh:SetPoint("RIGHT", A.scanButton, "LEFT", -6, 0)
+    A.refresh:SetPoint("RIGHT", A.scanButton, "LEFT", -8, 0)
     A.refresh:SetScript("OnClick", function() O.Query(true) end)
-    A.pendingField = K.Field(frame, "Sold", 130)
-    A.onSaleField = K.Field(frame, "On sale", 150)
-    A.onSaleField:SetPoint("RIGHT", A.pendingField, "LEFT", -14, 0)
     -- The second line: which auctions show.
     A.pills = K.Pills(frame, PILLS, function(key)
         pill = key
         A.Fill()
     end)
-    A.pills:SetPoint("TOPLEFT", 14, -44)
+    A.pills:SetPoint("TOPLEFT", 16, -48)
     A.pills:Choose(pill)
     A.search = K.Input(frame, { placeholder = "Filter by name", width = 140, clear = true, onChange = function(text)
         filter = strtrim(text)
@@ -804,26 +821,34 @@ local function BuildList(frame)
         S.db.profile.auctionsGroup = on
         A.Fill()
     end)
-    A.groupToggle:SetPoint("LEFT", A.search, "RIGHT", 6, 0)
+    A.groupToggle:SetPoint("LEFT", A.search, "RIGHT", 8, 0)
     A.stopButton = K.Button(frame, "Stop")
     A.stopButton:Fit(50)
     A.stopButton:SetPoint("LEFT", A.groupToggle, "RIGHT", 8, 0)
     A.stopButton:SetScript("OnClick", EndScope)
     A.stopButton:Hide()
-    A.note = K.Text(frame, "GameFontHighlightSmall", P.muted, "RIGHT")
+    A.note = K.Text(frame, "note", P.muted, "RIGHT")
     A.note:SetPoint("LEFT", A.stopButton, "RIGHT", 8, 0)
-    A.note:SetPoint("RIGHT", frame, "TOPRIGHT", -12, -56)
+    A.note:SetPoint("RIGHT", frame, "TOPRIGHT", -16, -62)
     A.note:SetWordWrap(false)
+    -- Slim KPI summary strip on its own row so On sale / Sold never collide with view pills or buttons.
+    A.onSaleField = K.Field(frame, "On sale", 180)
+    A.onSaleField:SetPoint("TOPLEFT", 16, -86)
+    A.pendingField = K.Field(frame, "Sold", 160)
+    A.pendingField:SetPoint("LEFT", A.onSaleField, "RIGHT", 24, 0)
+    local kpiRule = K.Hairline(frame)
+    kpiRule:SetPoint("TOPLEFT", 16, -112)
+    kpiRule:SetPoint("TOPRIGHT", -16, -112)
     A.progress = K.Progress(frame)
-    A.progress:SetPoint("TOPLEFT", 10, -72)
-    A.progress:SetPoint("TOPRIGHT", -10, -72)
+    A.progress:SetPoint("TOPLEFT", 16, -112)
+    A.progress:SetPoint("TOPRIGHT", -16, -112)
     A.table = K.Table(frame, {
         id = "auctions", rowHeight = 26, empty = EMPTY.all,
         columns = {
             { key = "name", title = "Name", fill = 1, icon = function(e) return e.icon end,
               indent = function(e) return e.child and 30 or grouped and 14 or 0 end,
               text = function(e) return e.label end },
-            { key = "quantity", title = "Quantity", width = 62, justify = "RIGHT" },
+            { key = "quantity", title = "Qty", width = 58, justify = "RIGHT" },
             { key = "buyout", title = "Price each", width = 104, justify = "RIGHT", money = function(e) return e.buyout end },
             -- A narrow window hasn't room for it beside what a low-priced auction could go up for.
             { key = "total", title = "Total", width = 104, justify = "RIGHT", money = function(e) return e.total end,
@@ -849,8 +874,8 @@ local function BuildList(frame)
             { key = "low", title = "Could post at", width = 104, justify = "RIGHT", sort = function(e) return e.row.low end,
               money = function(e) return e.row.low end, color = function() return K.GAIN end,
               hide = function() return not A.anyLow end },
-            -- The bar is how near the front of the item's prices the auction stands.
-            { key = "place", title = "Place", width = 68, justify = "CENTER", sort = function(e) return e.row.place end,
+            -- Honest book position (0 ahead / range / Hold on bait / Spike repost).
+            { key = "place", title = "Position", width = 104, justify = "CENTER", sort = function(e) return e.row.place end,
               text = function(e) return e.placeText end, color = PlaceColor, barColor = PlaceColor,
               bar = function(e)
                   local row = e.row
@@ -878,8 +903,8 @@ local function BuildList(frame)
             if link or e.itemKey then K.ItemTip(row, link, e.itemKey, true) end
         end,
     })
-    A.table:SetPoint("TOPLEFT", 10, -76)
-    A.table:SetPoint("BOTTOMRIGHT", -10, 10)
+    A.table:SetPoint("TOPLEFT", 16, -116)
+    A.table:SetPoint("BOTTOMRIGHT", -16, 16)
     A.table.Sort = SortRows
     baseFillRow = A.table.FillRow
     A.table.FillRow = FillRow
@@ -931,10 +956,12 @@ end
 ---------------------------------------------------------------------------
 S.Extend(function(args, option)
     local page = args.auctions.args.auctions.args
-    page.undercutOnOpen = option("toggle", "undercutOnOpen", "Check for undercuts when the tab opens", 0.5)
-    page.undercutBy = option("range", "undercutBy", "Undercut by at least (%)", 1.5,
-        { min = 0, max = 50, step = 1, desc = "0: any cheaper price counts." })
-    page.repostPercent = option("range", "repostPercent", "Priced low from (% under the next price)", 1.7,
+    page.undercutOnOpen = option("toggle", "undercutOnOpen", "Auto-Check Undercuts", 0.5,
+        { desc = "Automatically checks your auctions for undercuts when opening the Auctions tab." })
+    page.undercutBy = option("range", "undercutBy", "Min Undercut (%)", 1.5,
+        { min = 0, max = 50, step = 1,
+          desc = "Minimum percentage another listing must be below yours to count as an undercut. 0: any cheaper price counts." })
+    page.repostPercent = option("range", "repostPercent", "Low-Price Warn (%)", 1.7,
         { min = 0, max = 90, step = 5,
-          desc = "Cancel Next takes these too, so you can post them again for more. 0: never." })
+          desc = "Flag auctions priced at least this percentage under the next cheapest listing. Cancel Next takes these too, so you can post them again for more. 0: never." })
 end)

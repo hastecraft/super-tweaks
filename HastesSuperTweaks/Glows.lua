@@ -178,6 +178,8 @@ function G.New(icon, level)
     return g
 end
 
+local FLIP_KEYS = { "ants", "flip", "shine" }
+
 -- Hides every part of the style shown now.
 function Glow:Clear()
     local frame = self.frame
@@ -185,7 +187,7 @@ function Glow:Clear()
     if self.dashes then for _, dash in ipairs(self.dashes) do dash:Hide() end end
     if self.sparkles then for _, s in ipairs(self.sparkles) do s:Hide() end end
     if self.halo then self.halo:Hide() end
-    for _, key in ipairs({ "ants", "flip", "shine" }) do
+    for _, key in ipairs(FLIP_KEYS) do
         local tex = self[key]
         if tex then tex.group:Stop(); tex:Hide() end
     end

@@ -29,8 +29,6 @@ if not IsSecret(CLASS) and type(CLASS) == "string" and CLASS ~= "WARRIOR" then
 end
 
 local COMBO = Enum and Enum.PowerType and Enum.PowerType.ComboPoints or 4
--- Overpower's ranks, highest first.
-O.RANKS = { 11585, 11584, 7887, 7384 }
 -- Seconds an opening lasts; the icon also goes a moment after that if the point's end can't be read.
 O.WINDOW = 5
 -- Seconds after a point that a dodge is taken as its mob's.
@@ -62,26 +60,12 @@ ns.Configure(O, defaults, function(m) return m:BuildOptions() end, "Apply")
 ---------------------------------------------------------------------------
 -- Overpower: the highest rank you know, its cooldown, and whether it's usable now.
 ---------------------------------------------------------------------------
--- The highest rank of Overpower you know, or nil before you learn it.
+-- The highest rank of Overpower you know (ns.OVERPOWER_RANKS, in CombatText.lua), or nil before you learn it.
 function O:Known()
-    local knows = C_SpellBook and C_SpellBook.IsSpellKnown or IsPlayerSpell
-    if not knows then return self.RANKS[#self.RANKS] end
-    for _, id in ipairs(self.RANKS) do
-        local ok, known = pcall(knows, id)
-        if ok and not IsSecret(known) and known then return id end
+    for _, id in ipairs(ns.OVERPOWER_RANKS) do
+        local known = C_SpellBook.IsSpellKnown(id)
+        if not IsSecret(known) and known then return id end
     end
-end
-
--- Whether Overpower waits out a cooldown of its own (Revenge can start it too); see CombatText.lua.
-local function OnCooldown(id) return ns.SpellOnCooldown(id) end
-
--- Whether Overpower can be cast now (Battle Stance only), its cost aside; nil when the game won't say.
-local function Usable(id)
-    local check = C_Spell and C_Spell.IsSpellUsable or IsUsableSpell
-    if not check then return nil end
-    local ok, usable, noPower = pcall(check, id)
-    if not ok or IsSecret(usable) or IsSecret(noPower) then return nil end
-    return usable == true or noPower == true
 end
 
 -- Whether the point just read opens Overpower: it went up. When the game hides the count, an update while Overpower
@@ -89,7 +73,8 @@ end
 -- Returns opened, ended (the point is back to 0).
 function O:ReadPoint()
     local points = UnitPower("player", COMBO)
-    if IsSecret(points) then return Usable(self.spell) == true, false end
+    -- Whether Overpower can be cast now (Battle Stance only), its cost aside.
+    if IsSecret(points) then return ns.SpellUsable(self.spell) == true, false end
     if type(points) ~= "number" then return false, false end
     local before = self.points or 0
     self.points = points
@@ -146,7 +131,7 @@ function O:Apply()
     local p, f = self.db.profile, self.frame or self:CreateIcon()
     Style(f, p, p.size)
     self:Place()
-    f.icon:SetTexture(self.spell and C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(self.spell) or ICON)
+    f.icon:SetTexture(self.spell and C_Spell.GetSpellTexture(self.spell) or ICON)
     if not p.countdown then f.cooldown:Clear() end
     if self.UpdateEditMode then self:UpdateEditMode() end
     self:UpdateShown()
@@ -168,7 +153,8 @@ end
 
 -- A unit's nameplate, or nil when it has none addons may use.
 local function Plate(unit)
-    local plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit(unit)
+    local token = ns.PlateUnit(unit)
+    local plate = token and C_NamePlate.GetNamePlateForUnit(token)
     if not plate or plate:IsForbidden() then return nil end
     return plate
 end
@@ -203,7 +189,8 @@ end
 
 -- Grays the icon while Overpower is on cooldown, and plays the sound once per opening, the first time it's ready.
 function O:UpdateReady()
-    local ready = not OnCooldown(self.spell)
+    -- Whether Overpower waits out a cooldown of its own (Revenge can start it too); see CombatText.lua.
+    local ready = not ns.SpellOnCooldown(self.spell)
     local f = self.frame
     if f.ready ~= ready then f.ready = ready; f.icon:SetDesaturated(not ready) end
     if ready and not self.alerted then
@@ -255,39 +242,16 @@ end
 ---------------------------------------------------------------------------
 -- Sounds
 ---------------------------------------------------------------------------
--- Plays a sound choice on the Master channel: a game sound by its SOUNDKIT name, else a LibSharedMedia sound by name.
+-- Plays a sound choice on the Master channel (ns.PlaySoundChoice), stopping the one before.
 function O:PlaySound(key)
     if not key or key == "" then return end
     if self.soundHandle and StopSound then StopSound(self.soundHandle) end
-    self.soundHandle = nil
-    local kit = SOUNDKIT and SOUNDKIT[key]
-    if kit then
-        local _, handle = PlaySound(kit, "Master", true)
-        self.soundHandle = handle
-        return
-    end
-    local file = HST.LSM:Fetch("sound", key, true)
-    if file then
-        local _, handle = PlaySoundFile(file, "Master")
-        self.soundHandle = handle
-    end
+    local _, handle = ns.PlaySoundChoice(key)
+    self.soundHandle = handle
 end
 
-local choices = { count = -1 }
-local function SoundChoices()
-    local names = HST.LSM:List("sound") or {}
-    if choices.count ~= #names then
-        local values, order = { [""] = "None" }, { "" }
-        for _, sound in ipairs(GAME_SOUNDS) do
-            if SOUNDKIT and SOUNDKIT[sound[1]] then values[sound[1]] = sound[2]; order[#order + 1] = sound[1] end
-        end
-        for _, name in ipairs(names) do
-            if name ~= "None" and name ~= "" and not values[name] then values[name] = name; order[#order + 1] = name end
-        end
-        choices.count, choices.values, choices.order = #names, values, order
-    end
-    return choices.values, choices.order
-end
+local choices, SOUND_OPTS = { count = -1 }, { first = { { "", "None" } }, gameSounds = GAME_SOUNDS }
+local function SoundChoices() return ns.SoundMenu(choices, SOUND_OPTS) end
 
 ---------------------------------------------------------------------------
 -- Events
@@ -418,9 +382,8 @@ end
 -- Settings
 ---------------------------------------------------------------------------
 function O:BuildOptions()
-    local function profile() return O.db.profile end
     local function apply() O:Apply() end
-    local function option(kind, key, name, order, extra) return ns.Option(profile, kind, key, name, order, extra, apply) end
+    local _, option = ns.OptionsFor(O, apply)
     local function onScreen() return O.db.profile.placement ~= "NAMEPLATE" end
     local function noIcon() return not IconShown(O.db.profile) end
     local function noGlow() return noIcon() or O.db.profile.glow == "NONE" end
@@ -431,13 +394,13 @@ function O:BuildOptions()
         general = { type = "group", name = "General", order = 1, args = {
             icon = ns.Section("Icon", 1, {
                 size = option("range", "size", "Size", 1, { min = 24, max = 128, step = 1, disabled = noIcon }),
-                countdown = option("toggle", "countdown", "Count down", 2, { disabled = noIcon }),
-                reset = { type = "execute", name = "Reset position", order = 3, disabled = noIcon,
-                    func = function()
-                        local p = O.db.profile
-                        p.x, p.y = defaults.x, defaults.y
-                        apply()
-                    end },
+                countdown = option("toggle", "countdown", "Time left on icon", 2, { disabled = noIcon,
+                    desc = "Counts down the five seconds Overpower stays open for, whatever stance you're in." }),
+                reset = ns.ResetPositionOption(3, function()
+                    local p = O.db.profile
+                    p.x, p.y = defaults.x, defaults.y
+                    apply()
+                end, nil, { disabled = noIcon }),
             }),
             place = ns.Section("Position", 2, {
                 placement = option("select", "placement", "Show", 1, {
@@ -450,8 +413,10 @@ function O:BuildOptions()
                 side = option("select", "side", "Side", 2, {
                     values = { ABOVE = "Above", LEFT = "Left", RIGHT = "Right" }, sorting = { "ABOVE", "LEFT", "RIGHT" },
                     disabled = onScreen }),
-                plateX = option("range", "plateX", "Move left or right", 3, { min = -100, max = 100, step = 1, disabled = onScreen }),
-                plateY = option("range", "plateY", "Move up or down", 4, { min = -60, max = 60, step = 1, disabled = onScreen }),
+                plateX = option("range", "plateX", "Offset X", 3, { min = -100, max = 100, step = 1, disabled = onScreen,
+                    desc = "Horizontal offset from the nameplate." }),
+                plateY = option("range", "plateY", "Offset Y", 4, { min = -60, max = 60, step = 1, disabled = onScreen,
+                    desc = "Vertical offset from the nameplate." }),
             }),
             look = ns.Section("Look", 3, {
                 alpha = option("range", "alpha", "Opacity", 1, { min = 0.1, max = 1, step = 0.05, isPercent = true,

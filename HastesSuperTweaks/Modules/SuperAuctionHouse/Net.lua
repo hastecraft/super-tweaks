@@ -432,8 +432,8 @@ function N.Listings(itemKey, options, cb)
     request.deadline = GetTime() + REQUEST_WAIT
     requests[#requests + 1] = request
     Watch()
-    -- Gear to sell is asked for at once, as the game's sell screen asks: without its level or suffix, which finds every
-    -- level of it. The game may never describe a key with a suffix ("of Spirit"), so this doesn't wait to hear it's gear.
+    -- Gear is never a material, and the game's own sell screen looks for it without a level or suffix, which finds
+    -- every level of it. Knowing that here skips N.KeyInfo, which an unbrowsed bag item can keep waiting 20s for.
     local class = request.sell and select(6, C_Item.GetItemInfoInstant(itemKey.itemID))
     if class == GEAR_WEAPON or class == GEAR_ARMOR then
         request.commodity = false
@@ -441,6 +441,16 @@ function N.Listings(itemKey, options, cb)
         if (itemKey.itemSuffix or 0) == 0 then
             request.bySell = true
             request.key = AH.MakeItemKey(itemKey.itemID, 0, 0, itemKey.battlePetSpeciesID)
+        end
+        SendQuery(request)
+        return request
+    end
+    -- The caller already knows whether it is a material (Post Scan asks the game with GetItemCommodityStatus): the
+    -- same saving, without the wait.
+    if options and options.commodity ~= nil then
+        request.commodity = options.commodity and true or false
+        if request.commodity and AH.MakeItemKey then
+            request.key = AH.MakeItemKey(itemKey.itemID, 0, 0, 0)
         end
         SendQuery(request)
         return request
@@ -523,7 +533,7 @@ N.On("COMMODITY_SEARCH_RESULTS_RECEIVED", function()
     local request = current
     if not (request and request.state == "asking" and request.sent and request.commodity) then return end
     -- An earlier search's, unless the game holds results for this one.
-    if AH.HasSearchResults and not AH.HasSearchResults(AH.MakeItemKey(request.itemID)) then return end
+    if not AH.HasSearchResults(AH.MakeItemKey(request.itemID)) then return end
     CommodityResults("COMMODITY_SEARCH_RESULTS_UPDATED", request.itemID)
 end)
 

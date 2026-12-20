@@ -11,14 +11,14 @@ local Money = ns.Money
 local B = HST:NewFeature("BagCleaner", {
     name = "Bag Cleaner", category = "gear", order = 6, command = "cleaner", enabledByDefault = false,
     summary = "Shows free bag slots and deletes your cheapest items with one click.",
-    examples = { { "count", "Items to show" }, "lowAt", { "quality", "Highest quality" }, "shift" },
+    examples = { { "count", "Items to Show" }, "lowAt", { "quality", "Max Quality" }, "shift" },
     description = "Shows your free bag slots and, once they run low, your cheapest items: click one to delete it. Rare "
         .. "items, quest items, equipment sets, reagents and anything your quests or professions need stay. Move "
         .. "it in Edit Mode.",
 })
 ns.BagCleaner = B
 
-local ItemInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
+local ItemInfo = C_Item.GetItemInfo
 local MAX_ITEMS = 5
 local defaults = {
     always = true, special = true, textAt = "topLeft", count = MAX_ITEMS, alwaysItems = false, lowAt = 5, quality = "white", shift = false, say = true,
@@ -126,7 +126,7 @@ local function Layout(f, p)
     local place = TEXT_PLACES[p.textAt] or TEXT_PLACES.topLeft
     -- With no row there's nothing to sit beside.
     if not items and place.beside then place = TEXT_PLACES.topLeft end
-    local rowX, rowY, textX, textY = 0, 0, 0, 0
+    local rowX, rowY, textX, textY = 0, 0
     if place.beside then
         -- The widest the line gets, so the window doesn't change size as the numbers do.
         f.label:SetText(FREE_TEXT[2]:format(100, 100) .. (p.special and SPECIAL_TEXT:format(100) or ""))
@@ -267,37 +267,56 @@ end
 local picks = {}
 for i = 1, MAX_ITEMS do picks[i] = {} end
 local picked = 0
+-- Per-scan memoization by itemID (unit vendor price, or false when excluded by item-level checks).
+local scanPrice = {}
 
 -- What a stack in your bags sells for at a vendor, or nil and why it can't be offered for deleting; then, when Super
 -- Auction House has a price for it, what it sells for at auction. ctx is Sell Clutter's facts about your quests,
--- professions and sets.
-function B:Worth(info, bag, slot, ctx)
+-- professions and sets. cache: optional per-scan table keyed by itemID (nil when caller needs the reason string).
+function B:Worth(info, bag, slot, ctx, cache)
     if not (info and info.itemID) then return nil end
     if info.isLocked then return nil, "Locked" end
     if info.hasNoValue then return nil, "No vendor price" end
     if info.hasLoot then return nil, "Opens when used" end
     local p, itemID = self.db.profile, info.itemID
     if not info.quality then return nil, "Still loading" end
-    if info.quality > QUALITY[p.quality] then return nil, "Above your Highest quality" end
-    if p.keep[itemID] then return nil, "On your Never delete list" end
-    local name, _, _, _, _, _, _, _, equipLoc, _, price, classID, subclassID = ItemInfo(itemID)
-    if not name then
-        self.loading = true
-        if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(itemID) end
-        return nil, "Still loading"
+    if info.quality > QUALITY[p.quality] then return nil, "Above your Max Quality" end
+    if p.keep[itemID] then return nil, "On your Never Delete list" end
+    local price = cache and cache[itemID]
+    if price == false then return nil end
+    if price == nil then
+        local name, _, _, _, _, _, _, _, equipLoc, _, unitPrice, classID, subclassID = ItemInfo(itemID)
+        if not name then
+            self.loading = true
+            C_Item.RequestLoadItemDataByID(itemID)
+            if cache then cache[itemID] = false end
+            return nil, "Still loading"
+        end
+        if (unitPrice or 0) <= 0 then
+            if cache then cache[itemID] = false end
+            return nil, "No vendor price"
+        end
+        if NEVER_CLASS[classID] then
+            if cache then cache[itemID] = false end
+            return nil, "Bags, ammo, quivers, quest items and keys"
+        end
+        local why = ns.SellClutter:MustKeep(itemID, name, ctx)
+        if why then
+            if cache then cache[itemID] = false end
+            return nil, why
+        end
+        -- Materials Sell Clutter doesn't know as clutter (enchanting materials, elementals, gems; on Classic Era, any it
+        -- doesn't know by ID) are never sold, and which professions use them can't be told: they aren't deleted either.
+        if classID == TRADE_GOODS and ns.SellClutter:KindOf(itemID, classID, subclassID, equipLoc) == false then
+            if cache then cache[itemID] = false end
+            return nil, "A material Sell Clutter never sells"
+        end
+        price = unitPrice
+        if cache then cache[itemID] = price end
     end
-    if (price or 0) <= 0 then return nil, "No vendor price" end
-    if NEVER_CLASS[classID] then return nil, "Bags, ammo, quivers, quest items and keys" end
-    local quest = C_Container.GetContainerItemQuestInfo and C_Container.GetContainerItemQuestInfo(bag, slot)
+    local quest = C_Container.GetContainerItemQuestInfo(bag, slot)
     if quest and (quest.isQuestItem or quest.questID) then return nil, "Quest item" end
-    local why = ns.SellClutter:MustKeep(itemID, name, ctx)
-    if why then return nil, why end
-    -- Materials Sell Clutter doesn't know as clutter (enchanting materials, elementals, gems; on Classic Era, any it
-    -- doesn't know by ID) are never sold, and which professions use them can't be told: they aren't deleted either.
-    if classID == TRADE_GOODS and ns.SellClutter:KindOf(itemID, classID, subclassID, equipLoc) == false then
-        return nil, "A material Sell Clutter never sells"
-    end
-    -- Gear Sell Clutter keeps for its look ("Keep new appearances") isn't deleted either.
+    -- Gear Sell Clutter keeps for its look ("Keep Uncollected") isn't deleted either.
     local look = ns.SellClutter:KeepsLook(itemID, info.hyperlink)
     if look then
         return nil, look == "alt" and "A look another of your characters can learn" or "A look you haven't collected"
@@ -326,7 +345,7 @@ local function Offer(n, rank, worth, auction, bag, slot, info)
 end
 
 local function IsRegular(bag)
-    if bag > (NUM_BAG_SLOTS or 4) then return false end
+    if bag > NUM_BAG_SLOTS then return false end
     local _, family = C_Container.GetContainerNumFreeSlots(bag)
     return (family or 0) == 0
 end
@@ -339,7 +358,7 @@ local function CountSlots()
         local slots = C_Container.GetContainerNumSlots(bag)
         if slots > 0 then
             local count, family = C_Container.GetContainerNumFreeSlots(bag)
-            if bag <= (NUM_BAG_SLOTS or 4) and (family or 0) == 0 then
+            if bag <= NUM_BAG_SLOTS and (family or 0) == 0 then
                 free, total = free + (count or 0), total + slots
             else
                 special = special + (count or 0)
@@ -362,12 +381,13 @@ function B:Scan()
         return
     end
     if ctx.hidden then return end
+    wipe(scanPrice)
     local n = self.db.profile.count
-    for bag = 0, NUM_BAG_SLOTS or 4 do
+    for bag = 0, NUM_BAG_SLOTS do
         if IsRegular(bag) then
             for slot = 1, C_Container.GetContainerNumSlots(bag) do
                 local info = C_Container.GetContainerItemInfo(bag, slot)
-                local worth, _, auction = self:Worth(info, bag, slot, ctx)
+                local worth, _, auction = self:Worth(info, bag, slot, ctx, scanPrice)
                 if worth then Offer(n, auction and auction > worth and auction or worth, worth, auction, bag, slot, info) end
             end
         end
@@ -564,7 +584,7 @@ function B:PrintList()
     if not ctx.complete then return HST:Print("Your quest data is still loading. Try again in a moment.") end
     if ctx.hidden then return HST:Print("Expand the headers in your quest log. Items aren't offered while quests are under them.") end
     local groups, order = {}, {}
-    for bag = 0, NUM_BAG_SLOTS or 4 do
+    for bag = 0, NUM_BAG_SLOTS do
         if IsRegular(bag) then
             for slot = 1, C_Container.GetContainerNumSlots(bag) do
                 local info = C_Container.GetContainerItemInfo(bag, slot)
@@ -655,31 +675,31 @@ ns.EditMode.Add(B)
 -- Settings
 ---------------------------------------------------------------------------
 function B:BuildOptions()
-    local function profile() return self.db.profile end
     local function apply() self:Apply() end
-    local function option(kind, key, name, order, extra) return ns.Option(profile, kind, key, name, order, extra, apply) end
+    local profile, option = ns.OptionsFor(self, apply)
     return { name = self.info.name, type = "group", args = {
         general = { type = "group", name = "General", order = 1, args = {
-            bags = ns.Section("Bag space", 1, {
-                always = option("toggle", "always", "Always show", 1, { desc = "When off, it only shows once your bags are low." }),
-                special = option("toggle", "special", "Free slots in special bags", 2,
-                    { desc = "The blue +number: quivers, ammo pouches, soul bags and profession bags." }),
+            bags = ns.Section("Bag Space", 1, {
+                always = option("toggle", "always", "Always Show", 1, { desc = "When off, it only shows once your bags are low." }),
+                special = option("toggle", "special", "Count Specialty Bags", 2,
+                    { desc = "Show free slots in specialty bags as a blue +number: quivers, ammo pouches, soul bags and profession bags." }),
                 textAt = option("select", "textAt", "Position", 3, { values = TEXT_PLACE_NAMES, sorting = TEXT_PLACE_ORDER,
                     desc = "Where this line goes around the items." }),
             }),
             items = ns.Section("Items", 2, {
-                count = option("range", "count", "Items to show", 1, { min = 0, max = MAX_ITEMS, step = 1 }),
-                alwaysItems = option("toggle", "alwaysItems", "Always show items", 2),
-                lowAt = option("range", "lowAt", "Show items at (free slots)", 3, { min = 0, max = 30, step = 1,
-                    desc = "0: only when your bags are full.", disabled = function() return profile().alwaysItems end }),
-                quality = option("select", "quality", "Highest quality", 4, { values = QUALITY_NAMES, sorting = QUALITY_ORDER }),
-                shift = option("toggle", "shift", "Hold Shift to delete", 5),
-                say = option("toggle", "say", "Say what was deleted", 6),
+                count = option("range", "count", "Items to Show", 1, { min = 0, max = MAX_ITEMS, step = 1 }),
+                alwaysItems = option("toggle", "alwaysItems", "Always Show Items", 2),
+                lowAt = option("range", "lowAt", "Show Under (slots)", 3, { min = 0, max = 30, step = 1,
+                    desc = "Show items when free bag slots drop to this number or fewer. 0: only when your bags are full.",
+                    disabled = function() return profile().alwaysItems end }),
+                quality = option("select", "quality", "Max Quality", 4, { values = QUALITY_NAMES, sorting = QUALITY_ORDER }),
+                shift = option("toggle", "shift", "Require Shift", 5, { desc = "Hold Shift while clicking an item to delete it." }),
+                say = option("toggle", "say", "Chat Summary", 6, { desc = "Print deleted items in chat." }),
                 size = option("range", "size", "Size", 7, { min = 24, max = 56, step = 1 }),
-                prices = option("toggle", "prices", "Show prices", 8),
-                auction = option("toggle", "auction", "Auction prices", 8.5,
+                prices = option("toggle", "prices", "Show Prices", 8),
+                auction = option("toggle", "auction", "Auction Prices", 8.5,
                     { desc = "Needs Super Auction House on.", disabled = ns.AuctionPricesOff }),
-                keep = { type = "items", name = "Never delete", order = 9,
+                keep = { type = "items", name = "Never Delete", order = 9,
                     desc = "Right-click an item in the window to add it.",
                     get = function() return profile().keep end,
                     add = function(_, itemID) profile().keep[itemID] = true; self:Queue(0) end,
@@ -691,7 +711,7 @@ function B:BuildOptions()
                 outline = option("select", "outline", "Outline", 3, ns.With({ desc = ns.OutlineDesc() }, ns.OutlineChoices("Drop shadow"))),
             }),
             position = ns.Section("Position", 4, {
-                reset = { type = "execute", name = "Reset position", order = 1, func = function()
+                reset = { type = "execute", name = "Reset Position", order = 1, func = function()
                     local p = profile()
                     p.x, p.y = defaults.x, defaults.y
                     apply()

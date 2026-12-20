@@ -222,9 +222,7 @@ function BNGetNumFriends() return 0 end
 function BNGetNumFriendInvites() return 0 end
 function GetNextPendingInviteConfirmation() return nil end
 
--- Blizzard frames tweaks hook: the beta client's Issue Reporter, Edit Mode, the level-up toast.
-PTR_IssueReporter = CreateFrame('Frame', 'PTR_IssueReporter', UIParent)
-PTR_IssueReporter.Data = { IsLoaded = true }
+-- Blizzard frames tweaks hook: Edit Mode, the level-up toast.
 EditModeManagerFrame = CreateFrame('Frame', 'EditModeManagerFrame', UIParent)
 EditModeManagerFrame:Hide()
 function EditModeManagerFrame:IsEditModeActive() return self.active == true end
@@ -322,3 +320,41 @@ C_UnitAuras.GetAuraDataByIndex = function(unit, index)
     local d = UNITS[unit]
     return d and d.buffs and d.buffs[index]
 end
+
+-- Windows slice: Instance Tracker reads the map you are on inside an instance (no other mock here has C_Map).
+C_Map = C_Map or {}
+C_Map.GetBestMapForUnit = C_Map.GetBestMapForUnit or function() return nil end
+
+-- Rest slice: Gear Upgrades asks whether an item can be worn only once (none can here).
+C_Item.GetItemUniquenessByID = C_Item.GetItemUniquenessByID or function() return false end
+
+-- NewAndGF slice: Alt Dashboard, Death Recap and Better Cursor call these without existence guards now.
+C_SpellBook = C_SpellBook or {}
+C_SpellBook.IsSpellKnown = C_SpellBook.IsSpellKnown or function() return false end
+C_Container.GetItemCooldown = C_Container.GetItemCooldown or function() return 0, 0, 1 end
+UnitHealth = UnitHealth or function() return 1000 end
+UnitHealthMax = UnitHealthMax or function() return 1000 end
+-- Rest slice: Sell Clutter names professions by the game's trade skill names (none here).
+C_TradeSkillUI = C_TradeSkillUI or { GetTradeSkillDisplayName = function() return nil end }
+-- Rest slice: Gear Shift reads a spell's cast time and your buffs by name (none here).
+C_Spell.GetSpellInfo = C_Spell.GetSpellInfo or function() return nil end
+C_UnitAuras.GetAuraDataBySpellName = C_UnitAuras.GetAuraDataBySpellName or function() return nil end
+-- BarsSounds slice: Enemy Alerter names the neutral towns by area ID and asks for the zone's PvP type (none here).
+C_Map.GetAreaInfo = C_Map.GetAreaInfo or function() return nil end
+C_PvP.GetZonePVPInfo = C_PvP.GetZonePVPInfo or function() return nil end
+-- Rest slice: Better Ready Check asks whether auras are hidden from addons (they aren't here).
+C_Secrets = C_Secrets or { ShouldAurasBeSecret = function() return false end }
+-- Rest slice: the Loot Window's icon for an item whose details haven't loaded (the question mark here).
+C_Item.GetItemIconByID = C_Item.GetItemIconByID or function() return 134400 end
+-- Rest slice: Bag Tweaks names a specialty bag (none have names here).
+C_Container.GetBagName = C_Container.GetBagName or function() return nil end
+-- Rest slice: Auto-Invite Customers asks whether a player is in your group by ID (nobody is here), and the Chat Spam
+-- Filter hands /who answers back to the Who list.
+C_PartyInfo.IsGUIDInGroup = C_PartyInfo.IsGUIDInGroup or function() return false end
+C_FriendList.SetWhoToUi = C_FriendList.SetWhoToUi or function() end
+-- Rest slice: Game Settings' Edit Mode backup (no layouts of your own here), and the Auto-Decline tweaks' communities
+-- (none here).
+C_EditMode = C_EditMode or { GetLayouts = function() return { layouts = {} } end, SaveLayouts = function() end }
+C_Club = C_Club or { GetSubscribedClubs = function() return {} end }
+-- Rest slice: Zone Levels names zones by their map (none have names here).
+C_Map.GetMapInfo = C_Map.GetMapInfo or function() return nil end

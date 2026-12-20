@@ -144,22 +144,12 @@ local function PaintSecret(row, points, p)
     for i = 1, count do bars[i]:SetValue(points) end
 end
 
--- Whether a nameplate's game frame shows: nameplate addons hide it, or fade it out, to draw their own. When the game
--- hides that from addons, it's taken to show.
-local function GameShows(game)
-    local visible = game:IsVisible()
-    if IsSecret(visible) then return true end
-    if not visible then return false end
-    local alpha = game:GetAlpha()
-    return IsSecret(alpha) or alpha > 0
-end
-
 -- Shows the row of your target's nameplate, laid out for the settings and placed, just above the game's frame; nil
 -- (and no row) when the nameplate isn't the game's own.
 function C:ShowRow(plate)
     local game = plate.UnitFrame
     local bar = game and (game.HealthBarsContainer or game.healthBar)
-    if not (bar and GameShows(game)) then
+    if not (bar and ns.GameShows(game, true)) then
         self:HideRow()
         return nil
     end
@@ -240,7 +230,8 @@ function C:OnEvent(event, unit, kind)
         if self.plate or self.queued or not self.hasTarget then return end
         if C_NamePlate.GetNamePlateForUnit("target") then self.queued = true; C_Timer.After(0, Flush) end
     elseif event == "NAME_PLATE_UNIT_REMOVED" then
-        if self.plate and C_NamePlate.GetNamePlateForUnit(unit) == self.plate then
+        local token = ns.PlateUnit(unit)
+        if self.plate and token and C_NamePlate.GetNamePlateForUnit(token) == self.plate then
             self:HideRow()
             self.plate = nil
         end
@@ -359,9 +350,7 @@ end
 -- Settings
 ---------------------------------------------------------------------------
 function C:BuildOptions()
-    local function profile() return C.db.profile end
-    local function refresh() C:Refresh() end
-    local function option(kind, key, name, order, extra) return ns.Option(profile, kind, key, name, order, extra, refresh) end
+    local _, option = ns.OptionsFor(C, function() C:Refresh() end)
     local shapes = { values = { ROUND = "Round", SQUARE = "Square" }, sorting = { "ROUND", "SQUARE" } }
     local places = { values = { BELOW = "Below the health bar", ON = "On the health bar", ABOVE = "Above the health bar" },
         sorting = { "BELOW", "ON", "ABOVE" } }

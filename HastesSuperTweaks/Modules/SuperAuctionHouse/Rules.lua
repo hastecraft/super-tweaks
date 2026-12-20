@@ -26,23 +26,155 @@ local K = S.Kit
 local floor, ceil, max = math.floor, math.ceil, math.max
 
 S.defaults.global.itemRules = {}
+S.defaults.global.grades = {}
+S.defaults.profile.sellPreset = "fair"
+
+---------------------------------------------------------------------------
+-- Built-in zero-config presets (implemented as first-class operations in the
+-- single rule engine: one pricing model for both noobs and power users).
+---------------------------------------------------------------------------
+R.PRESET_ORDER = { "quick", "fair", "patient", "protected" }
+R.PRESETS = {
+    quick = {
+        key = "quick", name = "Quick", tag = "Fast sell · 12h",
+        desc = "Matches the lowest price (gear goes 1% under it), above what a vendor pays. Posts for 12 hours.",
+        min = "vendorsell * 1.1",
+        normal = "first(fmv, usual)",
+        max = "first(fmv, usual) * 200%",
+        below = "min", alone = "normal", duration = 1,
+        lifoMatch = true, gearCut = 0.01, skipBait = true,
+    },
+    fair = {
+        key = "fair", name = "Fair", tag = "Balanced · 24h",
+        desc = "Passes over auctions priced far under the rest and matches the lowest of the others, never under 70% of the usual price. Posts for 24 hours.",
+        min = "max(vendorsell * 1.15, first(bandlo, fmv * 70%, usual * 70%))",
+        normal = "first(fmv, usual)",
+        max = "first(bandhi * 1.35, fmv * 160%, usual * 160%)",
+        below = "min", alone = "normal", duration = 2,
+        lifoMatch = true, gearCut = 0, skipBait = true,
+    },
+    patient = {
+        key = "patient", name = "Patient", tag = "High margin · 48h",
+        desc = "Waits out dips: posts at 105% of the usual price when the lowest drops under 85% of it. Posts for 48 hours.",
+        min = "max(vendorsell * 1.2, first(fmv * 85%, usual * 85%))",
+        normal = "first(fmv * 105%, usual * 105%)",
+        max = "first(fmv * 180%, usual * 180%)",
+        below = "normal", alone = "normal", duration = 3,
+        lifoMatch = true, gearCut = 0, skipBait = true,
+    },
+    protected = {
+        key = "protected", name = "Protected", tag = "Never dump · 24h",
+        desc = "Doesn't post while the lowest price is under 85% of the usual price. Posts for 24 hours.",
+        min = "max(vendorsell * 1.2, first(fmv * 85%, usual * 85%))",
+        normal = "first(fmv, usual)",
+        max = "first(fmv * 150%, usual * 150%)",
+        below = "none", alone = "normal", duration = 2,
+        lifoMatch = true, gearCut = 0, skipBait = true,
+    },
+}
+
+function R.ActivePreset()
+    local key = S.db.profile.sellPreset or "fair"
+    return R.PRESETS[key] or R.PRESETS.fair
+end
+
+---------------------------------------------------------------------------
+-- Self-grading sell-through ledger (ultra-compact: open posts deleted on
+-- resolution; 4 presets x 4 book-position buckets = max 32 integer counters).
+---------------------------------------------------------------------------
+-- The realm's name is asked for once: the Selling tab reads every bag item's rules on each bag change.
+local function GradeStore(create)
+    local mine = S.RealmStore("grades", create)
+    if mine and not mine.open then mine.open, mine.grid = {}, {} end
+    return mine
+end
+
+-- Position bucket: 1 = #1 (0 ahead), 2 = <=5% of book, 3 = <=20%, 4 = >20%.
+function R.PositionBucket(ahead, totalQ)
+    if not ahead or ahead <= 0 then return 1 end
+    if not totalQ or totalQ <= 0 then return 2 end
+    local share = ahead / totalQ
+    if share <= 0.05 then return 2 end
+    if share <= 0.20 then return 3 end
+    return 4
+end
+
+-- The longest an auction can run (48 hours) and a day for its gold to arrive: after that nothing is coming, so an
+-- open post nothing ever answered for is dropped rather than kept for good.
+local OPEN_KEEP = 72 * 3600
+local tidiedOpen = false
+
+local function TidyOpen(store)
+    if tidiedOpen or not store.open then return end
+    tidiedOpen = true
+    local now = GetServerTime()
+    local cutoff = now - OPEN_KEEP
+    for id, tag in pairs(store.open) do
+        -- "preset:bucket" is one saved before posts recorded their time: it is given one now, rather than read as
+        -- a post from 1970 and dropped. "preset:bucket:when" carries it.
+        local _, _, when = tag:match("^([^:]+):([^:]+):(%d+)$")
+        local at = when and tonumber(when)
+        if not at then
+            store.open[id] = (tag:match("^([^:]+:[^:]+)") or tag) .. ":" .. now
+        elseif at < cutoff then
+            store.open[id] = nil
+        end
+    end
+end
+
+function R.RecordOpenPost(auctionID, presetKey, bucket)
+    if not auctionID then return end
+    local store = GradeStore(true)
+    if not store then return end
+    TidyOpen(store)
+    store.open[auctionID] = (presetKey or "fair") .. ":" .. (bucket or 1) .. ":" .. GetServerTime()
+end
+
+-- outcome: "sold" or "expired" counts; anything else ("cancelled", "unknown") only forgets the open post, which is
+-- how an auction that ended out of sight leaves the ledger without being guessed at.
+function R.ResolvePost(auctionID, outcome)
+    if not auctionID then return end
+    local store = GradeStore(false)
+    if not (store and store.open) then return end
+    local tag = store.open[auctionID]
+    if not tag then return end
+    store.open[auctionID] = nil
+    if outcome ~= "sold" and outcome ~= "expired" then return end
+    -- The grid counts preset and bucket; when the post was made isn't part of a cell.
+    tag = tag:match("^([^:]+:[^:]+)") or tag
+    local cell = store.grid[tag]
+    if not cell then
+        cell = { s = 0, e = 0 }
+        store.grid[tag] = cell
+    end
+    if outcome == "sold" then cell.s = cell.s + 1 else cell.e = cell.e + 1 end
+end
+
+-- Returns per-preset totals and overall sell-through rate: { totalSold, totalExpired, byPreset = { [k] = { s, e } } }.
+function R.Grades()
+    local store = GradeStore(false)
+    if not (store and store.grid) then return nil end
+    local totalS, totalE = 0, 0
+    local byPreset = {}
+    for tag, cell in pairs(store.grid) do
+        local preset = tag:match("^([^:]+):")
+        if preset then
+            local p = byPreset[preset]
+            if not p then p = { s = 0, e = 0 }; byPreset[preset] = p end
+            p.s = p.s + (cell.s or 0)
+            p.e = p.e + (cell.e or 0)
+            totalS = totalS + (cell.s or 0)
+            totalE = totalE + (cell.e or 0)
+        end
+    end
+    if totalS + totalE == 0 then return nil end
+    return { sold = totalS, expired = totalE, byPreset = byPreset }
+end
 
 ---------------------------------------------------------------------------
 -- Saved rules
 ---------------------------------------------------------------------------
--- The realm's name is asked for once: the Selling tab reads every bag item's rules on each bag change.
-local realmName
-local function ItemRules(make)
-    realmName = realmName or S.Prices.RealmName()
-    if not realmName then return nil end
-    local all = S.db.global.itemRules
-    local mine = all[realmName]
-    if not mine and make then
-        mine = {}
-        all[realmName] = mine
-    end
-    return mine
-end
+local function ItemRules(make) return S.RealmStore("itemRules", make) end
 
 -- An item's own rules, by its price key; one that has since got a price per level or suffix still finds what was
 -- saved under its item ID.
@@ -144,8 +276,10 @@ end
 -- left, materials' rows the seconds.
 local SHORT_SECONDS = { 1800, 7200, 28800 }
 local function EndsSoon(row, short)
+    if type(short) ~= "number" then return false end
     if row.band then return row.band < short end
-    return row.seconds ~= nil and row.seconds < SHORT_SECONDS[short]
+    local limit = SHORT_SECONDS[short]
+    return limit ~= nil and row.seconds ~= nil and row.seconds < limit
 end
 
 -- The price an item's rules give it against what's listed. rows: its auctions, cheapest first; final: all of them have
@@ -230,6 +364,213 @@ function R.RepostPrice(item, price, nextPrice, percent, commodity, read)
 end
 
 ---------------------------------------------------------------------------
+-- Unified book-aware evaluation for both Batch Post Scan and Single Selling.
+-- Uses custom item/group rule if present, else the chosen built-in preset.
+-- Commodities match the lowest price by default (no undercut).
+---------------------------------------------------------------------------
+-- How long a post of this item runs: the item's own rule first (even one that only says where to mail), then
+-- whatever prices it, then your setting. Post Scan works the deposit out before the price, and a deposit for a
+-- different length than the post would be wrong in both the batch and your history, so both ask here.
+function R.Duration(item, presetKey)
+    local ruleRaw = R.For(item)
+    local raw = ruleRaw
+    if raw and not (raw.min or raw.normal or raw.max or raw.short) then raw = nil end
+    raw = raw or R.PRESETS[presetKey] or R.ActivePreset()
+    local length = (ruleRaw and ruleRaw.duration) or (raw and raw.duration) or S.db.profile.duration or 2
+    -- The game takes 1, 2 or 3. A rule that somehow says otherwise would make every post of that item fail.
+    return (length == 1 or length == 2 or length == 3) and length or 2
+end
+
+function R.Evaluate(item, rows, final, same, presetKey, deposit)
+    local key = item.priceKey or item.itemID
+    local metrics = S.Prices.Metrics(key)
+    local ruleRaw, groupName = R.For(item)
+    local customRaw = ruleRaw
+    local preset = R.PRESETS[presetKey] or R.ActivePreset()
+    -- A rule that names no price (one that only says where to mail, or a Sniper price) says nothing about pricing:
+    -- the preset prices the item, as R.Price does for the same case. How long it posts for is still the rule's.
+    if customRaw and not (customRaw.min or customRaw.normal or customRaw.max or customRaw.short) then
+        customRaw, groupName = nil, nil
+    end
+    local raw = customRaw or preset
+    local source = customRaw and (groupName and ("Group: " .. groupName) or "Item rule") or ("Preset: " .. preset.name)
+
+    local Price = S.Formula.Price
+    local minP = raw.min and Price(raw.min, key) or nil
+    local normP = raw.normal and Price(raw.normal, key) or nil
+    local maxP = raw.max and Price(raw.max, key) or nil
+    if item.floor and (not minP or item.floor > minP) then minP = item.floor end
+
+    -- Expiry cap or auction-cap check
+    if item.ruleStop then
+        return { action = "HOLD", price = nil, reason = item.ruleStop, source = source, metrics = metrics, preset = preset.key }
+    end
+
+    -- Filter matching rows into a compact view for book analysis
+    local matched = {}
+    if rows then
+        for i = 1, #rows do
+            local row = rows[i]
+            if row.price and row.price > 0 and (not same or same(row)) then
+                matched[#matched + 1] = row
+            end
+        end
+    end
+
+    local book = S.Prices.AnalyzeBook(matched, metrics, deposit)
+    local commodity = item.commodity and true or false
+    local suggested, reason, baitSkipped
+
+    -- Check if our own auction is already cheapest on the book
+    local ownLowest
+    for i = 1, #matched do
+        local row = matched[i]
+        if row.owned then
+            ownLowest = row.price
+            break
+        end
+        if not (raw.short and EndsSoon(row, raw.short)) then break end
+    end
+
+    if ownLowest then
+        suggested = ownLowest
+        reason = "Matching your top listing"
+    elseif book and book.shelf then
+        local basePrice = (raw.skipBait ~= false) and book.shelf or book.lowest
+        if raw.skipBait ~= false and book.baitQty > 0 then
+            baitSkipped = book.baitQty
+        end
+        -- Ignore short/below-min listings if custom rule asks
+        if customRaw and (raw.short or raw.ignoreLow) then
+            local found
+            for i = 1, #matched do
+                local row = matched[i]
+                if not row.owned and not row.account then
+                    local skip = (raw.short and EndsSoon(row, raw.short)) or (raw.ignoreLow and minP and row.price < minP)
+                    if not skip then found = row.price; break end
+                end
+            end
+            if found then basePrice = found end
+        end
+        -- LIFO commodities: match the shelf directly (0 undercut) unless user configured non-zero undercut.
+        if commodity and raw.lifoMatch and (S.db.profile.undercutPercent or 0) == 0 and (S.db.profile.undercutStatic or 0) == 0 then
+            suggested = Round(basePrice, true)
+            reason = baitSkipped and ("Matched the lowest price · passed over " .. baitSkipped .. " priced far under")
+                or "Matched the lowest price"
+        elseif not commodity and raw.gearCut and raw.gearCut > 0 and not customRaw then
+            suggested = Round(basePrice * (1 - raw.gearCut), false)
+            reason = "Undercut lowest gear by 1%"
+        else
+            suggested = R.Undercut(basePrice, commodity)
+            reason = baitSkipped and ("Undercut the rest · passed over " .. baitSkipped .. " priced far under")
+                or "Undercut the lowest price"
+        end
+    elseif final then
+        local alone = raw.alone or "normal"
+        local fallback = (alone == "max" and maxP) or (alone == "min" and minP) or normP or (metrics and metrics.valid and metrics.fmv)
+        if fallback then
+            suggested = Round(fallback, commodity, alone == "min")
+            reason = "Nobody else is selling · priced at " .. (metrics and metrics.valid and "the usual price" or alone)
+        else
+            local last = S.Selling.LastPost(key)
+            if last and last.p and last.p > 0 then
+                suggested = Round(last.p, commodity)
+                reason = "Few sales · your last post"
+            else
+                return { action = "SKIP", price = nil, reason = "No prices and nobody else is selling", source = source, book = book, metrics = metrics, preset = preset.key }
+            end
+        end
+    else
+        return { action = "SCANNING", price = nil, reason = "Reading the listings...", source = source, book = book, metrics = metrics, preset = preset.key }
+    end
+
+    -- Apply min / max guardrails
+    if minP and suggested < minP then
+        local below = raw.below or "min"
+        if below == "none" then
+            return {
+                action = "HOLD", price = suggested, minPrice = minP,
+                reason = "Lowest price is under your minimum (" .. K.ShortMoney(minP) .. ")",
+                source = source, book = book, metrics = metrics, preset = preset.key,
+            }
+        end
+        local lift = (below == "normal" and normP) or (below == "max" and maxP) or minP
+        suggested = Round(max(lift, minP), commodity, true)
+        reason = "Lifted to " .. below .. " floor (" .. K.ShortMoney(suggested) .. ")"
+    elseif maxP and suggested > maxP then
+        -- "Never post below" outranks a maximum: a floor above the cap holds the price up rather than being cut away.
+        suggested = Round(maxP, commodity)
+        if minP and suggested < minP then
+            suggested = Round(minP, commodity, true)
+            reason = "Held at floor (" .. K.ShortMoney(suggested) .. ")"
+        else
+            reason = "Capped at max (" .. K.ShortMoney(maxP) .. ")"
+        end
+    end
+
+    -- Compare against Vendor & Disenchant alternatives (never burn gold posting below vendor,
+    -- nor lift an unsellable preset price over a live shelf that is already below vendor!)
+    local itemID = item.itemID
+    local vendor = itemID and select(11, C_Item.GetItemInfo(item.link or itemID)) or 0
+    local netUnit = floor(suggested * S.AH_NET)
+    local liveShelfNet = (book and book.shelf) and floor(book.shelf * S.AH_NET) or nil
+    if vendor and vendor > 0 and (vendor >= netUnit or (not customRaw and liveShelfNet and vendor >= liveShelfNet)) then
+        local betterBy = vendor - (liveShelfNet and liveShelfNet < netUnit and liveShelfNet or netUnit)
+        return {
+            action = "VENDOR", price = suggested, vendorPrice = vendor,
+            reason = "A vendor pays " .. K.ShortMoney(max(0, betterBy)) .. " more than the auction after the cut",
+            source = source, book = book, metrics = metrics, preset = preset.key,
+        }
+    end
+    if item.link and (item.classID == 2 or item.classID == 4) then
+        local deVal = S.Tooltip.DisenchantValue(item.link)
+        if deVal and deVal > netUnit * 1.15 then
+            return {
+                action = "DISENCHANT", price = suggested, deValue = deVal,
+                reason = "Disenchanting is worth about " .. K.ShortMoney(deVal) .. ", the auction " .. K.ShortMoney(netUnit)
+                    .. " after the cut",
+                source = source, book = book, metrics = metrics, preset = preset.key,
+            }
+        end
+    end
+
+    -- Compute honest book position bucket for self-grading ledger
+    local ahead = 0
+    if book and matched then
+        for i = 1, #matched do
+            local row = matched[i]
+            if not row.owned and not row.account and row.price < suggested then
+                ahead = ahead + max(0, (row.quantity or 1) - (row.ownedCount or 0))
+            end
+        end
+    end
+    local bucket = R.PositionBucket(ahead, book and book.totalQ or 0)
+
+    -- Surface safe Snipe-Bait opportunity when bait exists under FMV upper band!
+    local action = (book and book.snipeBait) and "SNIPE_BAIT" or "POST"
+    if action == "SNIPE_BAIT" then
+        reason = "Buy the " .. book.baitQty .. " priced far under (" .. K.ShortMoney(book.baitCost)
+            .. ", about +" .. K.ShortMoney(book.baitProfit) .. ") and post at " .. K.ShortMoney(suggested)
+    end
+
+    return {
+        action = action,
+        price = suggested,
+        netUnit = netUnit,
+        minPrice = minP,
+        duration = R.Duration(item, presetKey),
+        reason = reason,
+        source = source,
+        book = book,
+        metrics = metrics,
+        ahead = ahead,
+        bucket = bucket,
+        -- What priced it, which is what its sale grades: a rule of your own isn't a preset's doing.
+        preset = not customRaw and preset.key or nil,
+    }
+end
+
+---------------------------------------------------------------------------
 -- Selling to vendors: the items of a group whose rules say so are sold at vendors, in the one sale Sell Junk and Sell
 -- Clutter share (Automation.lua). That sale keeps what a Never sell list names, quest items and the bags you've told
 -- the game not to sell from, and Shift skips it. This tweak already has its own events, so the seller is added by
@@ -237,7 +578,6 @@ end
 ---------------------------------------------------------------------------
 local Sale = ns.VendorSale
 local Seller = { db = { profile = {} } }
-local GetInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
 
 S.defaults.profile.vendorChat = true
 
@@ -275,7 +615,7 @@ function Seller:SalePrice(info, _, _, ids)
         from = group and group.name
     end
     if not from then return nil end
-    local name, _, _, _, _, _, _, _, _, _, price = GetInfo(itemID)
+    local name, _, _, _, _, _, _, _, _, _, price = C_Item.GetItemInfo(itemID)
     if not name or (price or 0) <= 0 then return nil end
     return price, from
 end
@@ -298,13 +638,14 @@ if Sale then
 end
 
 S.Extend(function(args, option)
-    args.selling.args.flow.args.vendorChat = option("toggle", "vendorChat", "Say what was sold to vendors", 10)
+    args.selling.args.flow.args.vendorChat = option("toggle", "vendorChat", "Vendor Chat Summary", 10,
+        { desc = "Prints a chat message summarizing what was sold to vendors." })
 end)
 
 ---------------------------------------------------------------------------
 -- The editor: a card over the window for one group's rules or one item's.
 ---------------------------------------------------------------------------
-local LEFT, ROW, WIDTH = 290, 26, 760
+local LEFT, ROW, WIDTH = 290, 34, 760
 local BELOW_NAMES = { min = "Post at your minimum", normal = "Post at your normal price", max = "Post at your maximum",
     none = "Don't post" }
 local BELOW_ORDER = { "min", "normal", "max", "none" }
@@ -446,7 +787,7 @@ local function Build()
 
     local function close() v:Hide() end
     local save = K.Button(card, "Save", "primary")
-    save:SetWidth(90)
+    save:Fit(90)
     save:SetPoint("BOTTOMRIGHT", -16, 14)
     save:SetScript("OnClick", function()
         for _, box in ipairs(v.prices) do
@@ -459,7 +800,7 @@ local function Build()
         close()
     end)
     local cancel = K.Button(card, "Cancel")
-    cancel:SetWidth(80)
+    cancel:Fit(80)
     cancel:SetPoint("RIGHT", save, "LEFT", -6, 0)
     cancel:SetScript("OnClick", close)
     v.clear = K.Button(card, "")
@@ -468,9 +809,107 @@ local function Build()
         v.save(nil)
         close()
     end)
+    v.exportBtn = K.Button(card, "Export")
+    v.exportBtn:Fit(64)
+    v.exportBtn:SetPoint("RIGHT", cancel, "LEFT", -6, 0)
+    v.exportBtn:SetScript("OnClick", function()
+        local rule = {}
+        for _, field in ipairs(v.fields) do field.write(rule) end
+        local str = R.ExportRule(rule)
+        K.Dialog({ title = "Export rule string", text = "Copy this string to share or back up this rule:",
+            input = true, inputText = str, confirm = "Close", onConfirm = function() end })
+    end)
+    v.importBtn = K.Button(card, "Import")
+    v.importBtn:Fit(64)
+    v.importBtn:SetPoint("RIGHT", v.exportBtn, "LEFT", -6, 0)
+    v.importBtn:SetScript("OnClick", function()
+        K.Dialog({ title = "Import rule string", text = "Paste an HST-RULE1: string below:",
+            input = true, inputText = "", confirm = "Apply",
+            onConfirm = function(_, text)
+                local imported, err = R.ImportRule(text)
+                if not imported then return S.Window.Status(err or "Invalid rule string.") end
+                for _, field in ipairs(v.fields) do field.read(imported) end
+                S.Window.Status("Rule imported. Click Save to apply.")
+            end })
+    end)
     v:Hide()
     K.BackLayer(v, close)
     editor = v
+end
+
+-- Compact, safe, human-readable rule serialization (strict field allowlist, zero loadstring).
+local EXPORT_KEYS = { "min", "normal", "max", "below", "alone", "short", "ignoreLow", "duration", "bid", "cap", "keep", "expiries", "snipe", "mail", "vendor" }
+local BOOL_KEYS = { ignoreLow = true, vendor = true }
+local NUM_KEYS = { short = true, duration = true, bid = true, cap = true, keep = true, expiries = true }
+local PRICE_KEYS = { min = true, normal = true, max = true, snipe = true }
+-- What the editor itself offers (BELOW_ORDER, ALONE_ORDER), and the largest each number can be: an imported rule can
+-- only hold what you could have chosen yourself, so a shared string can't post an item at a price or a length the
+-- game would refuse.
+local ALLOWED_BELOW = { min = true, normal = true, max = true, none = true }
+local ALLOWED_ALONE = { normal = true, max = true, min = true }
+local NUM_MOST = { short = 3, duration = 3, bid = 100, cap = 10000, keep = 10000, expiries = 100 }
+-- A shared rule saying nought for these means something no editor here can set and the game can't post: a length of
+-- nought fails every post of that item, and a cap of nought holds it forever. Keeping nought of something is real.
+local NUM_LEAST = { short = 1, duration = 1, bid = 0, cap = 1, keep = 0, expiries = 0 }
+
+local function EscapeVal(s)
+    return (tostring(s):gsub("%%", "%%25"):gsub(";", "%%3B"):gsub("=", "%%3D"):gsub("\n", ""))
+end
+local function UnescapeVal(s)
+    return (s:gsub("%%3D", "="):gsub("%%3B", ";"):gsub("%%25", "%%"))
+end
+
+function R.ExportRule(rule)
+    local parts = {}
+    if type(rule) == "table" then
+        for _, k in ipairs(EXPORT_KEYS) do
+            local val = rule[k]
+            if val ~= nil then
+                if type(val) == "boolean" then
+                    if val then parts[#parts + 1] = k .. "=1" end
+                elseif type(val) == "number" or (type(val) == "string" and val ~= "") then
+                    parts[#parts + 1] = k .. "=" .. EscapeVal(val)
+                end
+            end
+        end
+    end
+    return "HST-RULE1:" .. table.concat(parts, ";")
+end
+
+function R.ImportRule(text)
+    text = ns.Trim(text or "")
+    local body = text:match("^HST%-RULE1:(.*)$")
+    if not body then return nil, "String must start with HST-RULE1:" end
+    local rule = {}
+    for pair in body:gmatch("[^;]+") do
+        local k, raw = pair:match("^([A-Za-z]+)=(.*)$")
+        if k and raw then
+            local val = UnescapeVal(raw)
+            if BOOL_KEYS[k] then
+                rule[k] = (val == "1" or val == "true") or nil
+            elseif NUM_KEYS[k] then
+                local n = tonumber(val)
+                -- n ~= n is a not-a-number, which no comparison catches.
+                if n and n == n and n >= NUM_LEAST[k] and n <= NUM_MOST[k] then rule[k] = floor(n + 0.5) end
+            elseif PRICE_KEYS[k] then
+                local n = tonumber(val)
+                if n then
+                    -- A plain number out of range is refused outright: it also reads as a formula, which would let it
+                    -- back in as text.
+                    if n == n and n > 0 and n <= S.PRICE_MOST then rule[k] = floor(n + 0.5) end
+                elseif val ~= "" and S.Formula.Compile(val) then
+                    rule[k] = val
+                end
+            elseif k == "below" and ALLOWED_BELOW[val] then
+                rule[k] = val
+            elseif k == "alone" and ALLOWED_ALONE[val] then
+                rule[k] = val
+            elseif k == "mail" and val ~= "" then
+                rule[k] = val
+            end
+        end
+    end
+    return rule
 end
 
 local EMPTY = {}
@@ -501,8 +940,9 @@ local function Open(title, from, rule, priceKey, clearText, save, forGroup)
 end
 
 local function Changed(priceKey)
-    if S.Selling.RulesChanged then S.Selling.RulesChanged(priceKey) end
-    if S.Auctions.RulesChanged then S.Auctions.RulesChanged() end
+    S.Selling.RulesChanged(priceKey)
+    S.Auctions.RulesChanged()
+    S.PostScan.RulesChanged(priceKey)
 end
 
 -- Opens the editor on a group's rules.

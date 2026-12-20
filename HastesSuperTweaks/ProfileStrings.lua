@@ -9,6 +9,7 @@
 -- SPDX-License-Identifier: MPL-2.0
 local ADDON, ns = ...
 local HST = ns.HST
+local min, max = math.min, math.max
 
 -- "HST1:" strings are compressed; a client that can't compress writes "HST1R:" ones (raw CBOR), which every client
 -- reads. A later format takes the next number.
@@ -69,6 +70,50 @@ local function Default(defaults, key)
     if default == nil then default = defaults["*"] end
     if default == nil then default = defaults["**"] end
     return default
+end
+
+-- The limits the settings window puts on a slider, by the key it saves under, built the first time a string is read:
+-- a pasted number has never been through a slider, and code written for a range does what it likes outside one (a
+-- glow asked for two billion lines draws two billion textures). Two sliders sharing a key take the widest of them.
+local ranges, typed
+local function Learn(args, seen)
+    if type(args) ~= "table" or seen[args] then return end
+    seen[args] = true
+    for key, option in pairs(args) do
+        if type(option) == "table" then
+            if type(key) == "string" and option.type == "range"
+                and type(option.min) == "number" and type(option.max) == "number" then
+                local known = ranges[key]
+                if known then
+                    known.min, known.max = min(known.min, option.min), max(known.max, option.max)
+                else
+                    ranges[key] = { min = option.min, max = option.max }
+                end
+            elseif type(key) == "string" and option.type == "input" then
+                -- A box to type in has no limit on purpose (an auction budget is money, and the game's own
+                -- ceiling is the only bound there is), so a number for one is left as it was typed.
+                typed[key] = true
+            end
+            Learn(option.args, seen)
+        end
+    end
+end
+
+local function Range(key)
+    if not ranges then
+        ranges, typed = {}, {}
+        local seen = {}
+        for _, module in ipairs(HST:Features()) do
+            local build = module.info and module.info.options
+            if type(build) == "function" then
+                local ok, tree = pcall(build)
+                if ok and type(tree) == "table" then Learn(tree.args, seen) end
+            end
+        end
+        local ok, general = pcall(HST.GeneralOptions, HST)
+        if ok and type(general) == "table" then Learn(general.args or general, seen) end
+    end
+    return ranges[key]
 end
 
 -- A copy of a value with only plain keys and values in it (nil for anything else).
@@ -200,6 +245,29 @@ local function Clean(values, defaults, top)
         elseif default ~= nil and Plain(value)
             and (type(value) == type(default) or (default == false and type(value) == "number")) then
             kept = value
+            -- A pasted number is still a number of any size, and the settings window's own limits never saw it: one
+            -- far past the setting's range runs through code written for that range (a glow asked for two billion
+            -- lines draws two billion textures). Nothing is let past a thousand times the default, and a scale is
+            -- never allowed to reach zero, which the game refuses.
+            if type(kept) == "number" and type(default) == "number" then
+                local limit = type(key) == "string" and Range(key)
+                if kept ~= kept then
+                    kept = default
+                elseif limit then
+                    if kept < limit.min then kept = limit.min elseif kept > limit.max then kept = limit.max end
+                elseif type(key) == "string" and typed[key] then -- typed in, so no bound to put on it
+                elseif type(key) ~= "string" then
+                    if kept > 1e12 then kept = 1e12 elseif kept < -1e12 then kept = -1e12 end
+                else
+                    -- No slider to read: bounded by how big it is, not by its sign, since plenty of settings
+                    -- default to 0 or above and still allow a negative (every offset from the middle does).
+                    local most = default ~= 0 and (default < 0 and -default or default) * 1000 or 1e6
+                    if kept > most then kept = most elseif kept < -most then kept = -most end
+                    if default > 0 and kept < default / 1000 and key:lower():find("scale", 1, true) then
+                        kept = default
+                    end
+                end
+            end
         end
         if kept == nil then left = left + 1 else copy[key] = kept end
     end
@@ -242,6 +310,7 @@ function HST:ReadProfileString(text)
     local db = self.db
     local profile = { modules = {} }
     profile.core, profile.left = Clean(data.core or {}, db.defaults and db.defaults.profile or {}, true)
+    self:AdoptRetiredSettings(data.modules)
     for space, values in pairs(data.modules) do
         local child = type(space) == "string" and db.children and db.children[space]
         local defaults = child and child.defaults and child.defaults.profile
@@ -282,40 +351,63 @@ end
 -- The Profiles page's Export and Import cards
 ---------------------------------------------------------------------------
 local function EditBoxOf(popup) return popup.editBox or popup.EditBox end
+local function HideBoxPopup(box) box:GetParent():Hide() end
 
--- The export and new-profile popups, defined the first time they're needed. Every popup shares one text box, and a
--- popup's maxLetters stays on it; these set their own (0: no limit).
+-- Popups with a text box, defined the first time they're needed; each returns its StaticPopupDialogs entry (to change
+-- what it shows, before it's first shown). Every popup shares one text box, and a popup's maxLetters stays on it; these
+-- set their own (0: no limit).
+
+-- ns.CopyPopup(key, text): a popup showing a string selected for copying and kept from being edited (as the settings
+-- window's link popup does). Shown with StaticPopup_Show(key, textArg, nil, theString).
+local function CopyShow(popup, text)
+    local box = EditBoxOf(popup)
+    box:SetText(text); box:HighlightText(); box:SetFocus()
+end
+local function CopyKeep(box, text)
+    if box:IsVisible() and box:GetText() ~= text then box:SetText(text); box:HighlightText() end
+end
+function ns.CopyPopup(key, text)
+    local dialog = StaticPopupDialogs[key]
+    if dialog then return dialog end
+    dialog = {
+        text = text, button1 = CLOSE, hasEditBox = true, editBoxWidth = 350, maxLetters = 0,
+        OnShow = CopyShow, EditBoxOnTextChanged = CopyKeep,
+        EditBoxOnEnterPressed = HideBoxPopup, EditBoxOnEscapePressed = HideBoxPopup,
+        timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
+    }
+    StaticPopupDialogs[key] = dialog
+    return dialog
+end
+
+-- ns.PastePopup(key, text, onAccept): a popup asking for text, offering data.name (empty without it).
+-- onAccept(typed, data) takes it and returns true, or says why it can't and returns false to keep the popup open.
+-- Shown with StaticPopup_Show(key, textArg, nil, data).
+local function PasteShow(popup, data)
+    local box = EditBoxOf(popup)
+    box:SetText(data and data.name or ""); box:HighlightText(); box:SetFocus()
+end
+function ns.PastePopup(key, text, onAccept)
+    local dialog = StaticPopupDialogs[key]
+    if dialog then return dialog end
+    dialog = {
+        text = text, button1 = ACCEPT, button2 = CANCEL, hasEditBox = true, editBoxWidth = 350, maxLetters = 0,
+        OnShow = PasteShow,
+        OnAccept = function(popup, data) return not onAccept(EditBoxOf(popup):GetText(), data) end,
+        EditBoxOnEnterPressed = function(box, data) if onAccept(box:GetText(), data) then HideBoxPopup(box) end end,
+        EditBoxOnEscapePressed = HideBoxPopup,
+        timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
+    }
+    StaticPopupDialogs[key] = dialog
+    return dialog
+end
+
+-- The export and new-profile popups. The new profile's name is offered as data.name; data.import(name) imports it.
 local function Dialogs()
     if StaticPopupDialogs.HASTES_SUPER_TWEAKS_EXPORT then return end
-    -- The string selected for copying, and kept from being edited (as the settings window's link popup does).
-    StaticPopupDialogs.HASTES_SUPER_TWEAKS_EXPORT = {
-        text = "Profile string of \"%s\"\n\nPress Ctrl+C to copy it.", button1 = CLOSE or "Close",
-        hasEditBox = true, editBoxWidth = 350, maxLetters = 0,
-        OnShow = function(popup, text)
-            local box = EditBoxOf(popup)
-            box:SetText(text); box:HighlightText(); box:SetFocus()
-        end,
-        EditBoxOnTextChanged = function(box, text)
-            if box:IsVisible() and box:GetText() ~= text then box:SetText(text); box:HighlightText() end
-        end,
-        EditBoxOnEnterPressed = function(box) box:GetParent():Hide() end,
-        EditBoxOnEscapePressed = function(box) box:GetParent():Hide() end,
-        timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
-    }
-    -- The new profile's name, offered as data.name; data.import(name) imports it, or says why it can't and keeps the
-    -- popup open (as an OnAccept returning true does).
-    StaticPopupDialogs.HASTES_SUPER_TWEAKS_IMPORT = {
-        text = "Import as a new profile named:", button1 = ACCEPT or "Accept", button2 = CANCEL or "Cancel",
-        hasEditBox = true, maxLetters = HST.PROFILE_NAME_MAX,
-        OnShow = function(popup, data)
-            local box = EditBoxOf(popup)
-            box:SetText(data.name); box:HighlightText(); box:SetFocus()
-        end,
-        OnAccept = function(popup, data) return not data.import(EditBoxOf(popup):GetText()) end,
-        EditBoxOnEnterPressed = function(box, data) if data.import(box:GetText()) then box:GetParent():Hide() end end,
-        EditBoxOnEscapePressed = function(box) box:GetParent():Hide() end,
-        timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
-    }
+    ns.CopyPopup("HASTES_SUPER_TWEAKS_EXPORT", "Profile string of \"%s\"\n\nPress Ctrl+C to copy it.")
+    local import = ns.PastePopup("HASTES_SUPER_TWEAKS_IMPORT", "Import as a new profile named:",
+        function(typed, data) return data.import(typed) end)
+    import.editBoxWidth, import.maxLetters = nil, HST.PROFILE_NAME_MAX
 end
 
 local function ProfileSet(db)
@@ -415,7 +507,7 @@ function HST:ProfileShareOptions()
             new = { type = "execute", name = "Import as new profile", order = 2, disabled = empty,
                 desc = "Makes a profile with the string's settings, named as you choose, and switches to it.",
                 func = function() self:ImportProfileString(pasted, true, done) end },
-            active = { type = "execute", name = "Import into active profile", order = 3, disabled = empty,
+            active = { type = "execute", name = "Into Active Profile", order = 3, disabled = empty,
                 desc = "Replaces the active profile's settings with the string's.",
                 func = function() self:ImportProfileString(pasted, false, done) end },
         } },

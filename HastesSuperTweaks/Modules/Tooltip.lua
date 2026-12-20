@@ -85,14 +85,14 @@ end
 -- these are read once per unit, told apart by its GUID, and again after your guild's roster changes. A unit whose GUID
 -- the game hides is read on every redraw. So is the guild of a player who shows none: a player just come into view
 -- may have no guild or name yet (the game is still asking the server for them), which looks the same.
-local UNKNOWN_NAME = UNKNOWNOBJECT or "Unknown"
+local UNKNOWN_NAME = UNKNOWNOBJECT
 local FACTIONS = { Alliance = true, Horde = true }
 -- Each faction's logo, for the tooltip's corner and its line: the flat PvP emblem of the game's unit frames where the
 -- client has it (WoW Forever), else the classic PvP flag trimmed to its emblem. Worked out once per faction, with its
 -- width per height.
 local LOGOS = setmetatable({}, { __index = function(list, faction)
     local atlas = "UI-HUD-UnitFrame-Player-PVP-" .. faction .. "Icon"
-    local info = C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlas)
+    local info = C_Texture.GetAtlasInfo(atlas)
     local logo
     if info and info.width and info.height and info.height > 0 then
         logo = { atlas = atlas, aspect = info.width / info.height }
@@ -219,6 +219,8 @@ end
 function T:Apply()
     self:Migrate() -- a profile switched to may be from before the Color choice or the faction logo
     self.classFor = nil -- where the class line is is looked for again (see FormatLevel)
+    -- The faction line is made again, with the tooltip's font read again: a setting here can change it.
+    if self.factionText then self.factionText.name, self.factionText.size = nil, nil end
     if not (self.bar and self:IsEnabled()) then return end
     local p, bar, tip = self.db.profile, self.bar, GameTooltip
     local px = Border(bar, p.barBorderSize)
@@ -391,7 +393,7 @@ local healthCurve
 function T:SecretHealthColor(unit)
     if healthCurve == nil then
         healthCurve = false
-        if C_CurveUtil and C_CurveUtil.CreateColorCurve and UnitHealthPercent and CreateColor then
+        if UnitHealthPercent then
             healthCurve = C_CurveUtil.CreateColorCurve()
             if Enum.LuaCurveType then healthCurve:SetType(Enum.LuaCurveType.Linear) end
             healthCurve:AddPoint(0, CreateColor(1, 0, 0, 1))
@@ -417,7 +419,7 @@ function T:UpdateHealth(recolor, guid)
     if not guid then
         guid = UnitGUID(unit)
         if not IsSecret(guid) and (not guid or (self.guid and guid ~= self.guid)) then
-            local token = self.guid and UnitTokenFromGUID and UnitTokenFromGUID(self.guid)
+            local token = self.guid and UnitTokenFromGUID(self.guid)
             if IsSecret(token) or not token then return self:Watch(nil) end
             unit, self.unit = token, token
         end
@@ -671,14 +673,18 @@ function T:FormatFaction(tip, style)
     end
     local p, made = self.db.profile, self.factionText
     local color, icon = faction == "Alliance" and p.allianceColor or p.hordeColor, p.factionIcon
-    if made.name ~= name or made.color ~= color or made.icon ~= icon then
-        made.name, made.color, made.icon = name, color, icon
-        -- The logo is as tall as the line's text.
-        local size
+    -- The logo is as tall as the line's text, so a skin or a setting that changes the tooltip's font changes it.
+    -- Asking the line is a call on the hottest path there is: it is only asked when something else about the line
+    -- changed, or when no height has been read yet (Apply forgets it when the settings change).
+    local size = made.size
+    if made.name ~= name or made.color ~= color or made.icon ~= icon or (icon and not size) then
         if icon then
             local _, height = line:GetFont()
             size = floor((height or 12) + 0.5)
+        else
+            size = nil
         end
+        made.name, made.color, made.icon, made.size = name, color, icon, size
         made.text = FactionText(faction, name, color, size)
     end
     line:SetText(made.text)
@@ -716,7 +722,7 @@ function T:GuildNotes()
     -- A roster with nobody in it hasn't arrived yet (right after login): that doesn't count as read, so the notes
     -- are there as soon as the roster is.
     self.notesStale, self.notesRead = false, members > 0 and now or -math.huge
-    local realm = GetNormalizedRealmName and GetNormalizedRealmName()
+    local realm = ns.RealmName()
     local regional = ns.RegionalNames()
     for i = 1, members do
         if i > 1 then name, _, _, _, _, _, note, officerNote = GetGuildRosterInfo(i) end
@@ -793,7 +799,7 @@ function T:HookTooltip()
     if tip:HasScript("OnTooltipCleared") then tip:HookScript("OnTooltipCleared", function() self:Clear() end) end
     tip:HookScript("OnHide", function() self:Clear(); self:Watch(nil) end)
     -- Skins restyle the border when the tooltip shows, after the unit is set.
-    tip:HookScript("OnShow", function() if self.unit then self:UpdateBorder() end end)
+    tip:HookScript("OnShow", function() if self:IsEnabled() and self.unit then self:UpdateBorder() end end)
 end
 
 -- Roster updates only mark the guild notes stale (see GuildNotes), and what was read about the unit shown (its rank
@@ -808,8 +814,7 @@ function T:OnListen()
     -- Roster changes went unheard while it was off: notes and what was read about a unit are read afresh.
     self.notesStale, self.notesRead, self.readGuid = true, -math.huge, nil
     -- Notes come with the guild roster, which the game sends on request.
-    local request = C_GuildInfo and C_GuildInfo.GuildRoster or GuildRoster
-    if IsInGuild() and request then request() end
+    if IsInGuild() then C_GuildInfo.GuildRoster() end
     if not self.hooked then C_Timer.After(0, function() self:HookTooltip() end) end
     self:Apply()
     HST.LSM.RegisterCallback(self, "LibSharedMedia_Registered", function(_, kind, name)
@@ -830,9 +835,8 @@ end
 -- Settings
 ---------------------------------------------------------------------------
 function T:BuildOptions()
-    local function profile() return T.db.profile end
     local function apply() T:Apply() end
-    local function option(kind, key, name, order, extra) return ns.Option(profile, kind, key, name, order, extra, apply) end
+    local profile, option = ns.OptionsFor(T, apply)
     local function unset(key) return function() return not T.db.profile[key] end end
     local function media(kind, key, name, order)
         return ns.MediaOption(profile, kind, key, name, order, { disabled = unset("healthBar") }, apply)
@@ -875,15 +879,15 @@ function T:BuildOptions()
         } },
         lines = { type = "group", name = "Text", order = 5, args = {
             text = section("Settings", 1, {
-                classFirst = option("toggle", "classFirst", "Class after level", 1),
+                classFirst = option("toggle", "classFirst", "Class After Level", 1),
             }),
         } },
         border = { type = "group", name = "Border", order = 2, args = {
             border = section("Border", 1, {
                 classBorder = option("toggle", "classBorder", "Class-colored border", 1, {
                     desc = "Colors players' tooltip borders by class. Also works on tooltips restyled by other addons." }),
-                reactionBorder = option("toggle", "reactionBorder", "Color NPCs by reaction", 2, { disabled = unset("classBorder"),
-                    desc = "Red hostile, yellow neutral, green friendly, grey when tapped by others." }),
+                reactionBorder = option("toggle", "reactionBorder", "NPC Reaction Color", 2, { disabled = unset("classBorder"),
+                    desc = "Colors NPC tooltip borders by reaction: red hostile, yellow neutral, green friendly, grey when tapped by others." }),
                 borderSize = option("range", "borderSize", "Thickness", 3, { min = 1, max = 4, step = 1, disabled = unset("classBorder"),
                     desc = "Only for tooltips restyled by another addon." }),
             }),
@@ -896,8 +900,8 @@ function T:BuildOptions()
                 guildColor = option("color", "guildColor", "Guild color", 3, { disabled = unset("guildLine") }),
                 rankColor = option("color", "rankColor", "Rank color", 4,
                     { disabled = function() return not (T.db.profile.guildLine and T.db.profile.guildRank) end }),
-                highlightGuild = option("toggle", "highlightGuild", "Highlight your guild", 5, { disabled = unset("guildLine") }),
-                ownGuildColor = option("color", "ownGuildColor", "Your guild color", 6,
+                highlightGuild = option("toggle", "highlightGuild", "Highlight Own Guild", 5, { disabled = unset("guildLine") }),
+                ownGuildColor = option("color", "ownGuildColor", "Own Guild Color", 6,
                     { disabled = function() return not (T.db.profile.guildLine and T.db.profile.highlightGuild) end }),
             }),
             notes = section("Guild notes", 2, {
@@ -908,7 +912,7 @@ function T:BuildOptions()
         } },
         faction = { type = "group", name = "Faction", order = 4, args = {
             faction = section("Faction", 1, {
-                factionStyle = option("select", "factionStyle", "Show faction as", 1, {
+                factionStyle = option("select", "factionStyle", "Faction Style", 1, {
                     values = { LOGO = "Logo in the corner", LINE = "Colored line", NONE = "The game's line" },
                     sorting = { "LOGO", "LINE", "NONE" },
                     desc = "Logo in the corner: the Alliance or Horde line becomes a see-through emblem in the tooltip's "
@@ -933,10 +937,9 @@ end
 ---------------------------------------------------------------------------
 local ROW, INSET = 14, 8 -- the sample's line pitch and how far its text is inset
 local GREY = "|cff999999" -- the labels of two-column lines (see AddNote)
-local MAGE = { r = 0.25, g = 0.78, b = 0.92 }
 local RACES = { Alliance = "Gnome", Horde = "Undead" }
-local FACTION_NAMES = { Alliance = FACTION_ALLIANCE or "Alliance", Horde = FACTION_HORDE or "Horde" }
-local function Mage() return RAID_CLASS_COLORS and RAID_CLASS_COLORS.MAGE or MAGE end
+local FACTION_NAMES = { Alliance = FACTION_ALLIANCE, Horde = FACTION_HORDE }
+local function Mage() return RAID_CLASS_COLORS.MAGE end
 
 -- The sample's lines, in the order the game shows them. Each gives its text for the profile and the sample (and the
 -- right-hand text of a two-column line), or nothing when it doesn't show. The extras and Recent Allies add theirs.

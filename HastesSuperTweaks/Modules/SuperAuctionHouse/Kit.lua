@@ -13,53 +13,201 @@ local P
 ---------------------------------------------------------------------------
 -- Palette
 ---------------------------------------------------------------------------
--- The colors every part draws with: the theme's, which repaint when the theme changes.
+-- The settings window's palette (W.C), which it reads through, plus names for the window's surfaces from the back
+-- (canvas) to the front (overlay). They are the theme's own tables, so a theme change repaints them.
 function K.Palette()
     if P then return P end
     local C = W.C
     P = setmetatable({}, { __index = C })
     P.clear = { 0, 0, 0, 0 }
-    P.wash, P.washLit = C.accentWash, C.halo
-    P.buttonFill, P.rimLit = C.pane, C.accent
+    P.wash = C.accentWash
+    P.chrome = C.sidebar
+    P.canvas = C.window
+    P.raised = C.card
+    P.overlay = C.pane
+    -- The quiet structure and button tokens (hairline, quietBtn, btnRim, inputRim, hoverRow, ...) come from the
+    -- theme itself (Widgets.lua FillPalette), so they repaint with it.
     return P
 end
 
+-- Six text sizes, without a shadow, in the font the game's own text uses (which a font replacement can change).
+local FONT_SIZES = { hero = 26, kpi = 18, title = 15, body = 13, note = 11, micro = 10 }
+local fontCache = {}
+local activeFontPath
+
+local function PickFontPath()
+    if GameFontHighlight and GameFontHighlight.GetFont then
+        local path = GameFontHighlight:GetFont()
+        if type(path) == "string" and path ~= "" then return path end
+    end
+    return _G.STANDARD_TEXT_FONT or ns.FALLBACK_FONT or "Fonts\\FRIZQT__.TTF"
+end
+
+function K.SyncFonts()
+    local path = PickFontPath()
+    if path == activeFontPath then return end
+    activeFontPath = path
+    for role, f in pairs(fontCache) do
+        local size = FONT_SIZES[role]
+        if size and f.SetFont then
+            local ok = pcall(f.SetFont, f, path, size, "")
+            if not ok then pcall(f.SetFont, f, ns.FALLBACK_FONT or "Fonts\\FRIZQT__.TTF", size, "") end
+        end
+    end
+end
+
+function K.Font(role)
+    local size = FONT_SIZES[role]
+    if not size then return role end
+    local path = PickFontPath()
+    if fontCache[role] then
+        if path ~= activeFontPath then K.SyncFonts() end
+        return fontCache[role]
+    end
+    activeFontPath = path
+    if CreateFont then
+        local f = CreateFont("HST_SAH_Font_" .. role)
+        local ok = pcall(f.SetFont, f, path, size, "")
+        if not ok then pcall(f.SetFont, f, ns.FALLBACK_FONT or "Fonts\\FRIZQT__.TTF", size, "") end
+        f:SetShadowOffset(0, 0)
+        fontCache[role] = f
+        return f
+    end
+    return role == "hero" and "GameFontNormalHuge" or role == "kpi" and "GameFontNormalLarge"
+        or role == "title" and "GameFontNormal" or role == "body" and "GameFontHighlight"
+        or "GameFontHighlightSmall"
+end
+
+-- Puts a role's font on a region. Its own color comes with it, so whatever the painter last put there is forgotten
+-- and the caller paints again (see W.ForgetPaint).
+function K.UseFont(region, role)
+    region:SetFontObject(K.Font(role))
+    W.ForgetPaint(region)
+end
+
+-- Accepts either a semantic role ("hero"|"kpi"|"title"|"body"|"note"|"micro") or a WoW FontObject name.
 function K.Text(parent, font, color, justify)
-    return W.Text(parent, font or "GameFontHighlightSmall", color or P.text, justify)
+    local isRole = type(font) == "string" and FONT_SIZES[font] ~= nil
+    local fs = W.Text(parent, isRole and "GameFontHighlight" or (font or "GameFontHighlightSmall"), color or P.text, justify)
+    if isRole then
+        local fo = K.Font(font)
+        if type(fo) == "table" and fs.SetFontObject then
+            -- A font object brings its own color with it, so the theme's colour goes on again afterwards: the
+            -- painter is told first, or it would remember a color the text no longer has and skip the paint.
+            K.UseFont(fs, font)
+            W.Paint(fs, color or P.text)
+        elseif fs.SetFont then
+            ns.SetFont(fs, PickFontPath(), FONT_SIZES[font], "")
+        end
+        if fs.SetShadowOffset then fs:SetShadowOffset(0, 0) end
+    end
+    return fs
+end
+
+-- Pixel-snapped 1px hairline divider (horizontal by default, vertical when `vertical` is true).
+function K.Hairline(parent, vertical, color)
+    local line = W.Fill(parent, color or P.hairline, "ARTWORK")
+    if vertical then
+        if PixelUtil and PixelUtil.GetNearestPixelSize then
+            line:SetWidth(PixelUtil.GetNearestPixelSize(1, line:GetEffectiveScale(), 1))
+        else
+            line:SetWidth(1)
+        end
+    else
+        W.Line(line)
+    end
+    return line
+end
+
+-- A flat fill behind a whole frame, with no border: a lighter or darker surface is its edge.
+function K.Surface(parent, fill, layer, sublevel)
+    local t = W.Fill(parent, fill or P.raised, layer or "BACKGROUND", sublevel or 0)
+    t:SetAllPoints()
+    return t
+end
+
+-- Clean uppercase 10px micro section header with optional right-aligned metadata.
+function K.SectionHead(parent, title, rightText)
+    local h = CreateFrame("Frame", nil, parent)
+    h:SetHeight(20)
+    h.label = K.Text(h, "micro", P.muted, "LEFT")
+    h.label:SetPoint("LEFT")
+    h.label:SetText(string.upper(title or ""))
+    if rightText ~= nil then
+        h.right = K.Text(h, "note", P.muted, "RIGHT")
+        h.right:SetPoint("RIGHT")
+        h.right:SetText(rightText)
+    end
+    return h
 end
 
 -- Shapes for round themes, as the settings window has them: fields as pills, list tints a little less round than cards.
 K.PILL, K.TINT = { pill = true }, { radius = 6 }
 
--- A flat box behind a frame, in the shape the theme gives it.
+-- A flat box behind a frame, in the shape the theme gives it. Pass `rim = P.clear` for borderless quiet elevation.
 function K.Box(frame, fill, rim, shape)
     return W.Box(frame, fill, rim, shape)
 end
 
--- Money with coin icons, as the game writes it but with the coins lowered to sit centered on the digits (the game's
--- own coins sit high next to them).
-local GOLD = "%d|TInterface\\MoneyFrame\\UI-GoldIcon:%d:%d:2:-2|t"
-local SILVER = "%d|TInterface\\MoneyFrame\\UI-SilverIcon:%d:%d:2:-2|t"
-local COPPER = "%d|TInterface\\MoneyFrame\\UI-CopperIcon:%d:%d:2:-2|t"
+-- Money as text, in the money style the settings window sets ("Letter Money Format"): colored letters, in the colors
+-- ns.Money gives them, or the game's coin icons. K.GOLD_TAG, K.SILVER_TAG and K.COPPER_TAG are the letters;
+-- K.MoneyTags() returns what the style shows now.
+K.GOLD_TAG, K.SILVER_TAG, K.COPPER_TAG = "|cffffd700g|r", "|cffc7c7cfs|r", "|cffeda55fc|r"
+local GOLD_COIN = "|TInterface\\MoneyFrame\\UI-GoldIcon:0:0:2:0|t"
+local SILVER_COIN = "|TInterface\\MoneyFrame\\UI-SilverIcon:0:0:2:0|t"
+local COPPER_COIN = "|TInterface\\MoneyFrame\\UI-CopperIcon:0:0:2:0|t"
 local format = string.format
 
-function K.Money(copper, height)
-    copper = max(0, floor(copper or 0))
-    -- The settings window's "Money as letters".
-    if ns.MoneyLetters() then return ns.Money(copper) end
-    height = height or 12
-    local gold, silver, rest = floor(copper / 10000), floor(copper / 100) % 100, copper % 100
+function K.MoneyTags()
+    if ns.MoneyLetters() then return K.GOLD_TAG, K.SILVER_TAG, K.COPPER_TAG end
+    return GOLD_COIN, SILVER_COIN, COPPER_COIN
+end
+
+local function FormatGold(n) return n >= 1000 and BreakUpLargeNumbers(n) or tostring(n) end
+
+-- The amounts, each followed by its tag (g, s, c). A unit after a larger one is written with two digits; one that is
+-- zero is left out, but for silver between gold and copper. short: from 100 gold only gold, from `short` gold (10 or
+-- 1) gold and silver.
+local function Compose(gold, silver, rest, g, s, c, short)
+    if short and gold >= 100 then return FormatGold(gold) .. g end
+    if short and gold >= short then
+        return silver > 0 and (FormatGold(gold) .. g .. format(" %02d", silver) .. s) or (FormatGold(gold) .. g)
+    end
     local text
-    if gold > 0 then text = format(GOLD, gold, height, height) end
-    if silver > 0 then
-        local s = format(SILVER, silver, height, height)
-        text = text and text .. " " .. s or s
+    if gold > 0 then text = FormatGold(gold) .. g end
+    if silver > 0 or (text and rest > 0) then
+        local part = (text and format("%02d", silver) or tostring(silver)) .. s
+        text = text and (text .. " " .. part) or part
     end
     if rest > 0 or not text then
-        local c = format(COPPER, rest, height, height)
-        text = text and text .. " " .. c or c
+        local part = (text and format("%02d", rest) or tostring(rest)) .. c
+        text = text and (text .. " " .. part) or part
     end
     return text
+end
+
+local function Units(copper)
+    copper = max(0, floor((copper or 0) + 0.5))
+    return floor(copper / 10000), floor(copper / 100) % 100, copper % 100
+end
+
+-- mode: "exact" (every unit), "hero" (a headline figure: the copper goes from 1 gold up, the silver from 100 gold up;
+-- 0 is "0g"), or "cell"/nil (a table column: the copper goes from 10 gold up, the silver from 100 gold up).
+function K.Money(copper, mode)
+    local gold, silver, rest = Units(copper)
+    local g, s, c = K.MoneyTags()
+    if mode == "hero" then
+        if gold + silver + rest == 0 then return "0" .. g end
+        return Compose(gold, silver, rest, g, s, c, 1)
+    end
+    return Compose(gold, silver, rest, g, s, c, mode ~= "exact" and 10 or nil)
+end
+
+-- Money in plain letters, with no color codes, for a button filled with the accent. mode "short" leaves out the copper
+-- from 10 gold up and the silver from 100 gold up.
+function K.PlainMoney(copper, mode)
+    local gold, silver, rest = Units(copper)
+    return Compose(gold, silver, rest, "g", "s", "c", mode == "short" and 10 or nil)
 end
 
 function K.Plural(count, one, many) return count == 1 and one or many end
@@ -67,8 +215,12 @@ function K.Plural(count, one, many) return count == 1 and one or many end
 -- Time left, shortened: 23h, 45m, 12s.
 function K.Time(seconds)
     if not seconds then return "" end
-    if seconds >= 3600 then return floor(seconds / 3600 + 0.5) .. "h" end
-    if seconds >= 60 then return floor(seconds / 60 + 0.5) .. "m" end
+    -- A scan from last week reads as "7d", not "168h". Always rounded down: this says how long an auction has
+    -- left, where "2d" for 36 hours would promise half a day it hasn't got, and rounding one unit up while the
+    -- next rounds down would put "24h" and "1d" the wrong way round.
+    if seconds >= 86400 then return floor(seconds / 86400) .. "d" end
+    if seconds >= 3600 then return floor(seconds / 3600) .. "h" end
+    if seconds >= 60 then return floor(seconds / 60) .. "m" end
     return floor(seconds) .. "s"
 end
 
@@ -76,7 +228,7 @@ local BANDS = { [0] = "Under 30m", [1] = "Under 2h", [2] = "Under 8h", [3] = "Ov
 function K.Band(band) return BANDS[band] or "" end
 
 function K.QualityCode(quality)
-    local c = ITEM_QUALITY_COLORS and quality and ITEM_QUALITY_COLORS[quality]
+    local c = ns.QualityColor(quality)
     return c and c.hex or "|cffffffff"
 end
 
@@ -154,23 +306,40 @@ end
 ---------------------------------------------------------------------------
 -- Buttons
 ---------------------------------------------------------------------------
-local ICON_SIZE = 16
-
 local function PaintButton(b)
     local off = not b:IsEnabled()
     local lit = b.lit and not off
+    local down = b.down and not off
     if b.style == "primary" then
-        b.SetFill(off and P.buttonFill or lit and P.washLit or P.wash)
-        b.SetRim(off and P.border or P.accent)
-        W.Paint(b.label, off and P.disabled or lit and P.bright or P.accent)
-    elseif b.style == "ghost" then
-        b.SetFill(lit and P.hover or P.clear)
-        b.SetRim(P.clear)
+        -- The main action: the accent at half strength under the accent's rim, in the ink Settings/Widgets.lua picks
+        -- for it (C.onPrimary: white, dark on a light accent), as every primary button in the addon is. Palette
+        -- colors, so a theme or accent change repaints them.
+        b.SetFill(off and P.quietBtn or lit and P.primaryFillLit or P.primaryFill)
+        b.SetRim(off and P.btnRimOff or lit and P.bright or P.accent)
+        local darkInk = W.InkIsDark(P.primarySeen)
+        W.Paint(b.label, off and P.disabled or P.onPrimary)
+        if b.label.SetShadowOffset then
+            if not off and not darkInk then
+                b.label:SetShadowOffset(0, -1)
+                b.label:SetShadowColor(0, 0, 0, 0.45)
+            else
+                b.label:SetShadowOffset(0, 0)
+            end
+        end
+        b:SetAlpha(down and 0.84 or lit and 1 or (off and 0.65 or 0.94))
+    elseif b.style == "ghost" or b.style == "link" then
+        b.SetFill((b.style == "ghost" and lit) and P.hoverRow or P.clear)
+        b.SetRim((b.style == "ghost" and lit) and P.hairline or P.clear)
         W.Paint(b.label, off and P.disabled or lit and P.bright or P.muted)
+        if b.label.SetShadowOffset then b.label:SetShadowOffset(0, 0) end
+        b:SetAlpha(1)
     else
-        b.SetFill(lit and P.buttonLit or P.buttonFill)
-        b.SetRim(off and P.border or lit and P.rimLit or P.line)
+        -- Secondary button: a lifted surface in a 1-pixel rim, flat as every other button in the addon.
+        b.SetFill(off and P.clear or down and P.quietBtnDown or lit and P.quietBtnHover or P.quietBtn)
+        b.SetRim(off and P.btnRimOff or lit and P.btnRimLit or P.btnRim)
         W.Paint(b.label, off and P.disabled or lit and P.bright or P.text)
+        if b.label.SetShadowOffset then b.label:SetShadowOffset(0, 0) end
+        b:SetAlpha(1)
     end
 end
 
@@ -190,23 +359,24 @@ end
 local function ButtonText(b)
     local key = b.keyName
     if not (key and b.style == "primary") then return b.text end
-    local c = P.muted
-    return format("%s  |cff%02x%02x%02x%s|r", b.text, c[1] * 255, c[2] * 255, c[3] * 255, key)
+    return format("%s  ·  %s", b.text, key)
 end
 
--- style: "primary" for the main action of a screen, "ghost" for one with no box until pointed at.
--- name, when given, is a global name a key binding can click. b:SetKey(key) says which key presses it: on the button
--- for a screen's main action, in the tooltip for the others.
+-- The height of every toolbar control (Button, Toggle, Input, MoneyInput, Select, Pills), so a row of them lines up.
+K.CONTROL_H = 28
+
+-- style: "primary" (solid accent CTA), nil (quiet borderless secondary), "ghost" (hover fill), "link" (plain text).
+-- name, when given, is a global name a key binding can click.
 function K.Button(parent, text, style, name)
     local b = CreateFrame("Button", name, parent)
     b.style = style
     b.text = text or ""
-    b:SetHeight(24)
-    -- A pill, as the settings window's buttons are in every theme.
-    b.SetRim, b.SetFill = W.Outline(b, nil, P.line, P.buttonFill)
-    b.label = K.Text(b, "GameFontHighlight", nil, "CENTER")
+    b:SetHeight(K.CONTROL_H)
+    b.SetRim, b.SetFill = W.Outline(b, 5, P.btnRim, P.quietBtn)
+    b.label = K.Text(b, "body", nil, "CENTER")
     b.label:SetPoint("LEFT", 6, 0)
     b.label:SetPoint("RIGHT", -6, 0)
+    b.label:SetWordWrap(false)
     b.label:SetText(text or "")
     b:SetMotionScriptsWhileDisabled(true)
     b:RegisterForClicks("LeftButtonUp")
@@ -221,8 +391,22 @@ function K.Button(parent, text, style, name)
     end)
     b:SetScript("OnLeave", function(self)
         self.lit = false
+        self.down = false
         PaintButton(self)
         W.HideTooltip(self)
+    end)
+    b:SetScript("OnMouseDown", function(self)
+        if not self:IsEnabled() then return end
+        self.down = true
+        self.label:SetPoint("LEFT", 6, -1)
+        self.label:SetPoint("RIGHT", -6, -1)
+        PaintButton(self)
+    end)
+    b:SetScript("OnMouseUp", function(self)
+        self.down = false
+        self.label:SetPoint("LEFT", 6, 0)
+        self.label:SetPoint("RIGHT", -6, 0)
+        PaintButton(self)
     end)
     function b:SetDisabled(off)
         self:SetEnabled(not off)
@@ -233,12 +417,14 @@ function K.Button(parent, text, style, name)
         if value == self.text then return end
         self.text = value
         self.label:SetText(ButtonText(self))
+        if self.fitLeast then self:Fit(self.fitLeast, self.fitPadding) end
     end
     function b:SetKey(key)
         local keyName = K.KeyName(key)
         if keyName == self.keyName then return end
         self.keyName = keyName
         self.label:SetText(ButtonText(self))
+        if self.fitLeast then self:Fit(self.fitLeast, self.fitPadding) end
     end
     function b:SetStyle(value)
         if value == self.style then return end
@@ -247,30 +433,51 @@ function K.Button(parent, text, style, name)
         if self.keyName then self.label:SetText(ButtonText(self)) end
         PaintButton(self)
     end
+    -- As wide as its label needs, at least `least`; it stays fitted when its text or key changes, so no label is cut
+    -- short by a width chosen for another one.
     function b:Fit(least, padding)
+        self.fitLeast, self.fitPadding = least or 60, padding
         local width = self.label.GetUnboundedStringWidth and self.label:GetUnboundedStringWidth() or self.label:GetStringWidth()
-        self:SetWidth(max(least or 60, floor(width + (padding or (self.style == "ghost" and 20 or 30)))))
+        self:SetWidth(max(self.fitLeast, floor(width + (padding or (self.style == "ghost" and 20 or 30)))))
         return self
     end
     PaintButton(b)
     return b
 end
 
--- A row of small buttons that each pick a quantity: a number, or a word for the caller to work out. Runs onPick(amount).
-function K.QuantityRow(parent, amounts, onPick)
+-- A button's label in another role's font. The font object brings its own colour, so the button is painted again
+-- with the one its style asks for (K.UseFont alone would leave the font's).
+function K.ButtonFont(b, role)
+    K.UseFont(b.label, role)
+    PaintButton(b)
+end
+
+-- A row of small buttons for set amounts (1 5 10 20 100 Max); with totalWidth they fill exactly that width.
+function K.QuantityRow(parent, amounts, onPick, totalWidth)
     local row = CreateFrame("Frame", nil, parent)
-    row:SetHeight(22)
+    row:SetHeight(24)
+    local gap = 4
+    local n = #amounts
+    local equalW = totalWidth and n > 0 and floor((totalWidth - (n - 1) * gap) / n) or nil
     local buttons, x = {}, 0
     for i, amount in ipairs(amounts) do
         local b = K.Button(row, tostring(amount))
-        b:SetHeight(22)
-        b:Fit(26, 14)
+        K.ButtonFont(b, "note")
+        b.label:SetWordWrap(false)
+        b:SetHeight(24)
+        if equalW then
+            -- Give the last chip any remainder pixels so the row ends flush with totalWidth.
+            local w = (i == n) and max(24, totalWidth - x) or equalW
+            b:SetWidth(w)
+        else
+            b:Fit(30, 22)
+        end
         b:SetPoint("LEFT", x, 0)
         b:SetScript("OnClick", function() onPick(amount) end)
-        x = x + b:GetWidth() + 3
+        x = x + b:GetWidth() + gap
         buttons[i] = b
     end
-    row:SetWidth(x - 3)
+    row:SetWidth(totalWidth or max(1, x - gap))
     -- Greys out the numbers past this many, and the words when there are none.
     function row:SetMost(most)
         for i, amount in ipairs(amounts) do
@@ -278,56 +485,6 @@ function K.QuantityRow(parent, amounts, onPick)
         end
     end
     return row
-end
-
--- Title bar buttons, built as the settings window's are: a square with a round tint when pointed at. HeadButton holds
--- one Art path per look it has, the first showing until b:ShowIcon(i); set b.tipTitle to name it.
-K.HEAD_BUTTON = 36
-local function HeadFrame(parent, hoverColor)
-    local b = CreateFrame("Button", nil, parent)
-    b:SetSize(K.HEAD_BUTTON, K.HEAD_BUTTON)
-    b.hover = W.Dot(b, K.HEAD_BUTTON, hoverColor)
-    b.hover:SetDrawLayer("BACKGROUND")
-    b.hover:SetPoint("CENTER")
-    b.hover:Hide()
-    return b
-end
-local function PaintHead(b)
-    b.hover:SetShown(b.lit == true)
-    for i = 1, #b.icons do W.Paint(b.icons[i], b.lit and P.bright or P.header) end
-end
-
-function K.HeadButton(parent, paths)
-    local b = HeadFrame(parent, P.hover)
-    b.icons = {}
-    for i, path in ipairs(paths) do
-        local icon = W.PixelIcon(b, path, ICON_SIZE, P.header)
-        icon:SetPoint("CENTER")
-        icon:SetShown(i == 1)
-        b.icons[i] = icon
-    end
-    function b:ShowIcon(shown)
-        for i = 1, #self.icons do self.icons[i]:SetShown(i == shown) end
-    end
-    b:SetScript("OnEnter", function(self)
-        self.lit = true
-        PaintHead(self)
-        if self.tipTitle then W.ShowTooltip(self, self.tipTitle, nil, "ANCHOR_BOTTOM") end
-    end)
-    b:SetScript("OnLeave", function(self)
-        self.lit = false
-        PaintHead(self)
-        W.HideTooltip(self)
-    end)
-    return b
-end
-
-function K.HeadClose(parent)
-    local b = HeadFrame(parent, { 0.8, 0.25, 0.15, 0.25 })
-    b.icons = { W.CloseIcon(b, 12) } -- as big as the cog beside it
-    b:SetScript("OnEnter", function(self) self.lit = true; PaintHead(self) end)
-    b:SetScript("OnLeave", function(self) self.lit = false; PaintHead(self) end)
-    return b
 end
 
 -- A small round-less square button holding a glyph drawn from the widgets' icons.
@@ -359,21 +516,31 @@ end
 function K.Input(parent, spec)
     spec = spec or {}
     local f = CreateFrame("Frame", nil, parent)
-    f:SetHeight(24)
+    f:SetHeight(spec.height or K.CONTROL_H)
     if spec.width then f:SetWidth(spec.width) end
-    f.box = K.Box(f, P.field, P.border, K.PILL)
+    -- A sunken field: a rim that lights up while pointed at and takes the accent while typing, and a shade along its top.
+    f.box = K.Box(f, P.well, P.inputRim, { radius = 5 })
+    local shadow = W.Fill(f, P.inputShadow, "ARTWORK", 0)
+    shadow:SetPoint("TOPLEFT", 5, -1)
+    shadow:SetPoint("TOPRIGHT", -5, -1)
+    shadow:SetHeight(1)
     local e = NewEdit(f, spec.numeric)
-    e:SetPoint("LEFT", 11, 0)
-    e:SetPoint("RIGHT", spec.clear and -26 or -11, 0)
-    e:SetHeight(20)
+    if e.SetFontObject then K.UseFont(e, "body") end
+    e:SetPoint("LEFT", 10, 0)
+    e:SetPoint("RIGHT", spec.clear and -26 or -10, 0)
+    e:SetHeight(22)
     f.edit = e
-    local hint = K.Text(f, "GameFontDisableSmall", P.muted)
-    hint:SetPoint("LEFT", 11, 0)
+    local hint = K.Text(f, "note", P.muted)
+    hint:SetPoint("LEFT", 10, 0)
     hint:SetText(spec.placeholder or "")
+    local hovered, focused = false, false
+    local function PaintRim()
+        f.box:SetRim(focused and P.accent or hovered and P.inputRimHover or P.inputRim)
+    end
     local clear
     if spec.clear then
         clear = K.Close(f)
-        clear:SetPoint("RIGHT", -3, 0)
+        clear:SetPoint("RIGHT", -4, 0)
         clear:Hide()
         clear:SetScript("OnClick", function()
             e:SetText("")
@@ -398,14 +565,22 @@ function K.Input(parent, spec)
         self:ClearFocus()
         if spec.onEnter then spec.onEnter(self:GetText()) end
     end)
+    e:SetScript("OnEnter", function() hovered = true; PaintRim() end)
+    e:SetScript("OnLeave", function() hovered = false; PaintRim() end)
+    f:EnableMouse(true)
+    f:SetScript("OnEnter", function() hovered = true; PaintRim() end)
+    f:SetScript("OnLeave", function() hovered = false; PaintRim() end)
+    f:SetScript("OnMouseDown", function() if e:IsEnabled() then e:SetFocus() end end)
     e:SetScript("OnEditFocusGained", function(self)
+        focused = true
         self:HighlightText()
-        f.box:SetRim(P.accent)
+        PaintRim()
         if spec.onFocus then spec.onFocus(true) end
     end)
     e:SetScript("OnEditFocusLost", function(self)
+        focused = false
         self:HighlightText(0, 0)
-        f.box:SetRim(P.border)
+        PaintRim()
         if spec.onFocus then spec.onFocus(false) end
     end)
     function f:GetText() return e:GetText() end
@@ -424,50 +599,54 @@ function K.Input(parent, spec)
     return f
 end
 
--- The coin beside each box: its icon, or its letter when the settings window's "Money as letters" is on (the colors
--- ns.Money writes them in). Every input follows the setting as it changes.
-local COIN_LETTERS = { { "g", 1, 0.843, 0 }, { "s", 0.78, 0.78, 0.812 }, { "c", 0.929, 0.647, 0.373 } }
-local moneyInputs
-local function InputCoins(f)
-    local letters = ns.MoneyLetters()
-    if f.letters == letters then return end
-    f.letters = letters
-    for i, coin in ipairs(f.coins) do
-        coin:SetShown(not letters)
-        local letter = f.coinLetters[i]
-        if letters and not letter then
-            local spec = COIN_LETTERS[i]
-            letter = f:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-            letter:SetText(spec[1])
-            letter:SetTextColor(spec[2], spec[3], spec[4])
-            letter:SetPoint("LEFT", coin, "LEFT", 1, 0)
-            f.coinLetters[i] = letter
-        end
-        if letter then letter:SetShown(letters) end
-    end
-end
+-- A money field in three parts, gold, silver and copper, each followed by its letter in the color ns.Money gives it.
+local COIN_LETTERS = {
+    { "g", 1, 0.843, 0, 58, 7 },
+    { "s", 0.780, 0.780, 0.812, 22, 2 },
+    { "c", 0.929, 0.647, 0.373, 22, 2 },
+}
 
--- Gold, silver and copper boxes in one field. onChange(copper) runs on edits by the player.
 function K.MoneyInput(parent, onChange, onEnter)
     local f = CreateFrame("Frame", nil, parent)
-    f:SetSize(178, 24)
-    f.box = K.Box(f, P.field, P.border, K.PILL)
-    local parts, coins, order = {}, {}, { { "gold", 62, "Interface\\MoneyFrame\\UI-GoldIcon" },
-        { "silver", 26, "Interface\\MoneyFrame\\UI-SilverIcon" }, { "copper", 26, "Interface\\MoneyFrame\\UI-CopperIcon" } }
-    local x = 10
-    for i, spec in ipairs(order) do
+    f:SetSize(176, K.CONTROL_H)
+    f.box = K.Box(f, P.well, P.inputRim, { radius = 5 })
+    local shadow = W.Fill(f, P.inputShadow, "ARTWORK", 0)
+    shadow:SetPoint("TOPLEFT", 5, -1)
+    shadow:SetPoint("TOPRIGHT", -5, -1)
+    shadow:SetHeight(1)
+    local parts = {}
+    local hovered = false
+    local function PaintRim()
+        f.box:SetRim(f:HasFocus() and P.accent or hovered and P.inputRimHover or P.inputRim)
+    end
+    local x = 8
+    for i, spec in ipairs(COIN_LETTERS) do
+        if i > 1 then
+            local sep = W.Fill(f, P.inputSep, "ARTWORK", 0)
+            sep:SetSize(1, 16)
+            sep:SetPoint("LEFT", f, "LEFT", x - 5, 0)
+        end
         local e = NewEdit(f, true)
-        e:SetSize(spec[2], 20)
+        if e.SetFontObject then K.UseFont(e, "body") end
+        e:SetSize(spec[5], 22)
         e:SetPoint("LEFT", x, 0)
         e:SetJustifyH("RIGHT")
-        e:SetMaxLetters(i == 1 and 7 or 2)
-        local coin = f:CreateTexture(nil, "ARTWORK")
-        coin:SetSize(12, 12)
-        coin:SetTexture(spec[3])
-        coin:SetPoint("LEFT", e, "RIGHT", 2, 0)
-        x = x + spec[2] + 18
-        parts[i], coins[i] = e, coin
-        e:SetScript("OnTextChanged", function(_, user) if user and onChange then onChange(f:GetValue()) end end)
+        e:SetMaxLetters(spec[6])
+        -- Gold, silver and copper keep their own colours, which no theme changes: given to the painter, so it
+        -- knows what is on the letter and a theme switch doesn't repaint them the theme's grey.
+        spec.color = spec.color or { spec[2], spec[3], spec[4] }
+        local letter = K.Text(f, "note", spec.color, "LEFT")
+        letter:SetText(spec[1])
+        letter:SetWidth(10)
+        letter:SetPoint("LEFT", e, "RIGHT", 2, 0)
+        x = x + spec[5] + 22
+        parts[i] = e
+        e:SetScript("OnTextChanged", function(self, user)
+            if user then
+                if onChange then onChange(f:GetValue()) end
+                if i == 2 and #self:GetText() == 2 then parts[3]:SetFocus() end
+            end
+        end)
         e:SetScript("OnEnterPressed", function(self)
             self:ClearFocus()
             if onEnter then onEnter(f:GetValue()) end
@@ -476,9 +655,15 @@ function K.MoneyInput(parent, onChange, onEnter)
             local nextPart = parts[IsShiftKeyDown() and (i == 1 and 3 or i - 1) or (i == 3 and 1 or i + 1)]
             nextPart:SetFocus()
         end)
-        e:SetScript("OnEditFocusGained", function(self) self:HighlightText(); f.box:SetRim(P.accent) end)
-        e:SetScript("OnEditFocusLost", function(self) self:HighlightText(0, 0); f.box:SetRim(P.border) end)
+        e:SetScript("OnEnter", function() hovered = true; PaintRim() end)
+        e:SetScript("OnLeave", function() hovered = false; PaintRim() end)
+        e:SetScript("OnEditFocusGained", function(self) self:HighlightText(); PaintRim() end)
+        e:SetScript("OnEditFocusLost", function(self) self:HighlightText(0, 0); PaintRim() end)
     end
+    f:EnableMouse(true)
+    f:SetScript("OnEnter", function() hovered = true; PaintRim() end)
+    f:SetScript("OnLeave", function() hovered = false; PaintRim() end)
+    f:SetScript("OnMouseDown", function() if parts[1]:IsEnabled() then parts[1]:SetFocus() end end)
     function f:GetValue()
         return (tonumber(parts[1]:GetText()) or 0) * 10000 + (tonumber(parts[2]:GetText()) or 0) * 100 + (tonumber(parts[3]:GetText()) or 0)
     end
@@ -498,13 +683,6 @@ function K.MoneyInput(parent, onChange, onEnter)
         self:SetAlpha(on and 1 or 0.5)
     end
     function f:Focus() parts[1]:SetFocus() end
-    f.coins, f.coinLetters, f.letters = coins, {}, false
-    if not moneyInputs then
-        moneyInputs = {}
-        ns.OnMoneyStyle(function() for _, input in ipairs(moneyInputs) do InputCoins(input) end end)
-    end
-    moneyInputs[#moneyInputs + 1] = f
-    InputCoins(f)
     return f
 end
 
@@ -512,7 +690,7 @@ end
 -- a rim and a fill that stand off the cards it sits on, and lights up while pointed at and while open.
 local selectLook
 function K.Select(parent, getEntries, getValue, onSelect)
-    selectLook = selectLook or { rim = P.line, fill = P.buttonFill, lit = P.buttonLit, open = P.wash, chevron = P.text }
+    selectLook = selectLook or { rim = P.inputRim, fill = P.well, lit = P.quietBtnHover, open = P.wash, chevron = P.muted }
     local s
     s = W.Select(parent, {
         getEntries = getEntries, getValue = getValue, look = selectLook,
@@ -522,7 +700,7 @@ function K.Select(parent, getEntries, getValue, onSelect)
             s:SetText(values[key])
         end,
     })
-    s:SetHeight(24)
+    s:SetHeight(K.CONTROL_H)
     function s:Refresh()
         local values = getEntries()
         self:SetText(values[getValue()] or "")
@@ -531,56 +709,117 @@ function K.Select(parent, getEntries, getValue, onSelect)
     return s
 end
 
--- A segment's tint: inside the box's rim, either shape.
-local PILL_TINT, SQUARE_TINT = { pill = true, x = 2, top = 2, bottom = 2 }, { x = 1, top = 1, bottom = 1 }
-
 local function PaintPill(f, b)
     local on = f.value == b.key
-    b.tint:SetFill(on and P.wash or P.hover)
-    b.tint:SetShown(on or b.lit)
-    W.Paint(b.label, on and P.accent or b.lit and P.bright or P.muted)
+    local useSlider = f.slider ~= nil and f.slider._shown
+    local fill = (on and not useSlider) and P.pane or (not on and b.lit) and P.hoverRow or P.clear
+    local rim = (on and not useSlider) and P.pillActiveRim or P.clear
+    local ink = on and P.bright or b.lit and P.text or P.muted
+    if b._fill ~= fill then b._fill = fill; b.SetFill(fill) end
+    if b._rim ~= rim then b._rim = rim; b.SetRim(rim) end
+    if b._ink ~= ink then b._ink = ink; W.Paint(b.label, ink) end
 end
 
--- Joined segments in one box, one chosen. items: { { key, label } }. onSelect(key) runs on clicks. With equal, the
--- segments share the width the caller anchors it to; otherwise it's as wide as its labels.
+-- A row of choices in a sunken well; the chosen one sits on a backdrop that glides to the next one picked.
 function K.Pills(parent, items, onSelect, height, equal)
+    local h = height or K.CONTROL_H
+    local pad = 3
+    local gap = 2
     local f = CreateFrame("Frame", nil, parent)
-    f:SetHeight(height or 24)
-    f.box = K.Box(f, P.field, P.border, K.PILL)
+    f:SetHeight(h)
+    f.box = K.Box(f, P.well, P.pillTrackRim, { radius = 5 })
+    -- The backdrop under the chosen pill: only it moves, the labels stay put.
+    local slider = CreateFrame("Frame", nil, f)
+    slider:SetHeight(h - pad * 2)
+    slider:SetFrameLevel(f:GetFrameLevel() + 1)
+    slider.SetRim, slider.SetFill = W.Outline(slider, 4, P.pillActiveRim, P.pane)
+    slider:Hide()
+    slider._shown = false
+    f.slider = slider
     f.buttons = {}
+    f.pad, f.gap, f.equal = pad, gap, equal and true or false
     local previous
-    local total = 0
     for _, item in ipairs(items) do
         local b = CreateFrame("Button", nil, f)
         b.key = item[1]
-        b:SetHeight(height or 24)
-        b.tint = W.Tint(b, P.wash, PILL_TINT, SQUARE_TINT)
-        b.label = K.Text(b, "GameFontHighlightSmall", P.muted, "CENTER")
-        b.label:SetPoint("CENTER")
+        b:SetHeight(h - pad * 2)
+        b:SetFrameLevel(f:GetFrameLevel() + 2)
+        b.SetRim, b.SetFill = W.Outline(b, 4, P.clear, P.clear)
+        b._fill, b._rim, b._ink = P.clear, P.clear, P.muted
+        b.label = K.Text(b, "note", P.muted, "CENTER")
+        b.label:SetPoint("LEFT", 6, 0)
+        b.label:SetPoint("RIGHT", -6, 0)
+        b.label:SetWordWrap(false)
         b.label:SetText(item[2])
-        local width = max(52, floor(b.label:GetStringWidth() + 28))
-        b:SetWidth(width)
-        total = total + width
-        if previous then b:SetPoint("LEFT", previous, "RIGHT") else b:SetPoint("LEFT") end
+        if previous then b:SetPoint("LEFT", previous, "RIGHT", gap, 0) else b:SetPoint("LEFT", pad, 0) end
         previous = b
         f.buttons[#f.buttons + 1] = b
         b:SetScript("OnClick", function()
-            f:Choose(b.key)
+            f:Choose(b.key, true)
             if onSelect then onSelect(b.key) end
         end)
         b:SetScript("OnEnter", function(self) self.lit = true; PaintPill(f, self) end)
         b:SetScript("OnLeave", function(self) self.lit = false; PaintPill(f, self) end)
     end
+    local function TargetGeom(self, key)
+        local x = self.pad
+        for _, b in ipairs(self.buttons) do
+            local w = b:GetWidth() or 52
+            if b.key == key then return x, w end
+            x = x + w + self.gap
+        end
+        return nil, nil
+    end
+    local function SyncSlider(self, animate)
+        local tx, tw = TargetGeom(self, self.value)
+        local s = self.slider
+        if not tx then
+            if s._shown then s._shown = false; s:Hide() end
+            return
+        end
+        local wasShown = s._shown
+        if not wasShown then s._shown = true; s:Show() end
+        W.Glide(s, "LEFT", tx, 0, max(12, tw), animate and wasShown, 0.16)
+    end
+    function f:Refit()
+        if self.equal then return end
+        local total = self.pad * 2
+        for i, b in ipairs(self.buttons) do
+            local tw = b.label.GetUnboundedStringWidth and b.label:GetUnboundedStringWidth() or b.label:GetStringWidth() or 32
+            local w = max(52, floor(tw + 26))
+            b:SetWidth(w)
+            total = total + w + (i > 1 and self.gap or 0)
+        end
+        self:SetWidth(total)
+        if self.value ~= nil then SyncSlider(self, false) end
+    end
+    function f:SetLabel(key, text)
+        for _, b in ipairs(self.buttons) do
+            if b.key == key then
+                b.label:SetText(text or "")
+                self:Refit()
+                return
+            end
+        end
+    end
     if equal then
         -- Hooked: the box's round parts fit themselves to this frame the same way, and a set script would end that.
         f:HookScript("OnSizeChanged", function(self, width)
-            for _, b in ipairs(self.buttons) do b:SetWidth(width / #self.buttons) end
+            local n = #self.buttons
+            if n == 0 then return end
+            local bw = max(24, (width - pad * 2 - (n - 1) * gap) / n)
+            for _, b in ipairs(self.buttons) do b:SetWidth(bw) end
+            if self.value ~= nil then SyncSlider(self, false) end
         end)
     else
-        f:SetWidth(total)
+        f:Refit()
     end
-    function f:Choose(key)
+    -- animate: the backdrop glides there (a click). Choosing what is already chosen leaves a glide under way alone,
+    -- so a caller that picks the clicked pill again in its onSelect doesn't cut the glide short.
+    function f:Choose(key, animate)
+        local changed = self.value ~= key
         self.value = key
+        if changed or not W.Tweening(self.slider, "glide") then SyncSlider(self, animate and changed) end
         for _, b in ipairs(self.buttons) do PaintPill(self, b) end
     end
     return f
@@ -606,18 +845,19 @@ end
 -- A label and a value on one line, for a summary column.
 function K.Field(parent, label, width)
     local f = CreateFrame("Frame", nil, parent)
-    f:SetSize(width or 200, 18)
-    f.label = K.Text(f, "GameFontHighlightSmall", P.muted)
+    f:SetSize(width or 220, 20)
+    f.label = K.Text(f, "note", P.muted, "LEFT")
     f.label:SetPoint("LEFT")
     f.label:SetText(label)
-    f.value = K.Text(f, "GameFontHighlightSmall", P.bright, "RIGHT")
+    f.value = K.Text(f, "body", P.bright, "RIGHT")
     f.value:SetPoint("RIGHT")
-    -- A field of money draws coins; SetMoney(nil) clears it.
-    f.money = W.MoneyText(f, "GameFontHighlightSmall", P.bright)
-    f.money:SetPoint("RIGHT")
-    function f:SetMoney(copper)
-        self.value:SetText("")
-        self.money:SetMoney(copper)
+    function f:SetMoney(copper, mode)
+        if copper == nil then
+            self.value:SetText("")
+        else
+            local prefix = copper < 0 and "-" or ""
+            self.value:SetText(prefix .. K.Money(abs(copper), mode or "exact"))
+        end
     end
     return f
 end
@@ -633,10 +873,10 @@ end
 -- Without a rowHeight, rows follow the "Compact rows" setting. table:MoveCursor(delta) moves the keyboard's row.
 -- spec.group(entry) returns a number rows are kept together by, lowest first: sorting a column sorts inside each group.
 ---------------------------------------------------------------------------
-local HEADER_H = 22
-local ROW_H, ROW_COMPACT = 24, 20
--- Tables whose rows follow the setting.
-local sized = setmetatable({}, { __mode = "k" })
+local HEADER_H = 28
+local ROW_H, ROW_COMPACT = 28, 24
+-- Every table, and those whose rows follow the setting.
+local tables, sized = setmetatable({}, { __mode = "k" }), setmetatable({}, { __mode = "k" })
 
 -- A column can also hide itself (column.hide()), such as the ones that only mean something at an auction house.
 local function Hidden(t, column)
@@ -657,10 +897,27 @@ local function NewRow(t)
     local row = CreateFrame("Button", nil, t.area.child)
     row:SetHeight(t.rowHeight)
     row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    row.tint = W.Tint(row, P.hover, K.TINT)
+    if t.depthBar then
+        row.depthFill = row:CreateTexture(nil, "BACKGROUND", nil, 0)
+        row.depthFill:SetPoint("TOPRIGHT", 0, -1)
+        row.depthFill:SetPoint("BOTTOMRIGHT", 0, 1)
+        row.depthFill:SetWidth(1)
+        row.depthFill:Hide()
+    end
+    row.tint = W.Fill(row, P.hoverRow, "BACKGROUND", 1)
+    row.tint:SetAllPoints()
+    row.tint:Hide()
+    if t.accentRail then
+        row.rail = W.Fill(row, P.accent, "OVERLAY")
+        row.rail:SetPoint("TOPLEFT", 0, 0)
+        row.rail:SetPoint("BOTTOMLEFT", 0, 0)
+        row.rail:SetWidth(2)
+        row.rail:Hide()
+    end
     row.icon = row:CreateTexture(nil, "ARTWORK")
-    row.icon:SetSize(t.rowHeight - 6, t.rowHeight - 6)
-    row.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    local iconSz = min(20, max(14, t.rowHeight - 8))
+    row.icon:SetSize(iconSz, iconSz)
+    row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     row.icon:Hide()
     row.cells = {}
     row:SetScript("OnEnter", function(self)
@@ -672,6 +929,12 @@ local function NewRow(t)
         self.over = false
         t:PaintRow(self)
         if t.onLeave then t.onLeave(self.entry, self) else K.HideItemTip() end
+    end)
+    row:SetScript("OnHide", function(self)
+        if self.over then
+            self.over = false
+            t:PaintRow(self)
+        end
     end)
     row:SetScript("OnClick", function(self, button)
         if t.onClick and self.entry then t.onClick(self.entry, button, self) end
@@ -685,51 +948,119 @@ local Table = {}
 function Table:PaintRow(row)
     local entry = row.entry
     local selected = entry and (entry == self.cursor or self.isSelected and self.isSelected(entry))
-    local tint = selected and P.selected or row.over and P.hover
+    local tint = selected and P.selRow or row.over and P.hoverRow
     if tint and tint ~= row.tintColor then
         row.tintColor = tint
-        row.tint:SetFill(tint)
+        W.Paint(row.tint, tint)
     end
-    row.tint:SetShown(tint and true or false)
+    local showTint = tint and true or false
+    if row.tintShown ~= showTint then
+        row.tintShown = showTint
+        row.tint:SetShown(showTint)
+    end
+    if row.rail then
+        local showRail = (selected and entry ~= nil) and true or false
+        if row.railShown ~= showRail then
+            row.railShown = showRail
+            row.rail:SetShown(showRail)
+        end
+    end
 end
 
--- Column positions from the table's width.
+-- Column positions from the table's width, automatically expanding fixed columns to fit their header + sort chevron
+-- whenever the table has room so column headers ("ON SALE", "AVAILABLE", etc.) never truncate unnecessarily.
 function Table:Layout()
     local width = self.area:GetWidth() or 0
     if width <= 1 then return end
     self.visible = VisibleColumns(self)
-    local used, weight = 0, 0
+    local visN = #self.visible
+    local visIdx = {}
+    for idx, vc in ipairs(self.visible) do visIdx[vc] = idx end
+    local headerOf
+    if not self.noHeader and self.headers then
+        headerOf = {}
+        for i, col in ipairs(self.columns) do headerOf[col] = self.headers[i] end
+    end
+    local baseUsed, weight = 0, 0
     for _, c in ipairs(self.visible) do
-        if c.fill then weight = weight + c.fill else used = used + c.width end
+        if c.fill then weight = weight + c.fill else baseUsed = baseUsed + c.width end
+    end
+    -- Extra budget available for header-fit expansion without squeezing fill columns below 120px.
+    local extraBudget = weight > 0 and max(0, width - baseUsed - 120) or 0
+    local used = 0
+    for idx, c in ipairs(self.visible) do
+        if not c.fill then
+            local w = c.width
+            if headerOf and c.title and c.title ~= "" then
+                local h = headerOf[c]
+                local tw = h and h.label and (h.label.GetUnboundedStringWidth and h.label:GetUnboundedStringWidth() or h.label:GetStringWidth()) or 0
+                if tw > 0 then
+                    local padL = (idx == 1) and 12 or 8
+                    local padR = (idx == visN) and 12 or 8
+                    local need = floor(tw + padL + padR + (c.noSort and 4 or 18))
+                    if need > w and extraBudget > 0 then
+                        local add = min(need - w, extraBudget)
+                        w = w + add
+                        extraBudget = extraBudget - add
+                    end
+                end
+            end
+            c._effW = w
+            used = used + w
+        end
     end
     local x = 0
     for _, c in ipairs(self.visible) do
         c.x = x
-        c.w = c.fill and floor(max(0, width - used) * c.fill / max(weight, 0.001)) or c.width
+        c.w = c.fill and floor(max(0, width - used) * c.fill / max(weight, 0.001)) or c._effW
         x = x + c.w
     end
     for i, column in ipairs(self.columns) do
         local h = self.headers[i]
-        local shown = not self.noHeader and not Hidden(self, column)
+        local vIdx = visIdx[column]
+        local shown = not self.noHeader and vIdx ~= nil
         h:SetShown(shown)
         if shown then
+            h.visIdx, h.visN = vIdx, visN
             h:ClearAllPoints()
             h:SetPoint("TOPLEFT", self, "TOPLEFT", column.x, 0)
             h:SetSize(column.w, HEADER_H)
-            -- The sort arrow sits against the title, whichever way the column lines up.
-            local label = h.label
-            local title = label.GetUnboundedStringWidth and label:GetUnboundedStringWidth() or label:GetStringWidth()
-            h.arrow:ClearAllPoints()
-            if column.justify == "RIGHT" then
-                h.arrow:SetPoint("RIGHT", h, "RIGHT", -floor(title + 9), 0)
-            elseif column.justify == "CENTER" then
-                h.arrow:SetPoint("LEFT", h, "CENTER", floor(title / 2 + 3), 0)
-            else
-                h.arrow:SetPoint("LEFT", h, "LEFT", floor(title + 9), 0)
-            end
+            self:PositionHeader(h, column)
         end
     end
     self:Render()
+end
+
+-- Places a column header's label and sort chevron, the chevron beside the label and clear of it.
+function Table:PositionHeader(h, column)
+    local padL = (h.visIdx == 1) and 12 or 8
+    local padR = (h.visIdx == h.visN) and 12 or 8
+    local active = column.key == self.sortKey
+    h.placedActive = active
+    local arrowSpace = active and 14 or 0
+    local label = h.label
+    label:ClearAllPoints()
+    if column.justify == "RIGHT" then
+        label:SetPoint("LEFT", h, "LEFT", padL + arrowSpace, 0)
+        label:SetPoint("RIGHT", h, "RIGHT", -padR, 0)
+    elseif column.justify == "CENTER" then
+        label:SetPoint("LEFT", h, "LEFT", padL, 0)
+        label:SetPoint("RIGHT", h, "RIGHT", -padR, 0)
+    else
+        label:SetPoint("LEFT", h, "LEFT", padL, 0)
+        label:SetPoint("RIGHT", h, "RIGHT", -(padR + arrowSpace), 0)
+    end
+    local avail = max(0, (column.w or 0) - padL - padR - arrowSpace)
+    local raw = label.GetUnboundedStringWidth and label:GetUnboundedStringWidth() or label:GetStringWidth() or 0
+    local title = min(avail, raw)
+    h.arrow:ClearAllPoints()
+    if column.justify == "RIGHT" then
+        h.arrow:SetPoint("RIGHT", h, "RIGHT", -(padR + floor(title) + 5), 0)
+    elseif column.justify == "CENTER" then
+        h.arrow:SetPoint("LEFT", h, "CENTER", floor(min(raw, max(0, (column.w or 0) - 18)) / 2) + 5, 0)
+    else
+        h.arrow:SetPoint("LEFT", h, "LEFT", padL + floor(title) + 5, 0)
+    end
 end
 
 -- What an empty table shows: the loader while something's on its way, or else its empty text.
@@ -768,7 +1099,7 @@ function Table:Render()
     for i, row in ipairs(self.rows) do
         local entry = entries[first + i]
         if i > count or entry == nil then
-            if row.entry ~= nil or row:IsShown() then row.entry = nil; row:Hide() end
+            if row.entry ~= nil or row:IsShown() then row.entry = nil; row.over = false; row:Hide() end
         else
             row.entry = entry
             local y = -(first + i - 1) * rowH
@@ -780,6 +1111,28 @@ function Table:Render()
             if row.placedW ~= width then
                 row.placedW = width
                 row:SetWidth(width)
+            end
+            if row.depthFill then
+                local share = self.depthBar and self.depthBar(entry) or nil
+                if share and share > 0 then
+                    local dw = max(2, floor(width * min(1, share)))
+                    if row.depthW ~= dw then
+                        row.depthW = dw
+                        row.depthFill:SetWidth(dw)
+                    end
+                    local dc = self.depthColor and self.depthColor(entry) or P.depthNeutral
+                    if row.depthC ~= dc then
+                        row.depthC = dc
+                        row.depthFill:SetColorTexture(dc[1], dc[2], dc[3], dc[4] or 0.08)
+                    end
+                    if not row.depthShown then
+                        row.depthShown = true
+                        row.depthFill:Show()
+                    end
+                elseif row.depthShown then
+                    row.depthShown = false
+                    row.depthFill:Hide()
+                end
             end
             self:FillRow(row, entry)
             self:PaintRow(row)
@@ -797,33 +1150,37 @@ end
 
 function Table:FillRow(row, entry)
     local rowIcon
+    local visN = #self.visible
+    local iconSz = min(20, max(14, self.rowHeight - 8))
     for i, c in ipairs(self.visible) do
         local cell = row.cells[i]
         if not cell then
-            cell = K.Text(row, "GameFontHighlight")
+            cell = K.Text(row, "body")
             cell:SetWordWrap(false)
             row.cells[i] = cell
         end
-        local left = c.x + 6
+        local padL = (i == 1 and not self.noHeader) and 12 or 8
+        local padR = (i == visN and not self.noHeader) and 12 or 8
+        local left = c.x + padL
         if c.icon then
             local texture = c.icon(entry)
             if texture then
                 rowIcon = texture
                 local indent = c.indent and c.indent(entry) or 0
-                local iconAt = c.x + 6 + indent
+                local iconAt = left + indent
                 if row.iconAt ~= iconAt then
                     row.iconAt = iconAt
                     row.icon:ClearAllPoints()
                     row.icon:SetPoint("LEFT", row, "LEFT", iconAt, 0)
                 end
-                left = left + self.rowHeight - 6 + 5 + indent
+                left = left + iconSz + 8 + indent
             elseif c.indent then
                 left = left + c.indent(entry)
             end
         elseif c.indent then
             left = left + c.indent(entry)
         end
-        local right = c.x + c.w - 6
+        local right = c.x + c.w - padR
         if cell.placedLeft ~= left or cell.placedRight ~= right then
             cell.placedLeft, cell.placedRight = left, right
             cell:ClearAllPoints()
@@ -836,34 +1193,33 @@ function Table:FillRow(row, entry)
             cell:SetJustifyH(justify)
         end
         local color = c.color and c.color(entry) or P.text
-        local text, money
+        local text
         if c.money then
-            money = c.money(entry)
-            if type(money) == "string" then text, money = money, nil end
-        elseif c.text then text = c.text(entry) else text = entry[c.field or c.key] end
-        if text == nil then text = "" end
-        local coins = row.coins and row.coins[i]
-        if money then
-            if not coins then
-                row.coins = row.coins or {}
-                coins = W.MoneyText(row, "GameFontHighlight")
-                row.coins[i] = coins
+            local money = c.money(entry)
+            if type(money) == "number" then
+                -- Scrolling redraws every row: the same copper gives the same string, so it's built once per cell.
+                local mode, letters = c.exact and "exact" or "cell", ns.MoneyLetters()
+                if cell.moneyOf == money and cell.moneyMode == mode and cell.moneySigned == c.signed
+                    and cell.moneyLetters == letters then
+                    text = cell.moneyText
+                else
+                    local prefix = money < 0 and "-" or (c.signed and money > 0) and "+" or ""
+                    text = prefix .. K.Money(abs(money), mode)
+                    cell.moneyOf, cell.moneyMode, cell.moneySigned, cell.moneyText = money, mode, c.signed, text
+                    cell.moneyLetters = letters
+                end
+            else
+                text = money or ""
+                cell.moneyOf = nil
             end
-            local at = justify == "RIGHT" and right or justify == "CENTER" and floor((left + right) / 2) or left
-            if coins.placedAt ~= at or coins.placedJustify ~= justify then
-                coins.placedAt, coins.placedJustify = at, justify
-                coins:ClearAllPoints()
-                coins:SetPoint(justify, row, "LEFT", at, 0)
-            end
-            coins:SetMoney(abs(money), money < 0 and "-" or (c.signed and money > 0) and "+" or nil)
-            if coins.painted ~= color then
-                coins.painted = color
-                coins:SetColor(color)
-            end
-            coins:Show()
-        elseif coins then
-            coins:Hide()
+        elseif c.text then
+            text = c.text(entry)
+            cell.moneyOf = nil
+        else
+            text = entry[c.field or c.key]
+            cell.moneyOf = nil
         end
+        if text == nil then text = "" end
         if cell.shownText ~= text then
             cell.shownText = text
             cell:SetText(text)
@@ -924,7 +1280,6 @@ function Table:FillRow(row, entry)
     end
     for i = #self.visible + 1, #row.cells do
         row.cells[i]:Hide()
-        if row.coins and row.coins[i] then row.coins[i]:Hide() end
         if row.sparks and row.sparks[i] then row.sparks[i]:Hide() end
         if row.bars and row.bars[i] then row.bars[i]:Hide() end
     end
@@ -973,8 +1328,16 @@ function Table:Sort()
     end
     for i, c in ipairs(self.columns) do
         local h = self.headers[i]
-        h.arrow:SetShown(c.key == self.sortKey)
-        if c.key == self.sortKey then h.arrow:Point(self.sortReverse and "DOWN" or "UP") end
+        local active = c.key == self.sortKey
+        h.arrow:SetShown(active)
+        W.Paint(h.label, active and P.accent or P.muted)
+        if active then h.arrow:Point(self.sortReverse and "DOWN" or "UP") end
+        -- Sorting runs for every page of results; only a header whose arrow came or went has moved. Layout clears
+        -- this when the columns themselves move.
+        if h.visIdx and h.placedActive ~= active then
+            h.placedActive = active
+            self:PositionHeader(h, c)
+        end
     end
 end
 
@@ -1051,11 +1414,18 @@ local function SetRowHeight(t, height)
     t.rowHeight = height
     for _, row in ipairs(t.rows) do
         row:SetHeight(height)
-        row.icon:SetSize(height - 6, height - 6)
+        -- The same size a row's icon is made at, or it overlaps the text by two pixels after a density change.
+        local iconSz = min(20, max(14, height - 8))
+        row.icon:SetSize(iconSz, iconSz)
         row.placedY = nil
     end
     t.contentHeight = nil
     t:Redraw()
+end
+
+-- Draws every table's rows again, such as after the money style changed.
+function K.RedrawTables()
+    for t in pairs(tables) do t:Redraw() end
 end
 
 function K.ApplyDensity()
@@ -1089,15 +1459,21 @@ function K.Table(parent, spec)
     for key, value in pairs(Table) do t[key] = value end
     t.id, t.columns, t.onClick, t.onEnter, t.onLeave = spec.id, spec.columns, spec.onClick, spec.onEnter, spec.onLeave
     t.isSelected, t.dim, t.empty, t.group = spec.isSelected, spec.dim, spec.empty, spec.group
+    t.depthBar, t.depthColor, t.accentRail = spec.depthBar, spec.depthColor, spec.accentRail
     t.rowHeight = spec.rowHeight or (S.db.profile.compact and ROW_COMPACT or ROW_H)
+    tables[t] = true
     if not spec.rowHeight then sized[t] = true end
     t.noHeader = spec.noHeader
     t.entries, t.rows, t.headers = {}, {}, {}
     if not t.noHeader then
-        local divider = W.Fill(t, P.divider, "ARTWORK")
+        -- The header's tint, and a line under it.
+        local headBg = W.Fill(t, P.tableHead, "BACKGROUND", 0)
+        headBg:SetPoint("TOPLEFT", 0, 0)
+        headBg:SetPoint("TOPRIGHT", -10, 0)
+        headBg:SetHeight(HEADER_H)
+        local divider = K.Hairline(t, false, P.tableHeadRule)
         divider:SetPoint("TOPLEFT", 0, -HEADER_H)
         divider:SetPoint("TOPRIGHT", -10, -HEADER_H)
-        W.Line(divider)
     end
     t.area = W.ScrollArea(t)
     t.area:SetPoint("TOPLEFT", 0, t.noHeader and 0 or -(HEADER_H + 1))
@@ -1106,22 +1482,35 @@ function K.Table(parent, spec)
     t.area:SetScript("OnMouseWheel", function(self, delta)
         self:ScrollTo(self:GetVerticalScroll() - delta * t.rowHeight * 3)
     end)
-    t.emptyText = K.Text(t, "GameFontDisableSmall", P.muted, "CENTER")
-    t.emptyText:SetPoint("TOP", t.area, "TOP", 0, -30)
+    t.emptyText = K.Text(t, "note", P.muted, "CENTER")
+    t.emptyText:SetPoint("TOP", t.area, "TOP", 0, -36)
     t.emptyText:SetText(spec.empty or "")
     t.emptyText:Hide()
+    local colN = #t.columns
     for i, column in ipairs(t.columns) do
         local h = CreateFrame("Button", nil, t)
         h:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-        h.label = K.Text(h, "GameFontHighlightSmall", P.muted, column.justify)
-        h.label:SetPoint("LEFT", 6, 0)
-        h.label:SetPoint("RIGHT", -6, 0)
-        h.label:SetText(column.title or "")
-        h.arrow = W.Chevron(h, 9, P.accent)
+        h.hover = W.Fill(h, P.hoverRow, "BACKGROUND", 1)
+        h.hover:SetAllPoints()
+        h.hover:Hide()
+        h.label = K.Text(h, "micro", P.muted, column.justify)
+        h.label:SetWordWrap(false)
+        local padL = (i == 1) and 12 or 8
+        local padR = (i == colN) and 12 or 8
+        h.label:SetPoint("LEFT", padL, 0)
+        h.label:SetPoint("RIGHT", -padR, 0)
+        h.label:SetText(string.upper(column.title or ""))
+        h.arrow = W.Chevron(h, 10, P.accent)
         h.arrow:SetPoint("LEFT")
         h.arrow:Hide()
-        h:SetScript("OnEnter", function(self) W.Paint(self.label, P.bright) end)
-        h:SetScript("OnLeave", function(self) W.Paint(self.label, P.muted) end)
+        h:SetScript("OnEnter", function(self)
+            if not column.noSort then self.hover:Show() end
+            W.Paint(self.label, P.bright)
+        end)
+        h:SetScript("OnLeave", function(self)
+            self.hover:Hide()
+            W.Paint(self.label, t.sortKey == column.key and P.accent or P.muted)
+        end)
         h:SetScript("OnClick", function(_, button)
             if button == "RightButton" then
                 if t.id then ColumnMenu(t) end
@@ -1210,7 +1599,6 @@ local function BuildDialog(parent)
         dialog.spec = nil
         if spec and spec.onConfirm then spec.onConfirm(dialog, text) end
         if dialog.spec == nil then dialog:Close() end
-        dialog.lastInput = text
     end)
     no:SetScript("OnClick", function()
         local spec = dialog.spec
@@ -1222,7 +1610,6 @@ local function BuildDialog(parent)
         if spec and spec.onExtra then spec.onExtra(dialog) end
     end)
     function dialog:Close()
-        self.lastInput = self.spec and (self.spec.multiline and self.multi:GetText() or self.input:GetText()) or ""
         self.input.edit:ClearFocus()
         self.multi:ClearFocus()
         self.veil:Hide()
@@ -1276,7 +1663,9 @@ function K.Dialog(spec)
     d.multi:SetWidth(spec.wide and 470 or 370)
     d.veil:Show()
     local textHeight = (spec.text and spec.text ~= "") and (d.text:GetStringHeight() or 14) + 8 or 0
-    d.card:SetHeight(14 + (d.title:GetStringHeight() or 14) + textHeight + body + 58)
+    local cardH = 14 + (d.title:GetStringHeight() or 14) + textHeight + body + 58
+    d.card:SetHeight(cardH)
+    W.FadeIn(d.card, 0.14, 0.35)
     if spec.input then d.input.edit:SetFocus() end
     if spec.multiline and spec.focus then d.multi:SetFocus(); d.multi:HighlightText() end
     return d
@@ -1309,4 +1698,289 @@ function K.Menu(owner, fill)
     if MenuUtil and MenuUtil.CreateContextMenu then
         MenuUtil.CreateContextMenu(owner, function(_, root) fill(root) end)
     end
+end
+
+---------------------------------------------------------------------------
+-- A side list: a 264-unit column with a line down its right edge, sections that fold, and pooled 32-unit rows. One
+-- hover tint, one accent bar and one glow fading to the right serve every row.
+-- spec:
+--   width        default 264
+--   placeholder  optional top filter input placeholder (nil omits filter)
+--   onFilter(q)  called when filter text changes
+--   onSelect(item, button, row)
+--   onEnter(item, row) / onLeave(item, row)
+--   isSelected(item) -> bool
+--   isCollapsed(sectionKey) -> bool
+--   onToggleSection(sectionKey)
+-- Items passed to rail:SetItems(items):
+--   { kind = "pinned"|"section"|"item"|"more", key, label, count, value, valueColor, icon, quality, indent, collapsed, data }
+---------------------------------------------------------------------------
+local RAIL_PIN_H, RAIL_SEC_H, RAIL_ROW_H = 36, 28, 32
+-- How strong the selected row's glow starts at its left end; it fades to nothing at the right (W.Paint's hstFade).
+local RAIL_GLOW = 0.13
+
+-- Writes a rail row for its item. Scrolling renders every row in view, so a row showing the same item as it did, with
+-- the same label, value and look, is left as it is.
+local function FillRailRow(row, it, isSec, selected, lit)
+    if row.shownItem == it and row.shownSel == selected and row.shownLit == lit and row.shownLabel == it.label
+        and row.shownValue == it.value and row.shownValueColor == it.valueColor and row.shownIcon == it.icon
+        and row.shownIndent == it.indent and row.shownCollapsed == it.collapsed and row.shownCount == it._countStr then
+        return
+    end
+    row.shownItem, row.shownSel, row.shownLit, row.shownLabel = it, selected, lit, it.label
+    row.shownValue, row.shownValueColor, row.shownIcon = it.value, it.valueColor, it.icon
+    row.shownIndent, row.shownCollapsed, row.shownCount = it.indent, it.collapsed, it._countStr
+    row.rule:SetShown(it.kind == "pinned")
+    if isSec then
+        row.icon:Hide()
+        row.chev:Show()
+        row.chev:Point(it.collapsed and "RIGHT" or "DOWN")
+        if row.placedFont ~= "micro" then
+            row.placedFont = "micro"
+            K.UseFont(row.label, "micro")
+        end
+        row.label:ClearAllPoints()
+        row.label:SetPoint("LEFT", 28, -2)
+        row.label:SetPoint("RIGHT", -44, -2)
+        row.label:SetText(it._upper or "")
+        W.Paint(row.label, lit and P.bright or P.muted)
+        row.val:SetWidth(32)
+        row.val:SetText(it._countStr or "")
+        W.Paint(row.val, P.muted)
+        return
+    end
+    row.chev:Hide()
+    local font = it.kind == "more" and "note" or "body"
+    if row.placedFont ~= font then
+        row.placedFont = font
+        K.UseFont(row.label, font)
+    end
+    local leftX = 16 + (it.indent or 0) * 14
+    if it.icon then
+        row.icon:ClearAllPoints()
+        row.icon:SetPoint("LEFT", leftX, 0)
+        row.icon:SetTexture(it.icon)
+        row.icon:Show()
+        leftX = leftX + 28
+    else
+        row.icon:Hide()
+    end
+    local vtxt = it.value or ""
+    row.val:SetWidth(0)
+    row.val:SetText(vtxt)
+    W.Paint(row.val, it.valueColor or (selected and P.bright or P.muted))
+    local valBoxW = min(84, vtxt ~= "" and floor((row.val:GetStringWidth() or 0) + 2) or 0)
+    if valBoxW > 0 then row.val:SetWidth(valBoxW) end
+    row.label:ClearAllPoints()
+    row.label:SetPoint("LEFT", leftX, 0)
+    row.label:SetPoint("RIGHT", -(valBoxW > 0 and (valBoxW + 20) or 12), 0)
+    row.label:SetText(it.label or "")
+    W.Paint(row.label, selected and P.bright or (it.kind == "more" and P.accent or P.text))
+end
+
+function K.Rail(parent, spec)
+    spec = spec or {}
+    local r = CreateFrame("Frame", nil, parent)
+    r:SetWidth(spec.width or 264)
+    K.Surface(r, P.chrome)
+    local edge = K.Hairline(r, true)
+    edge:SetPoint("TOPRIGHT")
+    edge:SetPoint("BOTTOMRIGHT")
+
+    local topY = 0
+    if spec.placeholder then
+        r.filter = K.Input(r, {
+            placeholder = spec.placeholder, clear = true, height = 30,
+            onChange = function(text) if spec.onFilter then spec.onFilter(text) end end,
+        })
+        r.filter:SetPoint("TOPLEFT", 10, -10)
+        r.filter:SetPoint("TOPRIGHT", -10, -10)
+        topY = -48
+    end
+
+    r.area = W.ScrollArea(r)
+    r.area:SetPoint("TOPLEFT", 0, topY)
+    r.area:SetPoint("BOTTOMRIGHT", -1, spec.footerHeight or 0)
+    r.area:SetScript("OnMouseWheel", function(self, delta)
+        self:ScrollTo(self:GetVerticalScroll() - delta * RAIL_ROW_H * 3)
+    end)
+
+    -- One hover tint, one accent bar and one glow, moved to the row they belong to.
+    local hoverTex = W.Fill(r.area.child, P.hoverRow, "BACKGROUND", 0)
+    hoverTex:Hide()
+    local activeGlow = r.area.child:CreateTexture(nil, "BACKGROUND", nil, 1)
+    activeGlow:SetColorTexture(1, 1, 1, 1)
+    activeGlow.hstFade = RAIL_GLOW
+    W.Paint(activeGlow, P.accent)
+    activeGlow:Hide()
+    local activeBar = W.Fill(r.area.child, P.accent, "OVERLAY")
+    activeBar:SetWidth(2)
+    activeBar:Hide()
+    local activeRow
+
+    r.items, r.offsets, r.heights, r.pool = {}, {}, {}, {}
+    local hoveredRow
+
+    local function AcquireRow(idx)
+        local row = r.pool[idx]
+        if row then return row end
+        row = CreateFrame("Button", nil, r.area.child)
+        row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        row.chev = W.Chevron(row, 10, P.muted)
+        row.chev:SetPoint("LEFT", 14, 0)
+        row.chev:Hide()
+        row.icon = row:CreateTexture(nil, "ARTWORK")
+        row.icon:SetSize(20, 20)
+        row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        row.icon:Hide()
+        row.label = K.Text(row, "body", P.text, "LEFT")
+        row.label:SetWordWrap(false)
+        row.val = K.Text(row, "note", P.muted, "RIGHT")
+        row.val:SetPoint("RIGHT", -12, 0)
+        row.val:SetWordWrap(false)
+        row.rule = K.Hairline(row)
+        row.rule:SetPoint("BOTTOMLEFT", 12, 0)
+        row.rule:SetPoint("BOTTOMRIGHT", -12, 0)
+        row.rule:Hide()
+
+        row:SetScript("OnEnter", function(self)
+            hoveredRow = self
+            local it = self.item
+            if it then
+                hoverTex:ClearAllPoints()
+                hoverTex:SetAllPoints(self)
+                hoverTex:Show()
+                if it.kind == "section" then W.Paint(self.label, P.bright) end
+                -- Noted here as well as in Render, or scrolling a row back under the cursor leaves the tooltip of
+                -- whatever was shown last.
+                r.tipItem = it
+                if spec.onEnter then spec.onEnter(it, self) end
+            end
+        end)
+        row:SetScript("OnLeave", function(self)
+            if hoveredRow == self then hoveredRow, r.tipItem = nil, nil; hoverTex:Hide() end
+            local it = self.item
+            if it and it.kind == "section" then W.Paint(self.label, P.muted) end
+            if it and spec.onLeave then spec.onLeave(it, self) else K.HideItemTip() end
+        end)
+        row:SetScript("OnClick", function(self, button)
+            local it = self.item
+            if not it then return end
+            if it.kind == "section" then
+                if spec.onToggleSection then spec.onToggleSection(it.key) end
+                return
+            end
+            if spec.onSelect then spec.onSelect(it, button, self) end
+        end)
+        r.pool[idx] = row
+        return row
+    end
+
+    local function Render()
+        local area = r.area
+        local h = area:GetHeight() or 0
+        local w = area:GetWidth() or 0
+        if h <= 1 or w <= 1 then return end
+        local scroll = area:GetVerticalScroll() or 0
+        local bottom = scroll + h
+        local items, offsets, heights = r.items, r.offsets, r.heights
+        local used = 0
+        local activeFound = false
+        for i = 1, #items do
+            local y = offsets[i]
+            if y > bottom then break end
+            local rh = heights[i]
+            if y + rh >= scroll then
+                used = used + 1
+                local row = AcquireRow(used)
+                local it = items[i]
+                row.item = it
+                -- Scrolling re-renders every visible row: only a row that actually moved or resized is re-anchored.
+                if row.placedY ~= y then
+                    row.placedY = y
+                    row:ClearAllPoints()
+                    row:SetPoint("TOPLEFT", area.child, "TOPLEFT", 0, -y)
+                end
+                if row.placedW ~= w or row.placedH ~= rh then
+                    row.placedW, row.placedH = w, rh
+                    row:SetSize(w, rh)
+                end
+
+                local isSec = it.kind == "section"
+                local selected = (not isSec) and spec.isSelected and spec.isSelected(it) or false
+                local lit = isSec and row == hoveredRow
+
+                FillRailRow(row, it, isSec, selected, lit)
+
+                if selected then
+                    activeFound = true
+                    if activeRow ~= row then
+                        activeRow = row
+                        activeBar:ClearAllPoints()
+                        activeBar:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
+                        activeBar:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 0, 0)
+                        activeGlow:ClearAllPoints()
+                        activeGlow:SetPoint("TOPLEFT", row, "TOPLEFT", 2, 0)
+                        activeGlow:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0, 0)
+                    end
+                    activeBar:Show()
+                    activeGlow:Show()
+                end
+                row:Show()
+            end
+        end
+        for i = used + 1, #r.pool do
+            local pr = r.pool[i]
+            if pr:IsShown() then pr:Hide() end
+            pr.item, pr.shownItem = nil, nil
+        end
+        if hoveredRow and hoveredRow:IsShown() and hoveredRow.item then
+            hoverTex:ClearAllPoints()
+            hoverTex:SetAllPoints(hoveredRow)
+            hoverTex:Show()
+            -- The tooltip is only re-shown for a row the mouse has moved onto, not on every scroll step.
+            if spec.onEnter and r.tipItem ~= hoveredRow.item then
+                r.tipItem = hoveredRow.item
+                spec.onEnter(hoveredRow.item, hoveredRow)
+            end
+        else
+            hoveredRow, r.tipItem = nil, nil
+            hoverTex:Hide()
+        end
+        if not activeFound then
+            activeRow = nil
+            activeBar:Hide()
+            activeGlow:Hide()
+        end
+    end
+
+    r.area.onScroll = Render
+    r:SetScript("OnSizeChanged", Render)
+    r:SetScript("OnShow", Render)
+
+    function r:SetItems(items, keepScroll)
+        self.items = items or {}
+        wipe(self.offsets)
+        wipe(self.heights)
+        local y = 4
+        for i = 1, #self.items do
+            local it = self.items[i]
+            if it.kind == "section" then
+                it._upper = string.upper(it.label or "")
+                it._countStr = it.count and tostring(it.count) or ""
+            end
+            local h = it.kind == "pinned" and RAIL_PIN_H or it.kind == "section" and RAIL_SEC_H or RAIL_ROW_H
+            if it.kind == "section" and i > 1 then y = y + 8 end
+            self.offsets[i] = y
+            self.heights[i] = h
+            y = y + h
+            if it.kind == "pinned" then y = y + 6 end
+        end
+        self.area:SetContentHeight(y + 8)
+        if not keepScroll then self.area:ScrollTo(0) end
+        Render()
+    end
+
+    function r:Redraw() Render() end
+    return r
 end

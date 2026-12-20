@@ -12,8 +12,8 @@ local floor = math.floor
 
 -- WoW Forever tells addons 0 XP for every quest (see ns.QuestRewardXP), so there the XP comes from Questie, which loads
 -- first when installed. Forever files Linen Cloth by kind (Trade Goods, subclass 5); Classic Era as plain Trade Goods.
-local ItemInfoInstant = C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
-if not ns.AddOnLoaded("Questie") and ItemInfoInstant and select(7, ItemInfoInstant(2589)) == 5 then
+local ItemInfoInstant = C_Item.GetItemInfoInstant
+if not ns.AddOnLoaded("Questie") and select(7, ItemInfoInstant(2589)) == 5 then
     Q.info.unavailable = "Needs Questie: WoW Forever doesn't tell addons how much XP a quest gives."
 end
 
@@ -56,10 +56,19 @@ local function LevelXP()
 end
 
 -- " (1250 XP, 12%)" given the XP this level takes, "~" before an estimate, or nil without reward data.
+-- Every redraw of the quest log asks for every visible quest's suffix, and the answer only changes when the quest's
+-- reward or the level's XP does: each one is built once and kept until then.
+local suffixText, suffixXP, suffixCap, suffixGuess = {}, {}, {}, {}
 function Q:Suffix(questID, cap)
     local xp, estimate = self:RewardXP(questID)
     if not xp then return nil end
-    return string.format(" |cff8fb8ff(%s%s XP, %d%%)|r", estimate and "~" or "", ns.ShortNumber(xp, 10000), floor(xp / cap * 100 + 0.5))
+    estimate = estimate and true or false
+    if suffixXP[questID] ~= xp or suffixCap[questID] ~= cap or suffixGuess[questID] ~= estimate then
+        suffixXP[questID], suffixCap[questID], suffixGuess[questID] = xp, cap, estimate
+        suffixText[questID] = string.format(" |cff8fb8ff(%s%s XP, %d%%)|r", estimate and "~" or "",
+            ns.ShortNumber(xp, 10000), floor(xp / cap * 100 + 0.5))
+    end
+    return suffixText[questID]
 end
 
 local function QuestIDAt(index)

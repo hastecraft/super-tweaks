@@ -18,10 +18,10 @@ local S = HST:NewFeature("SellClutter", {
 })
 ns.SellClutter = S
 
-local ItemInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
-local ItemInfoInstant = C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
-local ItemSpell = C_Item and C_Item.GetItemSpell or GetItemSpell
-local ItemCount = C_Item and C_Item.GetItemCount or GetItemCount
+local ItemInfo = C_Item.GetItemInfo
+local ItemInfoInstant = C_Item.GetItemInfoInstant
+local ItemSpell = C_Item.GetItemSpell
+local ItemCount = C_Item.GetItemCount
 local function Set(...) local t = {}; for i = 1, select("#", ...) do t[select(i, ...)] = true end; return t end
 
 -- Item classes and the subclasses that matter here.
@@ -52,7 +52,7 @@ S.CATEGORIES = {
     { key = "metal", noun = "ore, bars and stone", tip = "Ore, bar or stone", professions = { BLACKSMITHING, MINING, ENGINEERING } },
     { key = "devices", noun = "engineering parts", tip = "Engineering part", professions = { ENGINEERING } },
     { key = "recipes", noun = "recipes for professions you don't have", tip = "Recipe for a profession you don't have" },
-    { key = "list", noun = "from your Always sell list", tip = "On your Always sell list" },
+    { key = "list", noun = "from your Always Sell list", tip = "On your Always Sell list" },
 }
 S.CATEGORY = {}
 for _, category in ipairs(S.CATEGORIES) do S.CATEGORY[category.key] = category end
@@ -259,7 +259,7 @@ function S:Item(itemID)
     if item ~= nil then return item end
     local name, _, quality, _, level, _, _, _, equipLoc, _, price, classID, subclassID = ItemInfo(itemID)
     if not name or not quality then
-        if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(itemID) end
+        C_Item.RequestLoadItemDataByID(itemID)
         return nil
     end
     local kind = (price or 0) > 0 and self:KindOf(itemID, classID, subclassID, equipLoc)
@@ -271,7 +271,7 @@ function S:Item(itemID)
         item = { kind = kind, name = name, quality = quality, level = level or 0, price = price, classID = classID,
             subclassID = subclassID, equipLoc = equipLoc, classes = self.REAGENTS[itemID] }
         -- Raw fish (edible, where meat isn't) are cooking ingredients that anglers keep too.
-        if kind == "cooking" and ItemSpell and ItemSpell(itemID) then kind = "fish" end
+        if kind == "cooking" and ItemSpell(itemID) then kind = "fish" end
         item.professions = self:ProfessionsFor(itemID, kind, subclassID)
         if kind == "fish" then item.kind = "cooking" end
         if kind == "food" and ItemSpell then
@@ -279,7 +279,9 @@ function S:Item(itemID)
             item.drink = not IsSecret(spell) and self.DRINK_SPELLS[spell] == true
         end
     end
-    if self.cached >= self.CACHE_SIZE then wipe(self.items); self.cached = 0 end
+    -- The list answers are about the same items, so they go when these do: hovering over items for hours would
+    -- otherwise leave an entry for every one of them.
+    if self.cached >= self.CACHE_SIZE then wipe(self.items); wipe(listedAs); self.cached = 0 end
     self.items[itemID], self.cached = item, self.cached + 1
     return item
 end
@@ -304,9 +306,8 @@ local function ProfessionByName(name)
         names = { Alchemy = ALCHEMY, Blacksmithing = BLACKSMITHING, Enchanting = ENCHANTING, Engineering = ENGINEERING,
             Herbalism = HERBALISM, Leatherworking = LEATHERWORKING, Mining = MINING, Skinning = SKINNING, Tailoring = TAILORING,
             Cooking = COOKING, ["First Aid"] = FIRST_AID, Fishing = FISHING }
-        local display = C_TradeSkillUI and C_TradeSkillUI.GetTradeSkillDisplayName
-        for id in pairs(display and RANKS or {}) do
-            local localized = display(id)
+        for id in pairs(RANKS) do
+            local localized = C_TradeSkillUI.GetTradeSkillDisplayName(id)
             if not IsSecret(localized) and type(localized) == "string" and localized ~= "" then names[localized] = id end
         end
     end
@@ -342,7 +343,7 @@ local function Professions()
             if id then known[id] = true end
         end
     end
-    local knows = not info and (C_SpellBook and C_SpellBook.IsSpellKnown or IsPlayerSpell)
+    local knows = not info and C_SpellBook.IsSpellKnown
     for id, ranks in pairs(knows and RANKS or {}) do
         if not known[id] then
             for _, spell in ipairs(ranks) do
@@ -356,7 +357,7 @@ end
 -- Items in your equipment sets (item ID -> true), on clients with the equipment manager.
 local function EquipmentSets()
     local items = {}
-    local sets = C_EquipmentSet and C_EquipmentSet.GetEquipmentSetIDs and C_EquipmentSet.GetEquipmentSetIDs()
+    local sets = C_EquipmentSet.GetEquipmentSetIDs()
     for _, setID in ipairs(sets or {}) do
         for _, itemID in pairs(C_EquipmentSet.GetItemIDs(setID) or {}) do
             if type(itemID) == "number" and itemID > 0 then items[itemID] = true end
@@ -533,7 +534,7 @@ end
 -- Why an item has to stay, however little it's worth, or nil (Bag Cleaner asks, and says so in its list). These hold
 -- with this tweak off too.
 function S:MustKeep(itemID, name, ctx)
-    if self.db.profile.keep[itemID] then return "On your Never sell list" end
+    if self.db.profile.keep[itemID] then return "On your Never Sell list" end
     if ns.Restock and ns.Restock:Keeps(itemID) then return "On your Restock list" end
     if Listed(itemID) == "never" then return "Tools and valuable materials" end
     if ctx.sets[itemID] then return "In an equipment set" end
@@ -545,7 +546,7 @@ function S:MustKeep(itemID, name, ctx)
     return item and Uses(ctx, item, "all") and "Your professions use it" or nil
 end
 
--- Whether a quest in your log, or a RestedXP guide you'd follow ("Keep what its guides will need"), needs an item (Sell
+-- Whether a quest in your log, or a RestedXP guide you'd follow ("Keep Guide Items"), needs an item (Sell
 -- Junk asks). Holds with this tweak off too.
 function S:QuestNeeds(itemID, name, ctx)
     return Needed(ctx, itemID, name) or self.db.profile.rxp and self:GuideStatus(itemID, ctx) == "needed"
@@ -609,7 +610,7 @@ function S:GearVerdict(item, info, ctx, bag, slot)
     return nil
 end
 
--- Keep new appearances: gear whose look you haven't collected stays, for this character ("player") or any of yours
+-- Keep Uncollected: gear whose look you haven't collected stays, for this character ("player") or any of yours
 -- ("account"), as Appearance Collector judges looks (Modules/Appearances.lua), whether that tweak is on or not. Why it
 -- stays (the look's state), or nil. Only the gear categories can have a look; your Always sell list still sells.
 local GEAR = Set("gear", "lighter", "oldGear")
@@ -629,7 +630,8 @@ function S:Keeps(itemID) return self.db.profile.keep[itemID] == true end
 function S:Limit() return self.db.profile.buyback and 12 or nil end
 
 -- The clutter-specific policy and unit price. VendorSale checks locks, exclusions and quest-item flags first. With
--- quests hidden (see ns.QuestItemObjectives) nothing sells, which a vendor visit's scan says once, if there's clutter to keep.
+-- quests hidden (see ns.QuestItemObjectives) nothing sells, which a vendor visit's scan says once, if there's clutter to
+-- keep, in the words Sell Junk uses too (ns.VendorSale.HIDDEN), so a visit says it once.
 -- Gear kept for its look answers nil, then its category and why (see S:KeepsLook), for its tooltip. So does a stack
 -- kept because it's worth more at auction ("auction": see ns.VendorSale:WorthMoreAtAuction); your Always sell list
 -- still sells.
@@ -641,13 +643,13 @@ function S:SalePrice(info, bag, slot, ctx)
     local itemID, scan = info.itemID, ctx ~= nil
     ctx = ctx or self:Context()
     -- Guide steps may change without a game event; re-evaluate this item's guide decision at the action boundary.
-    ctx.guided[itemID] = nil
+    if not scan then ctx.guided[itemID] = nil end
     local category = self:Verdict(itemID, info, ctx, bag, slot)
     if not category then return nil end
     local look = GEAR[category] and self:KeepsLook(itemID, info.hyperlink)
     if look then return nil, category, look end
     if ctx.hidden then
-        if scan then ns.VendorSale:TellOnce(HIDDEN) end
+        if scan then ns.VendorSale:TellOnce(ns.VendorSale.HIDDEN) end
         return nil
     end
     -- Verdict only names items with a price: an item kept for its kind has one, and an Always sell item was just asked.
@@ -750,7 +752,7 @@ local function TypedItem(text)
     if text:match("%S") then return (ItemInfoInstant(text)) end
 end
 
-local LIST_NAMES = { keep = "Never sell", sell = "Always sell" }
+local LIST_NAMES = { keep = "Never Sell", sell = "Always Sell" }
 function S:ListCommand(list, text)
     local itemID = TypedItem(text)
     if not itemID then
@@ -766,7 +768,7 @@ function S:ListCommand(list, text)
         HST:Print(string.format("Put %s on your %s list.", link, LIST_NAMES[list]))
     end
     if list == "sell" and not self:IsEnabled() then
-        HST:Print("Sell Clutter Automatically is off; your Always sell list applies once you turn it on.")
+        HST:Print("Sell Clutter Automatically is off; your Always Sell list applies once you turn it on.")
     end
     HST:RefreshSettings()
 end
@@ -804,7 +806,7 @@ S.LOOK_TIPS = { new = "Kept: a look you haven't collected", waiting = "Kept: a l
 -- Adds the tooltip line for an item, if it gets one. link is the tooltip's item link, when it has one.
 function S:TooltipLine(tip, itemID, link)
     if IsSecret(itemID) or type(itemID) ~= "number" or not (self:IsEnabled() and self.db.profile.tooltip) then return end
-    local c, text = self.KEEP_COLOR, "On your Never sell list"
+    local c, text = self.KEEP_COLOR, "On your Never Sell list"
     if not self:Keeps(itemID) then
         if not self.db.profile.sell[itemID] and not self:Item(itemID) then return end
         local info, bag, slot = TooltipSlot(tip, itemID)
@@ -864,9 +866,9 @@ S.LOOK_CHOICES = { player = "For this character", account = "For any character",
 S.LOOK_ORDER = { "player", "account", "off" }
 
 ns.Configure(S, S.DEFAULTS, function(m)
-    local function profile() return m.db.profile end
+    local profile, option = ns.OptionsFor(m)
     local function toggle(key, name, order, desc, extra)
-        return ns.Option(profile, "toggle", key, name, order, ns.With({ desc = desc }, extra))
+        return option("toggle", key, name, order, ns.With({ desc = desc }, extra))
     end
     local function gearOff() return not profile().gear end
     local auction, auctionGain = ns.VendorSale.AuctionOptions(profile, 4)
@@ -878,100 +880,101 @@ ns.Configure(S, S.DEFAULTS, function(m)
     end
     return { name = m.info.name, type = "group", args = {
         general = { type = "group", name = "General", order = 1, args = {
-            leveling = ns.Section("Leveling clutter", 1, {
-                cooking = toggle("cooking", "Cooking ingredients", 1,
+            leveling = ns.Section("Leveling Clutter", 1, {
+                cooking = toggle("cooking", "Cooking Ingredients", 1,
                     "Meat, eggs and raw fish. Cooks keep them, and anglers keep their fish."),
-                parts = toggle("parts", "Monster parts", 2,
+                parts = toggle("parts", "Monster Parts", 2,
                     "Claws, fangs, venom sacs, feathers and odd scales. Kept if a profession of yours uses them."),
-                reagents = toggle("reagents", "Other classes' reagents", 3,
+                reagents = toggle("reagents", "Other Class Reagents", 3,
                     "Spell reagents your class doesn't use, such as Light Feathers on a Warrior."),
-                drinks = toggle("drinks", "Drinks, if you have no mana", 4,
+                drinks = toggle("drinks", "Drinks (No Mana)", 4,
                     "Water, milk and juice on a Warrior or Rogue. Drinks that give a buff, or that a profession of yours "
                         .. "uses, stay."),
-                clams = toggle("clams", "Unopened clams", 5,
+                clams = toggle("clams", "Unopened Clams", 5,
                     "Opening a clam gives meat and about a 1 in 20 chance at a pearl, so it's worth leaving this off."),
-                professions = ns.Option(profile, "select", "professions", "Keep materials for", 6, {
+                professions = option("select", "professions", "Keep Materials", 6, {
                     values = S.KEEP_CHOICES, sorting = S.KEEP_ORDER,
                     desc = "Keeps materials your professions use, such as cloth for Tailoring or First Aid. Crafting and "
                         .. "gathering only leaves out Cooking, First Aid and Fishing." }),
             }),
             guides = ns.Section("RestedXP Guides", 2, {
-                rxp = toggle("rxp", "Keep what its guides will need", 1,
+                rxp = toggle("rxp", "Keep Guide Items", 1,
                     "Keeps items RestedXP's guides will hand in for a quest later. Needs RestedXP Guides.",
                     { disabled = function() return not RestedXP() end }),
-                rxpDone = toggle("rxpDone", "Until that part is done or outleveled", 2,
-                    "Sells them once their quest is turned in or you've moved past that part of the guide. The guide "
+                rxpDone = toggle("rxpDone", "Sell After Step Done", 2,
+                    "Sells guide items once their quest is turned in or you've moved past that part of the guide. The guide "
                         .. "you're on always keeps its items.",
                     { disabled = function() return not (RestedXP() and profile().rxp) end }),
             }),
             gear = ns.Section("Gear", 3, {
-                gear = toggle("gear", "Gear your class can't use", 1,
+                gear = toggle("gear", "Unusable Gear", 1,
                     "Grey and white gear your class can never use, such as plate on a Mage. Warriors and Paladins keep "
                         .. "plate before level 40, and Hunters and Shamans keep mail."),
-                lighter = toggle("lighter", "Cloth armor you won't wear", 2,
+                lighter = toggle("lighter", "Unused Cloth", 2,
                     "Grey and white cloth armor on a Warrior, Rogue or Hunter. Cloaks, shirts and tabards are kept."),
-                boundGreens = toggle("boundGreens", "And green gear once it's soulbound", 3,
-                    "Once it can't be traded anymore. Enchanters keep it to disenchant.", { disabled = gearOff }),
-                anyGreens = toggle("anyGreens", "And green gear that isn't bound", 4,
-                    "Even green gear that could still go to the auction house or an alt.",
+                boundGreens = toggle("boundGreens", "Soulbound Greens", 3,
+                    "Also sell unusable green gear once it's soulbound and can't be traded anymore. Enchanters keep it to disenchant.",
                     { disabled = gearOff }),
-                looks = ns.Option(profile, "select", "looks", "Keep new appearances", 5, {
+                anyGreens = toggle("anyGreens", "BoE Greens", 4,
+                    "Also sell unusable green gear that isn't bound and could still go to the auction house or an alt.",
+                    { disabled = gearOff }),
+                looks = option("select", "looks", "Keep Uncollected", 5, {
                     values = S.LOOK_CHOICES, sorting = S.LOOK_ORDER, hidden = not ns.Appearances:Available(),
                     desc = "Keeps gear whose look you haven't collected yet, such as green gear you haven't worn. For "
                         .. "any character also keeps looks only another of your characters can learn, such as plate on "
                         .. "a Mage. Appearance Collector marks them. Sell Junk's greys still sell." }),
             }),
             outleveled = ns.Section("Outleveled", 4, {
-                oldGear = toggle("oldGear", "White gear", 1,
+                oldGear = toggle("oldGear", "White Gear", 1,
                     "Fishing poles stay."),
-                food = toggle("food", "Food and drink", 2,
+                food = toggle("food", "Food & Drink", 2,
                     "Food that gives a buff stays."),
-                potions = toggle("potions", "Potions and scrolls", 3,
+                potions = toggle("potions", "Potions & Scrolls", 3,
                     "Healing, mana and rejuvenation potions, stat scrolls and early stat elixirs. Utility potions, other "
                         .. "elixirs and flasks stay."),
-                levels = ns.Option(profile, "range", "levels", "Levels below yours", 4, { min = 10, max = 40, step = 1,
+                levels = option("range", "levels", "Levels Below", 4, { min = 10, max = 40, step = 1,
                     disabled = function() local p = profile(); return not (p.oldGear or p.food or p.potions) end,
                     desc = "How far below your level an item's requirement must be to count as outleveled. At 20, the "
                         .. "best vendor food and potions are never sold at 60." }),
             }),
-            materials = ns.Section("Crafting materials", 5, {
+            materials = ns.Section("Crafting Materials", 5, {
                 help = { type = "description", order = 0, name = "Rare herbs, ores and leathers, elementals, gems, "
                     .. "pearls, enchanting and raid materials are never sold. On Forever, a Waylaid Crate in your bags "
                     .. "keeps the materials it takes." },
                 cloth = toggle("cloth", "Cloth", 1, "Linen through runecloth, and their bolts. Off by default, since "
                     .. "cloth often sells better at the auction house."),
-                leather = toggle("leather", "Leather, hides and scales", 2,
-                    "Including scraps. Skinners and leatherworkers keep them."),
+                leather = toggle("leather", "Leather & Hides", 2,
+                    "Leather, hides, scales, and scraps. Skinners and leatherworkers keep them."),
                 herbs = toggle("herbs", "Herbs", 3, "Common herbs. Herbalists and alchemists keep them (on Forever, cooks "
                     .. "and First Aid too)."),
-                metal = toggle("metal", "Ore, bars and stone", 4, "Miners, blacksmiths and engineers keep them."),
-                devices = toggle("devices", "Engineering parts", 5, "Bolts, tubes, casings and the like. Engineers keep them."),
-                recipes = toggle("recipes", "Recipes for professions you don't have", 6,
-                    "White and green ones. Off by default, since green ones often sell well at the auction house."),
+                metal = toggle("metal", "Ore, Bars & Stone", 4, "Miners, blacksmiths and engineers keep them."),
+                devices = toggle("devices", "Engineering Parts", 5, "Bolts, tubes, casings and the like. Engineers keep them."),
+                recipes = toggle("recipes", "Unusable Recipes", 6,
+                    "White and green recipes for professions you don't have. Off by default, since green ones often sell well at the auction house."),
             }),
             selling = ns.Section("Selling", 6, {
-                summary = toggle("summary", "Say what was sold", 1),
-                itemized = toggle("itemized", "List every item sold", 2,
-                    "Prints each item, so you can buy back mistakes."),
-                buyback = toggle("buyback", "At most 12 a visit", 3,
+                summary = toggle("summary", "Chat Summary", 1, "Prints how many items were sold and for how much."),
+                itemized = toggle("itemized", "List Sold Items", 2,
+                    "Prints each item sold, so you can buy back mistakes."),
+                buyback = toggle("buyback", "Buyback Limit (12)", 3,
                     "Keeps each visit within the Buyback tab's 12 slots, so every sale can be undone. The rest sells "
                         .. "next time. Sell Junk's greys don't count."),
                 auction = auction,
                 auctionGain = auctionGain,
-                tooltip = toggle("tooltip", "Show in item tooltips", 6, "Item tooltips say when an item will be sold at your next vendor visit."),
-                list = { type = "execute", name = "List clutter in your bags", order = 7,
+                tooltip = toggle("tooltip", "Item Tooltips", 6, "Item tooltips say when an item will be sold at your next vendor visit."),
+                list = { type = "execute", name = "List Bag Clutter", order = 7,
                     desc = "Prints what your next vendor visit would sell. /hst clutter list does the same.",
                     func = function() m:PrintClutter() end },
             }),
         } },
-        lists = { type = "group", name = "Your lists", order = 2, args = {
-            lists = ns.Section("Never sell and Always sell", 1, {
+        lists = { type = "group", name = "Your Lists", order = 2, args = {
+            lists = ns.Section("Never / Always Sell", 1, {
                 help = { type = "description", order = 1, name = "Never sell items are always kept, by Sell Junk too. "
                     .. "Always sell items go at every vendor visit unless a quest needs them, they're in an equipment set "
                     .. "or on your Restock list. Drop an item on a list to add it, or right-click it to remove it. "
                     .. "/hst keep and /hst sell work too." },
-                keep = items("keep", "Never sell", 2),
-                sell = items("sell", "Always sell", 3),
+                keep = items("keep", "Never Sell", 2),
+                sell = items("sell", "Always Sell", 3),
             }),
         } },
     } }
@@ -992,20 +995,8 @@ local BACKPACK = {
 }
 function S.info.preview(frame)
     local W = ns.Widgets
-    local v = frame.hstBag
-    if not v then
-        v = { icons = {} }
-        frame.hstBag = v
-        local bag = W.Panel(frame, 160, 68)
-        v.bag = bag
-        local title = W.Text(bag, "GameFontNormalSmall")
-        title:SetPoint("TOPLEFT", 8, -6)
-        title:SetText("Backpack")
-        for i, item in ipairs(BACKPACK) do
-            local slot = W.Slot(bag, item[1] and "Interface\\Icons\\" .. item[1], 20)
-            slot:SetPoint("TOPLEFT", 13 + (i - 1) % 6 * 23, -20 - math.floor((i - 1) / 6) * 23)
-            v.icons[i] = slot.icon
-        end
+    local v, built = W.BagPreview(frame, BACKPACK)
+    if built then
         v.line = W.ChatLine(frame, "")
         v.items = W.ChatLine(frame, "")
     end
@@ -1028,7 +1019,7 @@ function S.info.preview(frame)
     end
     v.line:SetText(W.Chat(#sold == 0 and "Nothing to sell." or string.format("Sold %d %s you won't use for %s: %s%s.",
         #sold, #sold == 1 and "item" or "items", Money(total), table.concat(parts, ", "), kinds > 2 and ", ..." or "")))
-    -- "List every item sold": the links follow.
+    -- "List Sold Items": the links follow.
     local itemized = p.itemized and #links > 0
     if itemized then v.items:SetText(W.Chat("Sold " .. table.concat(links, " ") .. (#sold > #links and " ..." or ""))) end
     W.Column(frame, itemized and { v.bag, 8, v.line, 2, v.items } or { v.bag, 8, v.line })

@@ -23,7 +23,7 @@ end
 -- One of the banner's gold lines: the game's own where this client has it, a flat gold line where not.
 local function GoldBar(parent, point)
     local bar = parent:CreateTexture(nil, "ARTWORK")
-    local info = C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(BAR_ATLAS)
+    local info = C_Texture.GetAtlasInfo(BAR_ATLAS)
     if info and info.width > 0 then
         bar:SetAtlas(BAR_ATLAS)
         bar:SetHeight(info.height * BAR_W / info.width)

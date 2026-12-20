@@ -20,8 +20,8 @@ local G = HST:NewFeature("GroupFinder", {
 })
 ns.GroupFinder = G
 
--- The game's Looking For Group window is WoW Forever's (and Classic Era's): without it there's nothing to replace.
-if not (C_LFGList and C_LFGList.Search and C_LFGList.GetSearchResultInfo and C_FriendList and C_FriendList.SendWho) then
+-- The game's Looking For Group window: without it (a client with no C_LFGList) there's nothing to replace.
+if not (C_LFGList and C_FriendList and C_FriendList.SendWho) then
     G.info.unavailable = "This client has no Looking For Group window."
 end
 
@@ -29,7 +29,8 @@ local GAME_ADDON = "Blizzard_GroupFinder_VanillaStyle"
 
 local defaults = {
     -- Window
-    scale = 1, width = 880, height = 580, locked = false, lastTab = "find",
+    -- scaleKnown: see ns.OwnWindowScale; a default so a shared profile string carries it.
+    scale = 1, scaleOverride = false, scaleKnown = false, width = 880, height = 580, locked = false, lastTab = "find",
     -- Find
     searchOnOpen = true, markNew = true, category = 0, activities = {}, allLevels = false, show = "both",
     need = {}, plays = {}, classes = {}, playstyles = {}, hideFull = true, fitsMe = false, railCollapsed = {},
@@ -55,24 +56,8 @@ function G.Read(value)
     return value
 end
 
--- A class's color code, by its file name ("WARRIOR"); white for none.
-local classCodes = {}
-function G.ClassCode(classFile)
-    if IsSecret(classFile) or not classFile then return "|cffffffff" end
-    local code = classCodes[classFile]
-    if not code then
-        local color = RAID_CLASS_COLORS and RAID_CLASS_COLORS[classFile]
-        code = color and ("|cff%02x%02x%02x"):format(color.r * 255, color.g * 255, color.b * 255) or "|cffffffff"
-        classCodes[classFile] = code
-    end
-    return code
-end
-
-function G.ClassColor(classFile)
-    local color = not IsSecret(classFile) and classFile and RAID_CLASS_COLORS and RAID_CLASS_COLORS[classFile]
-    if color then return color.r, color.g, color.b end
-    return 0.85, 0.85, 0.85
-end
+-- A class's color code and color, by its file name ("WARRIOR").
+G.ClassCode, G.ClassColor = ns.ClassCode, ns.ClassColor
 
 -- The game's icons for classes and roles in its group finder.
 local classAtlases = {}
@@ -257,9 +242,9 @@ end
 function G.ForgetActivities() wipe(activityLists) end
 
 -- The roles you've picked in the game's group finder.
+local NO_ROLES = { tank = false, healer = false, dps = true }
 function G.MyRoles()
-    local roles = C_LFGListRoles and C_LFGListRoles.GetRoles and C_LFGListRoles.GetRoles()
-    return roles or { tank = false, healer = false, dps = true }
+    return C_LFGListRoles.GetRoles() or NO_ROLES
 end
 
 -- The roles your class can take.
@@ -284,13 +269,13 @@ function G.FillWhisper(template, activity, name)
     return (template:gsub("{(%a+)}", function(key) return fills[key:lower()] end))
 end
 
--- Whispers someone: opens the chat box with the template filled in, or sends it with "Send whispers without editing".
+-- Whispers someone: opens the chat box with the template filled in, or sends it with "Instant Whispers".
 function G.Whisper(name, template, activity)
     if IsSecret(name) or not name or name == "" then return end
     local text = template and template ~= "" and G.FillWhisper(template, activity, name) or nil
     if text and G.db.profile.sendWhispers then
         local first = name:match("^(%S+)") or name
-        SendChatMessage(text, "WHISPER", nil, name)
+        C_ChatInfo.SendChatMessage(text, "WHISPER", nil, name)
         return first
     end
     local util = ChatFrameUtil
@@ -311,14 +296,20 @@ function G.Whisper(name, template, activity)
     end
 end
 
--- Whether you can invite people: on your own, or leading (or assisting) your group.
+-- Whether an invite from you would go anywhere: leading (or assisting) a group that still has room, or in none.
+-- A full party has to become a raid first, which the game asks you about, so it isn't offered.
 function G.CanInvite()
-    return not IsInGroup() or UnitIsGroupLeader("player") or UnitIsGroupAssistant("player")
+    if not IsInGroup() then return true end
+    local lead = UnitIsGroupLeader("player") or UnitIsGroupAssistant("player")
+    if IsSecret(lead) or not lead then return false end
+    local count = GetNumGroupMembers and GetNumGroupMembers()
+    if IsSecret(count) or type(count) ~= "number" then return true end
+    return count < (IsInRaid() and 40 or 5)
 end
 
 function G.Invite(name)
     if IsSecret(name) or not name or name == "" then return end
-    if C_PartyInfo and C_PartyInfo.InviteUnit then C_PartyInfo.InviteUnit(name) else InviteUnit(name) end
+    C_PartyInfo.InviteUnit(name)
 end
 
 -- The game's own menu for a player (whisper, invite, add friend, ignore and the rest).
@@ -399,7 +390,10 @@ local function HookGame()
     LFGParentFrame:HookScript("OnShow", GameShown)
     LFGParentFrame:HookScript("OnHide", function() showingGame = false end)
     -- The game picks Who just before showing its window for a /who result.
+    -- This one stays for the session, and every tab in the game's interface goes through it: with the tweak off it
+    -- has nothing to remember.
     hooksecurefunc("PanelTemplates_SetTab", function(frame, id)
+        if not G:IsEnabled() then return end
         if frame == LFGParentFrame and id == 3 and not frame:IsShown() then whoNext = true end
     end)
     if LFGVanilla_ShowFrame then
@@ -472,26 +466,40 @@ end
 ---------------------------------------------------------------------------
 function G:BuildOptions()
     local m = self
-    local function profile() return m.db.profile end
     local function apply() m:Apply() end
+    local profile, option = ns.OptionsFor(m)
     return { name = m.info.name, type = "group", args = {
         general = { type = "group", name = "General", order = 1, args = {
             window = ns.Section("Window", 1, {
-                open = { type = "execute", name = "Open the window", order = 1, func = function() m:Toggle() end },
-                reset = { type = "execute", name = "Reset position", order = 2, func = function() m:ResetPosition() end },
-                scale = ns.Option(profile, "range", "scale", "Scale", 3, { min = 0.6, max = 1.5, step = 0.05 }, apply),
+                open = { type = "execute", name = "Open Window", order = 1, func = function() m:Toggle() end },
+                reset = ns.ResetPositionOption(2, function() m:ResetPosition() end),
+                scale = { type = "range", name = "Scale", order = 3, min = 0.6, max = 1.5, step = 0.05,
+                    isPercent = true,
+                    desc = "Follows the main settings window's scale until you set one here or in the window's title "
+                        .. "bar. Click the percentage in that title bar to follow it again.",
+                    get = function()
+                        return ns.OwnWindowScale(m.db.profile) or ns.Widgets.MainScale()
+                    end,
+                    set = function(_, v)
+                        m.db.profile.scale = v
+                        m.db.profile.scaleOverride = true
+                        apply()
+                    end },
             }),
             find = ns.Section("Find", 2, {
-                searchOnOpen = ns.Option(profile, "toggle", "searchOnOpen", "Search when it opens", 1),
+                searchOnOpen = option("toggle", "searchOnOpen", "Search on Open", 1,
+                    { desc = "Automatically runs a search when the Group Finder window opens." }),
                 markNew = ns.Option(profile, "toggle", "markNew", "Mark new listings", 2,
                     { desc = "Marks groups and players that weren't there at your last search." }, apply),
             }),
             whispers = ns.Section("Whispers", 3, {
-                groupWhisper = ns.Option(profile, "input", "groupWhisper", "To a group's leader", 1, {
+                groupWhisper = option("input", "groupWhisper", "Group Leader Whisper", 1, {
                     width = "full", desc = "{level}, {class}, {role}, {activity} and {name} are filled in. Empty "
                         .. "opens an empty whisper." }),
-                playerWhisper = ns.Option(profile, "input", "playerWhisper", "To a player", 2, { width = "full" }),
-                sendWhispers = ns.Option(profile, "toggle", "sendWhispers", "Send whispers without editing", 3),
+                playerWhisper = option("input", "playerWhisper", "Player Whisper", 2,
+                    { width = "full", desc = "Default whisper template sent to an individual player." }),
+                sendWhispers = option("toggle", "sendWhispers", "Instant Whispers", 3,
+                    { desc = "Sends whispers immediately without opening the edit box first." }),
             }),
         } },
     } }

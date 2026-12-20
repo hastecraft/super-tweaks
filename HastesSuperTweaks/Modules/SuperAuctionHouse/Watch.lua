@@ -83,7 +83,7 @@ function Wa.SetAlert(key, below, above)
     if not entry then return end
     entry.below, entry.above = below and below > 0 and below or nil, above and above > 0 and above or nil
     -- Where the price already is isn't news: the alert is said when the price next gets there.
-    entry.s = StateOf(entry, S.Prices.Get(key))
+    entry.s = StateOf(entry, S.Prices.LocalGet(key))
     Wa.Changed()
 end
 
@@ -124,7 +124,8 @@ local function Check()
     local told, last = 0, nil
     for key, entry in pairs(list) do
         if entry.below or entry.above then
-            local price = S.Prices.Get(key)
+            -- Only a price this auction house was seen at: an alert says the item "is at" it, so it has to be real.
+            local price = S.Prices.LocalGet(key)
             local state = StateOf(entry, price)
             if state ~= entry.s then
                 entry.s = state
@@ -141,7 +142,7 @@ local function Check()
         end
     end
     if told == 0 then return end
-    if p.watchSound and SOUNDKIT and SOUNDKIT.RAID_WARNING then PlaySound(SOUNDKIT.RAID_WARNING, "Master") end
+    if p.watchSound then ns.RaidWarningSound() end
     K.Toast(told == 1 and (last .. " reached your alert price") or (told .. " watched prices reached your alerts"))
     if Visible() then Fill() end
 end
@@ -195,7 +196,9 @@ Fill = function()
                 pool[n] = e
             end
             local name, quality = NameFor(key, entry)
-            local price, usual, day = Prices.Get(key), Prices.Usual(key), Prices.LastDay(key)
+            -- The alert reads only prices seen here (Prices.LocalGet), so the row's state does too: otherwise a
+            -- price from another addon turns the cell green for an alert that never fires.
+            local price, usual, day = Prices.LocalGet(key), Prices.Usual(key), Prices.LastDay(key)
             local change = price and usual and usual > 0 and (price - usual) / usual or nil
             local color = S.Market.ChangeColor(change)
             e.key, e.name, e.lower = key, name, name:lower()
@@ -228,7 +231,7 @@ end
 
 -- The saved item a typed name means: the one with that name, or else the first whose name has a word starting with it.
 local function BestMatch(text)
-    text = text:match("^%s*(.-)%s*$")
+    text = ns.Trim(text)
     if text == "" then return nil end
     local Prices = S.Prices
     local found = Prices.FindNames(text, 20)
@@ -374,7 +377,9 @@ end)
 
 S.Extend(function(args, option)
     args.general.args.watch = ns.Section("Watchlist alerts", 2.5, {
-        watchChat = option("toggle", "watchChat", "Say it in chat", 1),
-        watchSound = option("toggle", "watchSound", "Play a sound", 2, { desc = "The raid warning sound." }),
+        watchChat = option("toggle", "watchChat", "Chat Alert", 1,
+            { desc = "Print a message in chat when a watched item hits its target price." }),
+        watchSound = option("toggle", "watchSound", "Sound Alert", 2,
+            { desc = "Play the raid warning sound when a watched item hits its target price." }),
     })
 end)

@@ -62,40 +62,17 @@ ns.Configure(Q, { objectiveSound = "MAP_PING", questSound = "IG_QUEST_LIST_COMPL
 ---------------------------------------------------------------------------
 local function Channel(p) return CHANNELS[p.channel] and p.channel or "Master" end
 
--- Plays a sound setting's choice: a game sound by its SOUNDKIT name, else a LibSharedMedia sound by name ("" is none).
--- Returns the game's handle for it, to stop it.
+-- Plays a sound setting's choice (ns.PlaySoundChoice: a game sound by its SOUNDKIT name, else a LibSharedMedia sound
+-- by name; "" is none). Returns the game's handle for it, to stop it.
 local function PlayChoice(key, channel)
-    if not key or key == "" then return nil end
-    local kit = SOUNDKIT and SOUNDKIT[key]
-    if kit then
-        local _, handle = PlaySound(kit, channel, true)
-        return handle
-    end
-    local file = HST.LSM:Fetch("sound", key, true)
-    if file then
-        local _, handle = PlaySoundFile(file, channel)
-        return handle
-    end
+    local _, handle = ns.PlaySoundChoice(key, channel)
+    return handle
 end
 
 -- The sound menus' choices (key = name) and order: none, the game's sounds this client has, then LibSharedMedia's.
 -- Media is never unregistered, so the lists only change when more sounds are registered.
-local choices = { count = -1 }
-local function SoundChoices()
-    local names = HST.LSM:List("sound") or {}
-    if choices.count ~= #names then
-        local values, order = { [""] = "None" }, { "" }
-        for _, sound in ipairs(GAME_SOUNDS) do
-            if SOUNDKIT and SOUNDKIT[sound[1]] then values[sound[1]] = sound[2]; order[#order + 1] = sound[1] end
-        end
-        for _, name in ipairs(names) do
-            -- LibSharedMedia's own "None" is the first choice already.
-            if name ~= "None" and name ~= "" and not values[name] then values[name] = name; order[#order + 1] = name end
-        end
-        choices.count, choices.values, choices.order = #names, values, order
-    end
-    return choices.values, choices.order
-end
+local choices, SOUND_OPTS = { count = -1 }, { first = { { "", "None" } }, gameSounds = GAME_SOUNDS }
+local function SoundChoices() return ns.SoundMenu(choices, SOUND_OPTS) end
 
 -- A sound setting's choice as the menu names it; a sound from an addon that's gone keeps its name.
 local function SoundName(key) return (SoundChoices())[key] or key end
@@ -338,18 +315,11 @@ end
 -- Settings preview: the two sounds as chosen, each playing in turn, as the game says an objective is done and this
 -- says the quest is. With no quest sound, the objective's plays for the quest too, as it does in game.
 ---------------------------------------------------------------------------
--- A speaker on a dark disc; its waves show while it plays, a cross when there's no sound.
+-- A speaker (W.Speaker); its waves show while it plays, a cross when there's no sound.
 local function Speaker(parent, size)
     local W = ns.Widgets
-    local badge = CreateFrame("Frame", nil, parent)
-    badge:SetSize(size, size)
-    local disc = W.Icon(badge, "Interface\\CHARACTERFRAME\\TempPortraitAlphaMask", size + 2, "BACKGROUND")
-    disc:SetPoint("CENTER")
-    disc:SetVertexColor(0, 0, 0, 0.85)
-    -- The speaker, waves and cross are drawn to line up in the same square.
-    W.Icon(badge, "Interface\\Common\\VoiceChat-Speaker", size, "ARTWORK"):SetPoint("CENTER")
-    badge.waves = W.Icon(badge, "Interface\\Common\\VoiceChat-On", size, "ARTWORK")
-    badge.waves:SetPoint("CENTER")
+    local badge = W.Speaker(parent, size)
+    -- Drawn to line up with the speaker in the same square.
     badge.cross = W.Icon(badge, "Interface\\Common\\VoiceChat-Muted", size * 0.75, "OVERLAY")
     badge.cross:SetPoint("CENTER")
     return badge
@@ -417,8 +387,7 @@ end
 -- Settings
 ---------------------------------------------------------------------------
 function Q:BuildOptions()
-    local function profile() return Q.db.profile end
-    local function option(kind, key, name, order, extra) return ns.Option(profile, kind, key, name, order, extra) end
+    local _, option = ns.OptionsFor(Q)
     local function sound(key, desc)
         return option("select", key, "Sound", 1, { desc = desc,
             values = function() return (SoundChoices()) end,

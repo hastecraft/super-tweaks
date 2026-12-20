@@ -1,7 +1,7 @@
-"""Draws the addon's own art (white or grey on transparent, tinted in game) as 32-bit TGA files: icons, each also
-drawn pixel for pixel at every small size (the disc's halves and quarters round the settings window's pills and
-corners), the Loot Window's burnt page background, Campfire Helper's fire (in color), ring and glow, and
-Appearance Collector's marks.
+"""Draws the addon's own art (white or grey on transparent, tinted in game) as 32-bit TGA files: icons (the logo, and
+Nucleo's duotone icons from tools/nucleo_icons.py), each also drawn pixel for pixel at every small size (the disc's
+halves and quarters round the settings window's pills and corners), the Loot Window's burnt page background, Campfire
+Helper's fire (in color), ring and glow, Better Cursor's pointer and crosshair, and Appearance Collector's marks.
 
 Usage: python tools/make_art.py [icons-preview.png [page-preview.png]]
 """
@@ -12,97 +12,13 @@ import sys
 
 from PIL import Image
 
+try:
+    from nucleo_icons import ICONS, CURSOR_POINTER, SMALL
+except ImportError:
+    raise SystemExit('tools/nucleo_icons.py (the licensed Nucleo drawings) is not in the repository: the Art files it '
+                     'makes are, so only the maintainer needs to run this.')
+
 ART = Path(__file__).resolve().parent.parent / 'HastesSuperTweaks' / 'Art'
-
-
-def cog(size=64, teeth=8, outer=0.47, root=0.36, hole=0.15, samples=4):
-    """Gear with trapezoid teeth and a center hole, antialiased by supersampling."""
-    image = Image.new('RGBA', (size, size))
-    period = 2 * math.pi / teeth
-    tip, base = 0.30, 0.52  # tooth width at the tip and at the root, as a fraction of the period
-    for py in range(size):
-        for px in range(size):
-            hits = 0
-            for sy in range(samples):
-                for sx in range(samples):
-                    x = (px + (sx + 0.5) / samples) / size - 0.5
-                    y = (py + (sy + 0.5) / samples) / size - 0.5
-                    r = math.hypot(x, y)
-                    if r < hole or r > outer:
-                        continue
-                    # Distance from the nearest tooth center, as a fraction of the period.
-                    phase = abs(((math.atan2(y, x) / period) % 1.0) - 0.5)
-                    if phase <= tip / 2:
-                        edge = outer
-                    elif phase >= base / 2:
-                        edge = root
-                    else:
-                        edge = outer - (outer - root) * (phase - tip / 2) / ((base - tip) / 2)
-                    if r <= edge:
-                        hits += 1
-            image.putpixel((px, py), (255, 255, 255, round(255 * hits / samples ** 2)))
-    return image
-
-
-# GitHub's mark (Octicons mark-github, 16x16 view box), for linking to the project on GitHub.
-GITHUB_PATH = (
-    'M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49'
-    '-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82'
-    '.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15'
-    '-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04'
-    ' 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25'
-    '.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z'
-)
-
-
-# Octicons pin-16 (MIT): the outline for a tweak you can pin, and its outer shape alone, filled, for a pinned one.
-PIN_PATH = (
-    'm11.294.984 3.722 3.722a1.75 1.75 0 0 1-.504 2.826l-1.327.613a3.089 3.089 0 0 0-1.707 2.084l-.584 2.454c-.317'
-    ' 1.332-1.972 1.8-2.94.832L5.75 11.311 1.78 15.28a.749.749 0 1 1-1.06-1.06l3.969-3.97-2.204-2.204c-.968-.968'
-    '-.5-2.623.832-2.94l2.454-.584a3.08 3.08 0 0 0 2.084-1.707l.613-1.327a1.75 1.75 0 0 1 2.826-.504Z'
-)
-PIN_HOLE = (
-    'M6.283 9.723l2.732 2.731a.25.25 0 0 0 .42-.119l.584-2.454a4.586 4.586 0 0 1 2.537-3.098l1.328-.613a.25.25 0 0 0'
-    ' .072-.404l-3.722-3.722a.25.25 0 0 0-.404.072l-.613 1.328a4.584 4.584 0 0 1-3.098 2.537l-2.454.584a.25.25 0 0 0'
-    '-.119.42l2.731 2.732Z'
-)
-
-
-# Group Finder's row buttons (16x16 view box, drawn for this addon): a speech bubble with three dots cut out, to
-# whisper, and a player with a plus, to invite.
-WHISPER_PATH = (
-    'M4 2H12A3 3 0 0 1 15 5V8.5A3 3 0 0 1 12 11.5H8L3.5 14.5L4.5 11.5H4A3 3 0 0 1 1 8.5V5A3 3 0 0 1 4 2Z'
-    'M3.9 6.75A1.1 1.1 0 1 0 6.1 6.75A1.1 1.1 0 1 0 3.9 6.75Z'
-    'M6.9 6.75A1.1 1.1 0 1 0 9.1 6.75A1.1 1.1 0 1 0 6.9 6.75Z'
-    'M9.9 6.75A1.1 1.1 0 1 0 12.1 6.75A1.1 1.1 0 1 0 9.9 6.75Z'
-)
-INVITE_PATH = (
-    'M3.25 5A2.75 2.75 0 1 0 8.75 5A2.75 2.75 0 1 0 3.25 5Z'
-    'M1 14.5C1 11 3.2 9.25 6 9.25C8.8 9.25 11 11 11 14.5Z'
-    'M12.45 2.75H14.05V4.7H16V6.3H14.05V8.25H12.45V6.3H10.5V4.7H12.45Z'
-)
-
-
-# Group Finder's playstyle filters (16x16 view box, drawn for this addon): an open book for Learning, a cup on a
-# saucer for Relaxed, a lightning bolt for Competitive and a crown for Expert.
-PLAYSTYLE_PATHS = {
-    'Learning': (
-        'M1 3C3.5 2.2 6 2.4 7.5 3.6V14C6 12.8 3.5 12.6 1 13.4Z'
-        'M8.5 3.6C10 2.4 12.5 2.2 15 3V13.4C12.5 12.6 10 12.8 8.5 14Z'
-    ),
-    'Relaxed': (
-        'M1.5 4.5H11.5V8.5A4 4 0 0 1 7.5 12.5H5.5A4 4 0 0 1 1.5 8.5Z'
-        'M11.5 5.25H12.75A2.5 2.5 0 0 1 12.75 10.25H11.05L11.45 8.75H12.75A1 1 0 0 0 12.75 6.75H11.5Z'
-        'M0.5 13.75H14.5V15.25H0.5Z'
-        'M4.25 0.5H5.75V3H4.25Z'
-        'M7.25 0.5H8.75V3H7.25Z'
-    ),
-    'Competitive': 'M9.5 0.5L2.5 9H7.2L6 15.5L13.5 6.5H8.8Z',
-    'Expert': (
-        'M1 4.5L4.6 7.8L8 2.5L11.4 7.8L15 4.5L13.6 11.8H2.4Z'
-        'M2.4 13H13.6V14.8H2.4Z'
-    ),
-}
 
 
 def path_points(path, steps=16):
@@ -111,6 +27,7 @@ def path_points(path, steps=16):
     tokens = re.findall(r'[A-Za-z]|-?(?:\d+\.?\d*|\.\d+)(?:e-?\d+)?', path)
     polygons, points = [], []
     x = y = cx = cy = 0.0  # current point and the last cubic control point
+    sx = sy = 0.0  # where the subpath started: closing it goes back there
     command, i = None, 0
 
     def number():
@@ -166,6 +83,7 @@ def path_points(path, steps=16):
             if points:
                 polygons.append(points)
             x, y = ox + number(), oy + number()
+            sx, sy = x, y
             points = [(x, y)]
             command = 'l' if rel else 'L'  # further pairs are line segments
         elif c == 'L':
@@ -198,25 +116,182 @@ def path_points(path, steps=16):
             if points:
                 polygons.append(points)
             points = []
+            x, y = sx, sy
         cx, cy = x, y
     if points:
         polygons.append(points)
     return polygons
 
 
-def svg_icon(path, view=16, size=64, margin=0.04, samples=8):
-    """Fills an SVG path (even-odd) into a white-on-transparent image, antialiased by supersampling."""
-    from PIL import ImageDraw, ImageChops
-    big = size * samples
-    scale = big * (1 - 2 * margin) / view
-    offset = big * margin
-    mask = Image.new('L', (big, big))
-    for polygon in path_points(path):
-        layer = Image.new('L', (big, big))
-        ImageDraw.Draw(layer).polygon([(offset + px * scale, offset + py * scale) for px, py in polygon], fill=255)
-        mask = ImageChops.difference(mask, layer)
+def path_edges(polygons, transform):
+    """The polygons' edges, mapped through transform, as (top, bottom, x at the top, dx/dy, winding direction)."""
+    edges = []
+    for polygon in polygons:
+        points = [transform(x, y) for x, y in polygon]
+        for (x0, y0), (x1, y1) in zip(points, points[1:] + points[:1]):
+            if y0 == y1:
+                continue
+            direction = 1
+            if y0 > y1:
+                x0, y0, x1, y1, direction = x1, y1, x0, y0, -1
+            edges.append((y0, y1, x0, (x1 - x0) / (y1 - y0), direction))
+    return edges
+
+
+def fill(layers, width, height, rows=16):
+    """Alpha (0 to 1, row by row) of layers of (edges, opacity, even-odd) filled in white, as a browser fills an SVG.
+    Each line of `rows` per pixel is covered exactly from side to side, so edges come out as smooth as the supersampling
+    is fine. Paths of one opacity unite (no seam where two meet), and the soft parts and the solid ones combine as
+    painting one over the other does, so a tint colors the whole icon as currentColor would."""
+    clear = [1.0] * (width * height)
+    by_opacity = {}
+    for edges, opacity, evenodd in layers:
+        by_opacity.setdefault(opacity, []).append((edges, evenodd))
+    weight = 1 / rows
+    for opacity, paths in by_opacity.items():
+        cover = [0.0] * (width * height)
+
+        def add(a, b, base):
+            a, b = max(a, 0.0), min(b, width)
+            if b <= a:
+                return
+            ia, ib = int(a), int(b)
+            if ia == ib:
+                cover[base + ia] += (b - a) * weight
+                return
+            cover[base + ia] += (ia + 1 - a) * weight
+            for i in range(ia + 1, ib):
+                cover[base + i] += weight
+            if ib < width:
+                cover[base + ib] += (b - ib) * weight
+
+        for py in range(height):
+            near = [([e for e in edges if e[0] < py + 1 and e[1] > py], evenodd) for edges, evenodd in paths]
+            base = py * width
+            for sy in range(rows):
+                y = py + (sy + 0.5) / rows
+                spans = []
+                for edges, evenodd in near:
+                    winding, start = 0, 0.0
+                    for x, d in sorted((x + (y - top) * slope, d) for top, bottom, x, slope, d in edges
+                                       if top <= y < bottom):
+                        was = winding % 2 if evenodd else winding
+                        winding += d
+                        now = winding % 2 if evenodd else winding
+                        if now and not was:
+                            start = x
+                        elif was and not now:
+                            spans.append((start, x))
+                spans.sort()
+                start = end = None
+                for a, b in spans:
+                    if end is None or a > end:
+                        if end is not None:
+                            add(start, end, base)
+                        start, end = a, b
+                    elif b > end:
+                        end = b
+                if end is not None:
+                    add(start, end, base)
+        for i, c in enumerate(cover):
+            if c:
+                clear[i] *= 1 - opacity * min(c, 1.0)
+    return [1 - c for c in clear]
+
+
+def grid_fit(coords, scale, offset):
+    """A map from view units to pixels (x * scale + offset) that moves each key coordinate (a part's side, a straight
+    edge) onto a whole pixel, at most half a pixel, and whatever lies between in proportion: the edges come out sharp
+    instead of half covered. Keys closer than half a pixel follow the one before; farther apart, they stay at least
+    a pixel apart, so no part closes up."""
+    keys = []
+    for c in sorted({round(c, 3) for c in coords}):
+        p = c * scale + offset
+        t = math.floor(p + 0.5)
+        if keys:
+            lp, lt = keys[-1]
+            if p - lp < 0.5:
+                continue
+            t = max(t, lt + 1)
+        keys.append((p, t))
+
+    def to(c):
+        p = c * scale + offset
+        if not keys:
+            return p
+        if p <= keys[0][0]:
+            return p + keys[0][1] - keys[0][0]
+        for (p0, t0), (p1, t1) in zip(keys, keys[1:]):
+            if p <= p1:
+                return t0 + (p - p0) * (t1 - t0) / (p1 - p0)
+        return p + keys[-1][1] - keys[-1][0]
+    return to
+
+
+def key_coords(polygons):
+    """A shape's key coordinates, x and y: each part's sides, and the line of each straight edge a view unit or longer
+    (the glyphs' grid is 18 units, so their edges sit on it)."""
+    xs, ys = [], []
+    for polygon in polygons:
+        px, py = [x for x, _ in polygon], [y for _, y in polygon]
+        xs += [min(px), max(px)]
+        ys += [min(py), max(py)]
+        for (x0, y0), (x1, y1) in zip(polygon, polygon[1:] + polygon[:1]):
+            if abs(x1 - x0) < 1e-6 and abs(y1 - y0) >= 1:
+                xs.append(x0)
+            elif abs(y1 - y0) < 1e-6 and abs(x1 - x0) >= 1:
+                ys.append(y0)
+    return xs, ys
+
+
+# How an icon sits in its square, when not on its family's whole grid: 'tight' fills the square with it (the close
+# button's circle touches the box, as W.CloseIcon expects; the grip's dots reach into the corner), 'center' keeps the
+# grid's scale but centers it, so the chevron stays centered when Widgets turns it.
+FRAMES = {'Close': 'tight', 'Grip': 'tight', 'Chevron': 'center'}
+# Parts an icon keeps, by their centers on the grid: the resize grip is the lower right half of a grid of dots.
+KEEP = {'Grip': lambda x, y: x + y >= 17.9}
+# Below this many pixels (nearer 12 than 18), an icon with a 12-pixel drawing (SMALL) is drawn from that.
+SMALL_BELOW = 15
+
+
+def nucleo(name, size, rows=16, fit=True):
+    """A Nucleo icon from ICONS, white on transparent with each soft part's opacity in its alpha, drawn straight from
+    its paths at `size` pixels and, with `fit`, fitted to the pixel grid (grid_fit)."""
+    _, _, _, view, paths = SMALL[name] if size < SMALL_BELOW and name in SMALL else ICONS[name]
+    keep = KEEP.get(name)
+    shapes = []
+    for d, opacity, evenodd in paths:
+        polygons = path_points(d)
+        if keep:
+            polygons = [p for p in polygons
+                        if keep((min(x for x, _ in p) + max(x for x, _ in p)) / 2,
+                                (min(y for _, y in p) + max(y for _, y in p)) / 2)]
+        if polygons:
+            shapes.append((polygons, opacity, evenodd))
+    every = [p for polygons, _, _ in shapes for p in polygons]
+    xs, ys = key_coords(every)
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    frame = FRAMES.get(name)
+    if frame == 'tight':
+        side = max(x1 - x0, y1 - y0)
+        left, top = (x0 + x1 - side) / 2, (y0 + y1 - side) / 2
+    elif frame == 'center':
+        side = view
+        left, top = (x0 + x1 - side) / 2, (y0 + y1 - side) / 2
+    else:
+        side, left, top = view, 0.0, 0.0
+    scale = size / side
+    if fit:
+        fx, fy = grid_fit(xs, scale, -left * scale), grid_fit(ys, scale, -top * scale)
+    else:
+        def fx(x): return (x - left) * scale
+
+        def fy(y): return (y - top) * scale
+    layers = [(path_edges(polygons, lambda x, y: (fx(x), fy(y))), opacity, evenodd)
+              for polygons, opacity, evenodd in shapes]
+    alpha = fill(layers, size, size, rows)
     image = Image.new('RGBA', (size, size), (255, 255, 255, 0))
-    image.putalpha(mask.resize((size, size), Image.BOX))  # area average: each pixel's exact coverage, no ringing
+    image.putalpha(Image.frombytes('L', (size, size), bytes(round(255 * a) for a in alpha)))
     return image
 
 
@@ -374,22 +449,6 @@ def round_atlas(rows):
     return atlas
 
 
-def chevron(size=64, thickness=0.11, samples=4):
-    """A right-pointing chevron with round ends; turned in game to point other ways."""
-    points = [(0.38, 0.18), (0.66, 0.5), (0.38, 0.82)]
-    t = thickness * size
-
-    def near(x, y):
-        for (ax, ay), (bx, by) in zip(points, points[1:]):
-            ax, ay, bx, by = ax * size, ay * size, bx * size, by * size
-            dx, dy = bx - ax, by - ay
-            k = max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)))
-            if (x - ax - k * dx) ** 2 + (y - ay - k * dy) ** 2 <= t * t:
-                return True
-        return False
-    return coverage(size, size, near, samples)
-
-
 # Icon sizes, in screen pixels: Art/Close and each Art/<name>Sizes hold the icon drawn at every size from SIZES_MIN to
 # SIZES_MAX, side by side with a pixel between them, so the game can show the one that maps texel for texel onto the
 # screen (Widgets.lua's FitIcon has the same layout). Bigger, it scales down the 64-pixel Art/<name>.
@@ -403,56 +462,6 @@ def sizes_atlas(draw):
         atlas.paste(draw(n), (x, 0))
         x += n + 1
     return atlas
-
-
-def close_x(n):
-    """An n-by-n X in a circle: a ring a pixel wide (two from 20 pixels) touching the box, and inside it both diagonals
-    through the center, a pixel and a half wide (two and a half from 20), reaching a fifth of the way out. Centered on
-    the box, so it has all eight symmetries of the square, and weighted as the cog is."""
-    c = n / 2
-    ring = 1 if n < 20 else 2
-    arm = n * 0.19
-    half = 0.75 if n < 20 else 1.25
-
-    def inside(x, y):
-        dx, dy = x - c, y - c
-        if (c - ring) ** 2 < dx * dx + dy * dy <= c * c:
-            return True
-        return max(abs(dx), abs(dy)) <= arm + half * 0.7 and min(abs(dx - dy), abs(dx + dy)) / math.sqrt(2) <= half
-    return weighted(coverage(n, n, inside, samples=16))
-
-
-def magnifier(size=64, samples=4, radius=0.27, stroke=0.085, handle=0.105):
-    """A magnifying glass, the lens up and left and the handle down to the right: search's icon."""
-    cx = cy = 0.42 * size
-    r, s, h = radius * size, stroke * size / 2, handle * size / 2
-    a, b = (cx + (r + s) * 0.7071, cy + (r + s) * 0.7071), (0.86 * size, 0.86 * size)
-
-    def inside(x, y):
-        d = math.hypot(x - cx, y - cy)
-        if abs(d - r) <= s:
-            return True
-        dx, dy = b[0] - a[0], b[1] - a[1]
-        k = max(0.0, min(1.0, ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy)))
-        return (x - a[0] - k * dx) ** 2 + (y - a[1] - k * dy) ** 2 <= h * h
-    return coverage(size, size, inside, samples)
-
-
-def grip(size=64):
-    """The window's resize grip: six dots in a triangle filling the lower right corner, square at small sizes so each
-    is whole pixels."""
-    image = Image.new('RGBA', (size, size), (255, 255, 255, 0))
-    cell = size / 3
-    dot = max(2, round(cell * 0.5))
-    from PIL import ImageDraw
-    draw = ImageDraw.Draw(image)
-    for row in range(3):
-        for col in range(3):
-            if row + col >= 2:
-                x, y = round(col * cell + (cell - dot) / 2), round(row * cell + (cell - dot) / 2)
-                draw.rounded_rectangle([x, y, x + dot - 1, y + dot - 1], radius=dot // 4 if dot >= 6 else 0,
-                                       fill=(255, 255, 255, 255))
-    return image
 
 
 def loader_arc(size=128, samples=4, mid=0.4, half=0.045, sweep=300, track=0.14):
@@ -477,43 +486,6 @@ def loader_arc(size=128, samples=4, mid=0.4, half=0.045, sweep=300, track=0.14):
             total = sum(value(px + (sx + 0.5) / samples, py + (sy + 0.5) / samples)
                         for sy in range(samples) for sx in range(samples))
             image.putpixel((px, py), (255, 255, 255, round(255 * total / samples ** 2)))
-    return image
-
-
-def padlock(size=64, samples=4, opened=False):
-    """A padlock with a keyhole. Opened, its shackle lets go on the right."""
-    cx, top, bottom = 0.5 * size, 0.47 * size, 0.92 * size
-    half, corner = 0.32 * size, 0.08 * size
-    r, s = 0.18 * size, 0.055 * size  # the shackle's middle line, and half its width
-    arch = 0.28 * size  # where the shackle's curve ends and its straight legs start
-    hole = 0.075 * size
-    hole_y = 0.675 * size
-
-    def inside(x, y):
-        dx, dy = abs(x - cx) - (half - corner), max(top + corner - y, y - (bottom - corner))
-        if (max(dx, 0) ** 2 + max(dy, 0) ** 2 <= corner * corner):
-            return (x - cx) ** 2 + (y - hole_y) ** 2 > hole * hole
-        if opened and x > cx and y > arch - 0.02 * size:
-            return False
-        if y <= arch:
-            return abs(math.hypot(x - cx, y - arch) - r) <= s
-        return y <= top + corner and abs(abs(x - cx) - r) <= s
-    return coverage(size, size, inside, samples)
-
-
-def heart(size=64, samples=4):
-    """Heart from the curve (x^2 + y^2 - 1)^3 = x^2 y^3, antialiased by supersampling."""
-    image = Image.new('RGBA', (size, size))
-    for py in range(size):
-        for px in range(size):
-            hits = 0
-            for sy in range(samples):
-                for sx in range(samples):
-                    x = ((px + (sx + 0.5) / samples) / size - 0.5) * 2.7
-                    y = (0.5 - (py + (sy + 0.5) / samples) / size) * 2.7 + 0.15
-                    if (x * x + y * y - 1) ** 3 - x * x * y ** 3 <= 0:
-                        hits += 1
-            image.putpixel((px, py), (255, 255, 255, round(255 * hits / samples ** 2)))
     return image
 
 
@@ -863,15 +835,67 @@ def campfire_glow(size=128):
     return image
 
 
+def cursor_pointer(size=128, tip=0.125, height=0.72, rim=(12, 12, 16, 228)):
+    """Nucleo's arrow cursor turned around: a white body (tinted in game) over a dark rim, so it reads over snow and
+    fire alike. Its tip, the body's top left, sits at (tip, tip) of the square, where Better Cursor puts the hotspot."""
+    _, _, _, (rim_path, body_path) = CURSOR_POINTER
+    body, edge = path_points(body_path), path_points(rim_path)
+    left, top = min(x for p in body for x, _ in p), min(y for p in body for _, y in p)
+    scale = height * size / (max(y for p in body for _, y in p) - top)
+
+    def place(x, y):
+        return tip * size + (x - left) * scale, tip * size + (y - top) * scale
+    under = fill([(path_edges(edge, place), rim[3] / 255, False)], size, size, rows=8)
+    over = fill([(path_edges(body, place), 1.0, False)], size, size, rows=8)
+    image = Image.new('RGBA', (size, size))
+    pixels = []
+    for b, r in zip(over, under):
+        a = b + r * (1 - b)
+        if a <= 0:
+            pixels.append((0, 0, 0, 0))
+            continue
+        k = r * (1 - b) / a  # the rim's share of the color
+        pixels.append(tuple(round(255 * b / a + c * k) if i < 3 else round(255 * a)
+                            for i, c in enumerate(rim[:3] + (0,))))
+    image.putdata(pixels)
+    return image
+
+
+def cursor_crosshair(size=128):
+    """Crisp high-DPI tactical reticle crosshair (centered): four bars + precision center dot with dark halo."""
+    from PIL import ImageDraw, ImageFilter
+    s = size * 4
+    c = s / 2.0
+    mask = Image.new('L', (s, s), 0)
+    d = ImageDraw.Draw(mask)
+    dot_r = 0.040 * s
+    gap = 0.135 * s
+    arm = 0.430 * s
+    ht = 0.023 * s
+    d.ellipse((c - dot_r, c - dot_r, c + dot_r, c + dot_r), fill=255)
+    d.rounded_rectangle((c - arm, c - ht, c - gap, c + ht), radius=ht, fill=255)
+    d.rounded_rectangle((c + gap, c - ht, c + arm, c + ht), radius=ht, fill=255)
+    d.rounded_rectangle((c - ht, c - arm, c + ht, c - gap), radius=ht, fill=255)
+    d.rounded_rectangle((c - ht, c + gap, c + ht, c + arm), radius=ht, fill=255)
+    rim = mask.filter(ImageFilter.MaxFilter(max(3, (s // 44) | 1)))
+    rim = rim.filter(ImageFilter.GaussianBlur(radius=s / 240))
+    canvas = Image.new('RGBA', (s, s), (0, 0, 0, 0))
+    outline = Image.new('RGBA', (s, s), (12, 12, 16, 224))
+    canvas.paste(outline, (0, 0), rim)
+    fill = Image.new('RGBA', (s, s), (255, 255, 255, 255))
+    canvas.paste(fill, (0, 0), mask)
+    return canvas.resize((size, size), Image.LANCZOS)
+
+
 if __name__ == '__main__':
     ART.mkdir(exist_ok=True)
-    images = {'Cog': cog(), 'GitHub': svg_icon(GITHUB_PATH), 'Heart': heart(), 'Chevron': chevron(), 'Logo': logo(),
-              'LogoTint': logo(color=(255, 255, 255)),
-              'LogoOff': logo_off(), 'Search': magnifier(),
-              'LogoSearch': logo_search(part='logo'), 'LogoSearchGlass': logo_search(part='glass'),
-              'Grip': grip(), 'Lock': padlock(), 'Unlock': padlock(opened=True),
-              'Pin': svg_icon(PIN_PATH + PIN_HOLE), 'PinFill': svg_icon(PIN_PATH),
-              'Whisper': svg_icon(WHISPER_PATH), 'Invite': svg_icon(INVITE_PATH)}
+    # The Nucleo icons with a full-size file of their own (past 32 pixels, the game scales it down); the welcome
+    # wizard's playstyles and the close button only come in sizes.
+    big = ('Cart', 'Check', 'Chevron', 'Cog', 'Discord', 'GitHub', 'Grip', 'Heart', 'Invite', 'Lock', 'Pin', 'PinFill',
+           'Search', 'Whisper')
+    images = {'Logo': logo(), 'LogoTint': logo(color=(255, 255, 255)), 'LogoOff': logo_off(),
+              'LogoSearch': logo_search(part='logo'), 'LogoSearchGlass': logo_search(part='glass')}
+    images.update({name: nucleo(name, 64, fit=False) for name in big})
     # Every size drawn on its own pixel grid, with fine supersampling since the pixels are few.
     rounds = {
         'RoundSizes': [lambda n: weighted(disc(n, samples=16))],
@@ -882,26 +906,15 @@ if __name__ == '__main__':
         image.save(ART / f'{name}.tga')
         print(f'Wrote {ART / (name + ".tga")} ({image.size[0]}x{image.size[1]})')
     atlases = {
-        'Close': close_x,
-        'CogSizes': lambda n: weighted(cog(n, samples=16)),
-        'ChevronSizes': lambda n: chevron(n, samples=16),
-        'GitHubSizes': lambda n: svg_icon(GITHUB_PATH, size=n, samples=16),
-        'HeartSizes': lambda n: heart(n, samples=16),
         'LogoSizes': lambda n: logo(n, samples=16, color=(255, 255, 255)),
         'LogoOffSizes': lambda n: logo_off(n, samples=16),
-        'SearchSizes': lambda n: weighted(magnifier(n, samples=16)),
         'LogoSearchSizes': lambda n: logo_search(n, samples=16, part='logo'),
         'LogoSearchGlassSizes': lambda n: logo_search(n, samples=16, part='glass'),
-        'GripSizes': grip,
-        'LockSizes': lambda n: weighted(padlock(n, samples=16)),
-        'UnlockSizes': lambda n: weighted(padlock(n, samples=16, opened=True)),
-        'PinSizes': lambda n: svg_icon(PIN_PATH + PIN_HOLE, size=n, samples=16),
-        'PinFillSizes': lambda n: svg_icon(PIN_PATH, size=n, samples=16),
-        'WhisperSizes': lambda n: weighted(svg_icon(WHISPER_PATH, size=n, samples=16)),
-        'InviteSizes': lambda n: weighted(svg_icon(INVITE_PATH, size=n, samples=16)),
+        'Close': lambda n: nucleo('Close', n),
     }
-    for name, path in PLAYSTYLE_PATHS.items():
-        atlases[name + 'Sizes'] = lambda n, path=path: weighted(svg_icon(path, size=n, samples=16))
+    for name in ICONS:
+        if name != 'Close':
+            atlases[name + 'Sizes'] = lambda n, name=name: nucleo(name, n)
     for name, draw in atlases.items():
         sizes_atlas(draw).save(ART / f'{name}.tga')
         print(f'Wrote {ART / (name + ".tga")} (1024x32)')
@@ -917,6 +930,9 @@ if __name__ == '__main__':
     campfire = {'CampfireFire': campfire_fire(), 'CampfireGlow': campfire_glow()}
     campfire.update({name: campfire_ring(**args) for name, args in CAMPFIRE_RINGS.items()})
     for name, image in campfire.items():
+        image.save(ART / f'{name}.tga')
+        print(f'Wrote {ART / (name + ".tga")} ({image.size[0]}x{image.size[1]})')
+    for name, image in {'CursorPointer': cursor_pointer(), 'CursorCrosshair': cursor_crosshair()}.items():
         image.save(ART / f'{name}.tga')
         print(f'Wrote {ART / (name + ".tga")} ({image.size[0]}x{image.size[1]})')
     page, scorch = burnt_page()

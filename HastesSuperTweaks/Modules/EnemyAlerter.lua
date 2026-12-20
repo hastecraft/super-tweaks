@@ -30,16 +30,33 @@ local E = HST:NewFeature("EnemyAlerter", {
 })
 ns.EnemyAlerter = E
 
-E.SOUNDS = { none = "None", raidwarning = "Raid warning", readycheck = "Ready check", queue = "Battleground queue",
-    alarm = "Alarm clock" }
-E.SOUND_ORDER = { "none", "raidwarning", "readycheck", "queue", "alarm" }
+local SOUND_DIR = [[Interface\AddOns\HastesSuperTweaks\Sounds\]]
+local CUSTOM_FILES = {
+    ["Enemy: Radar Ping"] = SOUND_DIR .. "EnemyDetected.ogg",
+    ["Enemy: Stealth"] = SOUND_DIR .. "EnemyStealth.ogg",
+    ["Enemy: Kill on Sight"] = SOUND_DIR .. "EnemyKOS.ogg",
+    ["Enemy: Group"] = SOUND_DIR .. "EnemyCrowd.ogg",
+}
 local KITS = { raidwarning = 8959, readycheck = 8960, queue = 8459, alarm = 12867 }
+local soundCache = { count = -1 }
+local SOUND_OPTS = { first = {
+    { "none", "None" },
+    { "Enemy: Radar Ping", "Enemy: Radar Ping" },
+    { "Enemy: Kill on Sight", "Enemy: Kill on Sight" },
+    { "Enemy: Stealth", "Enemy: Stealth" },
+    { "Enemy: Group", "Enemy: Group" },
+    { "queue", "Battleground queue" },
+    { "raidwarning", "Raid warning" },
+    { "readycheck", "Ready check" },
+    { "alarm", "Alarm clock" },
+} }
+local function SoundChoices() return ns.SoundMenu(soundCache, SOUND_OPTS) end
 E.DEFAULT_X, E.DEFAULT_Y = -380, -60
 -- realm.players[key] = { n = name, c = class, l = level (-1: too high to tell), r = race, g = guild, t = last seen,
 -- z = zone seen in, w = wins, d = losses, kos = true }, keyed by ns.NameKey. realm.ignore[key] = name.
 E.defaults = { profile = {
-    sound = "queue", kosSound = "raidwarning", stealth = true, stealthSound = "alarm", screen = true, chat = false,
-    crowd = 0, crowdSound = "raidwarning",
+    sound = "Enemy: Radar Ping", kosSound = "Enemy: Kill on Sight", stealth = true, stealthSound = "Enemy: Stealth",
+    screen = true, chat = false, crowd = 0, crowdSound = "Enemy: Group",
     flagged = false, resting = true, keep = 60, days = 60,
     rows = 10, width = 170, x = E.DEFAULT_X, y = E.DEFAULT_Y, font = "Inter Semi Bold", fontSize = 12,
     outline = "OUTLINE", background = 0.6, hidden = false,
@@ -55,7 +72,7 @@ function E:OnInitialize()
 end
 
 local SIDES = { Alliance = true, Horde = true }
-local UNKNOWN = UNKNOWNOBJECT or "Unknown"
+local UNKNOWN = UNKNOWNOBJECT
 local RED = { 0.9, 0.28, 0.23 }
 local WATCHED = { "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "UPDATE_MOUSEOVER_UNIT", "PLAYER_TARGET_CHANGED",
     "UNIT_TARGET", "PARTY_KILL", "PLAYER_DEAD" }
@@ -72,17 +89,16 @@ local STEALTH, stealthNames = {}, nil
 local function Hides(spellID)
     local hides = STEALTH[spellID]
     if hides ~= nil then return hides end
-    local GetName = C_Spell and C_Spell.GetSpellName or GetSpellInfo
     if not stealthNames then
         stealthNames = {}
         -- Stealth, Prowl, Vanish, Shadowmeld.
         for _, id in ipairs({ 1784, 5215, 1856, 20580 }) do
-            local name = GetName(id)
-            if not IsSecret(name) and type(name) == "string" then stealthNames[name] = true end
+            local name = ns.SpellName(id)
+            if name then stealthNames[name] = true end
         end
     end
-    local name = GetName(spellID)
-    hides = not IsSecret(name) and name ~= nil and stealthNames[name] or false
+    local name = ns.SpellName(spellID)
+    hides = name ~= nil and stealthNames[name] or false
     STEALTH[spellID] = hides
     return hides
 end
@@ -99,13 +115,20 @@ end
 -- Alerts
 ---------------------------------------------------------------------------
 -- One sound at a time: a group riding past is one alert, not ten.
-local function Play(self, choice)
-    local kit = KITS[choice]
-    if not kit then return end
-    local now = GetTime()
-    if now - (self.played or 0) < 1.5 then return end
-    self.played = now
-    PlaySound(kit, "Master")
+local function Play(self, choice, sample)
+    if not choice or choice == "none" then return end
+    local file, kit = CUSTOM_FILES[choice], KITS[choice]
+    if not (file or kit) then
+        local sound, isKit = ns.SoundFile(choice)
+        if isKit then kit = sound else file = sound end
+        if not sound then return end
+    end
+    if not sample then
+        local now = GetTime()
+        if now - (self.played or 0) < 1.5 then return end
+        self.played = now
+    end
+    if file then PlaySoundFile(file, "Master") else PlaySound(kit, "Master") end
 end
 
 local function Notice(self, text)
@@ -234,9 +257,12 @@ function E:Meet(unit, guid, key)
         self.ticker = C_Timer.NewTicker(2, self.onTick)
     end
     -- Met some other way while their nameplate shows (taken off the list by hand, say): it still counts as showing.
-    local shown = C_NamePlate and C_NamePlate.GetNamePlateForUnit and C_NamePlate.GetNamePlateForUnit(unit)
+    -- The game raises an error for party<n>/raid<n> and for compound tokens (party1target, boss1targetpet), and the
+    -- units reached through TARGET_OF are exactly those, so only a token it accepts is ever asked about.
+    local safePlateUnit = ns.PlateUnit(unit)
+    local shown = safePlateUnit and C_NamePlate.GetNamePlateForUnit(safePlateUnit)
     local token = shown and (shown.unitToken or shown.namePlateUnitToken)
-    if token and not IsSecret(token) and type(token) == "string" and token ~= unit then
+    if not IsSecret(token) and token and type(token) == "string" and token ~= unit then
         local was = self.plate[token]
         if was and was ~= entry then was.plates = was.plates - 1 end
         self.plate[token] = entry
@@ -358,7 +384,7 @@ end
 
 -- A note on a player, shown with them: in their tooltip, in the Kill on sight alert and list.
 function E:SetNote(rec, text)
-    text = (text or ""):match("^%s*(.-)%s*$")
+    text = ns.Trim(text or "")
     rec.note = text ~= "" and text or nil
     HST:RefreshSettings()
 end
@@ -436,11 +462,9 @@ end
 ---------------------------------------------------------------------------
 -- The nameplates showing, your target and the mouseover, read as when each showed up.
 function E:Scan()
-    if C_NamePlate and C_NamePlate.GetNamePlates then
-        for _, plate in ipairs(C_NamePlate.GetNamePlates()) do
-            local unit = plate.unitToken or plate.namePlateUnitToken
-            if type(unit) == "string" then self:Plate(unit) end
-        end
+    for _, plate in ipairs(C_NamePlate.GetNamePlates()) do
+        local unit = plate.unitToken or plate.namePlateUnitToken
+        if type(unit) == "string" then self:Plate(unit) end
     end
     local entry = See(self, "target")
     if entry then Aim(self, "target", entry) end
@@ -462,6 +486,69 @@ function E:Plate(unit)
     See(self, TARGET_OF[unit])
 end
 
+-- Neutral towns and sanctuaries where IsResting() is false outside the inn, and the zones that hold them (so
+-- ZONE_CHANGED is only listened to while in a zone with a neutral town). By area ID: the game names places in the
+-- player's language, so the names to look for are read from the game (C_Map.GetAreaInfo) the first time they're needed.
+-- A place this client doesn't have (Outland and Northrend on Classic Era) has no name and is left out.
+local NEUTRAL_TOWNS = {
+    35,   -- Booty Bay
+    976,  -- Gadgetzan
+    392,  -- Ratchet
+    2255, -- Everlook
+    977,  -- Steamwheedle Port
+    2361, -- Nighthaven
+    3425, -- Cenarion Hold
+    2268, -- Light's Hope Chapel
+    1446, -- Thorium Point
+    541,  -- Marshal's Refuge
+    2479, -- Emerald Sanctuary
+    1769, -- Timbermaw Hold
+    3712, -- Area 52
+    3565, -- Cenarion Refuge
+    3703, -- Shattrath City
+    4395, -- Dalaran (Northrend; the ruins in Alterac Mountains are another area)
+}
+
+local NEUTRAL_ZONES = {
+    33,   -- Stranglethorn Vale
+    440,  -- Tanaris
+    17,   -- The Barrens
+    618,  -- Winterspring
+    493,  -- Moonglade
+    1377, -- Silithus
+    139,  -- Eastern Plaguelands
+    51,   -- Searing Gorge
+    490,  -- Un'Goro Crater
+    361,  -- Felwood
+    3523, -- Netherstorm
+    3521, -- Zangarmarsh
+}
+
+-- The names of the places above in the game's language, by name; made once.
+local townNames, zoneNames
+local function Names(ids)
+    local names = {}
+    for i = 1, #ids do
+        local name = C_Map.GetAreaInfo(ids[i])
+        if not IsSecret(name) and type(name) == "string" and name ~= "" then names[name] = true end
+    end
+    return names
+end
+
+local function InNeutralSubzone()
+    local sub = GetSubZoneText()
+    return not IsSecret(sub) and type(sub) == "string" and townNames[sub] == true
+end
+
+local function InSafeZone(zone)
+    local resting = IsResting()
+    if not IsSecret(resting) and resting then return true end
+    local pvp = C_PvP.GetZonePVPInfo()
+    if not IsSecret(pvp) and pvp == "sanctuary" then return true end
+    if zone and townNames[zone] then return true end
+    return InNeutralSubzone()
+end
+
 -- Where you are changed, or a setting did. Enemies are watched for out in the world, and outside cities and inns when
 -- that's chosen; the rest of the time the list is empty and hidden.
 function E:Arrive()
@@ -472,11 +559,18 @@ function E:Arrive()
         self.restful = restful
         if restful then events:RegisterEvent("PLAYER_UPDATE_RESTING") else events:UnregisterEvent("PLAYER_UPDATE_RESTING") end
     end
-    local inside, resting = IsInInstance(), restful and IsResting()
-    if IsSecret(resting) then resting = false end
-    local watch = on and self.faction and not (IsSecret(inside) or inside or resting) or false
     local zone = GetRealZoneText()
     self.zoneName = not IsSecret(zone) and type(zone) == "string" and zone ~= "" and zone or nil
+    if restful and not townNames then townNames, zoneNames = Names(NEUTRAL_TOWNS), Names(NEUTRAL_ZONES) end
+    local subWatch = restful and self.zoneName ~= nil and zoneNames[self.zoneName] == true
+    if events and subWatch ~= (self.subWatch or false) then
+        self.subWatch = subWatch
+        if subWatch then events:RegisterEvent("ZONE_CHANGED") else events:UnregisterEvent("ZONE_CHANGED") end
+    end
+    self.inTown = subWatch and InNeutralSubzone() or false
+    local inside = IsInInstance()
+    local resting = restful and (self.inTown or InSafeZone(self.zoneName)) or false
+    local watch = on and self.faction and not (IsSecret(inside) or inside or resting) or false
     local casts = watch and p.stealth or false
     if events and casts ~= (self.casts or false) then
         self.casts = casts
@@ -568,6 +662,11 @@ ns.Listen(E, { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_E
         if not self:IsEnabled() then self.events:UnregisterEvent(event) end
         return
     end
+    if event == "ZONE_CHANGED" then
+        local town = InNeutralSubzone()
+        if town == (self.inTown or false) then return end
+        return self:Arrive()
+    end
     if event == "PLAYER_ENTERING_WORLD" and self.watching then
         -- Nameplates don't all say they went across a loading screen.
         local slots = self.slots
@@ -577,7 +676,8 @@ ns.Listen(E, { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_E
             if slots[i] then slots[i].plates = 0 end
         end
         self:Arrive()
-        return self:Scan()
+        if self.watching then return self:Scan() end
+        return
     end
     self:Arrive()
 end)
@@ -591,7 +691,7 @@ function E:OnListen()
 end
 
 function E:OnUnlisten()
-    self.restful, self.casts = false, false
+    self.restful, self.subWatch, self.inTown, self.casts = false, false, false, false
     self:Apply()
     if self.ticker then self.ticker:Cancel(); self.ticker = nil end
     -- The rows' buttons can't be hidden in a fight: they are when it ends.
@@ -717,7 +817,7 @@ local function PaintRow(v, i, entry, now)
     end
     if row.class ~= class then
         row.class = class
-        local color = RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
+        local color = RAID_CLASS_COLORS[class]
         local r, g, b = 0.8, 0.8, 0.8
         if color then r, g, b = color.r, color.g, color.b end
         row.name:SetTextColor(r, g, b)
@@ -852,7 +952,7 @@ function E:OpenMenu(entry, owner)
         end
         root:CreateButton(rec.note and "Change note" or "Add a note", function()
             StaticPopupDialogs.HASTES_SUPER_TWEAKS_ENEMY_NOTE = StaticPopupDialogs.HASTES_SUPER_TWEAKS_ENEMY_NOTE or {
-                text = "Note for %s:", button1 = ACCEPT or "Accept", button2 = CANCEL or "Cancel",
+                text = "Note for %s:", button1 = ACCEPT, button2 = CANCEL,
                 hasEditBox = true, maxLetters = 60,
                 OnShow = function(popup, data)
                     local box = popup.editBox or popup.EditBox
@@ -873,8 +973,8 @@ function E:OpenMenu(entry, owner)
         local say = root:CreateButton("Say in chat")
         local function channel(text, chat, allowed)
             local button = say:CreateButton(text, function()
-                local send = C_ChatInfo and C_ChatInfo.SendChatMessage or SendChatMessage
-                send(("Enemy player: %s%s"):format(Describe(rec), rec.z and (", in " .. rec.z) or ""), chat)
+                C_ChatInfo.SendChatMessage(("Enemy player: %s%s"):format(Describe(rec), rec.z and (", in " .. rec.z) or ""),
+                    chat)
             end)
             if not allowed and button.SetEnabled then button:SetEnabled(false) end
         end
@@ -895,7 +995,7 @@ local function RowEnter(button)
     if not entry then return end
     local rec = entry.rec
     GameTooltip:SetOwner(button, "ANCHOR_RIGHT")
-    local color = RAID_CLASS_COLORS and RAID_CLASS_COLORS[rec.c or ""]
+    local color = RAID_CLASS_COLORS[rec.c or ""]
     if color then GameTooltip:SetText(rec.n, color.r, color.g, color.b) else GameTooltip:SetText(rec.n) end
     local class = rec.c and (LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[rec.c] or rec.c)
     local level = rec.l and (rec.l > 0 and ("Level " .. rec.l) or "Level ??")
@@ -954,13 +1054,15 @@ function E:Sync()
         local rows = p.hidden and 0 or min(n, p.rows)
         local x, y = Top(self, f)
         local left, h = x - p.width / 2, f.rowHeight
-        local place = ("%d:%d:%d:%d:%d"):format(left, y, p.width, h, f.head)
         for i = 1, max(rows, #buttons) do
             local button = buttons[i]
             if i <= rows then
                 button = button or NewButton(f, i)
-                if button.place ~= place then
-                    button.place = place
+                -- Each enemy coming and going runs this, so the five numbers are compared as they are rather
+                -- than built into a string to compare.
+                if button.left ~= left or button.y ~= y or button.width ~= p.width
+                    or button.h ~= h or button.head ~= f.head then
+                    button.left, button.y, button.width, button.h, button.head = left, y, p.width, h, f.head
                     button:ClearAllPoints()
                     button:SetPoint("TOPLEFT", UIParent, "CENTER", left, y - f.head - (i - 1) * h)
                     button:SetSize(p.width, h)
@@ -1017,7 +1119,7 @@ end
 
 -- A name typed in the settings or after a command, as the lists keep it.
 local function Typed(text)
-    text = (text or ""):match("^%s*(.-)%s*$")
+    text = ns.Trim(text or "")
     if text == "" then return nil end
     return ns.NameKey(text), text
 end
@@ -1061,11 +1163,13 @@ SLASH_HSTENEMIES1 = "/hea"
 SlashCmdList.HSTENEMIES = function(rest) Command(rest, true) end
 
 ns.LazyOptions(E, function(m)
-    local function profile() return m.db.profile end
     local function apply() m:Apply() end
-    local function option(kind, key, name, order, extra) return ns.Option(profile, kind, key, name, order, extra, apply) end
+    local profile, option = ns.OptionsFor(m, apply)
     local function sound(key, name, order, extra)
-        return ns.Option(profile, "select", key, name, order, ns.With({ values = m.SOUNDS, sorting = m.SOUND_ORDER }, extra))
+        return ns.Option(profile, "select", key, name, order, ns.With({
+            values = function() return (SoundChoices()) end,
+            sorting = function() return select(2, SoundChoices()) end,
+        }, extra), function() Play(m, m.db.profile[key], true) end)
     end
     local function names(kos, order)
         return { type = "description", order = order, fontSize = "medium", name = function() return m:Names(kos) end }
@@ -1073,26 +1177,34 @@ ns.LazyOptions(E, function(m)
     return { name = m.info.name, type = "group", args = {
         general = { type = "group", name = "General", order = 1, args = {
             alerts = ns.Section("Alerts", 1, {
-                sound = sound("sound", "Sound for an enemy", 1),
-                kosSound = sound("kosSound", "Sound for a Kill on sight player", 2),
-                stealth = option("toggle", "stealth", "Alert when an enemy goes into stealth", 3),
-                stealthSound = sound("stealthSound", "Sound for stealth", 4,
+                sound = sound("sound", "Enemy Sound", 1,
+                    { desc = "Sound played when an enemy player is detected." }),
+                kosSound = sound("kosSound", "KoS Sound", 2,
+                    { desc = "Sound played for a Kill on Sight player." }),
+                stealth = option("toggle", "stealth", "Stealth Alert", 3,
+                    { desc = "Alerts when a nearby enemy enters stealth." }),
+                stealthSound = sound("stealthSound", "Stealth Sound", 4,
                     { disabled = function() return not m.db.profile.stealth end }),
-                crowd = ns.Option(profile, "range", "crowd", "Warn at (enemies nearby)", 4.2,
-                    { min = 0, max = 15, step = 1, desc = "0: never." }),
-                crowdSound = sound("crowdSound", "Sound for that warning", 4.4,
-                    { disabled = function() return m.db.profile.crowd == 0 end }),
-                screen = ns.Option(profile, "toggle", "screen", "Show alerts on screen", 5),
-                chat = ns.Option(profile, "toggle", "chat", "Say it in chat", 6),
+                crowd = ns.Option(profile, "range", "crowd", "Crowd Threshold", 4.2,
+                    { min = 0, max = 15, step = 1, desc = "Warns when at least this many enemies are nearby. 0: never." }),
+                crowdSound = sound("crowdSound", "Crowd Sound", 4.4,
+                    { desc = "Sound played for the nearby-enemies crowd warning.",
+                        disabled = function() return m.db.profile.crowd == 0 end }),
+                screen = ns.Option(profile, "toggle", "screen", "Screen Alerts", 5,
+                    { desc = "Shows enemy alerts on screen." }),
+                chat = ns.Option(profile, "toggle", "chat", "Chat Alert", 6,
+                    { desc = "Prints enemy alerts in chat." }),
             }),
             who = ns.Section("Enemies", 2, {
-                flagged = option("toggle", "flagged", "Only players flagged for PvP", 1),
-                resting = option("toggle", "resting", "Off in cities and inns", 2),
-                keep = ns.Option(profile, "range", "keep", "Keep a player listed for (seconds)", 3,
-                    { min = 10, max = 300, step = 5, desc = "Counted from when they were last seen." }),
+                flagged = option("toggle", "flagged", "PvP-Flagged Only", 1,
+                    { desc = "Only tracks enemy players who are flagged for PvP." }),
+                resting = option("toggle", "resting", "Off in Rested Areas", 2,
+                    { desc = "Disables alerts and tracking in cities and inns." }),
+                keep = ns.Option(profile, "range", "keep", "List Timeout (sec)", 3,
+                    { min = 10, max = 300, step = 5, desc = "Seconds to keep a player listed after they were last seen." }),
             }),
             kos = ns.Section("Kill on sight", 3, {
-                add = { type = "input", name = "Add or remove a player", order = 1, get = function() return "" end,
+                add = { type = "input", name = "Add / Remove Player", order = 1, get = function() return "" end,
                     set = function(_, text)
                         local key, typed = Typed(text)
                         if not key then return end
@@ -1102,7 +1214,7 @@ ns.LazyOptions(E, function(m)
                 list = names(true, 2),
             }),
             ignored = ns.Section("Ignored", 4, {
-                add = { type = "input", name = "Add or remove a player", order = 1, get = function() return "" end,
+                add = { type = "input", name = "Add / Remove Player", order = 1, get = function() return "" end,
                     set = function(_, text)
                         local key, typed = Typed(text)
                         if key then m:SetIgnored(key, not m.db.realm.ignore[key], typed) end
@@ -1110,7 +1222,7 @@ ns.LazyOptions(E, function(m)
                 list = names(false, 2),
             }),
             look = ns.Section("List", 5, {
-                hidden = option("toggle", "hidden", "Hide the panel", 0.5, { desc = "Alerts still play. /hea shows or hides the panel too." }),
+                hidden = option("toggle", "hidden", "Hide Panel", 0.5, { desc = "Alerts still play. /hea shows or hides the panel too." }),
                 rows = option("range", "rows", "Rows", 1, { min = 3, max = 20, step = 1 }),
                 width = option("range", "width", "Width", 2, { min = 120, max = 320, step = 5 }),
                 font = ns.MediaOption(profile, "font", "font", "Font", 3, nil, apply),
@@ -1119,17 +1231,20 @@ ns.LazyOptions(E, function(m)
                     ns.OutlineChoices("Drop shadow"))),
                 background = option("range", "background", "Background opacity", 6,
                     { min = 0, max = 1, step = 0.05, isPercent = true }),
-                reset = { type = "execute", name = "Reset position", order = 7, func = function()
+                reset = ns.ResetPositionOption(7, function()
                     local p = m.db.profile
                     p.x, p.y = m.DEFAULT_X, m.DEFAULT_Y
                     apply()
-                end },
+                end),
             }),
             history = ns.Section("History", 6, {
                 totals = { type = "description", order = 0.5, fontSize = "medium", name = function() return m:Totals() end },
-                days = ns.Option(profile, "range", "days", "Forget players after (days)", 1,
-                    { min = 1, max = 365, step = 1, desc = "Kill on sight players and players with a note are kept." }, function() m:Forget(true) end),
-                reset = { type = "execute", name = "Forget everyone", order = 2, confirm = true,
+                days = ns.Option(profile, "range", "days", "Expire After (days)", 1,
+                    { min = 1, max = 365, step = 1,
+                        desc = "Forgets seen players after this many days. Kill on sight players and players with a note are kept." },
+                    function() m:Forget(true) end),
+                reset = { type = "execute", name = "Clear History", order = 2, confirm = true,
+                    desc = "Clears all recorded enemy players.",
                     func = function() m:Reset() end },
             }),
         } },

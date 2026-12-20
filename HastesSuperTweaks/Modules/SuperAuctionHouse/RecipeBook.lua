@@ -57,7 +57,6 @@ local function Read()
     professions = {}
     local data = S.RecipeData
     if not data then return professions end
-    local SpellName = C_Spell and C_Spell.GetSpellName or GetSpellInfo
     local known = Known()
     for _, p in ipairs(data) do
         local profession = { key = "p" .. p[1], id = p[1], name = p[2], count = 0, categories = {} }
@@ -66,7 +65,7 @@ local function Read()
             local category = { key = "c" .. c[1], name = c[2], recipes = {} }
             for spell, skill, item, count, list in gmatch(c[3], "(%d+):(%d+):(%d+):(%d+):([^;]+)") do
                 spell = tonumber(spell)
-                local name = SpellName(spell)
+                local name = ns.SpellName(spell)
                 if name then
                     local recipe = { spell = spell, name = name, lower = lower(name), skill = tonumber(skill),
                         itemID = item ~= "0" and tonumber(item) or nil, count = tonumber(count),
@@ -200,7 +199,7 @@ end
 
 local function RecipeEntry(recipe, depth)
     local icon = recipe.itemID and C_Item.GetItemIconByID(recipe.itemID)
-        or (C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(recipe.spell))
+        or C_Spell.GetSpellTexture(recipe.spell)
     return { kind = "recipe", recipe = recipe, name = recipe.name, depth = depth, icon = icon }
 end
 
@@ -393,16 +392,19 @@ function RB.PlanTip(e, owner)
     else
         GameTooltip:AddLine((e.profession or "") .. " " .. RangeName(steps, e.first, e.last))
     end
+    -- NeedsCost also says whether a material had no price: taken apart, so the flag can't land in Money's `size`.
     local needs = Needs(steps, e.first, e.last, "buy")
     if #needs > 0 then
+        local cost, unknown = NeedsCost(needs)
         GameTooltip:AddLine(" ")
-        GameTooltip:AddDoubleLine("Auction house", Money(NeedsCost(needs)), 1, 0.82, 0, 1, 1, 1)
+        GameTooltip:AddDoubleLine("Auction house", Money(cost) .. (unknown and " +" or ""), 1, 0.82, 0, 1, 1, 1)
         AddNeeds(needs)
     end
     local vendor = Needs(steps, e.first, e.last, "vendor")
     if #vendor > 0 then
+        local cost, unknown = NeedsCost(vendor)
         GameTooltip:AddLine(" ")
-        GameTooltip:AddDoubleLine("Vendor", Money(NeedsCost(vendor)), 1, 0.82, 0, 1, 1, 1)
+        GameTooltip:AddDoubleLine("Vendor", Money(cost) .. (unknown and " +" or ""), 1, 0.82, 0, 1, 1, 1)
         AddNeeds(vendor, true)
     end
     if e.first == e.last and #needs == 0 and #vendor == 0 then

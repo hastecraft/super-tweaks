@@ -50,7 +50,7 @@ S.NOTICE_AREAS = {
     { key = "noticeAlerts", name = "Spell alerts", x = 0, y = 105, uses = { "reactives" } },
     { key = "noticeCombo", name = "Combo points", x = -210, y = 105, uses = { "comboPoints" } },
     { key = "noticeAuras", name = "Auras", x = 240, y = 170, uses = { "buffs", "debuffs", "fades" } },
-    { key = "noticeProgress", name = "Reputation, honor & skills", x = -240, y = 170, uses = { "reputation", "honor", "skills" } },
+    { key = "noticeProgress", name = "Rep, honor & skills", x = -240, y = 170, uses = { "reputation", "honor", "skills" } },
 }
 for _, area in ipairs(S.NOTICE_AREAS) do
     defaults[area.key] = Area(area.x, area.y, "UP", 70, 18, 3)
@@ -81,27 +81,17 @@ end
 -- What a unit's combat event can say instead of an amount. A miss is the attack missing or being avoided; a
 -- reduction is it landing with nothing getting through.
 local MISSES = {
-    MISS = COMBAT_TEXT_MISS or MISS or "Miss", DODGE = COMBAT_TEXT_DODGE or DODGE or "Dodge",
-    PARRY = COMBAT_TEXT_PARRY or PARRY or "Parry", EVADE = COMBAT_TEXT_EVADE or EVADE or "Evade",
-    IMMUNE = COMBAT_TEXT_IMMUNE or IMMUNE or "Immune", DEFLECT = COMBAT_TEXT_DEFLECT or DEFLECT or "Deflect",
-    REFLECT = COMBAT_TEXT_REFLECT or REFLECT or "Reflect", INTERRUPT = INTERRUPT or "Interrupt",
+    MISS = COMBAT_TEXT_MISS, DODGE = COMBAT_TEXT_DODGE, PARRY = COMBAT_TEXT_PARRY or PARRY,
+    EVADE = COMBAT_TEXT_EVADE or EVADE, IMMUNE = COMBAT_TEXT_IMMUNE or IMMUNE, DEFLECT = COMBAT_TEXT_DEFLECT or DEFLECT,
+    REFLECT = COMBAT_TEXT_REFLECT or REFLECT, INTERRUPT = INTERRUPT,
 }
 local REDUCED = {
-    BLOCK = COMBAT_TEXT_BLOCK or BLOCK or "Block", ABSORB = COMBAT_TEXT_ABSORB or ABSORB or "Absorb",
-    RESIST = COMBAT_TEXT_RESIST or RESIST or "Resist",
+    BLOCK = COMBAT_TEXT_BLOCK, ABSORB = COMBAT_TEXT_ABSORB, RESIST = COMBAT_TEXT_RESIST or RESIST,
 }
 -- Part of a hit on your pet taken by a block, absorb or resist (the game doesn't say how much).
 local PET_PARTIAL = { BLOCK_REDUCED = "Pet -%s (blocked)", ABSORB = "Pet -%s (absorbed)", RESIST = "Pet -%s (resisted)" }
 
--- The game's font for its damage numbers over enemies, before this changed it.
-local GAME_DAMAGE_FONT = DAMAGE_TEXT_FONT
-
--- The font: the one chosen, or the game's combat text font.
-local function FontFile(p)
-    if p.font ~= "" then return ns.Media("font", p.font) end
-    local font = CombatTextFont and CombatTextFont:GetFont()
-    return font or GAME_DAMAGE_FONT or ns.FALLBACK_FONT
-end
+local FontFile = ns.CombatFont
 
 -- The font flags: the outline chosen, smoothed by Slug unless that's off, or EllesmereUI's own outline when matching it
 -- (which carries its own Slug choice). "" is a drop shadow. EllesmereUI asks for a reload when its outline changes, so
@@ -158,6 +148,9 @@ local layer, layerLevel, driver, ticking
 -- Free texts: on the interface's layer, and on the world's (numbers behind nameplates). Each kind keeps its own
 -- frames.
 local pool, worldPool, live = {}, {}, {}
+-- Counts every text shown, so one can be told to be older than another whatever order `live` holds them in.
+-- (A text's `born` is when it appeared, which its motion is measured from; this is a separate count.)
+local textCount = 0
 -- Nameplates seen, by their frame: what listens to each one's unit's hits while it has one (see S:WatchPlate).
 local watchers = {}
 
@@ -316,7 +309,11 @@ local function Release(f, index)
             if live[i] == f then index = i; break end
         end
     end
-    if index then table.remove(live, index) end
+    if index then
+        local last = #live
+        live[index] = live[last]
+        live[last] = nil
+    end
     local free = f.onWorld and worldPool or pool
     free[#free + 1] = f
 end
@@ -518,6 +515,10 @@ function S:Show(lane, color, kind, fmt, a, b)
     end
     if anim ~= "FOUNTAIN" then Stack(lane, f, now) end
     texts[#texts + 1] = f
+    -- `live` isn't in the order texts were added (releasing one swaps the last into its place), so each carries the
+    -- count it was added at: that is what "the oldest" means to CastCheck.
+    textCount = textCount + 1
+    f.order = textCount
     live[#live + 1] = f
     uiScaledAt, scaleRound = nil, scaleRound + 1
     Place(f, now)
@@ -537,10 +538,7 @@ end
 -- Damage and healing you take: yours from the game's combat text events, your pet's from its combat events.
 ---------------------------------------------------------------------------
 -- The details of the game's combat text event being handled.
-local function CombatTextInfo()
-    if C_CombatText and C_CombatText.GetCurrentEventInfo then return C_CombatText.GetCurrentEventInfo() end
-    if GetCurrentCombatTextEventInfo then return GetCurrentCombatTextEventInfo() end
-end
+local function CombatTextInfo() return C_CombatText.GetCurrentEventInfo() end
 
 -- A unit's combat event: what it took (WOUND, HEAL, ENERGIZE, or a miss), flags (CRITICAL, CRUSHING, GLANCING, or
 -- what reduced the hit), the amount and its school.
@@ -696,7 +694,7 @@ function S:OnEnemy(plate, unit, action, flags, amount, school)
         lane.hostile = true
     else
         if not lane.hostile then return end
-        local dead = UnitIsDead and UnitIsDead(unit)
+        local dead = UnitIsDead(unit)
         if IsSecret(dead) or not dead then return end
     end
     if IsSecret(flags) then flags = nil end
@@ -750,7 +748,8 @@ end
 
 -- A unit's nameplate coming into view. Its token names no other nameplate now.
 function S:OnPlateAdded(unit)
-    local plate = C_NamePlate.GetNamePlateForUnit(unit)
+    local token = ns.PlateUnit(unit)
+    local plate = token and C_NamePlate.GetNamePlateForUnit(token)
     if plate then
         shownCount = shownCount + 1; shownOrder[plate] = shownCount
         local lane = self.plateLanes[plate]
@@ -765,7 +764,8 @@ end
 -- A nameplate going away (its unit dead or out of sight) leaves its texts where it was: a killing blow's number comes
 -- as the nameplate goes. The frame is reused for another unit.
 function S:OnPlateRemoved(unit)
-    local plate = C_NamePlate.GetNamePlateForUnit(unit)
+    local token = ns.PlateUnit(unit)
+    local plate = token and C_NamePlate.GetNamePlateForUnit(token)
     if not plate then return end
     self:WatchPlate(plate, nil)
     if plate == host then hostFrame, hostChecked = nil, -math.huge end -- another is drawn first now
@@ -776,7 +776,7 @@ function S:OnPlateRemoved(unit)
     if IsSecret(target) or not target then return end
     local x, y = self:PlateSpot(plate, lane)
     if not x then return end
-    local spot, guid = self.spotLane, UnitGUID and UnitGUID("target")
+    local spot, guid = self.spotLane, UnitGUID("target")
     spot.x, spot.y, spot.at, spot.hitAt, spot.hostile = x, y, GetTime(), lane and lane.hitAt, lane and lane.hostile
     spot.guid = not IsSecret(guid) and guid or nil
     self.enemyEvents:RegisterUnitEvent("UNIT_COMBAT", "target")
@@ -833,7 +833,7 @@ function S:OnTargetHit(unit, ...)
     if not spot.at or now - spot.at > self.SPOT_FOR then return self.enemyEvents:UnregisterEvent("UNIT_COMBAT") end
     if spot.hitAt == now then return end
     if C_NamePlate.GetNamePlateForUnit("target") then return end
-    local guid = UnitGUID and UnitGUID("target")
+    local guid = UnitGUID("target")
     if spot.guid and not IsSecret(guid) and guid ~= spot.guid then return end
     self:OnEnemy(spot, unit, ...)
 end
@@ -842,7 +842,7 @@ end
 -- watch false, none.
 function S:WatchPlates(watch)
     local showing = {}
-    if watch and C_NamePlate and C_NamePlate.GetNamePlates then
+    if watch then
         for _, plate in ipairs(C_NamePlate.GetNamePlates()) do
             -- The game's nameplate code keeps each one's unit on it (by another name on Classic Era).
             local unit = plate.unitToken or plate.namePlateUnitToken
@@ -877,21 +877,7 @@ function S:UsesGameCombatText()
     return p.replaceBlizzard or Taking(p) or p.reactives or p.buffs or p.debuffs or p.fades or p.reputation or p.honor
 end
 
--- Whether a spell can be cast now, its cost aside: a spell alert's ability is still lit up. nil when the game won't say.
-local function Usable(spell)
-    local check = C_Spell and C_Spell.IsSpellUsable or IsUsableSpell
-    if not check then return nil end
-    local ok, usable, noPower = pcall(check, spell)
-    if not ok or IsSecret(usable) or IsSecret(noPower) then return nil end
-    return usable == true or noPower == true
-end
-
--- A spell's name by its ID; nil when the game hides it or has none.
-local function SpellName(id)
-    local name = C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id) or GetSpellInfo and GetSpellInfo(id)
-    if IsSecret(name) or type(name) ~= "string" then return nil end
-    return name
-end
+local Usable, SpellName = ns.SpellUsable, ns.SpellName
 
 -- Whether an ability was just used up: no longer usable (its cost aside), or waiting out a cooldown longer than the
 -- global one. Revenge, say, stays usable for its whole window, but goes on cooldown. What the game won't say counts
@@ -899,18 +885,13 @@ end
 S.GCD = 1.5
 -- Whether a spell waits out a cooldown longer than the global one. What the game won't say counts as not.
 local function OnCooldown(spell)
-    local get = C_Spell and C_Spell.GetSpellCooldown
-    if get then
-        local ok, info = pcall(get, spell)
-        if not ok or IsSecret(info) or type(info) ~= "table" then return false end
-        local duration = info.duration
+    local _, duration, hidden = ns.SpellCooldown(spell)
+    if hidden then
         -- The game may hide how long; whether it's on a cooldown of its own it always says.
-        if IsSecret(duration) then return info.isActive == true and info.isOnGCD == false end
-        return type(duration) == "number" and duration > S.GCD
+        local info = C_Spell.GetSpellCooldown(spell)
+        return not IsSecret(info) and info.isActive == true and info.isOnGCD == false
     end
-    if not GetSpellCooldown then return false end
-    local ok, _, duration = pcall(GetSpellCooldown, spell)
-    return ok and not IsSecret(duration) and type(duration) == "number" and duration > S.GCD
+    return type(duration) == "number" and duration > S.GCD
 end
 ns.SpellOnCooldown = OnCooldown
 local function Used(spell)
@@ -922,14 +903,13 @@ end
 -- Overpower is learned and off cooldown. The game's alert and this one for the same dodge show once (S.SAME_ALERT).
 local CLASS = select(2, UnitClass("player"))
 local WARRIOR = not IsSecret(CLASS) and CLASS == "WARRIOR"
-S.OVERPOWER_RANKS = { 11585, 11584, 7887, 7384 }
+-- Overpower's ranks, highest first (Overpower Alert reads them too).
+ns.OVERPOWER_RANKS = { 11585, 11584, 7887, 7384 }
 S.SAME_ALERT = 1.5
 local function KnowsOverpower()
-    local knows = C_SpellBook and C_SpellBook.IsSpellKnown or IsPlayerSpell
-    if not knows then return true end
-    for _, id in ipairs(S.OVERPOWER_RANKS) do
-        local ok, known = pcall(knows, id)
-        if ok and not IsSecret(known) and known then return true end
+    for _, id in ipairs(ns.OVERPOWER_RANKS) do
+        local known = C_SpellBook.IsSpellKnown(id)
+        if not IsSecret(known) and known then return true end
     end
     return false
 end
@@ -1021,7 +1001,7 @@ local function CastCheck()
         if not f.vanishAt then
             if f.spell == name then
                 f.vanishAt, own = now + S.VANISH, true
-            elseif f.unmatched and not unmatched then
+            elseif f.unmatched and (not unmatched or (f.order or 0) < (unmatched.order or 0)) then
                 unmatched = f
             end
         end
@@ -1093,7 +1073,7 @@ function S:CheckLowHealth()
     if fraction > 0 and fraction <= self.LOW then
         if not self.lowHealth then
             self.lowHealth = true
-            self:Show(self:NoticeLane("noticeLow"), COLORS.low, "crit", "%s", HEALTH_LOW or "Low Health")
+            self:Show(self:NoticeLane("noticeLow"), COLORS.low, "crit", "%s", HEALTH_LOW)
         end
     elseif fraction > self.RECOVERED or fraction == 0 then
         self.lowHealth = nil
@@ -1161,7 +1141,7 @@ function S:OnPower(token)
         if fraction <= self.LOW then
             if not self.lowMana then
                 self.lowMana = true
-                self:Show(self:NoticeLane("noticeLow"), COLORS.low, "crit", "%s", MANA_LOW or "Low Mana")
+                self:Show(self:NoticeLane("noticeLow"), COLORS.low, "crit", "%s", MANA_LOW)
             end
         elseif fraction > self.RECOVERED then
             self.lowMana = nil
@@ -1174,7 +1154,7 @@ function S:OnPower(token)
         if points > before then
             local most = UnitPowerMax("player", COMBO)
             local full = not IsSecret(most) and type(most) == "number" and most > 0 and points >= most
-            self:Show(self:NoticeLane("noticeCombo"), COLORS.combo, full and "crit" or nil, COMBAT_TEXT_COMBO_POINTS or "%d Combo Points", points)
+            self:Show(self:NoticeLane("noticeCombo"), COLORS.combo, full and "crit" or nil, COMBAT_TEXT_COMBO_POINTS, points)
         end
     end
 end
@@ -1307,10 +1287,10 @@ function S:OnEvent(event, ...)
     if event == "CHAT_MSG_SKILL" then return self:OnSkill(...) end
     if event == "UNIT_SPELLCAST_SUCCEEDED" then return self:OnCast(select(3, ...)) end
     if event == "PLAYER_REGEN_DISABLED" then
-        return self:Show(self:NoticeLane("noticeCombat"), COLORS.combat, nil, "%s", ENTERING_COMBAT or "+Combat")
+        return self:Show(self:NoticeLane("noticeCombat"), COLORS.combat, nil, "%s", ENTERING_COMBAT)
     end
     if event == "PLAYER_REGEN_ENABLED" then
-        return self:Show(self:NoticeLane("noticeCombat"), COLORS.combat, nil, "%s", LEAVING_COMBAT or "-Combat")
+        return self:Show(self:NoticeLane("noticeCombat"), COLORS.combat, nil, "%s", LEAVING_COMBAT)
     end
 end
 
@@ -1381,7 +1361,7 @@ function S:UpdateBlizzard()
         return
     end
     -- With its combat text off, the game's frame listens to nothing, and is left so.
-    if not (GetCVar and GetCVar("enableFloatingCombatText") == "1") then self.replacing = nil; return end
+    if GetCVar("enableFloatingCombatText") ~= "1" then self.replacing = nil; return end
     if not replace then
         if self.replacing then self.replacing = nil; GiveBackEvents(frame) end
         return
@@ -1411,7 +1391,7 @@ function S:GiveToGame(kind)
     elseif kind == "SPELL_AURA_START" or kind == "SPELL_AURA_START_HARMFUL" then
         text = string.format("<%s>", data)
     elseif kind == "SPELL_AURA_END" or kind == "SPELL_AURA_END_HARMFUL" then
-        text = string.format(AURA_END or "<%s fades>", data)
+        text = string.format(AURA_END, data)
     elseif kind == "FACTION" then
         -- data is the faction, amount the change.
         amount = tonumber(amount)
@@ -1422,7 +1402,7 @@ function S:GiveToGame(kind)
         local honor = tonumber(data)
         if not honor or abs(honor) < 1 then return end
         honor = floor(honor)
-        text = string.format(COMBAT_TEXT_HONOR_GAINED or "Honor %s", honor > 0 and "+" .. honor or tostring(honor))
+        text = string.format(COMBAT_TEXT_HONOR_GAINED, honor > 0 and "+" .. honor or tostring(honor))
     end
     local scroll = frame.scrollFunction or (CombatTextUtil and CombatTextUtil.StandardScroll)
     if frame.AddMessage then
@@ -1624,15 +1604,15 @@ function S:SampleArea(key, n)
     elseif key == "outgoing" then
         if not OwnEnemyNumbers(p) then return end
         local lane = self:Lane(key)
-        local plate = p.enemyMode == "NAMEPLATE" and C_NamePlate and C_NamePlate.GetNamePlateForUnit("target")
+        local plate = p.enemyMode == "NAMEPLATE" and C_NamePlate.GetNamePlateForUnit("target")
         if plate then lane = self:PlateLane(plate) end
         local color = n == 3 and p.enemyCritColor or n == 2 and p.schoolColors and SCHOOLS[16] or p.enemyColor
         return self:Show(lane, color, n == 3 and "crit" or nil, "%s", self:Amount(n == 3 and 2480 or n == 2 and 615 or 870))
     end
     local lane = self:Lane(key)
-    if key == "noticeLow" then return self:Show(lane, COLORS.low, "crit", "%s", HEALTH_LOW or "Low Health") end
+    if key == "noticeLow" then return self:Show(lane, COLORS.low, "crit", "%s", HEALTH_LOW) end
     if key == "noticeCombo" then
-        return self:Show(lane, COLORS.combo, nil, COMBAT_TEXT_COMBO_POINTS or "%d Combo Points", n + 1)
+        return self:Show(lane, COLORS.combo, nil, COMBAT_TEXT_COMBO_POINTS, n + 1)
     end
     if key == "noticeAuras" then
         if n == 2 then return self:Show(lane, COLORS.fade, nil, "-%s", "Battle Shout") end
@@ -1645,7 +1625,7 @@ function S:SampleArea(key, n)
     if key == "noticeAlerts" or key == "notices" and n == 2 then
         return self:Alert(self:Show(lane, COLORS.reactive, "crit", "%s!", "Overpower"))
     end
-    self:Show(lane, COLORS.combat, nil, "%s", ENTERING_COMBAT or "+Combat")
+    self:Show(lane, COLORS.combat, nil, "%s", ENTERING_COMBAT)
 end
 
 ---------------------------------------------------------------------------
@@ -1834,18 +1814,18 @@ local GAME_WHITE, GAME_YELLOW = { 1, 1, 1 }, { 1, 1, 0 }
 -- Notices, by the setting that shows them, in the order they take turns: color, kind, the spell (by ID) whose name
 -- they show, and the format with its values.
 local NOTICE_SAMPLES = {
-    { key = "combatState", color = COLORS.combat, fmt = "%s", a = ENTERING_COMBAT or "+Combat" },
-    { key = "lowHealth", color = COLORS.low, kind = "crit", fmt = "%s", a = HEALTH_LOW or "Low Health" },
+    { key = "combatState", color = COLORS.combat, fmt = "%s", a = ENTERING_COMBAT },
+    { key = "lowHealth", color = COLORS.low, kind = "crit", fmt = "%s", a = HEALTH_LOW },
     { key = "reactives", color = COLORS.reactive, kind = "crit", spell = 7384, fmt = "%s!", a = "Overpower" },
     { key = "buffs", color = COLORS.buff, spell = 6673, fmt = "+%s", a = "Battle Shout" },
-    { key = "comboPoints", color = COLORS.combo, fmt = COMBAT_TEXT_COMBO_POINTS or "%d Combo Points", a = 3 },
+    { key = "comboPoints", color = COLORS.combo, fmt = COMBAT_TEXT_COMBO_POINTS, a = 3 },
     { key = "reputation", color = COLORS.reputation, fmt = "+%d %s", a = 25, b = "Stormwind" },
-    { key = "lowMana", color = COLORS.low, kind = "crit", fmt = "%s", a = MANA_LOW or "Low Mana" },
+    { key = "lowMana", color = COLORS.low, kind = "crit", fmt = "%s", a = MANA_LOW },
     { key = "debuffs", color = COLORS.debuff, spell = 1715, fmt = "+%s", a = "Hamstring" },
     { key = "fades", color = COLORS.fade, spell = 6673, fmt = "-%s", a = "Battle Shout" },
     { key = "honor", color = COLORS.honor, fmt = "+%d Honor", a = 12 },
     { key = "skills", color = COLORS.skill, fmt = "+%s (%s)", a = "Swords", b = 87 },
-    { key = "combatState", color = COLORS.combat, fmt = "%s", a = LEAVING_COMBAT or "-Combat" },
+    { key = "combatState", color = COLORS.combat, fmt = "%s", a = LEAVING_COMBAT },
 }
 -- Which of S.NOTICE_AREAS each notice shows in with Separate area for each kind.
 local NOTICE_AREA_OF = {}
@@ -2095,7 +2075,7 @@ function S:DrawLivePreview(stage, w, h, focus)
             Add(v, "taken", lane, p.missColor, "miss", REDUCED.BLOCK)
         end
     end
-    if p.inEnergy then Add(v, "taken", lane, PowerColor("MANA"), nil, ("+%s %s"):format(self:Amount(35), _G.MANA or "Mana")) end
+    if p.inEnergy then Add(v, "taken", lane, PowerColor("MANA"), nil, ("+%s %s"):format(self:Amount(35), _G.MANA)) end
     if p.inPet and p.inDamage and 87 >= p.inDamageMin then Add(v, "taken", lane, p.damageColor, nil, "Pet -" .. self:Amount(87)) end
     -- Damage enemies take (see S:OnEnemy), or the game's own numbers.
     local mode = p.enemyMode

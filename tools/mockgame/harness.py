@@ -45,7 +45,7 @@ def new_runtime(prelude=None, root=ADDON):
     """prelude runs after the mocks and before the libraries (saved variables, API overrides)."""
     lua = LuaRuntime(unpack_returned_tuples=True)
     lua.execute("io.stdout:setvbuf('no')")  # keep Lua and Python output in order
-    lua.execute((HERE / 'events_70205.lua').read_text(encoding='utf-8'))
+    lua.execute((HERE / 'events.lua').read_text(encoding='utf-8'))
     lua.execute((HERE / 'wow_mock.lua').read_text(encoding='utf-8'))
     if prelude:
         lua.execute(prelude)

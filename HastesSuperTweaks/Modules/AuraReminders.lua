@@ -13,7 +13,7 @@ local IsSecret = ns.IsSecret
 
 local R = HST:NewFeature("AuraReminders", {
     name = "Aura Reminders", category = "combat", order = 3, enabledByDefault = false,
-    summary = "Blinks your own text when a buff is missing or running out, or a proc is up.",
+    summary = "Blinks a reminder when a buff is missing or ending, or a proc is up.",
     description = "Shows your own text in the middle of the screen when a buff you choose is missing or running out, or "
         .. "while a proc is on you. Each reminder has its own conditions, color and sound.",
 })
@@ -34,8 +34,10 @@ function R.NewReminder()
         color = { GOLD[1], GOLD[2], GOLD[3], GOLD[4] }, icon = true, sound = "", delay = 0 }
 end
 
-local SpellName = C_Spell and C_Spell.GetSpellName or function(id) return (GetSpellInfo(id)) end
-local SpellIcon = C_Spell and C_Spell.GetSpellTexture or GetSpellTexture
+-- The game's own call: every caller passes a spell ID it has already checked isn't secret, and a name from a plain ID
+-- is plain, so ns.SpellName's second check would only cost a call on each cast.
+local SpellName = C_Spell.GetSpellName
+local SpellIcon = C_Spell and C_Spell.GetSpellTexture
 local GetByName = C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName
 local GetTime, min, ceil, floor = GetTime, math.min, math.ceil, math.floor
 
@@ -128,39 +130,15 @@ local function AuraIcon(r)
     if not icon and r.aura ~= "" and SpellIcon then icon = SpellIcon(r.aura) end
     return icon or 134400 -- the question mark
 end
-R.AuraName, R.AuraIcon = AuraName, AuraIcon
 
 ---------------------------------------------------------------------------
--- Sounds: the game's own short alerts (Aura Sounds' list), then other addons' LibSharedMedia sounds.
+-- Sounds: the game's own short alerts (Aura Sounds' list), then other addons' LibSharedMedia sounds (ns.SoundFile).
 ---------------------------------------------------------------------------
-local function SoundFile(name)
-    if not name or name == "" then return nil end
-    for _, choice in ipairs(ns.AuraSounds and ns.AuraSounds.SOUNDS or {}) do
-        if choice[1] == name then return choice[2] end
-    end
-    local file = HST.LSM:Fetch("sound", name, true)
-    if file == nil or file == 1 then return nil end
-    return file
-end
-
-local soundMenu
+local soundCache, SOUND_OPTS = { count = -1 }, { first = { { "", "Off" } }, auraSounds = true }
 local function SoundChoices()
-    local names = HST.LSM:List("sound") or {}
-    if soundMenu and soundMenu.count == #names then return soundMenu end
-    soundMenu = { count = #names, values = { [""] = "Off" }, sorting = { "" } }
-    local function add(name)
-        if soundMenu.values[name] or name == "None" then return end
-        soundMenu.values[name] = name
-        soundMenu.sorting[#soundMenu.sorting + 1] = name
-    end
-    for _, choice in ipairs(ns.AuraSounds and ns.AuraSounds.SOUNDS or {}) do add(choice[1]) end
-    for _, name in ipairs(names) do add(name) end
-    return soundMenu
-end
-
-local function PlaySound(name)
-    local file = SoundFile(name)
-    if file then PlaySoundFile(file, "Master") end
+    local _, order = ns.SoundMenu(soundCache, SOUND_OPTS)
+    soundCache.sorting = order
+    return soundCache
 end
 
 ---------------------------------------------------------------------------
@@ -177,17 +155,12 @@ local needOut = false -- a reminder can show out of combat: auras are listened t
 local holder
 local lines, shownCount = {}, 0
 
--- The font and its flags: as Better Scrolling Combat Text's (its font, outline and Slug choices).
-local function FontFile(p)
-    if p.font ~= "" then return ns.Media("font", p.font) end
-    local font = CombatTextFont and CombatTextFont:GetFont()
-    return font or DAMAGE_TEXT_FONT or ns.FALLBACK_FONT
-end
+-- The font (ns.CombatFont) and its flags: as Better Scrolling Combat Text's (its font, outline and Slug choices).
+local FontFile = ns.CombatFont
 local function FontFlags(p)
     if ns.CombatText and ns.CombatText.FontFlags then return ns.CombatText.FontFlags(p) end
     return p.outline == "EUI" and "OUTLINE" or p.outline
 end
-R.FontFile, R.FontFlags = FontFile, FontFlags
 
 -- How lines move, as Better Scrolling Combat Text's spell alerts: blinking down to BLINK_LOW of their opacity and
 -- back every BLINK seconds, and coming in over INTRO seconds (popping from twice their size, fading in, shaking).
@@ -351,7 +324,7 @@ local function Draw()
             ShowOn(Line(count), r, now, p.size)
             if not r.visible then
                 r.visible = true
-                if not sampling then PlaySound(r.sound) end
+                if not sampling then ns.PlaySoundChoice(r.sound) end
             end
         else
             r.visible = false
@@ -502,7 +475,7 @@ local function Seed()
     if InRange then
         for _, name in ipairs(MeleeNames()) do
             local ok, v = pcall(InRange, name, "target")
-            if ok and v ~= nil and not IsSecret(v) then far = not v; break end
+            if ok and not IsSecret(v) and v ~= nil then far = not v; break end
         end
     end
     SetFar(far)
@@ -586,7 +559,7 @@ end
 local function TrackSpell(frame, id)
     if type(id) ~= "number" or IsSecret(id) then return end
     local name = SpellName(id)
-    if name and not IsSecret(name) and not trackedBy[name] then trackedBy[name] = frame end
+    if not IsSecret(name) and name and not trackedBy[name] then trackedBy[name] = frame end
 end
 
 local function Track()
@@ -1031,13 +1004,12 @@ local function AuraPicker(parent)
 end
 
 ns.Configure(R, defaults, function(m)
-    local function profile() return m.db.profile end
     local function selected() return m:Selected() end
     -- What the selected reminder's settings read while none is (they're hidden then, but still drawn).
     local blank = m.NewReminder()
     local function target() return m:Selected() or blank end
     local function apply() m:Apply() end
-    local function option(kind, key, name, order, extra) return ns.Option(profile, kind, key, name, order, extra, apply) end
+    local profile, option = ns.OptionsFor(m, apply)
     -- A setting of the selected reminder: hidden while none is.
     local function own(kind, key, name, order, extra)
         local o = ns.Option(target, kind, key, name, order, extra, function() m:Apply(); HST:RefreshSettings() end)
@@ -1062,9 +1034,11 @@ ns.Configure(R, defaults, function(m)
                 show = own("select", "show", "Show", 3, { hidden = function() return selected().aura == MELEE end,
                     values = { missing = "When it's missing", expiring = "When it's missing or running out",
                         on = "While it's on you" }, sorting = { "missing", "expiring", "on" } }),
-                seconds = own("range", "seconds", "Running out at (seconds left)", 4, { min = 1, max = 120, step = 1,
+                seconds = own("range", "seconds", "Warn Under (sec)", 4, { min = 1, max = 120, step = 1,
+                    desc = "Shows the reminder when the aura has this many seconds left.",
                     hidden = function() return selected().show ~= "expiring" or selected().aura == MELEE end }),
-                delay = own("range", "delay", "Show after (seconds out of range)", 4.5, { min = 0, max = 10, step = 0.5,
+                delay = own("range", "delay", "Out of Range (sec)", 4.5, { min = 0, max = 10, step = 0.5,
+                    desc = "How many seconds out of melee range before showing the reminder.",
                     hidden = function() return selected().aura ~= MELEE end }),
                 combat = own("select", "combat", "When", 5, { values = COMBAT_NAMES, sorting = { "in", "out", "any" },
                     hidden = function() return selected().aura == MELEE end }),
@@ -1074,7 +1048,7 @@ ns.Configure(R, defaults, function(m)
                 text = own("input", "text", "Text", 7, {
                     desc = "%t is the seconds left and %n the stacks. Leave it empty to show the aura's name." }),
                 color = own("color", "color", "Color", 8),
-                icon = own("toggle", "icon", "Show its icon", 9),
+                icon = own("toggle", "icon", "Show Icon", 9),
                 sound = own("select", "sound", "Sound", 10, {
                     values = function() return SoundChoices().values end,
                     sorting = function() return SoundChoices().sorting end }),
@@ -1092,7 +1066,8 @@ ns.Configure(R, defaults, function(m)
                 pop = option("toggle", "pop", "Pop", 6, { desc = "Reminders start twice as large and shrink into place." }),
                 shake = option("toggle", "shake", "Shake", 7, { desc = "Reminders jolt about for a moment as they appear." }),
                 fadeIn = option("toggle", "fadeIn", "Fade in", 8),
-                y = option("range", "y", "Height from the middle of the screen", 9, { min = -400, max = 400, step = 1 }),
+                y = option("range", "y", "Vertical Offset", 9, { min = -400, max = 400, step = 1,
+                    desc = "Height from the middle of the screen." }),
                 sample = { type = "execute", name = "Play sample", order = 10, func = function() m:PlaySample() end },
             }),
         } },

@@ -1,0 +1,654 @@
+-- Alt Dashboard: lightweight account-wide ledger tracking per-alt gold, live projected rested XP % (with 150% cap
+-- highlights), profession cooldowns, mail expiry warnings, and active raid lockouts. Zero heavy item-database bloat.
+-- SPDX-License-Identifier: MPL-2.0
+local ADDON, ns = ...
+local HST = ns.HST
+local IsSecret = ns.IsSecret
+local W = ns.Widgets
+
+local M = HST:NewFeature("AltDashboard", {
+    name = "Alt Dashboard", category = "interface", order = 11, command = "alts", enabledByDefault = false,
+    summary = "Shows every character's gold, rested XP, cooldowns, mail and lockouts.",
+    examples = { "mailWarnDays", "loginWarn", "sortBy" },
+    description = "Opens a window with every character's gold, rested XP, profession cooldowns, expiring mail and "
+        .. "raid lockouts. Rested XP counts up while you're logged out. /hst alts opens it.",
+})
+ns.AltDashboard = M
+
+local floor, min, max = math.floor, math.min, math.max
+local format = string.format
+
+local SORT_VALUES = { gold = "Gold", level = "Level", rested = "Rested %", name = "Name" }
+local SORT_ORDER = { "gold", "level", "rested", "name" }
+
+ns.Configure(M, {
+    mailWarnDays = 5,
+    loginWarn = true,
+    thisRealmOnly = true,
+    sortBy = "gold",
+}, function(m)
+    local _, option = ns.OptionsFor(m, function() m:RefreshUI() end)
+    return { name = m.info.name, type = "group", args = {
+        general = { type = "group", name = "General", order = 1, args = {
+            settings = ns.Section("Dashboard", 1, {
+                sortBy = option("select", "sortBy", "Sort alts by", 1, { values = SORT_VALUES, sorting = SORT_ORDER }),
+                thisRealmOnly = option("toggle", "thisRealmOnly", "Current realm only", 2),
+                mailWarnDays = option("range", "mailWarnDays", "Mail warning (days)", 3,
+                    { min = 1, max = 14, step = 1,
+                        desc = "Mail that expires within this many days is flagged in the dashboard and at login." }),
+                loginWarn = option("toggle", "loginWarn", "Login mail warning", 4,
+                    { desc = "Says in chat at login which characters have mail about to expire." }),
+                open = { type = "execute", name = "Open Alt Dashboard", order = 5,
+                    desc = "Also opens with /hst alts.",
+                    func = function() m:ToggleWindow(true) end },
+            }),
+        } },
+    } }
+end, "RefreshUI")
+M.defaults.global = { chars = {} }
+
+---------------------------------------------------------------------------
+-- Settings preview
+---------------------------------------------------------------------------
+local PREVIEW_ALTS = {
+    { name = "Haste",   color = { 0.78, 0.61, 0.43 }, gold = "412g", rest = "150%" },
+    { name = "Haste-S", color = { 0.58, 0.51, 0.79 }, gold = "84g",  rest = "92%" },
+    { name = "Bank",    color = { 1.00, 0.96, 0.41 }, gold = "1,240g", rest = "Mail 2d!" },
+}
+function M.info.preview(frame)
+    local v = frame.hstAlts
+    if not v then
+        v = { rows = {} }
+        frame.hstAlts = v
+        local panel = W.Panel(frame, 204, 92)
+        local hdr = W.Text(panel, "GameFontNormalSmall", W.C.title)
+        hdr:SetPoint("TOPLEFT", 8, -7)
+        hdr:SetText("Alts  ·  Total 1,736g")
+        for i, a in ipairs(PREVIEW_ALTS) do
+            local row = CreateFrame("Frame", nil, panel)
+            row:SetPoint("TOPLEFT", 7, -25 - (i - 1) * 20)
+            row:SetSize(190, 18)
+            if i % 2 == 1 then W.Fill(row, W.C.hover):SetAllPoints() end
+            local nm = W.Text(row, "GameFontHighlightSmall", a.color)
+            nm:SetPoint("LEFT", 5, 0)
+            nm:SetText(a.name)
+            local g = W.Text(row, "GameFontHighlightSmall", W.C.text, "RIGHT")
+            g:SetPoint("RIGHT", -56, 0)
+            g:SetText(a.gold)
+            local r = W.Text(row, "GameFontHighlightSmall", i == 3 and W.C.warning or { 0.35, 0.75, 1 }, "RIGHT")
+            r:SetPoint("RIGHT", -5, 0)
+            r:SetText(a.rest)
+            v.rows[i] = row
+        end
+        W.Column(frame, { panel })
+    end
+end
+
+---------------------------------------------------------------------------
+-- Tracked Classic / WoW Forever long profession cooldowns
+---------------------------------------------------------------------------
+local PROF_SPELLS = {
+    { id = 17187, name = "Transmute" },        -- Transmute: Arcanite (shared transmute CD)
+    { id = 11479, name = "Transmute" },        -- Transmute: Iron to Gold
+    { id = 18560, name = "Mooncloth" },        -- Tailoring: Mooncloth
+}
+local PROF_ITEMS = {
+    { id = 15846, name = "Salt Shaker" },      -- Leatherworking: Salt Shaker
+    { id = 17716, name = "Snowmaster" },       -- Engineering: Snowmaster 9000
+}
+
+local MAX_LEVEL = GetMaxPlayerLevel()
+local REST_PER_SEC_INN = 0.05 / (8 * 3600)     -- 5% of a level per 8 hours in inn/city
+local REST_PER_SEC_OUT = 0.05 / (32 * 3600)    -- 5% of a level per 32 hours outdoors
+
+local cachedEntry
+
+-- This character, by realm and name. Both come from the game, and both are empty for a moment after login: a record
+-- saved then would be a second one for the same character, under a key nothing looks up again (see Adopt).
+local function CharKey()
+    local realm = GetRealmName()
+    local first, surname = UnitName("player")
+    if IsSecret(realm) or type(realm) ~= "string" or realm == "" then return nil end
+    if IsSecret(first) or type(first) ~= "string" or first == "" or first == UNKNOWNOBJECT then return nil end
+    if IsSecret(surname) then surname = nil end
+    -- On WoW Forever the surname is the other half of the name: without it every "Haste" of yours is one record.
+    local name = ns.FullName(first, surname)
+    return realm .. "-" .. name, realm, name, first
+end
+
+-- Records written before the game could name the realm, or before this addon read surnames, are this character's:
+-- taken under the key it uses now, once, and only where it has no record of its own. A record saved under a first
+-- name alone may be another character of yours with the same first name, so it is taken only while no other record
+-- could be it.
+local function Adopt(chars, key, realm, name, first)
+    local sharers = 0
+    if first and first ~= name then
+        for other in pairs(chars) do
+            -- The name is after the realm, and a realm's own name can hold a hyphen: the last one splits them.
+            local who = other:match("^.*%-(.+)$") or other
+            -- Only another character whose whole name is known counts: a record under the first name alone is the
+            -- very thing being claimed, so it can't be the proof that someone else owns it.
+            if who ~= name and who:sub(1, #first + 1) == first .. " " then sharers = sharers + 1 end
+        end
+    end
+    local olds = { "-" .. name, realm .. "-" .. name }
+    if first and first ~= name and sharers == 0 then
+        olds[#olds + 1] = "-" .. first
+        olds[#olds + 1] = realm .. "-" .. first
+    end
+    for _, old in ipairs(olds) do
+        local record = old ~= key and chars[old]
+        if record then
+            if not chars[key] then chars[key] = record end
+            chars[old] = nil
+        end
+    end
+end
+
+-- Live projected rested XP percent (0..150) accounting for offline time since last seen.
+local function ProjectedRestedPct(c, now)
+    if not c or (c.level or 0) >= MAX_LEVEL then return 0 end
+    local xpMax = c.xpMax or 0
+    if xpMax <= 0 then return 0 end
+    local basePct = (c.rested or 0) / xpMax * 100
+    local dt = max(0, (now or time()) - (c.seenAt or 0))
+    local rate = c.resting and REST_PER_SEC_INN or REST_PER_SEC_OUT
+    return min(150, basePct + dt * rate * 100)
+end
+
+-- Every caller says itself what no time left reads as.
+local Duration = ns.Duration
+
+-- Which character's old keys have already been taken over this session.
+local adopted
+
+local function GetRecord()
+    local key, realm, name, first = CharKey()
+    if not key then return nil end
+    local chars = M.db.global.chars
+    -- Once: nothing writes the old keys again, and this runs on every money, experience and zone change.
+    if adopted ~= key then
+        adopted = key
+        Adopt(chars, key, realm, name, first)
+    end
+    local c = chars[key]
+    if not c then
+        c = { key = key, realm = realm, name = name, cds = {}, lockouts = {} }
+        chars[key] = c
+    end
+    c.key, c.realm, c.name = key, realm, name
+    return c
+end
+
+function M:RecordBasics()
+    local c = GetRecord()
+    if not c then return end
+    c.class = select(2, UnitClass("player")) or c.class or "WARRIOR"
+    c.level, c.faction, c.money = UnitLevel("player"), UnitFactionGroup("player") or c.faction, GetMoney()
+    c.xp, c.xpMax, c.rested = UnitXP("player"), UnitXPMax("player"), GetXPExhaustion() or 0
+    c.resting = IsResting() == true
+    local z = GetRealZoneText()
+    if z and z ~= "" then c.zone = z end
+    c.seenAt = time()
+    return c
+end
+
+function M:RecordMail()
+    local c = GetRecord()
+    if not c or not (GetInboxNumItems and GetInboxHeaderInfo) then return end
+    local num = GetInboxNumItems() or 0
+    c.mailCount = num
+    local soonest
+    for i = 1, num do
+        local _, _, _, _, _, _, daysLeft = GetInboxHeaderInfo(i)
+        if type(daysLeft) == "number" and (not soonest or daysLeft < soonest) then
+            soonest = daysLeft
+        end
+    end
+    local now = time()
+    c.mailExpiry = soonest and (now + floor(soonest * 86400)) or nil
+    c.seenAt = now
+end
+
+function M:RecordCooldowns()
+    local c = GetRecord()
+    if not c then return end
+    c.cds = c.cds or {}
+    local now, uptime = time(), GetTime()
+
+    for _, sp in ipairs(PROF_SPELLS) do
+        -- A recipe's spell isn't in the spellbook: the old IsSpellKnown (which only reads the book) never finds it.
+        if C_SpellBook.IsSpellKnown(sp.id) then
+            local start, dur, hidden = ns.SpellCooldown(sp.id)
+            if not hidden then
+                if start and dur and dur > 60 then
+                    local rem = (start + dur) - uptime
+                    if rem > 0 then c.cds[sp.name] = now + floor(rem) else c.cds[sp.name] = 0 end
+                else
+                    c.cds[sp.name] = 0
+                end
+            end
+        end
+    end
+
+    -- The cooldown items, asked for by ID: only the ones you carry.
+    for _, it in ipairs(PROF_ITEMS) do
+        local count = C_Item.GetItemCount(it.id)
+        if not IsSecret(count) and type(count) == "number" and count > 0 then
+            local start, dur = C_Container.GetItemCooldown(it.id)
+            if not IsSecret(start) and not IsSecret(dur) then
+                if start and dur and dur > 60 then
+                    local rem = (start + dur) - uptime
+                    c.cds[it.name] = rem > 0 and (now + floor(rem)) or 0
+                else
+                    c.cds[it.name] = 0
+                end
+            end
+        end
+    end
+end
+
+function M:RecordLockouts()
+    local c = GetRecord()
+    if not c or not (GetNumSavedInstances and GetSavedInstanceInfo) then return end
+    local now = time()
+    local list = {}
+    for i = 1, (GetNumSavedInstances() or 0) do
+        local name, _, reset, _, locked, extended = GetSavedInstanceInfo(i)
+        if name and (locked or extended) and reset and reset > 0 then
+            list[#list + 1] = { name = name, resetAt = now + reset }
+        end
+    end
+    c.lockouts = list
+end
+
+function M:CheckMailWarnings()
+    if not self.db.profile.loginWarn then return end
+    -- Mail Expiry & Alt List warns about the same mail at login: one warning is enough.
+    local mail = ns.MailHelper
+    if mail and mail:IsEnabled() and mail.db.profile.warnLogin then return end
+    local now = time()
+    local limit = (self.db.profile.mailWarnDays or 5) * 86400
+    local warns = {}
+    for _, c in pairs(self.db.global.chars) do
+        if c.mailExpiry and (c.mailCount or 0) > 0 then
+            local rem = c.mailExpiry - now
+            if rem <= limit then
+                warns[#warns + 1] = format("%s (%s)", c.name, rem <= 0 and "EXPIRED" or Duration(rem))
+            end
+        end
+    end
+    if #warns > 0 then
+        HST:Print("|cffff9933Expiring mail:|r " .. table.concat(warns, ", "))
+    end
+end
+
+-- Removes a character here, and from Mail Expiry & Alt List's list too, so neither keeps one the other forgot.
+function M:Forget(key, fromMail)
+    local record = self.db.global.chars[key]
+    self.db.global.chars[key] = nil
+    if cachedEntry and cachedEntry.key == key then cachedEntry = nil end
+    local mail = ns.MailHelper
+    if record and not fromMail and mail and mail.db then
+        for other, entry in pairs(mail.db.global.characters) do
+            if entry.name == record.name and entry.realm == record.realm then mail.db.global.characters[other] = nil end
+        end
+    end
+    self:RefreshUI()
+end
+
+-- Mail Expiry & Alt List forgot a character: it goes from here too.
+function M:ForgetNamed(name, realm)
+    for key, record in pairs(self.db.global.chars) do
+        if record.name == name and record.realm == realm then self:Forget(key, true) end
+    end
+end
+
+---------------------------------------------------------------------------
+-- UI Window (lazy)
+---------------------------------------------------------------------------
+local win
+-- The window, the space around its table (under W.Frame's 40-unit title bar), and the table's title and row heights.
+local WIN_W, WIN_H, PAD, TOP = 700, 420, 12, 52
+local HEADER_H, ROW_H = 28, 28
+-- What W.ScrollArea keeps at its right for its bar.
+local SCROLL_GUTTER = 9
+-- The table's columns, left to right: a row's cell and the title over it are laid from this one list, so they share
+-- their edges. The last column takes what's left, short of the row's delete button (ROW_TAIL).
+local CELL_PAD, CELL_GAP, ROW_TAIL = 10, 8, 30
+local COLUMNS = {
+    { key = "name", title = "Character", width = 128, color = "bright" },
+    { key = "zone", title = "Zone", width = 112, color = "muted" },
+    { key = "gold", title = "Gold", width = 92, color = "text", justify = "RIGHT" },
+    { key = "rest", title = "Rested", width = 60, color = "muted", justify = "RIGHT" },
+    { key = "mail", title = "Mail", width = 76, color = "muted", justify = "RIGHT" },
+    { key = "extra", title = "Lockouts / CDs", color = "muted", justify = "RIGHT" },
+}
+
+-- One line of text per column in `frame` (a row, or the titles over the rows), each kept as frame[column.key].
+-- color: one for every column, in place of the columns' own.
+local function LayColumns(frame, color)
+    local x = CELL_PAD
+    for _, column in ipairs(COLUMNS) do
+        local text = W.Text(frame, "GameFontHighlightSmall", color or W.C[column.color], column.justify)
+        text:SetPoint("LEFT", x, 0)
+        if column.width then
+            text:SetWidth(column.width)
+            x = x + column.width + CELL_GAP
+        else
+            text:SetPoint("RIGHT", -ROW_TAIL, 0)
+        end
+        text:SetWordWrap(false)
+        frame[column.key] = text
+    end
+end
+
+local function ActiveLockouts(c, now)
+    local out = {}
+    for _, l in ipairs(c.lockouts or {}) do
+        if l.resetAt and l.resetAt > now then out[#out + 1] = l end
+    end
+    return out
+end
+
+local function CreateRow(parent, index)
+    local row = W.ListRow(parent, index, ROW_H)
+    row.hover = W.Fill(row, W.C.rowHover, "BACKGROUND", 2)
+    row.hover:SetAllPoints()
+    row.hover:Hide()
+    LayColumns(row)
+
+    local del = CreateFrame("Button", nil, row)
+    del:SetSize(18, 18)
+    del:SetPoint("RIGHT", -6, 0)
+    local delIcon = W.CloseIcon(del, 8, W.C.muted)
+    del:SetScript("OnEnter", function() W.Paint(delIcon, W.C.bright) end)
+    del:SetScript("OnLeave", function() W.Paint(delIcon, W.C.muted) end)
+    del:SetScript("OnClick", function()
+        if row.charKey then M:Forget(row.charKey) end
+    end)
+    row.del = del
+
+    row:EnableMouse(true)
+    row:SetScript("OnEnter", function(self)
+        self.hover:Show()
+        local c = self.data
+        if not c then return end
+        local now = time()
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(format("%s (%s · Lv %d)", c.name or "?", c.realm or "", c.level or 0))
+        if c.zone then GameTooltip:AddLine("Zone: " .. c.zone, 0.8, 0.8, 0.8) end
+        GameTooltip:AddLine("Gold: " .. ns.Money(c.money or 0), 1, 1, 1)
+        if (c.level or 0) < MAX_LEVEL then
+            GameTooltip:AddLine(format("Rested XP: %.0f%% (%s)", ProjectedRestedPct(c, now), c.resting and "Resting" or "Not resting"), 0.4, 0.8, 1)
+        end
+        if c.mailCount and c.mailCount > 0 then
+            local rem = c.mailExpiry and (c.mailExpiry - now) or nil
+            local when = rem and (rem <= 0 and " (the earliest has expired)"
+                or (" (earliest expires in " .. Duration(rem) .. ")")) or ""
+            GameTooltip:AddLine(format("Mail: %d%s", c.mailCount, when), 1, 0.8, 0.4)
+        end
+        local locks = ActiveLockouts(c, now)
+        if #locks > 0 then
+            GameTooltip:AddLine(" ")
+            GameTooltip:AddLine("Raid Lockouts:", 1, 0.82, 0)
+            for _, l in ipairs(locks) do
+                GameTooltip:AddLine(format("  %s, resets in %s", l.name, Duration(l.resetAt - now)), 0.9, 0.9, 0.9)
+            end
+        end
+        local hasCD = false
+        for name, readyAt in pairs(c.cds or {}) do
+            if not hasCD then
+                GameTooltip:AddLine(" ")
+                GameTooltip:AddLine("Profession Cooldowns:", 1, 0.82, 0)
+                hasCD = true
+            end
+            local rem = readyAt - now
+            if rem <= 0 then
+                GameTooltip:AddLine("  " .. name .. ": READY", 0.25, 1, 0.25)
+            else
+                GameTooltip:AddLine("  " .. name .. ": " .. Duration(rem), 0.9, 0.9, 0.9)
+            end
+        end
+        GameTooltip:Show()
+    end)
+    row:SetScript("OnLeave", function(self)
+        self.hover:Hide()
+        GameTooltip:Hide()
+    end)
+    return row
+end
+
+-- The title bar's count and gold, for each amount the gold rolls through.
+local function TotalText(copper, count)
+    return format("%d %s  ·  Total: %s", count, count == 1 and "character" or "characters", ns.Money(copper))
+end
+
+function M:RefreshUI()
+    if not win then return end
+    -- Just opened, the gold is written as it is; while it's up, gold that changes rolls to its new sum.
+    local instant = win.rollInstant
+    win.rollInstant = nil
+    local now = time()
+    -- Nil until the game can name the realm: everything is shown rather than nothing, since nothing would match "".
+    local myRealm = GetRealmName()
+    if type(myRealm) ~= "string" or myRealm == "" then myRealm = nil end
+    local p = self.db.profile
+    -- A record saved under a first name alone (before this addon read surnames) is one of your characters with
+    -- that first name. Once that character has a record of its own it stands for them, and the old one would be
+    -- a second row with the same gold counted again: it is left out while a fuller record could be it.
+    local chars = self.db.global.chars
+    local replaced = {}
+    for key, c in pairs(chars) do
+        local name = c.name or key:match("^.*%-(.+)$") or key
+        if not name:find(" ", 1, true) then
+            for _, other in pairs(chars) do
+                -- On the same realm: full names are unique across the region, so a character of that name on
+                -- another realm is somebody else and says nothing about this record. A record from before the
+                -- realm was known has none, and belongs to whichever character of that name was saved first.
+                local same = other ~= c and (not c.realm or c.realm == "" or other.realm == c.realm)
+                local full = same and other.name
+                if full and full:sub(1, #name + 1) == name .. " " then replaced[c] = true; break end
+            end
+        end
+    end
+    local list, totalGold = {}, 0
+    for _, c in pairs(chars) do
+        if not replaced[c] and (not p.thisRealmOnly or not myRealm or c.realm == myRealm) then
+            list[#list + 1] = c
+            totalGold = totalGold + (c.money or 0)
+        end
+    end
+    local sortBy = p.sortBy or "gold"
+    table.sort(list, function(a, b)
+        if sortBy == "level" then
+            if (a.level or 0) ~= (b.level or 0) then return (a.level or 0) > (b.level or 0) end
+        elseif sortBy == "rested" then
+            local ra, rb = ProjectedRestedPct(a, now), ProjectedRestedPct(b, now)
+            if ra ~= rb then return ra > rb end
+        elseif sortBy == "name" then
+            return (a.name or "") < (b.name or "")
+        else
+            if (a.money or 0) ~= (b.money or 0) then return (a.money or 0) > (b.money or 0) end
+        end
+        return (a.name or "") < (b.name or "")
+    end)
+
+    W.Roll(win.total, totalGold, TotalText, #list, instant)
+    local warnSec = (p.mailWarnDays or 5) * 86400
+
+    for i, c in ipairs(list) do
+        local row = win.rows[i]
+        if not row then
+            row = CreateRow(win.scroll.child, i)
+            win.rows[i] = row
+        end
+        row.data = c
+        -- A row now showing another character (the order changed) writes its gold as it is.
+        local same = row.charKey == c.key
+        row.charKey = c.key
+
+        row.name:SetText(format("%s%s|r  |cff888888Lv %d|r", ns.ClassCode(c.class), c.name or "?", c.level or 0))
+        row.zone:SetText(c.zone or "")
+        W.Roll(row.gold, c.money or 0, ns.Money, nil, instant or not same)
+
+        if (c.level or 0) >= MAX_LEVEL then
+            row.rest:SetText("|cff666666Max|r")
+        else
+            local pct = ProjectedRestedPct(c, now)
+            if pct >= 149.5 then
+                row.rest:SetText("|cff44ff66150% MAX|r")
+            else
+                row.rest:SetText(format("|cff66bbff%.0f%%|r", pct))
+            end
+        end
+
+        if (c.mailCount or 0) > 0 then
+            local rem = c.mailExpiry and (c.mailExpiry - now) or nil
+            if rem and rem <= warnSec then
+                row.mail:SetText(format("|cffff6644%d (%s)|r", c.mailCount, rem <= 0 and "EXP" or Duration(rem)))
+            else
+                row.mail:SetText(format("%d mail", c.mailCount))
+            end
+        else
+            row.mail:SetText("")
+        end
+
+        local locks = ActiveLockouts(c, now)
+        local readyCDs, waitCDs = 0, 0
+        for _, readyAt in pairs(c.cds or {}) do
+            if readyAt <= now then readyCDs = readyCDs + 1 else waitCDs = waitCDs + 1 end
+        end
+        local parts = {}
+        if #locks > 0 then parts[#parts + 1] = format("%d raid%s", #locks, #locks == 1 and "" or "s") end
+        if readyCDs > 0 then parts[#parts + 1] = format("|cff44ff66%d CD ready|r", readyCDs)
+        elseif waitCDs > 0 then parts[#parts + 1] = format("%d CD", waitCDs) end
+        row.extra:SetText(table.concat(parts, " · "))
+        row:Show()
+    end
+    for i = #list + 1, #win.rows do win.rows[i]:Hide() end
+    win.scroll:SetContentHeight(max(1, #list * ROW_H))
+end
+
+local function BuildWindow()
+    if win then return win end
+    local f = W.Frame("HST_AltDashboardFrame", "Alt Dashboard", WIN_W, WIN_H, "AltDashboard")
+
+    -- How many characters and their gold, beside the title: the right of the title bar is its buttons'.
+    f.total = W.Text(f.head, "GameFontHighlightSmall", W.C.muted)
+    f.total:SetPoint("LEFT", f.title, "RIGHT", 12, 0)
+    f.total:SetPoint("RIGHT", f.headRightAnchor, "LEFT", -10, 0)
+    f.total:SetWordWrap(false)
+
+    -- The table: a card as the settings window's sections are, round-cornered in a round theme, holding the titles
+    -- over the scrolling rows.
+    local panel = CreateFrame("Frame", nil, f)
+    panel:SetPoint("TOPLEFT", PAD, -TOP)
+    panel:SetPoint("BOTTOMRIGHT", -PAD, PAD)
+    W.Box(panel, W.C.card, W.C.border)
+    f.scroll = W.ScrollArea(panel)
+    -- The titles sit over the rows, between the same edges.
+    local header = CreateFrame("Frame", nil, panel)
+    header:SetHeight(HEADER_H)
+    header:SetPoint("BOTTOMLEFT", f.scroll, "TOPLEFT", 0, 1)
+    header:SetPoint("BOTTOMRIGHT", f.scroll, "TOPRIGHT", 0, 1)
+    LayColumns(header, W.C.muted)
+    for _, column in ipairs(COLUMNS) do header[column.key]:SetText(column.title:upper()) end
+    local rule = W.Fill(panel, W.C.rowDivider, "ARTWORK")
+    rule:SetPoint("TOPLEFT", 1, -(HEADER_H + 1))
+    rule:SetPoint("TOPRIGHT", -1, -(HEADER_H + 1))
+    W.Line(rule)
+    -- The rows keep clear of a round card's corners and meet a square one's rim, as the settings window's rows do.
+    local function PlaceList()
+        local inset = W.theme.round and 4 or 1
+        f.scroll:SetPoint("TOPLEFT", inset, -(HEADER_H + 2))
+        f.scroll:SetPoint("BOTTOMRIGHT", -(inset + SCROLL_GUTTER), inset)
+        f.scroll.child:SetWidth(WIN_W - 2 * PAD - 2 * inset - SCROLL_GUTTER)
+    end
+    PlaceList()
+    W.OnTheme(PlaceList)
+
+    f.rows = {}
+    win = f
+    return f
+end
+
+ns.OnMoneyStyle(function()
+    if win and win:IsShown() then M:RefreshUI() end
+end)
+
+local function OnShow(f)
+    M:RecordBasics()
+    M:RecordCooldowns()
+    M:RecordLockouts()
+    M:RefreshUI()
+end
+
+function M:ToggleWindow(forceShow)
+    local f = BuildWindow()
+    -- Just opened, the gold is written as it is.
+    f.rollInstant = not f:IsShown()
+    W.ToggleFrame(f, OnShow, forceShow)
+end
+
+function M:OnCommand(msg)
+    local cmd = ns.Trim(msg or ""):lower()
+    if cmd == "settings" or cmd == "config" or not self:IsEnabled() then
+        return HST:OpenSettings("AltDashboard")
+    end
+    self:ToggleWindow()
+end
+
+HST.commands.alts = function(rest) M:OnCommand(rest) end
+
+---------------------------------------------------------------------------
+-- Lifecycle
+---------------------------------------------------------------------------
+local EVENTS = {
+    "PLAYER_ENTERING_WORLD", "PLAYER_MONEY", "PLAYER_XP_UPDATE", "UPDATE_EXHAUSTION",
+    "PLAYER_UPDATE_RESTING", "ZONE_CHANGED_NEW_AREA", "MAIL_SHOW", "MAIL_INBOX_UPDATE",
+    "UPDATE_INSTANCE_INFO", "PLAYER_LOGOUT",
+}
+
+ns.Listen(M, EVENTS, function(self, event, initial)
+    local c = cachedEntry
+    if event == "PLAYER_MONEY" and c then
+        c.money = GetMoney()
+    elseif (event == "PLAYER_XP_UPDATE" or event == "UPDATE_EXHAUSTION") and c then
+        c.level, c.xp, c.xpMax = UnitLevel("player"), UnitXP("player"), UnitXPMax("player")
+        c.rested, c.seenAt = GetXPExhaustion() or 0, time()
+    elseif event == "PLAYER_UPDATE_RESTING" and c then
+        c.resting, c.seenAt = IsResting() == true, time()
+    elseif event == "ZONE_CHANGED_NEW_AREA" and c then
+        local z = GetRealZoneText()
+        if z and z ~= "" then c.zone = z end
+    elseif event == "MAIL_SHOW" or event == "MAIL_INBOX_UPDATE" then
+        self:RecordMail()
+    elseif event == "UPDATE_INSTANCE_INFO" then
+        self:RecordLockouts()
+    elseif event == "PLAYER_ENTERING_WORLD" then
+        cachedEntry = self:RecordBasics()
+        self:RecordCooldowns()
+        if RequestRaidInfo then RequestRaidInfo() end
+        if initial then C_Timer.After(4, function() if M:IsEnabled() then M:CheckMailWarnings() end end) end
+    elseif event == "PLAYER_LOGOUT" then
+        -- The last chance to note a cooldown started since the loading screen, which is most of them.
+        cachedEntry = self:RecordBasics()
+        self:RecordCooldowns()
+        return
+    else
+        cachedEntry = self:RecordBasics()
+    end
+    if win and win:IsShown() then self:RefreshUI() end
+end)
+
+function M:OnListen()
+    cachedEntry = self:RecordBasics()
+    self:RecordCooldowns()
+    self:RecordLockouts()
+    if RequestRaidInfo then RequestRaidInfo() end
+end
+
+function M:OnUnlisten()
+    if win then win:Hide() end
+end

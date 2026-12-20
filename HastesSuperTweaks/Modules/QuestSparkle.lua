@@ -49,10 +49,11 @@ end
 local function Read() return ns.ReadCVar(CVAR) end
 local function Write(value) ns.WriteCVar(CVAR, value) end
 
+-- CVars read back as "1" or "1.0" depending on how they were set, so they are compared as numbers (ns.SameCVar).
 -- Turns the option on, keeping (account-wide, as the option is) what it was before this first changed it.
 function Q:Apply()
     local current = Read()
-    if current == nil or current == "1" then return end
+    if current == nil or ns.SameCVar(current, "1") then return end
     local saved = self.db.global
     if saved.before == nil then saved.before = current end
     Write("1")

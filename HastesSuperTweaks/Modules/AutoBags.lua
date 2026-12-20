@@ -14,9 +14,10 @@ ns.AutoBags = B
 ns.Configure(B, { boe = false, announce = true }, function(m)
     local function target() return m.db.profile end
     return ns.OnePage(m.info.name, "settings", "Settings", {
-        boe = ns.Option(target, "toggle", "boe", "Include bind on equip bags", 1, { desc =
-            "Also equips bags that aren't bound yet, after the game asks you to confirm." }),
-        announce = ns.Option(target, "toggle", "announce", "Say what was equipped", 2),
+        boe = ns.Option(target, "toggle", "boe", "Include BoE Bags", 1, { desc =
+            "Also equips bind-on-equip bags that aren't bound yet, after the game asks you to confirm." }),
+        announce = ns.Option(target, "toggle", "announce", "Chat Summary", 2, { desc =
+            "Print in chat when a new bag is equipped." }),
     })
 end)
 
@@ -72,8 +73,8 @@ local function InventorySlot(bag)
     return slot
 end
 local function EquippedBag(bag) return GetInventoryItemID("player", InventorySlot(bag)) end
-local ItemInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
-local ItemInfoInstant = C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
+local ItemInfo = C_Item.GetItemInfo
+local ItemInfoInstant = C_Item.GetItemInfoInstant
 
 -- What items are doesn't change, so each is looked at once: whether it's a plain bag (not a quiver, ammo pouch, soul
 -- bag or profession bag), and how many slots it has.

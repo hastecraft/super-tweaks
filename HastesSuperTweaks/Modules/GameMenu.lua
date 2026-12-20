@@ -14,17 +14,19 @@ ns.GameMenu = M
 ns.Configure(M, {
     move = true, x = false, y = false, scale = 1,
 }, function(m)
-    local function profile() return m.db.profile end
     local function apply() m:Apply() end
-    local function option(kind, key, name, order, extra) return ns.Option(profile, kind, key, name, order, extra, apply) end
+    local profile, option = ns.OptionsFor(m, apply)
     return { name = m.info.name, type = "group", args = {
         general = { type = "group", name = "General", order = 1, args = {
             settings = ns.Section("Settings", 1, {
                 move = option("toggle", "move", "Drag to move", 1,
                     { desc = "Drag the Game Menu by its header or any empty spot." }),
                 scale = option("range", "scale", "Scale", 2, { min = 0.5, max = 1.5, step = 0.05, isPercent = true }),
-                reset = { type = "execute", name = "Reset position", order = 3,
-                    func = function() local p = m.db.profile; p.x, p.y = false, false; m:Apply() end },
+                reset = ns.ResetPositionOption(3, function()
+                    local p = profile()
+                    p.x, p.y = false, false
+                    apply()
+                end),
             }),
         } },
     } }
@@ -186,8 +188,8 @@ function M:Apply()
     if f and f:IsShown() then self:Place() end
 end
 
-function M:OnListen() self:Apply() end
-function M:OnUnlisten()
+function M:OnEnable() self:Apply() end
+function M:OnDisable()
     local f = Menu()
     if self.waiter then
         self.waiter:UnregisterEvent("PLAYER_REGEN_ENABLED")

@@ -9,9 +9,9 @@ local C = W.C
 local P = { pages = {}, nav = {}, rows = {}, results = {}, headers = {}, tabs = {}, chips = {}, stages = {}, lives = {} }
 HST.settingsPanel = P
 
-local TITLE, SIDEBAR, PAD, GAP, CARD_PAD = 44, 216, 16, 12, 14
-local NAV_ROW, MODULE_ROW, RESULT_ROW = 24, 46, 40
-local MIN_W, MIN_H, DEFAULT_W, DEFAULT_H = 820, 480, 1000, 640
+local TITLE, FOOTER, SIDEBAR, PAD, GAP, CARD_PAD = 40, 42, 216, 16, 16, 12
+local NAV_ROW, MODULE_ROW, RESULT_ROW = 30, 46, 40
+local MIN_W, MIN_H, DEFAULT_W, DEFAULT_H = 860, 500, 1140, 680
 -- The sidebar can be dragged between these widths (SIDEBAR is its default), as far as the main area keeps the width it
 -- has in the smallest window.
 local SIDEBAR_LEAST, SIDEBAR_MOST = 170, 400
@@ -20,8 +20,8 @@ local ESSENTIALS = "essentials"
 -- The overview's details pane, a share of the main area within these widths.
 local DETAIL_LEAST, DETAIL_MOST = 240, 300
 local MIN_SCALE, MAX_SCALE = 0.6, 1.5
--- Settings content at least this wide shows its cards in two columns.
-local TWO_COLUMNS = 820
+-- Settings sections at least this wide lay out eligible controls in a clean 2-column striped grid.
+local TWO_COL_INNER = 520
 -- Room right of a scroll area for its thumb.
 local SCROLLBAR = 12
 -- The live preview: beside the settings, or above them for wide previews (a share of the window between these sizes).
@@ -40,8 +40,6 @@ local function State()
         state = {}
         global.window = state
     end
-    -- Forgets which sidebar categories were open: the sidebar no longer lists each category's tweaks.
-    state.expanded = nil
     return state
 end
 
@@ -389,65 +387,6 @@ function Build.description(parent, o, chain, info)
     return c
 end
 
--- A table of slash commands (o.list: { command, what it does }), commands in the accent color, under o.name when
--- there is one. The descriptions start just past the longest command.
-local COMMAND_ROW = 24
-function Build.commands(parent, o, chain, info)
-    local c = CreateFrame("Frame", nil, parent)
-    local name = Resolve(o.name, info)
-    local head = (name and name ~= "") and 26 or 0
-    if head > 0 then
-        local title = W.Text(c, "GameFontNormal", C.text)
-        title:SetPoint("TOPLEFT", 2, -6)
-        title:SetText(name)
-    end
-    local box = CreateFrame("Frame", nil, c)
-    box:SetPoint("TOPLEFT", 0, -head)
-    box:SetPoint("TOPRIGHT", 0, -head)
-    box:SetHeight(#o.list * COMMAND_ROW + 2)
-    W.Box(box, C.field, C.border, INNER)
-    local tops, widest = {}, 0
-    c.texts = {}
-    -- Every other row striped, clear of a round box's corners.
-    local stripes = {}
-    local function placeStripes()
-        local x = W.theme.round and INNER.radius or 1
-        for _, stripe in ipairs(stripes) do
-            stripe:SetPoint("TOPLEFT", x, -stripe.top)
-            stripe:SetPoint("TOPRIGHT", -x, -stripe.top)
-        end
-    end
-    for i, entry in ipairs(o.list) do
-        local top = 1 + (i - 1) * COMMAND_ROW
-        if i % 2 == 0 then
-            local stripe = W.Fill(box, C.hover, "BACKGROUND", 1)
-            stripe.top = top
-            stripe:SetHeight(COMMAND_ROW)
-            stripes[#stripes + 1] = stripe
-        end
-        local command = W.Text(box, "GameFontNormal", C.accent)
-        command:SetPoint("LEFT", box, "TOPLEFT", 12, -top - COMMAND_ROW / 2)
-        command:SetText(entry[1])
-        widest = math.max(widest, command:GetStringWidth())
-        local text = W.Text(box, "GameFontHighlight", C.body)
-        text:SetWordWrap(false)
-        text:SetText(entry[2])
-        tops[i], c.texts[i] = top, text
-    end
-    local column = 12 + math.ceil(widest) + 18
-    for i, text in ipairs(c.texts) do
-        text:SetPoint("LEFT", box, "TOPLEFT", column, -tops[i] - COMMAND_ROW / 2)
-    end
-    placeStripes()
-    if #stripes > 0 then W.OnTheme(placeStripes) end
-    function c:Refresh() end
-    function c:Layout(width)
-        for _, text in ipairs(self.texts) do text:SetWidth(width - column - 12) end
-        return head + #o.list * COMMAND_ROW + 8
-    end
-    return c
-end
-
 ---------------------------------------------------------------------------
 -- Patch notes (PatchNotes.lua): each release as a box that folds open, and the
 -- New Patch Dot switch for the page header.
@@ -473,7 +412,7 @@ local function LinkNote(b, note, module, lit)
     end)
     b:SetScript("OnEnter", function(self)
         lit(self, true)
-        W.ShowTooltip(self, module.info.name)
+        W.ShowTooltip(self, module.info.name, nil, "ABOVE")
     end)
     b:SetScript("OnLeave", function(self)
         lit(self, false)
@@ -645,7 +584,7 @@ function Build.release(parent, o)
     head.version:SetText("Version " .. release.version)
     if index == 1 then
         local tag = CreateFrame("Frame", nil, head)
-        W.Outline(tag, nil, C.tagRim, C.tagFill)
+        W.Outline(tag, 4, C.tagRim, C.tagFill)
         local label = W.Text(tag, "GameFontNormalSmall", C.accent, "CENTER")
         label:SetPoint("CENTER", 0, 0)
         label:SetText("Latest")
@@ -783,8 +722,7 @@ end
 -- columns as fit the width.
 local ITEM_SLOT, ITEM_GAP = 30, 4
 local function ItemIcon(itemID)
-    local get = C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
-    local icon = get and select(5, get(itemID))
+    local icon = select(5, C_Item.GetItemInfoInstant(itemID))
     return icon or "Interface\\Icons\\INV_Misc_QuestionMark"
 end
 function Build.items(parent, o, chain, info, gate)
@@ -1027,23 +965,48 @@ function Build.theme(parent, o, chain, info)
     for _, theme in pairs(W.THEMES) do themes[#themes + 1] = theme end
     table.sort(themes, function(a, b) return a.order < b.order end)
     c.tiles = {}
+    -- The bar across the chosen tile's top sits inside the tile's rounded corners; another theme rounds them by a
+    -- different amount, so it is placed again whenever one is painted.
+    local function placeTop(tile)
+        local inset = W.Corner()
+        if tile.topInset == inset then return end
+        tile.topInset = inset
+        tile.accentTop:ClearAllPoints()
+        tile.accentTop:SetPoint("TOPLEFT", inset, -1)
+        tile.accentTop:SetPoint("TOPRIGHT", -inset, -1)
+    end
     local function paint(tile)
+        placeTop(tile)
         local chosen, lit = tile.theme.key == c.value, tile:IsMouseOver()
         tile.box:SetRim(chosen and C.accent or lit and C.line or C.border)
         W.Paint(tile.name, (chosen or lit) and C.bright or C.text)
-        tile.check:SetShown(chosen)
+        tile.accentTop:SetShown(chosen)
+        tile.badge:SetShown(chosen)
     end
     for i, theme in ipairs(themes) do
         local tile = CreateFrame("Button", nil, c)
         tile.theme = theme
         tile.box = W.Box(tile, C.well, C.border)
+        tile.accentTop = W.Fill(tile, C.accent, "OVERLAY")
+        -- The bar sits inside the tile's rounded corners, which another theme rounds differently (placeTop).
+        tile.accentTop:SetHeight(2)
+        tile.accentTop:Hide()
         tile.sketch = ThemeSketch(tile, theme)
         tile.sketch:SetPoint("TOPLEFT", TILE_PAD, -TILE_PAD)
+        local badge = CreateFrame("Frame", nil, tile)
+        badge:SetPoint("BOTTOMRIGHT", -TILE_PAD, TILE_PAD + 1)
+        W.Outline(badge, 4, C.tagRim, C.tagFill)
+        local blbl = W.Text(badge, "GameFontNormalSmall", C.accent, "CENTER")
+        blbl:SetPoint("CENTER")
+        blbl:SetText("IN USE")
+        badge:SetSize(math.max(46, math.floor((blbl:GetStringWidth() or 34) + 14)), 16)
+        badge:Hide()
+        tile.badge = badge
         tile.name = W.Text(tile, "GameFontHighlight", C.text)
-        tile.name:SetPoint("BOTTOMLEFT", TILE_PAD + 2, TILE_PAD + 2)
+        tile.name:SetPoint("BOTTOMLEFT", TILE_PAD + 2, TILE_PAD + 3)
+        tile.name:SetPoint("RIGHT", badge, "LEFT", -6, 0)
+        tile.name:SetWordWrap(false)
         tile.name:SetText(theme.name)
-        tile.check = W.Dot(tile, 6, C.accent)
-        tile.check:SetPoint("BOTTOMRIGHT", -TILE_PAD - 4, TILE_PAD + 6)
         tile:SetScript("OnEnter", paint)
         tile:SetScript("OnLeave", paint)
         tile:SetScript("OnClick", function(self)
@@ -1087,24 +1050,11 @@ function Build.theme(parent, o, chain, info)
 end
 
 -- The game can't open web pages, so a link opens a popup with the address selected for copying.
-StaticPopupDialogs.HASTES_SUPER_TWEAKS_LINK = {
-    text = "%s\n\nPress Ctrl+C to copy the link.", button1 = CLOSE or "Close",
-    -- The popups share one edit box, and another popup's limit (a profile name's 50) stays on it.
-    hasEditBox = true, editBoxWidth = 280, maxLetters = 0,
-    OnShow = function(popup, url)
-        local box = popup.editBox or popup.EditBox
-        box:SetText(url); box:HighlightText(); box:SetFocus()
-    end,
-    -- Keeps the link from being edited. Hiding the popup clears its box, which is shared by every popup: that's let be.
-    EditBoxOnTextChanged = function(box, url)
-        if box:IsVisible() and box:GetText() ~= url then box:SetText(url); box:HighlightText() end
-    end,
-    EditBoxOnEnterPressed = function(box) box:GetParent():Hide() end,
-    EditBoxOnEscapePressed = function(box) box:GetParent():Hide() end,
-    timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
-}
+ns.CopyPopup("HASTES_SUPER_TWEAKS_LINK", "%s\n\nPress Ctrl+C to copy the link.").editBoxWidth = 280
 
--- Buttons side by side, wrapping onto more lines when they don't fit.
+-- Buttons side by side, wrapping onto more lines when they don't fit. Its rule only separates the buttons from a row
+-- above them, never from the top of a card or from a subheading of their own; which row that is can change as rows
+-- are hidden, so the card decides it as it lays out (LayoutCard).
 local function ButtonBar(parent)
     local bar = CreateFrame("Frame", nil, parent)
     bar.buttons = {}
@@ -1140,7 +1090,7 @@ end
 -- Pages: paragraphs, and sections (inline groups) as cards; loose settings
 -- share an untitled card. Cards sit in one column, or two on a wide page when there are two or more side by side.
 ---------------------------------------------------------------------------
-local FULL = { description = true, commands = true, items = true, release = true }
+local FULL = { description = true, items = true, release = true, aboutHero = true, aboutPerformance = true }
 
 -- What's on a page, for its link on the Essentials page: its sections and sub-pages, by name.
 local function PageSummary(group)
@@ -1166,12 +1116,13 @@ function P:BuildPage(group, gate, essentials)
         page.hiders[#page.hiders + 1] = region
     end
     local function add(card, key, o, path, info)
+        local host = card.body or card
         local last = card.rows[#card.rows]
-        local parent = o.type == "execute" and (last and last.buttons and last or ButtonBar(card)) or card
+        local parent = o.type == "execute" and (last and last.buttons and last or ButtonBar(host)) or host
         local c = Build[o.type](parent, o, path, info, gate)
         c.key = key
         page.controls[#page.controls + 1] = c
-        if parent ~= card then
+        if parent ~= host then
             if parent ~= last then
                 card.rows[#card.rows + 1] = parent
                 hider(parent, path, info)
@@ -1183,6 +1134,7 @@ function P:BuildPage(group, gate, essentials)
         end
     end
     local function fill(card, args, chain)
+        local host = card.body or card
         for _, entry in ipairs(Sorted(args)) do
             local o = entry.option
             local info, path = { option = o, key = entry.key }, Extend(chain, o)
@@ -1190,7 +1142,7 @@ function P:BuildPage(group, gate, essentials)
                 -- left out
             elseif o.type == "group" then
                 if o.inline then
-                    local heading = Subheading(card, Resolve(o.name, info))
+                    local heading = Subheading(host, Resolve(o.name, info))
                     card.rows[#card.rows + 1] = heading
                     hider(heading, path, info)
                     fill(card, o.args, path)
@@ -1217,7 +1169,7 @@ function P:BuildPage(group, gate, essentials)
         more.rows, more.isCard = {}, true
         page.blocks[2] = more
         for _, entry in ipairs(Pages(group)) do
-            local row = W.LinkRow(more)
+            local row = W.LinkRow(more.body or more)
             W.SetTexts(row, Resolve(entry.option.name, {}), PageSummary(entry.option))
             row.onClick = function() self:OpenModule(self.openModule, { entry.key }) end
             more.rows[#more.rows + 1] = row
@@ -1256,76 +1208,183 @@ function P:BuildPage(group, gate, essentials)
     return page
 end
 
--- Places a card's rows for its width; returns its height. top: the card's top in the page, kept on its rows (for
--- scrolling to one).
+-- Pooled alternating row-stripe texture owned by the section body (never by individual rows, so hidden rows never
+-- corrupt stripe parity).
+local function GetStripe(card, index)
+    card.stripes = card.stripes or {}
+    local s = card.stripes[index]
+    if not s then
+        s = W.Fill(card.body or card, C.rowOdd, "BACKGROUND", 2)
+        card.stripes[index] = s
+    end
+    return s
+end
+
+-- Pooled 1px vertical center divider owned by the section body for each contiguous 2-column run.
+local function GetVDivider(card, index)
+    card.vDividers = card.vDividers or {}
+    local d = card.vDividers[index]
+    if not d then
+        d = W.Fill(card.body or card, C.rowDivider, "ARTWORK", 1)
+        W.Line(d, true)
+        card.vDividers[index] = d
+    end
+    return d
+end
+
+-- Hoisted layout state & helpers for LayoutCard (zero closures allocated per resize-drag frame).
+local LC = {}
+
+local function LC_DrawStripe(bandTop, bandH)
+    LC.band = LC.band + 1
+    if LC.band % 2 == 1 then
+        LC.stripeN = LC.stripeN + 1
+        local s = GetStripe(LC.card, LC.stripeN)
+        s:ClearAllPoints()
+        s:SetPoint("TOPLEFT", LC.body, "TOPLEFT", LC.padX, -bandTop)
+        s:SetPoint("TOPRIGHT", LC.body, "TOPRIGHT", -LC.padX, -bandTop)
+        s:SetHeight(bandH)
+        s:Show()
+    end
+end
+
+local function LC_FlushRun()
+    if LC.runTop and LC.runBottom and LC.runBottom > LC.runTop then
+        LC.vDivN = LC.vDivN + 1
+        local d = GetVDivider(LC.card, LC.vDivN)
+        d:ClearAllPoints()
+        d:SetPoint("TOPLEFT", LC.body, "TOPLEFT", LC.padX + LC.leftW, -LC.runTop)
+        d:SetHeight(LC.runBottom - LC.runTop)
+        d:Show()
+    end
+    LC.runTop, LC.runBottom = nil, nil
+end
+
+local function LC_FlushPending()
+    local row = LC.pendingLeft
+    if not row then return end
+    LC.pendingLeft = nil
+    row.inGrid = true
+    local h = row:Layout(LC.leftW)
+    row:ClearAllPoints()
+    row:SetPoint("TOPLEFT", LC.body, "TOPLEFT", LC.padX, -LC.y)
+    row:SetSize(LC.leftW, h)
+    row.top = LC.top + LC.headOffset + LC.y
+    LC_DrawStripe(LC.y, h)
+    if LC.twoCol then
+        LC.runTop = LC.runTop or LC.y
+        LC.runBottom = LC.y + h
+    end
+    LC.y = LC.y + h
+end
+
+-- Places a section's rows in a clean 2-column striped grid when wide enough (gracefully collapsing to 1 column on
+-- narrow panes). The section owns the alternating band stripes and 1px center divider; rows hide their per-row
+-- horizontal lines so the surface stays quiet and scannable.
 local function LayoutCard(card, width, top)
-    local inner = width - CARD_PAD * 2
-    local y = card.title and 34 or 8
+    local body = card.body or card
+    local headOffset = card.title and 22 or 0
+    local padX = W.theme.round and 4 or 1
+    local bodyW = math.max(40, width - padX * 2)
+    local twoCol = bodyW >= TWO_COL_INNER
+    local leftW = twoCol and math.floor((bodyW - 1) / 2) or bodyW
+    local rightW = twoCol and (bodyW - leftW - 1) or bodyW
+
+    LC.card, LC.body, LC.top, LC.headOffset = card, body, top, headOffset
+    LC.padX, LC.twoCol, LC.leftW = padX, twoCol, leftW
+    LC.y, LC.band, LC.stripeN, LC.vDivN = 4, 0, 0, 0
+    LC.runTop, LC.runBottom, LC.pendingLeft = nil, nil, nil
+
+    -- The last row drawn, so a button bar's rule only shows with something above it to separate from.
     local previous
     for _, row in ipairs(card.rows) do
-        -- A row hidden for now takes no room.
         if row.hiddenWhen then row:SetShown(not row.hiddenNow) end
         if not row.hiddenNow then
-            row:ClearAllPoints()
-            row:SetPoint("TOPLEFT", CARD_PAD, -y)
-            row:SetWidth(inner)
-            local height = row:Layout(inner)
-            row:SetHeight(height)
-            row.top = top + y
-            if row.buttons then for _, b in ipairs(row.buttons) do b.top = top + y + b.barY end end
-            if row.divider then row.divider:SetShown(previous ~= nil and not previous.noDivider) end
+            if row.divider and row.buttons then
+                row.divider:SetShown(previous ~= nil and not previous.noDivider)
+            end
             previous = row
-            y = y + height
+            local canPair = twoCol and row.gridCell and not (row.option and row.option.width == "full")
+            if canPair then
+                if not LC.pendingLeft then
+                    LC.pendingLeft = row
+                else
+                    local left = LC.pendingLeft
+                    LC.pendingLeft = nil
+                    left.inGrid, row.inGrid = true, true
+                    local lh = left:Layout(leftW)
+                    local rh = row:Layout(rightW)
+                    local h = math.max(lh, rh)
+                    left:ClearAllPoints()
+                    left:SetPoint("TOPLEFT", body, "TOPLEFT", padX, -LC.y)
+                    left:SetSize(leftW, h)
+                    left.top = top + headOffset + LC.y
+                    row:ClearAllPoints()
+                    row:SetPoint("TOPLEFT", body, "TOPLEFT", padX + leftW + 1, -LC.y)
+                    row:SetSize(rightW, h)
+                    row.top = top + headOffset + LC.y
+                    LC_DrawStripe(LC.y, h)
+                    LC.runTop = LC.runTop or LC.y
+                    LC.runBottom = LC.y + h
+                    LC.y = LC.y + h
+                end
+            else
+                LC_FlushPending()
+                LC_FlushRun()
+                row.inGrid = row.gridCell and true or false
+                local padFull = row.gridCell and 0 or 12
+                local availW = math.max(40, bodyW - padFull * 2)
+                row:ClearAllPoints()
+                row:SetPoint("TOPLEFT", body, "TOPLEFT", padX + padFull, -LC.y)
+                row:SetWidth(availW)
+                local h = row:Layout(availW)
+                row:SetHeight(h)
+                row.top = top + headOffset + LC.y
+                if row.buttons then for _, b in ipairs(row.buttons) do b.top = top + headOffset + LC.y + b.barY end end
+                if row.gridCell then LC_DrawStripe(LC.y, h) end
+                LC.y = LC.y + h
+            end
         end
     end
-    card:SetSize(width, y + 8)
-    return y + 8
+    LC_FlushPending()
+    LC_FlushRun()
+
+    if card.stripes then
+        for i = LC.stripeN + 1, #card.stripes do card.stripes[i]:Hide() end
+    end
+    if card.vDividers then
+        for i = LC.vDivN + 1, #card.vDividers do card.vDividers[i]:Hide() end
+    end
+
+    local totalH = headOffset + LC.y + 4
+    card:SetSize(width, totalH)
+    LC.card, LC.body = nil, nil
+    return totalH
 end
 
--- The next block shown from blocks[i] on, when it's a card: its index. Blocks hidden for now are passed over.
-local function NextCard(blocks, i)
-    while blocks[i] and blocks[i].hiddenNow do i = i + 1 end
-    return blocks[i] and blocks[i].isCard and i or nil
-end
-
+-- Unified full-width section stacking (every section uses internal 2-column rows when wide enough).
 function P:LayoutPage(page, width)
     if page.width == width then return end
     page.width = width
-    local wide = width >= TWO_COLUMNS
-    local blocks = page.blocks
-    local columns, columnWidth, previous
-    local tops = { 0, 0 }
-    for b, block in ipairs(blocks) do
-        -- A block hidden for now takes no room.
+    local y = 0
+    for _, block in ipairs(page.blocks) do
         if block.hiddenWhen then block:SetShown(not block.hiddenNow) end
         if not block.hiddenNow then
             block:ClearAllPoints()
-            -- Each run of cards between full-width blocks: two columns on a wide page, but only with two cards to
-            -- fill them.
-            if block.isCard and not (previous and previous.isCard) then
-                local count, i = 1, NextCard(blocks, b + 1)
-                while i do count, i = count + 1, NextCard(blocks, i + 1) end
-                columns = (wide and count > 1) and 2 or 1
-                columnWidth = columns == 2 and math.floor((width - GAP) / 2) or width
-            end
-            previous = block
+            block:SetPoint("TOPLEFT", 0, -y)
+            block.top = y
+            local height
             if block.isCard then
-                local i = (columns == 2 and tops[2] < tops[1]) and 2 or 1
-                block:SetPoint("TOPLEFT", (i - 1) * (columnWidth + GAP), -tops[i])
-                block.top = tops[i]
-                tops[i] = tops[i] + LayoutCard(block, columnWidth, tops[i]) + GAP
+                height = LayoutCard(block, width, y)
             else
-                local top = math.max(tops[1], tops[2])
-                block:SetPoint("TOPLEFT", 0, -top)
                 block:SetWidth(width)
-                local height = block:Layout(width)
+                height = block:Layout(width)
                 block:SetHeight(height)
-                block.top = top
-                tops[1], tops[2] = top + height + GAP, top + height + GAP
             end
+            y = y + height + GAP
         end
     end
-    page.height = math.max(tops[1], tops[2])
+    page.height = math.max(0, y - GAP)
     page.content:SetSize(width, math.max(1, page.height))
 end
 
@@ -1357,29 +1416,26 @@ function P:StopFlash()
     local control = self.flashing
     if not control then return end
     self.flashing = nil
+    W.CancelTween(control.flash, "flash", false)
     control.flash:Hide()
-    control:SetScript("OnUpdate", nil)
 end
+
+-- The highlight holds while its value is above 1, then fades with it.
+local function StepFlash(flash, value) flash:SetAlpha(value < 1 and value or 1) end
+local function FlashDone() P:StopFlash() end
 
 function P:Flash(control)
     self:StopFlash()
     self.flashing = control
     if not control.flash then
         control.flash = W.Fill(control, C.selected, "BACKGROUND")
-        control.flash:SetPoint("TOPLEFT", -6, 2)
-        control.flash:SetPoint("BOTTOMRIGHT", 6, -2)
+        -- The row's own width, as its hover light is: the card's rim is only a few units away now.
+        control.flash:SetPoint("TOPLEFT", 0, 2)
+        control.flash:SetPoint("BOTTOMRIGHT", 0, -2)
     end
     control.flash:SetAlpha(1)
     control.flash:Show()
-    local elapsed = 0
-    control:SetScript("OnUpdate", function(self, delta)
-        elapsed = elapsed + delta
-        if elapsed > 1.5 then
-            P:StopFlash()
-        elseif elapsed > 0.6 then
-            self.flash:SetAlpha(1 - (elapsed - 0.6) / 0.9)
-        end
-    end)
+    W.Tween(control.flash, "flash", 2.2, 0, 1.5, StepFlash, FlashDone)
 end
 
 ---------------------------------------------------------------------------
@@ -1408,12 +1464,12 @@ local function TextButton(parent, text, font)
     return b
 end
 
--- A small pill button: the list filters, sub-page tabs, Profiles and About. The selected one is tinted and rimmed
--- with the accent.
+-- A small button: the list filters, sub-page tabs, Profiles and About. Its corners are rounded as every other
+-- button's are (5 units), not a pill. The selected one is tinted and rimmed with the accent.
 local function Chip(parent, text)
     local b = CreateFrame("Button", nil, parent)
     b:SetHeight(22)
-    b.SetBorderColor, b.SetFill = W.Outline(b, nil, C.border, C.pane)
+    b.SetBorderColor, b.SetFill = W.Outline(b, 5, C.btnRim, C.pane)
     b.label = W.Text(b, "GameFontNormalSmall", C.text, "CENTER")
     b.label:SetPoint("CENTER")
     b.label:SetText(text)
@@ -1423,12 +1479,18 @@ local function Chip(parent, text)
     end
     function b:SetSelected(selected)
         self.isSelected = selected
-        self.SetFill(selected and C.selectedFill or C.pane)
-        self.SetBorderColor(selected and C.accent or C.border)
+        self.SetFill(selected and C.accentWash or C.pane)
+        self.SetBorderColor(selected and C.accent or C.btnRim)
         W.Paint(self.label, selected and C.bright or C.text)
     end
-    b:SetScript("OnEnter", function(self) if not self.isSelected then self.SetBorderColor(C.line) end end)
-    b:SetScript("OnLeave", function(self) if not self.isSelected then self.SetBorderColor(C.border) end end)
+    -- Pointing at one lights it as a button lights: a lifted fill and the accent's rim.
+    b:SetScript("OnEnter", function(self)
+        if self.isSelected then return end
+        self.SetFill(C.buttonLit)
+        self.SetBorderColor(C.accent)
+        W.Paint(self.label, C.bright)
+    end)
+    b:SetScript("OnLeave", function(self) if not self.isSelected then self:SetSelected(false) end end)
     b:SetText(text)
     return b
 end
@@ -1463,8 +1525,21 @@ local function PinButton(parent)
     return b
 end
 
+-- The sidebar's active-row glow, in the theme's accent: a gradient where the client draws one, else a flat tint.
+local function PaintNavGlow(tex)
+    local a = C.navGlow
+    if tex.SetGradient and CreateColor then
+        tex:SetColorTexture(1, 1, 1, 1)
+        tex:SetGradient("HORIZONTAL", CreateColor(a[1], a[2], a[3], a[4] or 0.18), CreateColor(a[1], a[2], a[3], 0))
+    else
+        tex:SetColorTexture(a[1], a[2], a[3], (a[4] or 0.18) * 0.6)
+    end
+end
+
 function P:Create()
     local state = State()
+    -- Forgets which sidebar categories were open: the sidebar no longer lists each category's tweaks.
+    state.expanded = nil
     local f = CreateFrame("Frame", "HastesSuperTweaksSettings", UIParent)
     self.frame = f
     f:SetFrameStrata("DIALOG")
@@ -1489,9 +1564,10 @@ function P:Create()
     W.Border(f, C.border)
     self:CreateTitleBar(f)
     self:CreateSidebar(f)
+    self:CreateFooter(f)
     local main = CreateFrame("Frame", nil, f)
     main:SetPoint("TOPLEFT", self.sidebar, "TOPRIGHT")
-    W.Inside(main, f, "BOTTOMRIGHT")
+    main:SetPoint("BOTTOMRIGHT", self.footer, "TOPRIGHT")
     self:CreateOverview(main)
     self:CreatePageView(main)
     -- Resize grip: drag to resize, right-click for the default size.
@@ -1500,8 +1576,8 @@ function P:Create()
     grip:SetPoint("BOTTOMRIGHT", -2, 2)
     -- Above the off overlay (the page view's level + 100, P:CreateOffOverlay), so the window still resizes under it.
     grip:SetFrameLevel(self.pageView:GetFrameLevel() + 110)
-    -- Six dots in the corner (Art/Grip): muted, lit while pointed at, gold while dragging.
-    grip.icon = W.PixelIcon(grip, W.ART .. "Grip", 12, C.header)
+    -- Dots in the corner (Art/Grip): muted, lit while pointed at, gold while dragging.
+    grip.icon = W.PixelIcon(grip, W.ART .. "Grip", 14, C.header)
     grip.icon:SetPoint("BOTTOMRIGHT", -3, 3)
     local function paint()
         W.Paint(grip.icon, self.sizing and C.accent or grip:IsMouseOver() and C.bright or C.header)
@@ -1524,8 +1600,14 @@ function P:Create()
     end)
     grip:SetScript("OnLeave", function(g) paint(); W.HideTooltip(g) end)
     self:CreateSidebarEdge(f, grip:GetFrameLevel())
-    -- A new theme's colors are painted on their own; the sidebar's selected row changes shape too.
-    W.OnTheme(function() if self.mode then self:RefreshNav() end end)
+    -- Single panel-level theme listener: repaints shared nav glow, rounded vs square stripe insets, and theme tile rules.
+    W.OnTheme(function()
+        if self.navActiveGlow then PaintNavGlow(self.navActiveGlow) end
+        if not self.mode then return end
+        self:RefreshNav()
+        for _, pg in pairs(self.pages) do pg.width = nil end
+        if self.mode == "page" then self:LayoutPageView() end
+    end)
     self:ApplyScale(state.scale or 1)
     self:SetSize(state.width or DEFAULT_W, state.height or DEFAULT_H)
     f:ClearAllPoints()
@@ -1606,7 +1688,7 @@ function P:ApplyScale(scale)
         f:ClearAllPoints()
         f:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x * old / scale, y * old / scale)
     end
-    if self.scaleText then self.scaleText.label:SetText(math.floor(scale * 100 + 0.5) .. "%") end
+    if self.scaleCtrl then self.scaleCtrl.Refresh() end
 end
 
 function P:SetScale(scale)
@@ -1614,6 +1696,7 @@ function P:SetScale(scale)
     -- A bigger scale may no longer fit the screen.
     self:SetSize(self.width, self.height)
     self:SavePlace()
+    W.NotifyMainScale()
 end
 
 -- Back to where, how big and how scaled the window first opens; nothing is remembered until it's moved again.
@@ -1625,6 +1708,7 @@ function P:ResetWindow()
     f:SetPoint("CENTER")
     local state = State()
     state.x, state.y, state.width, state.height, state.scale = nil, nil, nil, nil, nil
+    W.NotifyMainScale()
 end
 
 function P:CreateTitleBar(f)
@@ -1639,93 +1723,112 @@ function P:CreateTitleBar(f)
     bar:RegisterForDrag("LeftButton")
     bar:SetScript("OnDragStart", function() f:StartMoving() end)
     bar:SetScript("OnDragStop", function() f:StopMovingOrSizing(); self:SavePlace() end)
-    local logo = W.PixelIcon(bar, W.ART .. "Logo", 24, C.logo)
-    logo:SetPoint("LEFT", PAD - 2, 0)
+    local logo = W.PixelIcon(bar, W.ART .. "Logo", 20, C.logo)
+    logo:SetPoint("LEFT", 12, 0)
     local title = W.Text(bar, "GameFontNormalLarge", C.title)
     title:SetPoint("LEFT", logo, "RIGHT", 8, 0)
     title:SetText("Super Tweaks")
     self.titleText = title
-    -- Close: a pixel-exact X.
-    local close = CreateFrame("Button", nil, bar)
-    close:SetSize(TITLE - 8, TITLE - 8)
+    -- Clean minimal header chrome: Cog (Appearance/Settings) + Close only; Scale lives in the clean footer bar.
+    local close = W.HeadClose(bar)
     close:SetPoint("RIGHT", -4, 0)
-    close.hover = W.Dot(close, TITLE - 8, { 0.8, 0.25, 0.15, 0.25 })
-    close.hover:SetDrawLayer("BACKGROUND")
-    close.hover:SetPoint("CENTER")
-    close.hover:Hide()
-    close.icon = W.CloseIcon(close, 12) -- as big as the cog beside it
     close:SetScript("OnClick", function() f:Hide() end)
-    close:SetScript("OnEnter", function()
-        close.hover:Show()
-        W.Paint(close.icon, C.bright)
-    end)
-    close:SetScript("OnLeave", function()
-        close.hover:Hide()
-        W.Paint(close.icon, C.header)
-    end)
-    -- Settings for the window itself: a cog, lit while its page shows.
-    local cog = CreateFrame("Button", nil, bar)
+    local cog = W.HeadButton(bar, W.ART .. "Cog", "Appearance & Settings", 16)
     self.cog = cog
-    cog:SetSize(TITLE - 8, TITLE - 8)
     cog:SetPoint("RIGHT", close, "LEFT", -2, 0)
-    cog.hover = W.Dot(cog, TITLE - 8, C.hover)
-    cog.hover:SetDrawLayer("BACKGROUND")
-    cog.hover:SetPoint("CENTER")
-    cog.hover:Hide()
-    cog.icon = W.PixelIcon(cog, W.ART .. "Cog", 16, C.header)
-    cog.icon:SetPoint("CENTER")
     cog:SetScript("OnClick", function() W.Play("IG_MAINMENU_OPTION"); self:ShowGeneral() end)
     cog:SetScript("OnEnter", function()
         cog.hovered = true
         self:PaintCog()
-        W.ShowTooltip(cog, "Settings", nil, "ANCHOR_BOTTOM")
+        W.ShowTooltip(cog, "Appearance & Settings", nil, "ANCHOR_BOTTOM")
     end)
     cog:SetScript("OnLeave", function()
         cog.hovered = nil
         self:PaintCog()
         W.HideTooltip(cog)
     end)
-    -- Scale: smaller, the current scale (click for 100%), larger; the mouse wheel over them works too.
-    local larger = TextButton(bar, "+", "GameFontNormalLarge")
-    larger:SetPoint("RIGHT", cog, "LEFT", -8, 0)
-    local text = TextButton(bar, "100%", "GameFontNormalSmall")
-    text:SetWidth(44)
-    text:SetPoint("RIGHT", larger, "LEFT", -2, 0)
-    local smaller = TextButton(bar, "-", "GameFontNormalLarge")
-    smaller:SetPoint("RIGHT", text, "LEFT", -2, 0)
-    self.scaleText = text
-    local tip = "Window scale. Click the percentage for 100%, or use the mouse wheel over it."
-    for _, b in ipairs({ larger, text, smaller }) do
-        b.tipTitle, b.tipText = "Scale", tip
-        b:EnableMouseWheel(true)
-        b:SetScript("OnMouseWheel", function(_, delta) self:SetScale(f:GetScale() + delta * 0.05) end)
-    end
-    larger:SetScript("OnClick", function() self:SetScale(f:GetScale() + 0.05) end)
-    smaller:SetScript("OnClick", function() self:SetScale(f:GetScale() - 0.05) end)
-    text:SetScript("OnClick", function() self:SetScale(1) end)
+end
+
+-- Clean bottom action bar right of the sidebar: Window Scale on the left, Reload UI + Close on the right.
+function P:CreateFooter(f)
+    local foot = CreateFrame("Frame", nil, f)
+    self.footer = foot
+    foot:SetPoint("BOTTOMLEFT", self.sidebar, "BOTTOMRIGHT")
+    W.Inside(foot, f, "BOTTOMRIGHT")
+    foot:SetHeight(FOOTER)
+    W.Fill(foot, C.titlebar):SetAllPoints()
+    local rule = W.Fill(foot, C.border, "BORDER")
+    rule:SetPoint("TOPLEFT"); rule:SetPoint("TOPRIGHT"); W.Line(rule)
+
+    local scaleLbl = W.Text(foot, "GameFontNormalSmall", C.muted)
+    scaleLbl:SetPoint("LEFT", PAD, 0)
+    scaleLbl:SetText("Scale")
+    local scaleAnchor = CreateFrame("Frame", nil, foot)
+    scaleAnchor:SetSize(1, 1)
+    scaleAnchor:SetPoint("LEFT", scaleLbl, "RIGHT", 104, 0)
+    self.scaleCtrl = W.ScaleControl(foot, scaleAnchor, {
+        min = MIN_SCALE, max = MAX_SCALE,
+        tip = "Window scale. Click the percentage for 100%, or use the mouse wheel over it.",
+        get = function() return f:GetScale() end,
+        set = function(s) self:SetScale(s) end,
+        reset = function() self:SetScale(1) end,
+    })
+
+    local closeBtn = W.Button(foot, "Close")
+    closeBtn:Fit(84)
+    closeBtn:SetPoint("RIGHT", -24, 0)
+    closeBtn:SetScript("OnClick", function() f:Hide() end)
+
+    local reloadBtn = W.Button(foot, "Reload UI")
+    reloadBtn:Fit(96)
+    reloadBtn:SetPoint("RIGHT", closeBtn, "LEFT", -8, 0)
+    reloadBtn:SetScript("OnClick", function() ReloadUI() end)
 end
 
 ---------------------------------------------------------------------------
 -- Sidebar: search, then every module by category (categories open and close),
 -- and Profiles and About at the bottom (the version pip sits in the title bar).
 ---------------------------------------------------------------------------
+-- Single shared active-row accent rail + horizontal glow for the sidebar (avoids 2x textures per nav button).
+local function PlaceNavActive(b)
+    local bar, glow = P.navActiveBar, P.navActiveGlow
+    if not bar then
+        local holder = P.navArea and P.navArea.child or b:GetParent()
+        glow = holder:CreateTexture(nil, "BACKGROUND", nil, 2)
+        PaintNavGlow(glow)
+        bar = W.Fill(holder, C.accent, "ARTWORK")
+        bar:SetWidth(3)
+        P.navActiveGlow, P.navActiveBar = glow, bar
+    end
+    if b then
+        glow:ClearAllPoints()
+        glow:SetPoint("TOPLEFT", b, "TOPLEFT", 3, -1)
+        glow:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", -4, 1)
+        glow:Show()
+        bar:ClearAllPoints()
+        bar:SetPoint("TOPLEFT", b, "TOPLEFT", 0, -2)
+        bar:SetPoint("BOTTOMLEFT", b, "BOTTOMLEFT", 0, 2)
+        bar:Show()
+        P.navActiveTarget = b
+    else
+        glow:Hide()
+        bar:Hide()
+        P.navActiveTarget = nil
+    end
+end
+
 local function NavButton(parent)
     local b = CreateFrame("Button", nil, parent)
     b:SetHeight(NAV_ROW)
-    -- Square tints span the row, the selected one with a bar at its left; round ones sit inside it, with no bar.
     b.highlight = W.Tint(b, C.hover, NAV_TINT)
-    b.selected = W.Tint(b, C.selected, NAV_TINT)
-    b.bar = W.Fill(b, C.accent, "ARTWORK")
-    b.bar:SetPoint("TOPLEFT"); b.bar:SetPoint("BOTTOMLEFT"); b.bar:SetWidth(2)
-    b.bar:Hide()
     b.label = W.Text(b, "GameFontNormal", C.text)
     b.label:SetWordWrap(false)
-    b.label:SetPoint("LEFT", 14, 0)
+    b.label:SetPoint("LEFT", 16, 0)
     b.label:SetPoint("RIGHT", -46, 0)
     b.count = W.Badge(b)
     b.count:SetPoint("RIGHT", -8, 0)
     b:SetScript("OnEnter", function(self)
-        self.highlight:Show()
+        if not (self.entry and self.entry.selected == true) then self.highlight:Show() end
         self.labelColor = C.bright
         W.Paint(self.label, C.bright)
     end)
@@ -1737,11 +1840,15 @@ local function NavButton(parent)
     -- Only what changed is set: every navigation paints every row (a theme change repaints the label itself).
     function b:Paint()
         local entry = self.entry
+        local on = entry.selected == true
         local color = entry.selected and C.bright or C.text
         if color ~= self.labelColor then self.labelColor = color; W.Paint(self.label, color) end
-        self.selected:SetShown(entry.selected == true)
-        local bar = entry.selected == true and not W.theme.round
-        if bar ~= self.barShown then self.barShown = bar; self.bar:SetShown(bar) end
+        if on then
+            self.highlight:Hide()
+            if P.navActiveTarget ~= self then PlaceNavActive(self) end
+        elseif P.navActiveTarget == self then
+            PlaceNavActive(nil)
+        end
     end
     return b
 end
@@ -1765,7 +1872,7 @@ function P:CreateSidebar(f)
     local previous
     for _, entry in ipairs({ { kind = "profiles", text = "Profiles" }, { kind = "about", text = "About" } }) do
         local b = Chip(bottom, entry.text)
-        b:SetHeight(20)
+        b:SetHeight(24)
         if previous then b:SetPoint("LEFT", previous, "RIGHT", 4, 0) else b:SetPoint("BOTTOMLEFT", PAD - 4, 0) end
         b.entry = entry
         b:SetScript("OnClick", function() self:NavClick(entry) end)
@@ -2047,7 +2154,7 @@ function P:CreateSearch(sidebar)
     e:SetFontObject("ChatFontNormal")
     e:SetTextInsets(30, 28, 0, 0)
     e:SetAutoFocus(false)
-    e.SetBorderColor = W.Outline(e, nil, C.border, C.field)
+    e.SetBorderColor = W.Outline(e, 5, C.border, C.field)
     local icon = W.PixelIcon(e, W.ART .. "Search", 14, C.header)
     icon:SetPoint("LEFT", 10, 0)
     local placeholder = W.Text(e, "GameFontDisable", C.muted)
@@ -2595,7 +2702,7 @@ function P:ShowExamples(module)
     -- What the pane shows above them, and how many rows fit under that.
     local above = 12 + d.preview:GetHeight() + 14 + d.title:GetStringHeight() + 4 + d.category:GetStringHeight() + 12
         + d.text:GetStringHeight() + (d.status:IsShown() and 12 + d.status:GetStringHeight() or 0)
-    local height = self.height - TITLE - 2 - PAD * 2
+    local height = self.height - TITLE - FOOTER - 2 - PAD * 2
     local fits = math.floor((height - above - 12 - 26 - 12 - 22) / 22)
     local count = math.max(0, math.min(#items, fits))
     local width = self.detailWidth - 24
@@ -2984,6 +3091,10 @@ function P:CreatePageView(main)
     -- Tabs for the pages, chips for a page's sub-pages, and the preview's show/hide.
     header.rule = W.Fill(view, C.border, "BORDER")
     W.Line(header.rule)
+    local tabBar = W.Fill(view, C.accent, "OVERLAY")
+    tabBar:SetHeight(2)
+    tabBar:Hide()
+    self.tabBar = tabBar
     header.previewToggle = TextButton(view, "Hide preview", "GameFontNormalSmall")
     header.previewToggle:SetScript("OnClick", function()
         local state = State()
@@ -3105,7 +3216,7 @@ function P:TabButton(pool, index, chip)
         end
         function b:SetSelected(selected)
             self.isSelected = selected
-            self.line:SetShown(selected)
+            self.line:SetShown(selected and not (P.tabBar and P.tabBar:IsShown()))
             W.Paint(self.label, selected and C.accent or C.text)
         end
         b:SetScript("OnEnter", function(self) if not self.isSelected then W.Paint(self.label, C.bright) end end)
@@ -3126,6 +3237,7 @@ local function FlowButtons(buttons, count, x0, y, width, height, gap)
         local b = buttons[i]
         local w = b:GetWidth()
         if x > x0 and x + w > x0 + width then x, y = x0, y + height + 4 end
+        b.flowX, b.flowY, b.flowW = x, y, w
         b:ClearAllPoints()
         b:SetPoint("TOPLEFT", x, -y)
         b:Show()
@@ -3135,22 +3247,55 @@ local function FlowButtons(buttons, count, x0, y, width, height, gap)
     return y + height
 end
 
+-- Smoothly glides the shared 2px accent underline to the active page tab (snaps across modules, rows, or on first open).
+function P:SyncTabBar(animate)
+    local bar = self.tabBar
+    if not bar then return end
+    local active
+    for i = 1, self.tabCount do
+        local b = self.tabs[i]
+        if b and b.isSelected then active = b; break end
+    end
+    if not (active and active.flowX and active.flowW) then
+        bar:Hide()
+        return
+    end
+    for i = 1, self.tabCount do
+        local b = self.tabs[i]
+        if b and b.line then b.line:Hide() end
+    end
+    local tx, ty, tw = active.flowX + 6, -math.floor(active.flowY + 26 + 0.5), math.max(12, active.flowW - 12)
+    local sameModule = bar._owner == self.openModule
+    bar._owner = self.openModule
+    local wasShown = bar:IsShown()
+    bar:Show()
+    -- Across modules, or onto another line of tabs, it's put there: only a move along the same line glides.
+    W.Glide(bar, "TOPLEFT", tx, ty, tw, animate and sameModule and wasShown, 0.15)
+end
+
 -- Whether a module's settings page shows a preview. info.pagePreview = false keeps its sketch to the tweak list.
 local function HasPagePreview(info)
     return info ~= nil and (info.livePreview ~= nil or (info.preview ~= nil and info.pagePreview ~= false))
 end
 
--- The page view's widths: settings, and the preview (beside them, above them, or none).
+-- The page view's widths: settings, and the preview (above them by default so settings always get the full
+-- 2-column grid, or beside them only when the main canvas is wide enough to keep >= TWO_COL_INNER beside the preview).
 function P:PageGeometry()
     local main = self.width - self.sidebarWidth - 2
     local info = self.pageInfo
     local dock
+    -- The preview takes a share of the canvas, not its smallest width, so whether it fits beside the settings is
+    -- answered by the width it would really leave them: anything less than two columns puts it above instead.
+    local beside = Clamp(math.floor(main * 0.32), SIDE_LEAST, SIDE_MOST)
     if HasPagePreview(info) then
         if State().hidePreview then dock = nil
-        elseif info.previewDock == "top" or main < 640 then dock = "top"
-        else dock = "side" end
+        elseif info.previewDock == "top" then dock = "top"
+        -- A card loses its own padding out of the settings width before it can hold two columns (LayoutCard's padX).
+        elseif main - PAD * 2 - SCROLLBAR - beside - GAP >= TWO_COL_INNER + (W.theme.round and 4 or 1) * 2 then
+            dock = "side"
+        else dock = "top" end
     end
-    local side = dock == "side" and Clamp(math.floor(main * 0.36), SIDE_LEAST, SIDE_MOST) or 0
+    local side = dock == "side" and beside or 0
     local content = main - PAD * 2 - SCROLLBAR - (side > 0 and side + GAP or 0)
     return main, dock, side, content
 end
@@ -3188,8 +3333,10 @@ function P:LayoutPageView()
     local tabsBottom = y
     if self.tabCount > 0 then
         tabsBottom = FlowButtons(self.tabs, self.tabCount, PAD, y, tabWidth, 28, 2)
+        self:SyncTabBar(true)
     else
         for _, tab in ipairs(self.tabs) do tab:Hide() end
+        if self.tabBar then self.tabBar:Hide() end
     end
     if self.tabCount == 0 and toggle:IsShown() then tabsBottom = y + 28 end
     y = tabsBottom
@@ -3210,7 +3357,7 @@ function P:LayoutPageView()
     local area = self.pageArea
     area:ClearAllPoints()
     if dock == "top" then
-        local top = Clamp(math.floor((self.height - TITLE) * 0.25), TOP_LEAST, TOP_MOST)
+        local top = Clamp(math.floor((self.height - TITLE - FOOTER) * 0.25), TOP_LEAST, TOP_MOST)
         live:SetPoint("TOPLEFT", PAD, -y)
         live:SetPoint("TOPRIGHT", -PAD, -y)
         live:SetHeight(top)
@@ -3220,7 +3367,7 @@ function P:LayoutPageView()
         live:SetPoint("TOPRIGHT", -PAD, -y)
         live:SetPoint("BOTTOMRIGHT", -PAD, bottom)
         live:SetWidth(side)
-        live.areaWidth, live.areaHeight = side - 2, self.height - TITLE - 2 - y - bottom - 2
+        live.areaWidth, live.areaHeight = side - 2, self.height - TITLE - FOOTER - 2 - y - bottom - 2
     end
     area:SetPoint("TOPLEFT", PAD, -y)
     area:SetPoint("BOTTOMRIGHT", -PAD - SCROLLBAR - (dock == "side" and side + GAP or 0), bottom)
@@ -3397,10 +3544,12 @@ function P:ShowPage(id, group, gate, focus, essentials)
         page.content:SetPoint("TOPLEFT", 0, 0)
         page.content:Show()
     end
+    local switched = self.page ~= page
     self.page = page
     if page then self:RefreshPage() end
     self:LayoutPageView()
     self.pageArea:ScrollTo(0)
+    if switched and page and page.content then W.FadeIn(page.content, 0.12, 0.35) end
     if page and focus then
         for _, c in ipairs(page.controls) do
             if c.option == focus or c.key == focus then
@@ -3570,26 +3719,384 @@ function P:ShowProfiles()
     self:RefreshNav()
 end
 
-function P:ShowAbout()
+---------------------------------------------------------------------------
+-- About (HST:AboutOptions): the addon at a glance, the newest release's headlines, what the addon costs, and every
+-- command, each opening its tweak's settings.
+---------------------------------------------------------------------------
+local HERO_PAD, HERO_LOGO, FIGURE_H, COMMAND_H = 20, 56, 54, 44
+
+-- Figures side by side, each a value over its label, divided by hairlines. specs: { label, tooltip, onClick }; a figure
+-- with onClick is a button that lights its value. figure:SetValue(text) writes only a change.
+local function Figures(parent, specs)
+    local figures = {}
+    for i, spec in ipairs(specs) do
+        local f = CreateFrame("Button", nil, parent)
+        f:SetHeight(FIGURE_H)
+        f.value = W.Text(f, "GameFontNormalLarge", C.bright)
+        f.value:SetPoint("TOPLEFT", 16, -10)
+        f.value:SetWordWrap(false)
+        f.label = W.Text(f, "GameFontNormalSmall", C.header)
+        f.label:SetPoint("TOPLEFT", f.value, "BOTTOMLEFT", 0, -5)
+        f.label:SetWordWrap(false)
+        f.label:SetText(spec[1]:upper())
+        f.name, f.tip, f.onClick = spec[1], spec[2], spec[3]
+        if i > 1 then
+            f.divider = W.Fill(parent, C.rowDivider, "ARTWORK")
+            W.Line(f.divider, true)
+            f.divider:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -10)
+            f.divider:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 0, 10)
+        end
+        f:SetScript("OnEnter", function(self)
+            if self.onClick then W.Paint(self.value, C.accent) end
+            W.ShowTooltip(self, self.name .. ": " .. (self.shown or ""), self.tip, "ABOVE")
+        end)
+        f:SetScript("OnLeave", function(self)
+            W.Paint(self.value, C.bright)
+            W.HideTooltip(self)
+        end)
+        f:SetScript("OnClick", function(self)
+            if not self.onClick then return end
+            W.Play("IG_CHARACTER_INFO_TAB")
+            self.onClick()
+        end)
+        function f:SetValue(text)
+            if text == self.shown then return end
+            self.shown = text
+            self.value:SetText(text)
+        end
+        figures[i] = f
+    end
+    return figures
+end
+
+-- Places figures in equal shares of a width, from x, y.
+local function PlaceFigures(figures, x, y, width)
+    local count = #figures
+    local share = math.floor(width / count)
+    for i, f in ipairs(figures) do
+        local w = i == count and width - share * (count - 1) or share
+        f:ClearAllPoints()
+        f:SetPoint("TOPLEFT", x + (i - 1) * share, -y)
+        f:SetWidth(w)
+        f.value:SetWidth(w - 32)
+        f.label:SetWidth(w - 32)
+    end
+end
+
+-- The list of tweaks, filtered ("all" or "on").
+local function ShowTweaks(filter)
+    P:ClearSearch()
+    P.filter = filter
+    P:ShowModules()
+    P:RefreshNav()
+end
+
+-- The addon at a glance: its logo, name, version and what it is, how many tweaks are on and the profile, and buttons
+-- for the setup wizard, the patch notes and the web links.
+function Build.aboutHero(parent, o, chain, info)
+    local c = W.Card(parent)
+    -- An accent rule along its top, between a round box's corners.
+    local rule = W.Fill(c, C.accent, "ARTWORK")
+    rule:SetHeight(2)
+    local function placeRule()
+        local x = W.Corner()
+        rule:ClearAllPoints()
+        rule:SetPoint("TOPLEFT", x, -1)
+        rule:SetPoint("TOPRIGHT", -x, -1)
+    end
+    placeRule()
+    W.OnTheme(placeRule)
+    c.logo = W.PixelIcon(c, W.ART .. "Logo", HERO_LOGO, C.logo)
+    c.logo:SetPoint("TOPLEFT", HERO_PAD, -HERO_PAD)
+    c.title = W.Text(c, "GameFontNormalHuge", C.title)
+    c.title:SetPoint("TOPLEFT", c.logo, "TOPRIGHT", 16, -6)
+    c.title:SetWordWrap(false)
+    c.title:SetText(HST.title)
+    c.titleWidth = math.ceil(c.title.GetUnboundedStringWidth and c.title:GetUnboundedStringWidth() or c.title:GetStringWidth())
+    if HST.version ~= "" then
+        local tag = CreateFrame("Frame", nil, c)
+        W.Outline(tag, 4, C.tagRim, C.tagFill)
+        local label = W.Text(tag, "GameFontNormalSmall", C.accent, "CENTER")
+        label:SetPoint("CENTER", 0, 0)
+        label:SetText("Version " .. HST.version)
+        tag:SetSize(math.floor(label:GetStringWidth() + 18), 18)
+        tag:SetPoint("LEFT", c.title, "RIGHT", 10, 0)
+        c.tag = tag
+    end
+    c.tagline = W.Text(c, "GameFontHighlight", C.body)
+    c.tagline:SetPoint("TOPLEFT", c.title, "BOTTOMLEFT", 0, -8)
+    c.tagline:SetSpacing(3)
+    c.tagline:SetText(Resolve(o.name, info) or "")
+    c.band = W.Fill(c, C.rowOdd, "BACKGROUND", 2)
+    c.figures = Figures(c, {
+        { "Tweaks on", "Click to list the tweaks that are on.", function() ShowTweaks("on") end },
+        { "Available", "Tweaks this client can use. Click to list every tweak.", function() ShowTweaks("all") end },
+        { "Profile", "Holds every tweak's settings. Click to manage profiles.", function() P:ShowProfiles() end },
+    })
+    c.buttons = {}
+    local function button(text, style, art, tipTitle, tipText, onClick)
+        local b = W.Button(c, text, style, nil, art)
+        b:Fit(96)
+        b.tipTitle, b.tipText = tipTitle, tipText
+        b:SetScript("OnClick", function()
+            W.Play("IG_MAINMENU_OPTION")
+            onClick()
+        end)
+        c.buttons[#c.buttons + 1] = b
+    end
+    button("Setup wizard", "primary", nil, "Setup wizard", "Replays the setup that opens on your first login. Also /hst welcome.",
+        function() HST:ShowWelcome() end)
+    button("Patch notes", nil, nil, "Patch notes", "Every change, release by release.", function() P:ShowNotes() end)
+    for _, link in ipairs(HST.links) do
+        if link.url ~= "" then
+            button(link.name, nil, link.icon, link.name, link.url,
+                function() StaticPopup_Show("HASTES_SUPER_TWEAKS_LINK", link.name, nil, link.url) end)
+        end
+    end
+    function c:Refresh()
+        local on, total = HST:CountEnabled()
+        self.figures[1]:SetValue(on)
+        self.figures[2]:SetValue(total)
+        self.figures[3]:SetValue(HST.db:GetCurrentProfile())
+    end
+    function c:Layout(width)
+        local textWidth = width - HERO_PAD * 2 - HERO_LOGO - 16
+        local tagWidth = self.tag and self.tag:GetWidth() + 10 or 0
+        self.title:SetWidth(math.max(40, math.min(self.titleWidth, textWidth - tagWidth)))
+        self.tagline:SetWidth(textWidth)
+        local text = 6 + self.title:GetStringHeight() + 8 + self.tagline:GetStringHeight()
+        local y = HERO_PAD + math.max(HERO_LOGO, text) + 18
+        self.band:ClearAllPoints()
+        self.band:SetPoint("TOPLEFT", 1, -y)
+        self.band:SetPoint("TOPRIGHT", -1, -y)
+        self.band:SetHeight(FIGURE_H)
+        PlaceFigures(self.figures, HERO_PAD - 16, y, width - (HERO_PAD - 16) * 2)
+        y = y + FIGURE_H + 16
+        -- The buttons in a row, wrapping onto more when they don't fit.
+        local x = HERO_PAD
+        for _, b in ipairs(self.buttons) do
+            local w = b:GetWidth()
+            if x > HERO_PAD and x + w > width - HERO_PAD then x, y = HERO_PAD, y + W.CONTROL_H + 8 end
+            b:ClearAllPoints()
+            b:SetPoint("TOPLEFT", x, -y)
+            x = x + w + 8
+        end
+        return y + W.CONTROL_H + HERO_PAD
+    end
+    return c
+end
+
+-- The addon's own memory. Measuring it (UpdateAddOnMemoryUsage) walks every loaded addon's memory, which stalls the
+-- game for a moment with large addons loaded, so it's measured only when the figure is clicked. Opening the page
+-- shows the last reading the game has, from this addon or any other, which costs nothing.
+local UpdateMemory = UpdateAddOnMemoryUsage
+local GetMemory = GetAddOnMemoryUsage
+
+local function MemoryText(measure)
+    if not (UpdateMemory and GetMemory) then return "n/a" end
+    if measure then UpdateMemory() end
+    local kb = ns.Number(GetMemory(ADDON))
+    if not kb or kb <= 0 then return measure and "n/a" or "Measure" end
+    if kb >= 1024 then return ("%.1f MB"):format(kb / 1024) end
+    return ("%d KB"):format(kb)
+end
+
+-- What the addon costs: its time per frame (since login, and lately) and its memory, read as the page opens or
+-- refreshes; nothing runs while it shows.
+function Build.aboutPerformance(parent)
+    local c = W.Card(parent, "Performance")
+    local body = c.body
+    c.figures = Figures(body, {
+        { "CPU average", "This addon's time per frame since you logged in, as the game's AddOns list counts it." },
+        { "CPU now", "This addon's time per frame over the last few seconds." },
+        { "Memory", "What this addon holds, as last measured. Click to measure it now: the game pauses for a moment"
+            .. " while it counts every addon's memory.", function() c.figures[3]:SetValue(MemoryText(true)) end },
+    })
+    c.note = W.Text(body, "GameFontHighlightSmall", C.muted)
+    c.note:SetSpacing(2)
+    c.note:SetText("Tweaks that are off cost nothing: no events, hooks or timers. The tweaks that are on do their work"
+        .. " as things happen, not on a timer.")
+    c.rule = W.Fill(body, C.rowDivider, "ARTWORK")
+    W.Line(c.rule)
+    function c:Refresh()
+        local profiler, figures = CpuProfiler(), self.figures
+        if profiler then
+            local metric = Enum.AddOnProfilerMetric
+            figures[1]:SetValue(FormatSmall(profiler.GetAddOnMetric(ADDON, metric.SessionAverageTime), " ms"))
+            figures[2]:SetValue(FormatSmall(profiler.GetAddOnMetric(ADDON, metric.RecentAverageTime), " ms"))
+        else
+            figures[1]:SetValue("n/a")
+            figures[2]:SetValue("n/a")
+        end
+        figures[3]:SetValue(MemoryText(false))
+    end
+    function c:Layout(width)
+        PlaceFigures(self.figures, 0, 4, width)
+        local y = 4 + FIGURE_H + 2
+        self.rule:ClearAllPoints()
+        self.rule:SetPoint("TOPLEFT", 16, -y)
+        self.rule:SetPoint("TOPRIGHT", -16, -y)
+        y = y + 12
+        self.note:ClearAllPoints()
+        self.note:SetPoint("TOPLEFT", 16, -y)
+        self.note:SetWidth(width - 32)
+        return 22 + y + self.note:GetStringHeight() + 14
+    end
+    return c
+end
+
+-- A headline of the newest release (o.note, as the patch notes write one): its title over its text, the title in the
+-- accent for a highlight (o.highlight). One that names a tweak lights up when pointed at and opens its settings.
+function Build.headline(parent, o)
+    local note = o.note
+    local module = NoteModule(note)
+    local c = CreateFrame(module and "Button" or "Frame", nil, parent)
+    c.gridCell = true
+    local title, text = type(note) == "table" and note.title, NoteText(note)
+    local titleColor = o.highlight and C.accent or C.text
+    if title then
+        c.title = W.Text(c, "GameFontHighlight", titleColor)
+        c.title:SetText(title)
+    end
+    if text and text ~= "" then
+        c.text = W.Text(c, "GameFontHighlightSmall", title and C.muted or C.body)
+        c.text:SetSpacing(2)
+        c.text:SetText(text)
+    end
+    if module then
+        c.hover = W.Tint(c, C.hover, TINT, { x = 0 })
+        LinkNote(c, note, module, function(self, on)
+            self.hover:SetShown(on)
+            if self.title then W.Paint(self.title, on and C.bright or titleColor) end
+            if self.text then W.Paint(self.text, on and C.text or (self.title and C.muted or C.body)) end
+        end)
+    end
+    function c:Refresh() end
+    function c:Layout(width)
+        local inner, y = width - 24, 10
+        if self.title then
+            self.title:SetWidth(inner)
+            self.title:SetPoint("TOPLEFT", 12, -y)
+            y = y + self.title:GetStringHeight() + (self.text and 4 or 0)
+        end
+        if self.text then
+            self.text:SetWidth(inner)
+            self.text:SetPoint("TOPLEFT", 12, -y)
+            y = y + self.text:GetStringHeight()
+        end
+        return y + 10
+    end
+    return c
+end
+
+-- A row leading somewhere (o.func) with o.name, and o.desc in its tooltip.
+function Build.link(parent, o, chain, info)
+    local c = W.LinkRow(parent)
+    c.option, c.chain, c.info = o, chain, info
+    W.SetTexts(c, Resolve(o.name, info), Resolve(o.desc, info))
+    c.onClick = function() o.func(info) end
+    return c
+end
+
+-- A slash command (o.name) over what it does (o.desc), with its tweak's name (o.module) and a dot that's lit while the
+-- tweak is on. Clicking it opens the tweak's settings; for a tweak without settings, or none, it runs the command
+-- (o.run), or shows the tweak in the list when it needs words typed after it.
+function Build.command(parent, o, chain, info)
+    local module = o.module and HST:GetModule(o.module, true)
+    local action = module and HasPage(module) and "settings" or o.run and "run" or module and "list" or nil
+    local c = CreateFrame(action and "Button" or "Frame", nil, parent)
+    c.gridCell, c.option, c.chain, c.info = true, o, chain, info
+    c.line = W.Text(c, "GameFontNormal", C.accent)
+    c.line:SetPoint("TOPLEFT", 12, -9)
+    c.line:SetWordWrap(false)
+    c.line:SetText(o.name)
+    c.desc = W.Text(c, "GameFontHighlightSmall", C.muted)
+    c.desc:SetPoint("TOPLEFT", c.line, "BOTTOMLEFT", 0, -5)
+    c.desc:SetWordWrap(false)
+    c.desc:SetText(o.desc or "")
+    c.tweakWidth = 0
+    if module then
+        c.dot = W.Dot(c, 6, C.accent)
+        c.dot:SetPoint("TOPRIGHT", -12, -12)
+        c.ring = W.Ring(c, 6, C.line)
+        c.ring:SetPoint("TOPRIGHT", -12, -12)
+        c.tweak = W.Text(c, "GameFontNormalSmall", C.muted, "RIGHT")
+        c.tweak:SetPoint("RIGHT", c.dot, "LEFT", -6, 0)
+        c.tweak:SetWordWrap(false)
+        c.tweak:SetText(module.info.name)
+        c.tweakWidth = math.ceil(c.tweak.GetUnboundedStringWidth and c.tweak:GetUnboundedStringWidth() or c.tweak:GetStringWidth())
+    end
+    c:EnableMouse(true)
+    c:SetScript("OnEnter", function(self)
+        local text = o.desc or ""
+        if module then
+            text = text .. "\n\n" .. module.info.name .. (module:IsEnabled() and " is on." or " is off.")
+            if module.info.unavailable then text = text .. " " .. module.info.unavailable end
+        end
+        if action == "settings" then text = text .. "\nClick to open its settings."
+        elseif action == "run" then text = text .. "\nClick to run it."
+        elseif action == "list" then text = text .. "\nClick to show it in the list." end
+        W.ShowTooltip(self, o.name, text, "ABOVE")
+        if not action then return end
+        self.hover:Show()
+        W.Paint(self.line, C.bright)
+        W.Paint(self.desc, C.body)
+    end)
+    c:SetScript("OnLeave", function(self)
+        W.HideTooltip(self)
+        if not action then return end
+        self.hover:Hide()
+        W.Paint(self.line, C.accent)
+        W.Paint(self.desc, C.muted)
+    end)
+    if action then
+        c.hover = W.Tint(c, C.hover, TINT, { x = 0 })
+        c:SetScript("OnClick", function()
+            W.Play("IG_MAINMENU_OPTION")
+            if action == "settings" then P:OpenModule(o.module)
+            elseif action == "run" then o.run()
+            else P:ShowInList(module) end
+        end)
+    end
+    function c:Refresh()
+        if not module then return end
+        local on = module:IsEnabled()
+        if on == self.on then return end
+        self.on = on
+        self.dot:SetShown(on)
+        self.ring:SetShown(not on)
+        W.Paint(self.tweak, on and C.text or C.muted)
+    end
+    function c:Layout(width)
+        local inner = width - 24
+        if self.tweak then
+            local tweak = math.min(self.tweakWidth, math.floor(inner * 0.45))
+            self.tweak:SetWidth(tweak)
+            self.line:SetWidth(math.max(40, inner - tweak - 20))
+        else
+            self.line:SetWidth(inner)
+        end
+        self.desc:SetWidth(inner)
+        return COMMAND_H
+    end
+    return c
+end
+
+-- One of the window's own pages (not a tweak's), by its key, with its title and options.
+function P:ShowOwnPage(key, title, options)
     self:ClearSearch()
-    self:SetMode("page", "about")
+    self:SetMode("page", key)
     self.pageInfo, self.pageOptions = nil, nil
-    self:SetHeader("About", HST.title .. (HST.version ~= "" and ("  " .. HST.version) or ""))
+    self:SetHeader(title)
     self:RefreshHeader()
-    self:ShowPage("about", HST:AboutOptions())
+    self:ShowPage(key, options)
     self:RefreshNav()
 end
 
+function P:ShowAbout() self:ShowOwnPage("about", "About", HST:AboutOptions()) end
+
 -- The window's own settings (the cog).
-function P:ShowGeneral()
-    self:ClearSearch()
-    self:SetMode("page", "general")
-    self.pageInfo, self.pageOptions = nil, nil
-    self:SetHeader("Settings")
-    self:RefreshHeader()
-    self:ShowPage("general", HST:GeneralOptions())
-    self:RefreshNav()
-end
+function P:ShowGeneral() self:ShowOwnPage("general", "Settings", HST:GeneralOptions()) end
 
 -- Opening the patch notes counts as reading them: the pip's dot goes out.
 function P:ShowNotes()
@@ -3644,7 +4151,7 @@ function P:SettingsIndex()
                     subNames[#subNames + 1] = Resolve(o.name, {})
                     walk(module, o, subChain, subPath, subNames, nil)
                 end
-            elseif o.type ~= "description" and o.type ~= "commands" then
+            elseif o.type ~= "description" then
                 local info = module.info
                 local name, desc = Resolve(o.name, {}), Resolve(o.desc, {})
                 local where = { info.name, unpack(names) }
@@ -3993,8 +4500,10 @@ end
 
 function HST:OpenSettings(moduleKey)
     if not P.frame then P:Create() end
+    local wasShown = P.frame:IsShown()
     P.frame:Show()
     P.frame:Raise()
+    if not wasShown then W.FadeIn(P.frame, 0.14, 0.35) end
     if moduleKey then return P:OpenModule(moduleKey) end
     -- Reopened where it was left.
     if P.view == "module" and P.openModule then return P:OpenModule(P.openModule) end

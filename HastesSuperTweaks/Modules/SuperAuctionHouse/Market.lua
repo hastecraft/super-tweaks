@@ -172,9 +172,6 @@ end
 -- sale and the day each was last seen, all by place; then how many places there are and the newest day any was seen.
 function M.Index() return keys, usual, avail, days, count, latest end
 
--- A key's place, or nil.
-function M.Pos(key) return posOf[key] end
-
 -- Whether a place was seen lately: on the newest day saved or the two before it.
 function M.Recent(pos) return days[pos] >= latest - RECENT end
 
@@ -316,6 +313,17 @@ local function Entry(i, pos, today)
     e.changeColor = color
     e.sparkColor = (color == K.GAIN or color == K.LOSS) and color or nil
     e.availableText = FormatLargeNumber(e.available)
+    -- Only the rate is shown here, and TSMSaleRate caches it: TSMData would ask TSM for all eight prices per row.
+    local rate = S.Compat.TSMEnabled() and S.Compat.TSMSaleRate(e.key) or nil
+    e.saleRate = rate
+    if rate and rate > 0 then
+        local pct = floor(rate * 100 + 0.5)
+        e.saleRateText = pct >= 1 and (pct .. "%") or "<1%"
+        e.saleRateColor = rate >= 0.25 and K.GAIN or rate >= 0.08 and P.text or P.warning
+    else
+        e.saleRateText = ""
+        e.saleRateColor = P.muted
+    end
     return e
 end
 
@@ -340,6 +348,9 @@ local function PaintEmpty()
     elseif view.filter ~= "all" then
         local words = EMPTY[view.filter]
         empty:Set(words[1], words[2] .. (view.filter ~= "scarce" and NEEDS_DAYS or ""))
+    elseif S.Compat.TSMFirst() then
+        -- TSM mode: prices come from TSM, so this list fills only from scans and searches you make.
+        empty:Set("No saved prices", "Prices come from TSM. This lists what your own searches and scans saved.")
     elseif S.Window.IsLive() then
         empty:Set("No saved prices", "Scan the auction house to fill this.", "Scan now", function() S.Scan.Start() end)
     else
@@ -400,7 +411,13 @@ local function Query(keepScroll)
                 pos = posOf[named[i]]
                 if not pos then return end
             end
-            local price, usualPrice = prices[keys[pos]], usual[pos]
+            local key = keys[pos]
+            local price, usualPrice = prices[key], usual[pos]
+            local rate
+            if view.liquidOnly and S.Compat.TSMEnabled() then
+                rate = S.Compat.TSMSaleRate(key)
+                if not (rate and rate >= 0.05) then return end
+            end
             if filter ~= "all" then
                 if days[pos] < from then return end
                 if filter == "scarce" then
@@ -428,6 +445,8 @@ local function Query(keepScroll)
                 if usualPrice > 0 then value = (price - usualPrice) / usualPrice end
             elseif sortKey == "available" then
                 value = avail[pos]
+            elseif sortKey == "saleRate" then
+                value = rate or (S.Compat.TSMEnabled() and S.Compat.TSMSaleRate(key)) or nil
             elseif sortKey == "seen" then
                 value = -days[pos]
             elseif not unnamed then
@@ -488,7 +507,7 @@ local function Build(frame)
     local typed = 0
     view.search = K.Input(frame, { placeholder = "Search saved prices", width = 200, clear = true,
         onChange = function(text)
-            view.text = text:match("^%s*(.-)%s*$")
+            view.text = ns.Trim(text)
             view.fresh = false
             typed = typed + 1
             local mine = typed
@@ -497,19 +516,26 @@ local function Build(frame)
             end)
         end,
         onEnter = function(text)
-            view.text = text:match("^%s*(.-)%s*$")
+            view.text = ns.Trim(text)
             typed = typed + 1
             Query()
         end })
-    view.search:SetPoint("TOPLEFT", 14, -2)
+    view.search:SetPoint("TOPLEFT", 16, -4)
     view.pills = K.Pills(frame, FILTERS, M.SetFilter)
-    view.pills:SetPoint("LEFT", view.search, "RIGHT", 10, 0)
+    view.pills:SetPoint("LEFT", view.search, "RIGHT", 12, 0)
     view.pills:Choose(view.filter)
-    view.note = K.Text(frame, "GameFontHighlightSmall", P.muted, "RIGHT")
-    view.note:SetPoint("TOPRIGHT", -16, -8)
-    view.caption = K.Text(frame, "GameFontHighlightSmall", P.muted)
-    view.caption:SetPoint("LEFT", view.pills, "RIGHT", 12, 0)
-    view.caption:SetPoint("RIGHT", view.note, "LEFT", -10, 0)
+    view.liquid = K.Toggle(frame, "Sells often", function() return view.liquidOnly == true end, function(on)
+        view.liquidOnly = on
+        view.fresh = false
+        Query()
+    end)
+    view.liquid:SetPoint("LEFT", view.pills, "RIGHT", 8, 0)
+    view.liquid:SetShown(S.Compat.TSMEnabled() == true)
+    view.note = K.Text(frame, "note", P.muted, "RIGHT")
+    view.note:SetPoint("TOPRIGHT", -16, -10)
+    view.caption = K.Text(frame, "note", P.muted)
+    view.caption:SetPoint("LEFT", S.Compat.TSMEnabled() and view.liquid or view.pills, "RIGHT", 12, 0)
+    view.caption:SetPoint("RIGHT", view.note, "LEFT", -12, 0)
     view.caption:SetWordWrap(false)
     view.caption:SetText(CAPTION[view.filter])
     local columns = {
@@ -522,6 +548,10 @@ local function Build(frame)
         { key = "trend", title = "Trend", width = 84, noSort = true, spark = function(e) return S.Prices.Series(e.key) end,
           sparkColor = function(e) return e.sparkColor end },
         { key = "available", title = "On sale", width = 72, justify = "RIGHT", text = function(e) return e.availableText end },
+        { key = "saleRate", title = "Sale Rate", width = 76, justify = "RIGHT",
+          hide = function() return not S.Compat.TSMEnabled() end,
+          text = function(e) return e.saleRateText or "" end,
+          color = function(e) return e.saleRateColor or P.muted end },
         { key = "seen", title = "Last seen", width = 92, justify = "RIGHT", text = function(e) return AGE[e.age] end,
           sort = function(e) return e.age end },
     }
@@ -530,8 +560,8 @@ local function Build(frame)
             if button == "RightButton" then K.ItemMenu(row, ItemOf(e)) else S.ItemPage.Open(ItemOf(e)) end
         end,
         onEnter = function(e, row) M.Tip(row, e.key, e.name) end })
-    t:SetPoint("TOPLEFT", 12, -34)
-    t:SetPoint("BOTTOMRIGHT", -12, 10)
+    t:SetPoint("TOPLEFT", 16, -40)
+    t:SetPoint("BOTTOMRIGHT", -16, 16)
     t:SortBy(view.sortKey, view.sortReverse)
     -- The table sorts the rows it has. A click on a heading asks for the first rows of the new order instead.
     for i, column in ipairs(columns) do

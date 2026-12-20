@@ -17,26 +17,32 @@ ns.ErrorFilter = E
 
 -- The kinds of message, by the game's error names (the error types are LE_GAME_ followed by these).
 E.KINDS = {
-    { key = "resources", name = "Not enough rage, energy, mana or focus", order = 1, desc = "And no combo points.",
+    { key = "resources", name = "Resource Errors", order = 1,
+        desc = "Hides \"not enough rage, energy, mana, focus, or combo points\" errors.",
         errors = { "ERR_OUT_OF_RAGE", "ERR_OUT_OF_ENERGY", "ERR_OUT_OF_MANA", "ERR_OUT_OF_FOCUS", "ERR_OUT_OF_COMBO_POINTS" } },
-    { key = "cooldown", name = "Not ready yet", order = 2, desc = "Abilities, spells and items still cooling down.",
+    { key = "cooldown", name = "Cooldown Errors", order = 2,
+        desc = "Hides \"not ready yet\" errors for abilities, spells and items still cooling down.",
         errors = { "ERR_ABILITY_COOLDOWN", "ERR_SPELL_COOLDOWN", "ERR_ITEM_COOLDOWN" } },
-    { key = "range", name = "Out of range", order = 3, errors = { "ERR_OUT_OF_RANGE", "ERR_SPELL_OUT_OF_RANGE" } },
-    { key = "target", name = "No target or an invalid one", order = 4,
+    { key = "range", name = "Range Errors", order = 3,
+        desc = "Hides \"out of range\" errors for abilities and spells.",
+        errors = { "ERR_OUT_OF_RANGE", "ERR_SPELL_OUT_OF_RANGE" } },
+    { key = "target", name = "Target Errors", order = 4,
+        desc = "Hides \"no target\" and \"invalid target\" errors.",
         errors = { "ERR_GENERIC_NO_TARGET", "ERR_NO_ATTACK_TARGET", "ERR_INVALID_ATTACK_TARGET", "ERR_GENERIC_NO_VALID_TARGETS" } },
-    { key = "position", name = "Facing the wrong way, or moving", order = 5,
+    { key = "position", name = "Facing & Movement", order = 5,
+        desc = "Hides wrong-facing, bad position, and \"can't do that while moving\" errors.",
         errors = { "ERR_BADATTACKFACING", "ERR_BADATTACKPOS", "ERR_NOT_WHILE_MOVING" } },
 }
 
 ns.Configure(E, { resources = true, cooldown = true, range = false, target = false, position = false, combatOnly = false },
     function(m)
-        local function profile() return m.db.profile end
+        local _, option = ns.OptionsFor(m, function() m:Apply() end)
         local args = {}
         for _, kind in ipairs(m.KINDS) do
-            args[kind.key] = ns.Option(profile, "toggle", kind.key, kind.name, kind.order, { desc = kind.desc }, function() m:Apply() end)
+            args[kind.key] = option("toggle", kind.key, kind.name, kind.order, { desc = kind.desc })
         end
-        args.combatOnly = ns.Option(profile, "toggle", "combatOnly", "Only in combat", #m.KINDS + 1, nil,
-            function() m:Apply() end)
+        args.combatOnly = option("toggle", "combatOnly", "Combat Only", #m.KINDS + 1,
+            { desc = "Only hides selected error messages while you are in combat." })
         return ns.OnePage(m.info.name, "hide", "Hide", args)
     end, "Apply")
 

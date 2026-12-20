@@ -269,7 +269,7 @@ Listen(G, { "GOSSIP_SHOW" }, function(self)
     if #options ~= 1 or C_GossipInfo.GetNumAvailableQuests() > 0 or C_GossipInfo.GetNumActiveQuests() > 0 then return end
     local option = options[1]
     -- The game picks an option it marks as the only choice itself, unless it wants the chat seen.
-    local forced = C_GossipInfo.ForceGossip and C_GossipInfo.ForceGossip()
+    local forced = C_GossipInfo.ForceGossip()
     if option.selectOptionWhenOnlyOption and not forced then return end
     if option.gossipOptionID and self:IsService(option) then C_GossipInfo.SelectOption(option.gossipOptionID) end
 end)
@@ -301,10 +301,10 @@ Settings(S, { delay = 5, anyone = true, friends = false, guild = false, communit
     local function chosen() return m.db.profile.anyone end
     return {
         delay = Range(m, "delay", "Countdown (seconds)", 1, 0, 30, 1, "Decline or hold Shift to stay."),
-        anyone = Toggle(m, "anyone", "Accept from anyone", 2, "Turn off to accept only from the people chosen below."),
+        anyone = Toggle(m, "anyone", "Accept Any Summon", 2, "Accept summons from anyone. Turn off to accept only from the people chosen below."),
         friends = ns.With(Toggle(m, "friends", "Friends", 3, "Including Battle.net friends."), { disabled = chosen }),
-        guild = ns.With(Toggle(m, "guild", "Guild members", 4), { disabled = chosen }),
-        communities = ns.With(Toggle(m, "communities", "Community members", 5), { disabled = chosen }),
+        guild = ns.With(Toggle(m, "guild", "Guild Members", 4), { disabled = chosen }),
+        communities = ns.With(Toggle(m, "communities", "Community Members", 5), { disabled = chosen }),
     }
 end)
 
@@ -383,8 +383,8 @@ function R.info.preview(frame)
     W.Column(frame, { frame.hstPopup })
 end
 Settings(R, { notInCombat = true }, function(m) return {
-    notInCombat = Toggle(m, "notInCombat", "Not while they're in combat", 1,
-        "When a group member resurrects you mid-fight, you accept it yourself. The game only shows combat for group members."),
+    notInCombat = Toggle(m, "notInCombat", "Skip While They Fight", 1,
+        "A resurrection from someone still fighting is left for you to accept. The game only shows combat for group members."),
 } end)
 
 -- Whether someone offers you a resurrection: the game names them (nil or "" for nobody).
@@ -402,7 +402,7 @@ function R:Accept(request, name)
     if request ~= self.request or not self:IsEnabled() or IsShiftKeyDown() then return end
     if self.db.profile.notInCombat and name and UnitAffectingCombat(name) then return end
     if ResurrectGetOfferer and not ResurrectionOffered() then return end -- declined, or it expired
-    local wait = GetCorpseRecoveryDelay and GetCorpseRecoveryDelay() or 0
+    local wait = GetCorpseRecoveryDelay()
     if wait > 0 then return C_Timer.After(wait + self.MARGIN, function() self:Accept(request, name) end) end
     AcceptResurrect()
     for _, popup in ipairs({ "RESURRECT", "RESURRECT_NO_SICKNESS", "RESURRECT_NO_TIMER" }) do StaticPopup_Hide(popup) end
@@ -410,7 +410,7 @@ end
 
 Listen(R, { "RESURRECT_REQUEST" }, function(self, _, name)
     self.request = (self.request or 0) + 1
-    if C_GameRules and C_GameRules.IsHardcoreActive and C_GameRules.IsHardcoreActive() then return end
+    if C_GameRules.IsHardcoreActive() then return end
     self:Accept(self.request, name)
 end)
 function R:OnUnlisten() self.request = (self.request or 0) + 1 end
@@ -440,16 +440,14 @@ end
 P.ALTERAC_VALLEY = 30
 Settings(P, { delay = 0, skipAlterac = false }, function(m) return {
     delay = Range(m, "delay", "Delay (seconds)", 1, 0, 5, 0.5, "Hold Shift during the countdown to stay."),
-    skipAlterac = Toggle(m, "skipAlterac", "Not in Alterac Valley", 2, "Graveyards there can be far away."),
+    skipAlterac = Toggle(m, "skipAlterac", "Skip Alterac Valley", 2, "Don't auto-release in Alterac Valley, where graveyards can be far away."),
 } end)
 
 -- True when you can come back without releasing (soulstone, Reincarnation). Like the game's own death popup, only
 -- options you can use right now count: one on cooldown doesn't keep you from releasing.
 local function CanSelfResurrect()
-    if C_DeathInfo and C_DeathInfo.GetSelfResurrectOptions then
-        for _, option in ipairs(C_DeathInfo.GetSelfResurrectOptions() or {}) do
-            if option.canUse then return true end
-        end
+    for _, option in ipairs(C_DeathInfo.GetSelfResurrectOptions() or {}) do
+        if option.canUse then return true end
     end
     return false
 end
@@ -465,8 +463,7 @@ end
 -- it back, or under an effect that prevents it.
 local function ReleaseHeld()
     if IsFalling and IsFalling() and not (IsOutOfBounds and IsOutOfBounds()) then return true end
-    local encounter = C_InstanceEncounter and C_InstanceEncounter.IsEncounterSuppressingRelease
-    if encounter and encounter() then return true end
+    if C_InstanceEncounter.IsEncounterSuppressingRelease() then return true end
     return HasNoReleaseAura ~= nil and HasNoReleaseAura() == true
 end
 -- RETRY: how often to look again while the game holds the release back. The game can also turn a release down
@@ -521,11 +518,11 @@ ns.SellJunk = J
 Settings(J,{ summary = true, keepGear = false, skipConfirm = false, auction = false, auctionGain = 10 }, function(m)
     local auction, auctionGain = ns.VendorSale.AuctionOptions(function() return m.db.profile end, 3)
     return {
-        summary = Toggle(m, "summary", "Say what was sold", 1),
-        keepGear = Toggle(m, "keepGear", "Keep grey weapons and armor", 2),
+        summary = Toggle(m, "summary", "Chat Summary", 1, "Prints a chat summary of what was sold and how much it earned."),
+        keepGear = Toggle(m, "keepGear", "Keep Grey Gear", 2, "Keeps grey weapons and armor instead of selling them."),
         auction = auction,
         auctionGain = auctionGain,
-        skipConfirm = Toggle(m, "skipConfirm", "Sell All Junk without asking", 5,
+        skipConfirm = Toggle(m, "skipConfirm", "Skip Confirm Prompt", 5,
             "The vendor's own Sell All Junk button sells right away, without asking you to confirm. It still asks "
                 .. "when it would sell an item Sell Junk keeps."),
     }
@@ -542,20 +539,10 @@ local BACKPACK = {
 }
 function J.info.preview(frame)
     local W = ns.Widgets
-    local v = frame.hstBag
-    if not v then
-        v = { icons = {} }
-        frame.hstBag = v
-        local bag = W.Panel(frame, 160, 68)
-        v.bag = bag
-        local title = W.Text(bag, "GameFontNormalSmall")
-        title:SetPoint("TOPLEFT", 8, -6)
-        title:SetText("Backpack")
+    local v, built = W.BagPreview(frame, BACKPACK)
+    if built then
         for i, item in ipairs(BACKPACK) do
-            local slot = W.Slot(bag, item[1] and "Interface\\Icons\\" .. item[1], 20)
-            slot:SetPoint("TOPLEFT", 13 + (i - 1) % 6 * 23, -20 - math.floor((i - 1) / 6) * 23)
-            if item[2] then slot.icon:SetDesaturated(true) end
-            v.icons[i] = slot.icon
+            if item[2] then v.icons[i]:SetDesaturated(true) end
         end
         v.line = W.ChatLine(frame, "")
     end
@@ -626,7 +613,7 @@ end
 -- Shared item-instance protections. Scans check bag exclusion once per bag; actions check it again below.
 function Sale:SlotAllowed(info, bag, slot)
     if not (info and info.itemID) or info.isLocked or info.hasNoValue or self:Kept(info.itemID) then return false end
-    local quest = C_Container.GetContainerItemQuestInfo and C_Container.GetContainerItemQuestInfo(bag, slot)
+    local quest = C_Container.GetContainerItemQuestInfo(bag, slot)
     return not (quest and (quest.isQuestItem or quest.questID))
 end
 
@@ -690,9 +677,10 @@ end
 -- The two settings a seller offers for it, greyed out while Super Auction House is off.
 function Sale.AuctionOptions(profile, order)
     local off = ns.AuctionPricesOff
-    return ns.Option(profile, "toggle", "auction", "Keep items worth more at auction", order,
-            { desc = "Needs Super Auction House on.", disabled = off }),
-        ns.Option(profile, "range", "auctionGain", "By at least (silver)", order + 1, { min = 1, max = 500, step = 1,
+    return ns.Option(profile, "toggle", "auction", "Keep AH-Valuable", order,
+            { desc = "Keeps items worth more at auction than to a vendor. Needs Super Auction House on.", disabled = off }),
+        ns.Option(profile, "range", "auctionGain", "Min AH Gain (silver)", order + 1, { min = 1, max = 500, step = 1,
+            desc = "Minimum extra value over vendor price (in silver) to keep an item for auction.",
             disabled = function() return off() or not profile().auction end })
 end
 
@@ -748,12 +736,7 @@ end
 
 -- True while you're talking to a vendor. Selling uses the item, which anywhere else would equip or consume it.
 local function AtMerchant()
-    local kinds = Enum and Enum.PlayerInteractionType
-    if C_PlayerInteractionManager and C_PlayerInteractionManager.IsInteractingWithNpcOfType and kinds and kinds.Merchant then
-        return C_PlayerInteractionManager.IsInteractingWithNpcOfType(kinds.Merchant) == true
-    end
-    if MerchantFrame then return MerchantFrame:IsShown() == true end
-    return true -- no way to ask: the visit's MERCHANT_CLOSED still ends selling
+    return C_PlayerInteractionManager.IsInteractingWithNpcOfType(Enum.PlayerInteractionType.Merchant) == true
 end
 
 -- Sells one item per step. Each vendor visit has its own number: closing the vendor, a new visit or turning the last
@@ -810,6 +793,11 @@ end
 
 -- The vendor closed.
 function Sale:Close() self.visit, self.told = (self.visit or 0) + 1, nil end
+
+-- What a sale says when quests under a collapsed header keep items back. Sell Junk and Sell Clutter both hold back for
+-- it and share this text, so TellOnce says it once a visit rather than once for each.
+Sale.HIDDEN = "Junk and clutter are kept while quests are under collapsed headers in your quest log, since what they "
+    .. "need can't be read. Expand the headers to sell them."
 
 -- Prints a notice once per vendor visit, however many scans (the sale's, a repair short of gold) come to it.
 function Sale:TellOnce(text)
@@ -875,16 +863,17 @@ end
 -- grey item would sell: fresh for each scan of the bags, or as Sell Clutter read them for that scan when it's on.
 -- While your quests are still loading (right after logging in), what they need can't be told: grey items stay, and the
 -- scan waits for the quests as Sell Clutter's does.
-local GetInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
-local IsEquippable = C_Item and C_Item.IsEquippableItem or IsEquippableItem
+local GetInfo = C_Item.GetItemInfo
+local IsEquippable = C_Item.IsEquippableItem
 function J:PrepareSale()
     self.freshFacts, self.saleWaiting = true, nil
     return true
 end
 J.KEPT = "Kept %d junk %s worth %s at auction: %s"
+
 function J:SalePrice(info)
     local itemID = info.itemID
-    if info.quality ~= 0 or self.db.profile.keepGear and IsEquippable and IsEquippable(itemID) then return nil end
+    if info.quality ~= 0 or self.db.profile.keepGear and IsEquippable(itemID) then return nil end
     local name, _, _, _, _, _, _, _, _, _, price = GetInfo(itemID)
     if not name or (price or 0) <= 0 then return nil end
     if not info.isBound and Sale:WorthMoreAtAuction(self, itemID, info.stackCount or 1, price) then return nil end
@@ -899,6 +888,12 @@ function J:SalePrice(info)
         self.freshFacts = nil
         if not ctx.complete then
             self.saleWaiting = true
+            return nil
+        end
+        -- The game leaves out the objectives of quests under a collapsed header, so what those quests need can't be
+        -- known: nothing grey is sold until they are expanded (Sell Clutter and Bag Cleaner hold back the same way).
+        if ctx.hidden then
+            Sale:TellOnce(Sale.HIDDEN)
             return nil
         end
         if ctx.sets[itemID] or clutter:QuestNeeds(itemID, name, ctx) then return nil end
@@ -957,9 +952,9 @@ local A = HST:NewFeature("AutoRepair", {
 })
 ns.AutoRepair = A
 Settings(A, { guildFunds = false, summary = true }, function(m) return {
-    guildFunds = Toggle(m, "guildFunds", "Use guild funds", 1,
+    guildFunds = Toggle(m, "guildFunds", "Use Guild Funds", 1,
         "Pays from the guild bank when your rank allows it, and from your gold for the rest."),
-    summary = Toggle(m, "summary", "Say what it cost", 2),
+    summary = Toggle(m, "summary", "Chat Summary", 2, "Prints a chat summary of the repair cost."),
 } end)
 
 A.info.pagePreview = false -- its preview shows in the tweak list, not on its settings page

@@ -10,7 +10,6 @@ local Scan = {}
 S.Scan = Scan
 
 local HST = ns.HST
-local W = ns.Widgets
 local N = S.Net
 local K = S.Kit
 local P
@@ -31,12 +30,19 @@ local ALL_QUALITIES = F and { F.PoorQuality, F.CommonQuality, F.UncommonQuality,
     F.LegendaryQuality, F.ArtifactQuality } or {}
 
 local MIN_EXPECTED = 500
--- How long the game gets to answer the replicate request. It doesn't say when it refuses one.
-local REPLICATE_WAIT = 60
+-- How long the game gets to answer a replicate scan before the scan falls back to asking page by page (WoW Forever
+-- sometimes drops ReplicateItems without firing REPLICATE_ITEM_LIST_UPDATE). Long enough for a busy realm to answer;
+-- a snapshot that arrives after the fallback started still takes over (REPLICATE_ITEM_LIST_UPDATE).
+local REPLICATE_FALLBACK = 30
 -- How long a page-by-page scan waits for its next page before it gives up.
 local BROWSE_WAIT = 60
 local BROWSE_ALL = { searchString = "", sorts = SORTS, filters = ALL_QUALITIES, itemClassFilters = {} }
 
+-- Set once the game has been asked for a snapshot and cleared when one arrives. It outlives the scan that asked: the
+-- fifteen minutes are spent at the asking, so an answer that comes after the stand-in gave up is still worth reading.
+local awaitingReplicate
+-- What to run once a search or the Deal Radar gives the browse list back, so the wait costs no timer of its own.
+local whenFree
 -- What a scan is doing: "idle"; "replicateAsked" once the game's list is asked for, "replicateReading" while it's read;
 -- "browse" while pages are asked for; "quick" while a quick scan's searches run. scan is the running scan's token: a
 -- timer or a queued ask from an earlier scan finds it isn't its own, and it owns the scan's browse results.
@@ -82,6 +88,14 @@ end
 local function Refresh()
     if S.Window.frame then S.Window.UpdateScanLine() end
     if Scan.card and Scan.card:IsVisible() then Scan.Fill() end
+    if not S.Desk then return end
+    -- While a scan runs only its own line changes, and this runs for every page it reads: the Desk's full reading
+    -- (every bag slot, the whole ledger, the watchlist) waits for the scan to end.
+    if phase ~= "idle" and S.Desk.RefreshScanLine then
+        S.Desk.RefreshScanLine()
+    elseif S.Desk.Refresh then
+        S.Desk.Refresh()
+    end
 end
 
 function Scan.IsRunning() return phase ~= "idle" end
@@ -89,8 +103,18 @@ function Scan.IsRunning() return phase ~= "idle" end
 -- Every way a scan ends: it goes back to idle and drops what it read.
 local function End()
     phase, scan = "idle", nil
-    browseAsk, quick = nil, nil
+    browseAsk, quick, whenFree = nil, nil, nil
     Forget()
+end
+
+-- A search or the Deal Radar has finished with the browse list. Anything that was waiting for it goes next frame:
+-- a search often ends because another is starting (the radar stops one to start its own), and the one starting
+-- hasn't said so yet.
+function Scan.SearchFreed()
+    local fn = whenFree
+    if not fn then return end
+    whenFree = nil
+    C_Timer.After(0, fn)
 end
 
 local function Fail()
@@ -120,6 +144,9 @@ local function GiveUpLater(token)
 end
 
 function Scan.ProgressText()
+    if phase == "replicateAsked" then
+        return "Requesting AH snapshot..."
+    end
     if phase == "replicateReading" then
         return "Scanning, " .. replicateAt .. " of " .. AH.GetNumReplicateItems()
     end
@@ -153,8 +180,21 @@ end
 
 function Scan.Stop()
     if phase == "idle" then return end
+    -- You stopped it, so the snapshot isn't wanted either: one that turns up later is left alone. A quick scan is
+    -- a different scan from the full one that asked for it, so stopping that leaves the snapshot owed.
+    if phase ~= "quick" then awaitingReplicate = nil end
     End()
     Say("Scan stopped.")
+    Refresh()
+end
+
+-- A search wants the browse list that the page-by-page stand-in is holding. It lets go, but a snapshot already asked
+-- for has already cost the fifteen minutes: it is still owed, and is still read when it arrives.
+function Scan.Yield()
+    if phase == "idle" then return end
+    End()
+    Say(awaitingReplicate and "Scan stopped - your search has the auction house. The snapshot, if it comes, is "
+        .. "still read." or "Scan stopped - the auction house is busy with your search.")
     Refresh()
 end
 
@@ -185,38 +225,65 @@ function Scan.Start(mode)
     expected = S.Prices.LastScanSize()
     if expected < MIN_EXPECTED then expected = savedBefore end
     if expected < MIN_EXPECTED then expected = nil end
+    local function StartBrowse()
+        S.Search.Stop()
+        local token = { lost = function(t)
+            -- A search sent elsewhere has the browse list now.
+            if scan == t and phase == "browse" then Scan.Yield() end
+        end }
+        phase, scan = "browse", token
+        browseDeadline = GetTime() + BROWSE_WAIT
+        browseAsk = SendQuery
+        -- Send first browse page immediately on N.Send so manual scans start with zero idle delay; later pages use WhenIdle.
+        N.Send(function()
+            if phase == "browse" and scan == token then SendQuery() end
+        end, "scan")
+        GiveUpLater(token)
+        Refresh()
+    end
+
     if replicate then
         local token = {}
         phase, scan, replicateAt = "replicateAsked", token, nil
         Say("Scanning the auction house.")
         N.Send(function()
             if scan ~= token or token.asked then return end
-            -- The game's wait starts here, however the scan ends.
             token.asked = true
             S.Prices.MarkReplicate()
+            awaitingReplicate = true
             AH.ReplicateItems()
-            C_Timer.After(REPLICATE_WAIT, function()
-                if scan == token and phase == "replicateAsked" then Fail() end
-            end)
+            local function Fallback()
+                if scan ~= token or phase ~= "replicateAsked" then return end
+                -- The snapshot didn't answer. Asking page by page takes the browse list, which is what a search or
+                -- the Deal Radar is using: waiting costs nothing and holds nothing, so the scan waits for them
+                -- rather than stopping theirs. A snapshot that turns up meanwhile is still taken.
+                if S.Search.IsRunning() or S.Sniper.IsRunning() then
+                    if not token.waited then
+                        token.waited = true
+                        Say("Snapshot didn't answer - waiting for your search to finish.")
+                    end
+                    whenFree = Fallback
+                    -- A search ending wakes this, but one whose list was taken by the game's own window or another
+                    -- addon says nothing: it looks again by itself as well.
+                    C_Timer.After(REPLICATE_FALLBACK, Fallback)
+                    return
+                end
+                Say("Snapshot didn't answer - asking page by page.")
+                StartBrowse()
+            end
+            C_Timer.After(REPLICATE_FALLBACK, Fallback)
         end)
     else
-        S.Search.Stop()
-        local token = { lost = function(token)
-            -- A search sent elsewhere has the browse list now.
-            if scan == token and phase == "browse" then Scan.Stop() end
-        end }
-        phase, scan = "browse", token
-        browseDeadline = GetTime() + BROWSE_WAIT
         Say("Scanning the auction house.")
-        AskBrowse(SendQuery)
-        GiveUpLater(token)
+        StartBrowse()
     end
     Refresh()
 end
 
 function Scan.OnOpen()
     local p = S.db.profile
-    if not p.autoScan or time() - S.Prices.LastScan() < p.autoScanMinutes * 60 then return end
+    -- In TSM mode prices come from TSM: the auction house is scanned only when you ask.
+    if not p.autoScan or S.Compat.TSMFirst() or time() - S.Prices.LastScan() < p.autoScanMinutes * 60 then return end
     -- One request and you can search during it. Page by page, a whole auction house would be in the way of what you do.
     if not AH.ReplicateItems then
         Scan.Start("browse")
@@ -227,6 +294,9 @@ end
 
 function Scan.OnClose()
     if phase ~= "idle" then Say("Scan stopped: the auction house closed.") end
+    -- The game only answers a snapshot at an open auction house, and nothing is owed across a visit: a list that
+    -- turns up on the next one is some other addon's, not this scan's.
+    awaitingReplicate = nil
     End()
 end
 
@@ -326,7 +396,7 @@ local function QuickNamesFor(kind)
         end
     end
     if all or kind == "auctions" then
-        local rows = S.Owned and S.Owned.Rows and S.Owned.Rows()
+        local rows = S.Owned.Rows()
         if type(rows) == "table" then
             for _, row in ipairs(rows) do
                 if not row.sold then Named(names, row.name or S.Prices.NameOf(row.key or row.itemID)) end
@@ -384,7 +454,8 @@ local function Record(results, event)
             local id = itemKey.itemID
             if not q.known[id] then
                 q.known[id] = true
-                if (itemKey.battlePetSpeciesID or 0) == 0 and S.Prices.Get(id) == nil then q.fresh = q.fresh + 1 end
+                -- New to this auction house's own history: what TSM's snapshot knows isn't something the scan found.
+                if (itemKey.battlePetSpeciesID or 0) == 0 and S.Prices.LocalGet(id) == nil then q.fresh = q.fresh + 1 end
             end
         end
         S.Prices.RecordItemKey(r.itemKey, r.minPrice, r.totalQuantity)
@@ -514,7 +585,30 @@ local function ReplicateBatch()
 end
 
 N.On("REPLICATE_ITEM_LIST_UPDATE", function()
-    if phase ~= "replicateAsked" then return end
+    -- A snapshot that answers late, after the scan gave up on it, is still the whole auction house: it takes over from
+    -- the page-by-page scan that stood in for it, or starts a read of its own if that stand-in had to let the browse
+    -- list go to a search.
+    if phase == "replicateAsked" then
+        awaitingReplicate = nil
+    elseif awaitingReplicate then
+        awaitingReplicate = nil
+        -- A quick scan is a few searches; the snapshot is the whole auction house and only comes once, so it goes
+        -- first. The quick scan's own summary goes with it, which is the lesser loss.
+        local instead = phase == "quick"
+        if instead then End() end
+        -- Whatever the bar was following is over: this read is counted from nothing.
+        if S.Window.ResetScanBar then S.Window.ResetScanBar() end
+        -- The snapshot is the whole auction house, so it is counted on its own: what the stand-in scan read is in it.
+        seen = 0
+        if phase == "idle" then
+            scan, savedBefore = {}, CountSaved()
+            S.Prices.ForgetPlain()
+        end
+        Say(instead and "The snapshot arrived - the quick scan makes way for it."
+            or "The snapshot arrived - reading it.")
+    else
+        return
+    end
     phase, replicateAt = "replicateReading", 0
     lowest, totals, units, classOf = {}, {}, {}, {}
     if not batchQueued then ReplicateBatch() end
@@ -532,43 +626,9 @@ function Scan.HistoryColumns()
         { key = "day", title = "Date", width = 90, text = function(e) return DayText(e.day) end },
         { key = "low", title = "Lowest", fill = 1, justify = "RIGHT", money = function(e) return e.low end },
         { key = "typical", title = "Typical", fill = 1, justify = "RIGHT", money = function(e) return e.typical end },
-        { key = "available", title = "Available", width = 80, justify = "RIGHT",
+        { key = "available", title = "Avail", width = 74, justify = "RIGHT",
           text = function(e) return FormatLargeNumber(e.available) end },
     }
-end
-
-local popup
-
--- Shows a key's saved prices over a card on the window.
-function Scan.ShowHistory(key, title)
-    P = K.Palette()
-    if not popup then
-        local parent = S.Window.frame
-        popup = CreateFrame("Frame", nil, parent)
-        popup:SetAllPoints()
-        popup:SetFrameLevel(parent:GetFrameLevel() + 55)
-        popup:EnableMouse(true)
-        W.Fill(popup, P.veil, "BACKGROUND"):SetAllPoints()
-        popup:SetScript("OnMouseDown", function() popup:Hide() end)
-        local card = CreateFrame("Frame", nil, popup)
-        card:SetSize(520, 400)
-        card:SetPoint("CENTER")
-        card:EnableMouse(true)
-        K.Box(card, P.window, P.line)
-        popup.title = K.Text(card, "GameFontNormal", P.title)
-        popup.title:SetPoint("TOPLEFT", 16, -14)
-        popup.title:SetPoint("TOPRIGHT", -40, -14)
-        popup.title:SetWordWrap(false)
-        local close = K.Close(card)
-        close:SetPoint("TOPRIGHT", -8, -8)
-        close:SetScript("OnClick", function() popup:Hide() end)
-        popup.table = K.Table(card, { rowHeight = 22, columns = Scan.HistoryColumns(), empty = "No saved prices." })
-        popup.table:SetPoint("TOPLEFT", 12, -38)
-        popup.table:SetPoint("BOTTOMRIGHT", -12, 12)
-    end
-    popup.title:SetText(title or "")
-    popup:Show()
-    popup.table:SetEntries(S.Prices.ReadHistory(key))
 end
 
 ---------------------------------------------------------------------------
@@ -736,18 +796,18 @@ end
 
 local function BuildFound(frame)
     local panel = CreateFrame("Frame", nil, frame)
-    panel:SetPoint("TOPLEFT", 466, -4)
-    panel:SetPoint("BOTTOMRIGHT", -14, 10)
-    K.Box(panel, P.card, P.border)
+    panel:SetPoint("TOPLEFT", 468, -4)
+    panel:SetPoint("BOTTOMRIGHT", -16, 16)
+    K.Box(panel, P.raised, P.clear, { radius = 6 })
     Scan.found = panel
-    local title = K.Text(panel, "GameFontNormal", P.title)
-    title:SetPoint("TOPLEFT", 14, -12)
+    local title = K.Text(panel, "title", P.bright)
+    title:SetPoint("TOPLEFT", 16, -14)
     title:SetText("Last scan")
-    Scan.foundWhen = K.Text(panel, "GameFontHighlightSmall", P.muted)
-    Scan.foundWhen:SetPoint("LEFT", title, "RIGHT", 10, 0)
+    Scan.foundWhen = K.Text(panel, "note", P.muted)
+    Scan.foundWhen:SetPoint("LEFT", title, "RIGHT", 12, 0)
     Scan.dealsButton = K.Button(panel, "Show deals")
     Scan.dealsButton:Fit(90)
-    Scan.dealsButton:SetPoint("TOPRIGHT", -12, -8)
+    Scan.dealsButton:SetPoint("TOPRIGHT", -16, -10)
     Scan.dealsButton:SetScript("OnClick", function()
         Scan.views:Show("market")
         S.Market.SetFilter("deals")
@@ -756,9 +816,9 @@ local function BuildFound(frame)
     for i, name in ipairs({ "Items seen", "New items", "Deals" }) do
         Scan.cards[i] = K.Card(panel, name, 120, 68)
     end
-    Scan.moversLabel = K.Text(panel, "GameFontHighlightSmall", P.muted)
-    Scan.moversLabel:SetPoint("TOPLEFT", 14, -122)
-    Scan.moversLabel:SetText("Your watched and listed items")
+    Scan.moversLabel = K.SectionHead(panel, "Your watched and listed items")
+    Scan.moversLabel:SetPoint("TOPLEFT", 16, -124)
+    Scan.moversLabel:SetPoint("TOPRIGHT", -16, -124)
     Scan.movers = K.Table(panel, { columns = {
         { key = "name", title = "Item", fill = 1, icon = function(e) return S.Prices.IconOf(e.key) end,
           text = function(e) return e.label end },
@@ -771,18 +831,18 @@ local function BuildFound(frame)
             if button == "RightButton" then K.ItemMenu(row, ItemOf(e)) else S.ItemPage.Open(ItemOf(e)) end
         end,
         onEnter = function(e, row) S.Market.Tip(row, e.key, e.name) end })
-    Scan.movers:SetPoint("TOPLEFT", 8, -138)
-    Scan.movers:SetPoint("BOTTOMRIGHT", -8, 8)
+    Scan.movers:SetPoint("TOPLEFT", 12, -148)
+    Scan.movers:SetPoint("BOTTOMRIGHT", -12, 12)
     Scan.foundEmpty = K.Empty(panel)
     Scan.foundEmpty:SetPoint("CENTER", 0, 10)
     -- The three figures share the panel's width.
     local function Layout(self, width)
-        local each = floor(((width or self:GetWidth() or 0) - 28 - 16) / 3)
+        local each = floor(((width or self:GetWidth() or 0) - 32 - 16) / 3)
         if each < 40 then return end
         for i, card in ipairs(Scan.cards) do
             card:SetWidth(each)
             card:ClearAllPoints()
-            card:SetPoint("TOPLEFT", 14 + (i - 1) * (each + 8), -40)
+            card:SetPoint("TOPLEFT", 16 + (i - 1) * (each + 8), -44)
         end
     end
     panel:HookScript("OnSizeChanged", Layout)
@@ -939,11 +999,9 @@ local EXPORT_PART = 5000 -- rows in one part
 local exportJob
 local exportSerial = 0 -- the export asked for last: an earlier one still getting ready gives way
 
-local function Quoted(text) return '"' .. (text:gsub('"', '""')) .. '"' end
-local function Gold(copper) return string.format("%.4f", copper / 10000) end
-
 local function ExportPart(order, from)
     local Prices = S.Prices
+    local Quoted, Gold = S.CSVQuote, S.CSVGold
     local total = #order
     local to = min(total, from + EXPORT_PART - 1)
     local lines, dates = {}, {}
@@ -1009,23 +1067,23 @@ end
 local function BuildScan(frame)
     Scan.card = frame
     local card = CreateFrame("Frame", nil, frame)
-    card:SetPoint("TOPLEFT", 14, -4)
-    card:SetSize(440, 176)
-    K.Box(card, P.card, P.border)
-    local title = K.Text(card, "GameFontNormal", P.title)
-    title:SetPoint("TOPLEFT", 14, -12)
+    card:SetPoint("TOPLEFT", 16, -4)
+    card:SetSize(440, 184)
+    K.Box(card, P.raised, P.clear, { radius = 6 })
+    local title = K.Text(card, "title", P.bright)
+    title:SetPoint("TOPLEFT", 16, -14)
     title:SetText("Scan")
     local mode = K.Select(card, function() return S.SCAN_MODE, S.SCAN_MODE_ORDER end,
         function() return S.db.profile.scanMode end, function(key) S.db.profile.scanMode = key; Refresh() end)
-    mode:SetPoint("TOPLEFT", 14, -38)
-    mode:SetWidth(280)
+    mode:SetPoint("TOPLEFT", 16, -42)
+    mode:SetWidth(276)
     Scan.button = K.Button(card, "Scan now", "primary")
-    Scan.button:SetPoint("LEFT", mode, "RIGHT", 10, 0)
-    Scan.button:SetWidth(120)
+    Scan.button:SetPoint("LEFT", mode, "RIGHT", 12, 0)
+    Scan.button:Fit(120)
     Scan.button:SetScript("OnClick", function() Scan.Start() end)
     Scan.quickButton = K.Button(card, "Quick scan")
     Scan.quickButton:SetPoint("TOPLEFT", mode, "BOTTOMLEFT", 0, -8)
-    Scan.quickButton:SetWidth(120)
+    Scan.quickButton:Fit(120)
     Scan.quickButton:SetScript("OnClick", function(self)
         K.Menu(self, function(root)
             for _, kind in ipairs(QUICK_KINDS) do
@@ -1033,47 +1091,45 @@ local function BuildScan(frame)
             end
         end)
     end)
-    local quickNote = K.Text(card, "GameFontHighlightSmall", P.muted)
-    quickNote:SetPoint("LEFT", Scan.quickButton, "RIGHT", 10, 0)
+    local quickNote = K.Text(card, "note", P.muted)
+    quickNote:SetPoint("LEFT", Scan.quickButton, "RIGHT", 12, 0)
     quickNote:SetText("Only your lists, auctions, bag items or watchlist")
-    Scan.progress = K.Text(card, "GameFontHighlightSmall", P.text)
-    Scan.progress:SetPoint("TOPLEFT", Scan.quickButton, "BOTTOMLEFT", 0, -10)
-    Scan.last = K.Field(card, "Last scan", 410)
+    Scan.progress = K.Text(card, "note", P.text)
+    Scan.progress:SetPoint("TOPLEFT", Scan.quickButton, "BOTTOMLEFT", 0, -12)
+    Scan.last = K.Field(card, "Last scan", 408)
     Scan.last:SetPoint("TOPLEFT", Scan.quickButton, "BOTTOMLEFT", 0, -32)
-    Scan.nextAllowed = K.Field(card, "Replicate scan", 410)
+    Scan.nextAllowed = K.Field(card, "Replicate scan", 408)
     Scan.nextAllowed:SetPoint("TOPLEFT", Scan.last, "BOTTOMLEFT", 0, -4)
 
     local saved = CreateFrame("Frame", nil, frame)
-    saved:SetPoint("TOPLEFT", card, "BOTTOMLEFT", 0, -10)
-    saved:SetSize(440, 212)
-    K.Box(saved, P.card, P.border)
-    local savedTitle = K.Text(saved, "GameFontNormal", P.title)
-    savedTitle:SetPoint("TOPLEFT", 14, -12)
+    saved:SetPoint("TOPLEFT", card, "BOTTOMLEFT", 0, -12)
+    saved:SetSize(440, 224)
+    K.Box(saved, P.raised, P.clear, { radius = 6 })
+    local savedTitle = K.Text(saved, "title", P.bright)
+    savedTitle:SetPoint("TOPLEFT", 16, -14)
     savedTitle:SetText("Saved prices")
-    Scan.count = K.Field(saved, "Prices saved for this realm", 410)
-    Scan.count:SetPoint("TOPLEFT", 14, -38)
-    Scan.days = K.Field(saved, "Days saved", 410)
+    Scan.count = K.Field(saved, "Prices saved for this realm", 408)
+    Scan.count:SetPoint("TOPLEFT", 16, -42)
+    Scan.days = K.Field(saved, "Days saved", 408)
     Scan.days:SetPoint("TOPLEFT", Scan.count, "BOTTOMLEFT", 0, -4)
-    Scan.memory = K.Field(saved, "Memory, this realm", 410)
+    Scan.memory = K.Field(saved, "Memory, this realm", 408)
     Scan.memory:SetPoint("TOPLEFT", Scan.days, "BOTTOMLEFT", 0, -4)
-    Scan.namesMemory = K.Field(saved, "Memory, item names", 410)
+    Scan.namesMemory = K.Field(saved, "Memory, item names", 408)
     Scan.namesMemory:SetPoint("TOPLEFT", Scan.memory, "BOTTOMLEFT", 0, -4)
-    Scan.others = K.Text(saved, "GameFontHighlightSmall", P.muted)
+    Scan.others = K.Text(saved, "note", P.muted)
     Scan.others:SetPoint("TOPLEFT", Scan.namesMemory, "BOTTOMLEFT", 0, -8)
-    Scan.others:SetWidth(410)
+    Scan.others:SetWidth(408)
     Scan.others:SetHeight(36)
     Scan.others:SetJustifyV("TOP")
     local export = K.Button(saved, "Export prices")
     export:Fit(110)
-    export:SetPoint("BOTTOMLEFT", 14, 12)
+    export:SetPoint("BOTTOMLEFT", 16, 16)
     export:SetScript("OnClick", Scan.Export)
-    Scan.exportButton = export
-    local delete = K.Button(saved, "Delete this realm's prices")
+    local delete = K.Button(saved, "Clear realm prices")
     delete:Fit(180)
-    delete:SetPoint("LEFT", export, "RIGHT", 6, 0)
-    Scan.deleteButton = delete
+    delete:SetPoint("LEFT", export, "RIGHT", 8, 0)
     delete:SetScript("OnClick", function()
-        K.Dialog({ title = "Delete this realm's prices?", text = "Tooltips and the Selling tab start with no prices until you scan again.",
+        K.Dialog({ title = "Clear this realm's prices?", text = "Tooltips and the Selling tab start with no prices until you scan again.",
             confirm = "Delete", onConfirm = function()
                 S.Prices.ResetRealm()
                 summary, summaryWaits, measured = nil, nil, nil
@@ -1162,5 +1218,6 @@ S.WhenOff(function()
 end)
 
 S.Extend(function(args, option)
-    args.general.args.prices.args.scanFound = option("toggle", "scanFound", "Say what a scan found", 5.2)
+    args.general.args.prices.args.scanFound = option("toggle", "scanFound", "Scan Results in Chat", 5.2,
+        { desc = "Prints what a finished scan found in chat: items seen, prices saved and what changed." })
 end)

@@ -10,7 +10,7 @@ G.Window = Win
 
 local ceil, floor, max, min = math.ceil, math.floor, math.max, math.min
 local K, P
-local HEAD, FOOT = 42, 30
+local HEAD, FOOT = 40, 30
 local MIN_W, MIN_H, MAX_W, MAX_H = 760, 520, 1500, 1100
 local TAB_ORDER = { "find", "listing", "who" }
 local TAB_NAMES = { find = "Find", listing = "My Listing", who = "Who" }
@@ -24,9 +24,41 @@ end
 
 function Win.IsOpen() return Win.frame ~= nil and Win.frame:IsShown() end
 
--- The footer's text, and with link a link at its right that runs onLink (none without).
-function Win.Status(text, link, onLink)
+-- The counts at the footer's left: groups and players, each rolling to a new number as the settings window's numbers
+-- do. nil hides them (Win.Status says something else then). Their words follow the numbers they end on.
+local function GroupsWord(n) return n == 1 and " group, " or " groups, " end
+local function PlayersWord(n) return n == 1 and " player" or " players" end
+local function PlaceStatus(counted)
+    if Win.counted == counted then return end
+    Win.counted = counted
+    Win.counts:SetShown(counted)
+    Win.status:ClearAllPoints()
+    if counted then
+        Win.status:SetPoint("LEFT", Win.counts.playersWord, "RIGHT", 4, 0)
+    else
+        Win.status:SetPoint("LEFT", 12, 0)
+    end
+    Win.status:SetPoint("RIGHT", -30, 0)
+end
+function Win.Counts(groups, players)
+    if not Win.counts then return end
+    if not groups then return PlaceStatus(false) end
+    local c = Win.counts
+    -- Shown just now: the numbers are written, not rolled from what they said before they were hidden.
+    local instant = not Win.counted
+    PlaceStatus(true)
+    W.Roll(c.groups, groups, nil, nil, instant)
+    W.Roll(c.players, players, nil, nil, instant)
+    local gw, pw = GroupsWord(groups), PlayersWord(players)
+    if c.groupsText ~= gw then c.groupsText = gw; c.groupsWord:SetText(gw) end
+    if c.playersText ~= pw then c.playersText = pw; c.playersWord:SetText(pw) end
+end
+
+-- The footer's text, and with link a link at its right that runs onLink (none without). Unless the counts were just
+-- given (Win.Counts), the text has the footer to itself.
+function Win.Status(text, link, onLink, counted)
     text = text or ""
+    if Win.status and not counted then PlaceStatus(false) end
     if Win.status and Win.statusText ~= text then
         Win.statusText = text
         Win.status:SetText(text)
@@ -64,7 +96,8 @@ end
 -- columns ({ key, title, width or fill, justify, noSort }), build(row, list) makes a row's parts once, paint(row,
 -- entry, list) fills them, and onClick(entry, button, row), onDoubleClick(entry, row), onEnter(entry, row), onLeave,
 -- dim(entry), empty (text with no rows), onSort(key, reverse) when a header is clicked, actions(row) when the
--- pointer reaches or leaves a row (row.over).
+-- pointer reaches or leaves a row (row.over), key(entry) what the entry is (a listing's id, a player's name), so a
+-- row showing the same one after a new search doesn't fade in again.
 -- list.colX[key] and list.colW[key] say where each column sits, for build and paint.
 -- A row is painted again only when its entry, the entry's rev, or the list's gen (list:Invalidate) changed. Each entry
 -- keeps one row while it's in view, so scrolling paints only the rows coming into view.
@@ -76,7 +109,8 @@ local function NewRow(list)
     local row = CreateFrame("Button", nil, list.area.child)
     row:SetHeight(list.rowHeight)
     row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    row.tint = W.Tint(row, P.hover, K.TINT)
+    row.tint = W.Tint(row, P.hover, K.TINT) -- made hidden
+    row.tintShown = false
     row:SetScript("OnEnter", function(self)
         self.over = true
         list:PaintTint(self)
@@ -125,6 +159,9 @@ function List:Invalidate()
     self.gen = (self.gen or 0) + 1
     self:Render()
 end
+
+-- How long after the row before it each arriving row starts to fade in, and the most rows that wait for one another.
+local ARRIVE_STAGGER, ARRIVE_MOST = 0.018, 14
 
 local function HideRow(row)
     if row.entry ~= nil or row.visible ~= false then
@@ -223,21 +260,30 @@ function List:Render()
             row.placedW = width
             row:SetWidth(width)
         end
+        local alpha
         if moved or row.paintedRev ~= entry.rev or row.paintedGen ~= gen then
             row.paintedRev, row.paintedGen = entry.rev, gen
             self.paint(row, entry, self)
-            local alpha = self.dim and self.dim(entry) and 0.45 or 1
-            if row.shownAlpha ~= alpha then
-                row.shownAlpha = alpha
-                row:SetAlpha(alpha)
-            end
+            alpha = self.dim and self.dim(entry) and 0.45 or 1
         end
         self:PaintTint(row)
         if not row.visible then
             row.visible = true
             row:Show()
         end
+        local key = moved and self.arriving and (self.key and self.key(entry) or entry)
+        if key and key ~= row.arrivedKey then
+            -- A new set of rows (a search, a filter, a sort) fades in from the top, row after row.
+            local step = k - first - 1
+            row.arrivedKey, row.shownAlpha = key, alpha
+            W.Arrive(row, (step < ARRIVE_MOST and step or ARRIVE_MOST) * ARRIVE_STAGGER, 0.2, alpha)
+        elseif alpha and row.shownAlpha ~= alpha then
+            row.shownAlpha = alpha
+            W.CancelTween(row, "fade", false)
+            row:SetAlpha(alpha)
+        end
     end
+    self.arriving = false
     for j = count, n - 1 do HideRow(rows[(first + j) % n + 1]) end
     local none = #entries == 0
     self.emptyText:SetShown(none and not self.loading)
@@ -245,10 +291,14 @@ function List:Render()
     self.rendering = false
 end
 
--- Shows these rows; keepScroll leaves the view where it is.
+-- Shows these rows; keepScroll leaves the view where it is (the same rows, brought up to date). Otherwise the rows
+-- that show another entry than before arrive.
 function List:SetEntries(entries, keepScroll)
     self.entries = entries
-    if not keepScroll then self.area:ScrollTo(0) end
+    if not keepScroll then
+        self.arriving = true
+        self.area:ScrollTo(0)
+    end
     self:Render()
 end
 
@@ -305,7 +355,7 @@ function Win.List(parent, spec)
         h.label:SetPoint("LEFT", 6, 0)
         h.label:SetPoint("RIGHT", -6, 0)
         h.label:SetText(column.title or "")
-        h.arrow = W.Chevron(h, 9, P.accent)
+        h.arrow = W.Chevron(h, 10, P.accent)
         h.arrow:Hide()
         if not column.noSort then
             h:SetScript("OnEnter", function(self) W.Paint(self.label, P.bright) end)
@@ -392,20 +442,23 @@ function Win.RowButton(parent, art, tip)
     return b
 end
 
--- A chip: a small pill that toggles. onClick(chip) runs on a click; chip:SetOn(on) paints it.
+-- A chip: a filter that turns on and off. onClick(chip) runs on a click; chip:SetOn(on) paints it. Painted as the
+-- role toggles are (Win.Toggle, without an icon): a field with
+-- 5-unit corners, the accent's wash and rim while on. tall: a toolbar's, as tall as the box and button beside it
+-- (K.CONTROL_H) with body-size text; else the side panel's 24.
 local function PaintChip(c)
-    c.box:SetFill(c.on and P.wash or c.lit and P.hover or P.clear)
-    c.box:SetRim(c.on and P.accent or P.border)
-    W.Paint(c.label, c.on and P.accent or c.lit and P.bright or P.muted)
+    c.box:SetFill(c.on and P.wash or c.lit and P.buttonLit or P.field)
+    c.box:SetRim(c.on and P.accent or c.lit and P.line or P.border)
+    W.Paint(c.label, c.on and P.accent or c.lit and P.bright or P.body)
 end
-function Win.Chip(parent, text, onClick)
+function Win.Chip(parent, text, onClick, tall)
     local c = CreateFrame("Button", nil, parent)
-    c:SetHeight(20)
-    c.box = K.Box(c, P.clear, P.border, K.PILL)
-    c.label = K.Text(c, "GameFontHighlightSmall", P.muted, "CENTER")
+    c:SetHeight(tall and K.CONTROL_H or 24)
+    c.box = K.Box(c, P.field, P.border, { radius = 5 })
+    c.label = K.Text(c, tall and "GameFontHighlight" or "GameFontHighlightSmall", P.body, "CENTER")
     c.label:SetPoint("CENTER")
     c.label:SetText(text)
-    c:SetWidth(floor(c.label:GetStringWidth() + 20))
+    c:SetWidth(floor(c.label:GetStringWidth() + (tall and 24 or 20)))
     c:SetScript("OnEnter", function(self)
         self.lit = true
         PaintChip(self)
@@ -552,7 +605,11 @@ function Win.CategoryPills(parent, onSelect)
         if self.pills then self.pills:Hide() end
         local items = {}
         for _, c in ipairs(categories) do items[#items + 1] = { c[1], c[2] } end
-        self.pills = K.Pills(self, items, onSelect)
+        -- A click glides the pill there (K.Pills); the holder keeps what was picked for when it's rebuilt.
+        self.pills = K.Pills(self, items, function(picked)
+            self.value = picked
+            onSelect(picked)
+        end)
         self.pills:SetPoint("LEFT")
         self:SetWidth(max(1, self.pills:GetWidth()))
         if self.value then self.pills:Choose(self.value) end
@@ -591,7 +648,27 @@ end
 local function PaintTab(b)
     local on = Win.current == b.key
     W.Paint(b.label, on and P.accent or b.lit and P.text or P.muted)
-    b.mark:SetShown(on)
+end
+
+-- The tabs' row: the logo at 12 units in, the first tab 10 after it, then each tab 2 after the one before.
+local LOGO_X, LOGO, FIRST_GAP, TAB_GAP = 12, 20, 10, 2
+
+-- The accent line under the tab that's open: one line for all the tabs, gliding from tab to tab (W.Glide). Where a
+-- tab sits is worked out from the row's layout, so it's right before the game has laid the title bar out.
+local function SyncTabBar(glide)
+    local bar = Win.tabBar
+    if not Win.current then return bar:Hide() end
+    local x = LOGO_X + LOGO + FIRST_GAP
+    for _, key in ipairs(TAB_ORDER) do
+        local b = Win.tabs[key]
+        local w = b:GetWidth()
+        if key == Win.current then
+            local wasShown = bar:IsShown()
+            bar:Show()
+            return W.Glide(bar, "BOTTOMLEFT", x + 10, 0, w - 20, glide and wasShown, 0.18)
+        end
+        x = x + w + TAB_GAP
+    end
 end
 
 -- A word beside a tab's name, such as "Listed"; nil takes it away.
@@ -608,12 +685,14 @@ function Win.SetBadge(key, text)
     b.label:ClearAllPoints()
     b.label:SetPoint("CENTER", -extra / 2, 0)
     b:SetWidth(b.plainWidth + extra)
+    -- A wider or narrower tab moves the ones after it, and the line under the open one with them.
+    if Win.tabBar then SyncTabBar(false) end
 end
 
 local function BuildTabs(head)
     Win.tabs = {}
-    local previous
-    for _, key in ipairs(TAB_ORDER) do
+    local previous = head.logo
+    for i, key in ipairs(TAB_ORDER) do
         local b = CreateFrame("Button", nil, head)
         b.key = key
         b:SetHeight(HEAD)
@@ -622,112 +701,47 @@ local function BuildTabs(head)
         b.label:SetText(TAB_NAMES[key])
         b.plainWidth = floor(b.label:GetStringWidth() + 28)
         b:SetWidth(b.plainWidth)
-        b.mark = W.Fill(b, P.accent, "ARTWORK")
-        b.mark:SetPoint("BOTTOMLEFT", 10, 0)
-        b.mark:SetPoint("BOTTOMRIGHT", -10, 0)
         b:SetScript("OnClick", function() Win.Select(key) end)
         b:SetScript("OnEnter", function(self) self.lit = true; PaintTab(self) end)
         b:SetScript("OnLeave", function(self) self.lit = false; PaintTab(self) end)
-        b.mark:SetHeight(2)
-        b.mark:Hide()
-        if previous then b:SetPoint("LEFT", previous, "RIGHT", 2, 0) else b:SetPoint("LEFT", head, "LEFT", 8, 0) end
+        b:SetPoint("LEFT", previous, "RIGHT", i == 1 and FIRST_GAP or TAB_GAP, 0)
         previous = b
         Win.tabs[key] = b
     end
+    Win.tabBar = W.Fill(head, P.accent, "OVERLAY")
+    Win.tabBar:SetHeight(2)
+    Win.tabBar:Hide()
 end
 
-local function Place()
-    local p = G.db.profile
-    local f = Win.frame
-    f:ClearAllPoints()
-    if p.posX and p.posY then
-        local scale = f:GetEffectiveScale()
-        f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", p.posX / scale, p.posY / scale)
-    else
-        f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 40, -110)
-    end
+-- Where the window opens until it's dragged (W.Movable keeps where it's left).
+local function Home(f) f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 40, -110) end
+local function Profile() return G.db.profile end
+-- Set by Build (W.Movable).
+local Place
+
+local function EffectiveScale()
+    return ns.OwnWindowScale(G.db.profile) or W.MainScale()
 end
 
 function Win.Apply()
     local p = G.db.profile
     local f = Win.frame
-    f:SetScale(p.scale)
-    local width = min(p.width, (UIParent:GetWidth() or p.width) / p.scale - 30)
-    local height = min(p.height, (UIParent:GetHeight() or p.height) / p.scale - 60)
+    local s = EffectiveScale()
+    f:SetScale(s)
+    local width = min(p.width, (UIParent:GetWidth() or p.width) / s - 30)
+    local height = min(p.height, (UIParent:GetHeight() or p.height) / s - 60)
     f:SetSize(max(MIN_W, width), max(MIN_H, height))
     Place()
-    if Win.lock then
-        Win.lock:ShowIcon(p.locked and 1 or 2)
-        Win.lock.tipTitle = p.locked and "Unlock the window" or "Lock the window"
-    end
+    if Win.options then Win.options:Sync() end
     for _, tab in pairs(Tabs()) do
         if tab.built and tab.Apply then tab.Apply() end
     end
 end
 
-local function StartDrag()
-    if G.db.profile.locked or Win.dragging then return end
-    Win.dragging = true
-    Win.frame:StartMoving()
-end
-
-local function SavePosition()
-    local f = Win.frame
-    f:SetUserPlaced(false)
+local function Sized(width, height)
     local p = G.db.profile
-    local scale = f:GetEffectiveScale()
-    p.posX, p.posY = f:GetLeft() * scale, f:GetTop() * scale
-end
-
-local function StopDrag()
-    if not Win.dragging then return end
-    Win.dragging = false
-    Win.frame:StopMovingOrSizing()
-    SavePosition()
-    Place()
-end
-
-local function Draggable(bar)
-    bar:EnableMouse(true)
-    bar:RegisterForDrag("LeftButton")
-    bar:SetScript("OnDragStart", StartDrag)
-    bar:SetScript("OnDragStop", StopDrag)
-end
-
-local function StopSizing()
-    if not Win.sizing then return end
-    Win.sizing = false
-    local f = Win.frame
-    f:StopMovingOrSizing()
-    local p = G.db.profile
-    p.width = min(MAX_W, max(MIN_W, floor(f:GetWidth() / 10 + 0.5) * 10))
-    p.height = min(MAX_H, max(MIN_H, floor(f:GetHeight() / 10 + 0.5) * 10))
-    SavePosition()
+    p.width, p.height = width, height
     Win.Apply()
-end
-
-local function BuildGrip(f)
-    local grip = CreateFrame("Button", nil, f)
-    grip:SetSize(18, 18)
-    grip:SetPoint("BOTTOMRIGHT", -1, 1)
-    grip:SetFrameLevel(f:GetFrameLevel() + 30)
-    local dots = {}
-    for i, at in ipairs({ { -4, 4 }, { -9, 4 }, { -4, 9 } }) do
-        local dot = W.Fill(grip, P.header, "OVERLAY")
-        dot:SetSize(2, 2)
-        dot:SetPoint("BOTTOMRIGHT", at[1], at[2])
-        dots[i] = dot
-    end
-    local function paint(color) for _, dot in ipairs(dots) do W.Paint(dot, color) end end
-    grip:SetScript("OnEnter", function() paint(P.bright) end)
-    grip:SetScript("OnLeave", function() paint(P.header) end)
-    grip:SetScript("OnMouseDown", function()
-        if G.db.profile.locked or Win.sizing then return end
-        Win.sizing = true
-        f:StartSizing("BOTTOMRIGHT")
-    end)
-    grip:SetScript("OnMouseUp", StopSizing)
-    grip:SetScript("OnHide", StopSizing)
 end
 
 local function Build()
@@ -738,9 +752,7 @@ local function Build()
     Win.frame = f
     f:Hide()
     f:SetFrameStrata("HIGH")
-    f:SetMovable(true)
-    f:SetResizable(true)
-    if f.SetResizeBounds then f:SetResizeBounds(MIN_W, MIN_H, MAX_W, MAX_H) end
+    f:SetToplevel(true)
     f:SetClampedToScreen(true)
     f:EnableMouse(true)
     f:EnableMouseWheel(true)
@@ -749,57 +761,83 @@ local function Build()
     W.Border(f, P.border)
     tinsert(UISpecialFrames, "HSTGroupFinder")
 
-    local head = CreateFrame("Frame", nil, f)
-    W.Inside(head, f, "TOPLEFT", "TOPRIGHT")
-    head:SetHeight(HEAD)
-    Draggable(head)
-    W.Fill(head, P.titlebar, "BACKGROUND", 1):SetAllPoints()
-    local rule = W.Fill(head, P.border, "ARTWORK")
-    rule:SetPoint("BOTTOMLEFT")
-    rule:SetPoint("BOTTOMRIGHT")
-    W.Line(rule)
+    local head, _, settings = W.WindowHead(f, nil, { cog = "GroupFinder", colors = P })
+    Place = W.Movable(f, head, { profile = Profile, home = Home })
     BuildTabs(head)
-
-    local close = K.HeadClose(head)
-    close:SetPoint("RIGHT", -4, 0)
-    close:SetScript("OnClick", function() f:Hide() end)
-    local settings = K.HeadButton(head, { W.ART .. "Cog" })
-    settings.tipTitle = "Settings"
-    settings:SetPoint("RIGHT", close, "LEFT", -2, 0)
-    settings:SetScript("OnClick", function() HST:OpenSettings("GroupFinder") end)
-    Win.gameButton = K.Button(head, "Game's window")
-    Win.gameButton:Fit(40)
-    Win.gameButton:SetPoint("RIGHT", settings, "LEFT", -6, 0)
-    Win.gameButton:SetScript("OnClick", function()
-        local tab = Win.current == "who" and 3 or Win.current == "find" and 2 or 1
-        G.ShowGameWindow(tab)
-    end)
-    Win.lock = K.HeadButton(head, { W.ART .. "Lock", W.ART .. "Unlock" })
-    Win.lock:SetPoint("RIGHT", Win.gameButton, "LEFT", -2, 0)
-    Win.lock:SetScript("OnClick", function()
-        local p = G.db.profile
-        p.locked = not p.locked
-        Win.Apply()
-        W.ShowTooltip(Win.lock, Win.lock.tipTitle, nil, "ANCHOR_BOTTOM")
+    -- What's set now and then sits in the window's options, as in every window, so the title bar keeps to its tabs.
+    Win.options = W.WindowOptions(f, head, settings, {
+        tip = "Scale, lock position, or open the game's own window.",
+        actions = {
+            { text = "Open the game's window", onClick = function()
+                G.ShowGameWindow(Win.current == "who" and 3 or Win.current == "find" and 2 or 1)
+            end },
+        },
+        scale = {
+            min = 0.6, max = 1.5,
+            get = EffectiveScale,
+            isCustom = function() return G.db.profile.scaleOverride == true end,
+            set = function(s)
+                G.db.profile.scale = s
+                G.db.profile.scaleOverride = true
+                Win.Apply()
+                HST:RefreshSettings()
+            end,
+            reset = function()
+                G.db.profile.scaleOverride = false
+                Win.Apply()
+                HST:RefreshSettings()
+            end,
+        },
+        switches = {
+            { text = "Lock position", get = function() return G.db.profile.locked == true end,
+                set = function(on)
+                    G.db.profile.locked = on
+                    HST:RefreshSettings()
+                end },
+        },
+        resetPosition = function()
+            local p = G.db.profile
+            p.posX, p.posY = nil, nil
+            Place()
+        end,
+    })
+    W.OnMainScale(function()
+        -- A turned-off tweak costs nothing: Apply re-filters and sorts every listing into a window nobody can see.
+        if Win.frame and G:IsEnabled() and not G.db.profile.scaleOverride then Win.Apply() end
     end)
 
     local foot = CreateFrame("Frame", nil, f)
     W.Inside(foot, f, "BOTTOMLEFT", "BOTTOMRIGHT")
     foot:SetHeight(FOOT)
-    Draggable(foot)
+    W.Movable(f, foot)
     W.Fill(foot, P.titlebar, "BACKGROUND", 1):SetAllPoints()
     local footRule = W.Fill(foot, P.border, "ARTWORK")
     footRule:SetPoint("TOPLEFT")
     footRule:SetPoint("TOPRIGHT")
     W.Line(footRule)
+    local counts = CreateFrame("Frame", nil, foot)
+    counts:SetSize(1, 1)
+    counts:SetPoint("LEFT", 12, 0)
+    counts:Hide()
+    counts.groups = K.Text(counts, "GameFontHighlightSmall", P.text)
+    counts.groups:SetPoint("LEFT")
+    counts.groupsWord = K.Text(counts, "GameFontHighlightSmall", P.muted)
+    counts.groupsWord:SetPoint("LEFT", counts.groups, "RIGHT")
+    counts.players = K.Text(counts, "GameFontHighlightSmall", P.text)
+    counts.players:SetPoint("LEFT", counts.groupsWord, "RIGHT")
+    counts.playersWord = K.Text(counts, "GameFontHighlightSmall", P.muted)
+    counts.playersWord:SetPoint("LEFT", counts.players, "RIGHT")
+    Win.counts = counts
     Win.status = K.Text(foot, "GameFontHighlightSmall", P.muted)
     Win.status:SetPoint("LEFT", 12, 0)
     Win.status:SetPoint("RIGHT", -30, 0)
     Win.status:SetWordWrap(false)
+    Win.counted = false
     Win.footLink = Win.Link(foot, "")
     Win.footLink:SetPoint("RIGHT", -30, 0)
     Win.footLink:Hide()
-    BuildGrip(f)
+    W.ResizeGrip(f, { minW = MIN_W, minH = MIN_H, maxW = MAX_W, maxH = MAX_H, colors = P,
+        locked = function() return G.db.profile.locked == true end, onSized = Sized })
 
     Win.body = CreateFrame("Frame", nil, f)
     Win.body:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -1)
@@ -807,13 +845,22 @@ local function Build()
     Win.pages = {}
 
     f:SetScript("OnEvent", OnEvent)
+    -- Hiding the whole UI (Alt+Z, a cinematic) fires OnHide with the window still shown, and it must not act then:
+    -- the tabs would hand back the game's note box and stop the "Listed for" ticker without ever being shown again.
     f:SetScript("OnShow", function(self)
         for _, event in ipairs(EVENTS) do pcall(self.RegisterEvent, self, event) end
-        PlaySound(SOUNDKIT.IG_CHARACTER_INFO_OPEN)
+        -- Shown again after the UI was hidden (Alt+Z, a cinematic): the window never closed, so it doesn't open.
+        if not self.hstOpen then
+            self.hstOpen = true
+            PlaySound(SOUNDKIT.IG_CHARACTER_INFO_OPEN)
+        end
     end)
     f:SetScript("OnHide", function(self)
+        if self:IsShown() then return end
+        self.hstOpen = nil
         self:UnregisterAllEvents()
-        StopDrag()
+        -- Closed while being dragged: it stays where it was let go.
+        if self.hstDragging then head:GetScript("OnDragStop")(head) end
         for _, tab in pairs(Tabs()) do
             if tab.built and tab.Hidden then tab.Hidden() end
         end
@@ -821,7 +868,10 @@ local function Build()
     end)
     Win.Apply()
     W.OnTheme(function()
-        if Win.frame then for _, b in pairs(Win.tabs) do PaintTab(b) end end
+        if Win.frame then
+            for _, b in pairs(Win.tabs) do PaintTab(b) end
+            SyncTabBar(false)
+        end
     end)
 end
 
@@ -854,25 +904,44 @@ function Win.Select(key)
         tab.built = true
     end
     page:Show()
+    -- Another tab, chosen while the window was open: its page fades in as the line glides to its tab.
+    if wasShown then W.FadeIn(page, 0.12, 0.5) end
     Win.Status("")
     if tab.Shown then tab.Shown() end
     for _, b in pairs(Win.tabs) do PaintTab(b) end
+    SyncTabBar(wasShown)
 end
 
 -- Opens the window on a tab (the last one used unless given). fromInput: a key press or a click opened it, so Find
 -- may search right away.
 function Win.Open(key, fromInput)
     if not Win.frame then Build() end
+    -- A scale set while the tweak was off was not applied then: this window takes it now. Compared loosely, since
+    -- the game keeps a frame's scale as a short float and 0.9 never comes back as 0.9.
+    local want = EffectiveScale()
+    local has = Win.frame:GetScale() or want
+    if not G.db.profile.scaleOverride and (has - want > 0.001 or want - has > 0.001) then Win.Apply() end
     Win.fromInput = fromInput
     Win.Select(key or Win.current or G.db.profile.lastTab or "find")
     Win.frame:Show()
+    W.FadeIn(Win.frame, 0.14, 0.35)
     Win.frame:Raise()
     Win.ListingChanged()
     Win.fromInput = nil
 end
 
 function Win.Close()
-    if Win.frame then Win.frame:Hide() end
+    local f = Win.frame
+    if not f or not f:IsShown() then return end
+    -- Closed while the UI itself is hidden (Alt+Z, a cinematic), the frame is already invisible, so hiding it
+    -- changes nothing and no OnHide comes: the tabs would keep the game's note box and its ticker would run on.
+    -- The teardown is run here instead, by the same handler.
+    local visible = f:IsVisible()
+    f:Hide()
+    if not visible then
+        local onHide = f:GetScript("OnHide")
+        if onHide then onHide(f) end
+    end
 end
 
 -- Your listing changed (or the window opened): the My Listing tab's badge and page follow.

@@ -99,11 +99,10 @@ function Z:OnEnable()
     end
     wipe(byName)
     wipe(texts)
-    local MapInfo = C_Map and C_Map.GetMapInfo
     for id, range in pairs(self.RANGES) do
-        local info = MapInfo and MapInfo(id)
+        local info = C_Map.GetMapInfo(id)
         local name = info and info.name
-        if name and not IsSecret(name) then byName[name] = range end
+        if not IsSecret(name) and name then byName[name] = range end
     end
     self.events:RegisterEvent("PLAYER_LEVEL_UP")
     if not self:Hook() then self.events:RegisterEvent("ADDON_LOADED") end
@@ -129,7 +128,7 @@ function Z.info.preview(frame)
     end
     local parts = {}
     for i, sample in ipairs(SAMPLES) do
-        local info = C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(sample[1])
+        local info = C_Map.GetMapInfo(sample[1])
         v[i]:SetText(Z.Text(info and info.name or sample[2], Z.RANGES[sample[1]]))
         parts[#parts + 1] = v[i]
         if i < #SAMPLES then parts[#parts + 1] = 8 end

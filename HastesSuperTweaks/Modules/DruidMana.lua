@@ -41,34 +41,22 @@ ns.Configure(D, defaults, function(m) return m:BuildOptions() end, "Apply")
 ---------------------------------------------------------------------------
 -- The bar
 ---------------------------------------------------------------------------
+-- An ns.TimerBar with one text, in its middle (its label stays empty).
 local function CreateBar(parent)
-    local bar = CreateFrame("StatusBar", nil, parent)
+    local bar = ns.TimerBar(parent)
     bar:SetMinMaxValues(0, 1)
-    bar.bg = bar:CreateTexture(nil, "BACKGROUND")
-    bar.bg:SetAllPoints()
-    bar.bg:SetTexture(ns.WHITE)
-    bar.edges = ns.CreateEdges(bar, "OVERLAY")
-    bar.text = bar:CreateFontString(nil, "OVERLAY")
+    bar.text = bar.time
+    bar.text:ClearAllPoints()
     bar.text:SetPoint("CENTER")
-    bar.text:SetShadowColor(0, 0, 0, 1)
+    bar.text:SetJustifyH("CENTER")
     return bar
 end
 
 -- Gives a bar the look the settings choose.
 local function Style(bar, p)
-    bar:SetSize(p.width, p.height)
-    bar:SetStatusBarTexture(ns.Media("statusbar", p.texture))
+    ns.StyleTimerBar(bar, p)
     bar:SetStatusBarColor(unpack(p.manaColor))
-    bar.bg:SetVertexColor(unpack(p.backgroundColor))
-    bar.edges:Layout(bar, p.border, true)
-    bar.edges:SetColor(unpack(p.borderColor))
-    bar.edges:SetShown(p.border > 0)
-    local text, flags = bar.text, ns.OutlineFlags(p.outline)
-    ns.SetFont(text, ns.Media("font", p.font), p.fontSize, flags)
-    local shadow = flags == "" and 1 or 0
-    text:SetShadowOffset(shadow, -shadow)
-    text:SetTextColor(unpack(p.textColor))
-    text:SetShown(p.showText)
+    bar.text:SetShown(p.showText)
 end
 
 -- Writes the text the settings choose (mode): the mana, the mana and its maximum, or a percentage.
@@ -284,10 +272,10 @@ function D.info.preview(frame)
         health:SetSize(124, 14)
         v.mana = W.Fill(unit, PowerColor("MANA", { 0, 0, 1, 1 }), "ARTWORK")
         v.energy = W.Fill(unit, PowerColor("ENERGY", { 1, 1, 0, 1 }), "ARTWORK", 1)
-        for _, power in ipairs({ v.mana, v.energy }) do
-            power:SetPoint("TOPLEFT", 40, -18)
-            power:SetSize(124, 8)
-        end
+        v.mana:SetPoint("TOPLEFT", 40, -18)
+        v.mana:SetSize(124, 8)
+        v.energy:SetPoint("TOPLEFT", 40, -18)
+        v.energy:SetSize(124, 8)
         v.bar = CreateBar(unit)
         v.bar:SetMinMaxValues(0, SAMPLE_MAX)
         v.bar:SetValue(SAMPLE_MANA)
@@ -316,31 +304,24 @@ end
 ---------------------------------------------------------------------------
 function D:BuildOptions()
     local texts = { mana = "Mana", both = "Mana / maximum", percent = "Percentage" }
-    local function profile() return D.db.profile end
     local function apply() D:Apply() end
-    local function option(kind, key, name, order, extra) return ns.Option(profile, kind, key, name, order, extra, apply) end
+    local profile, option = ns.OptionsFor(D, apply)
     local function noText() return not D.db.profile.showText end
-    local function noBorder() return D.db.profile.border == 0 end
+    local look = ns.BarLookOptions(option, profile, apply)
+    look.width.min, look.width.max = 40, 400
+    look.height.min, look.height.max = 2, 40
+    look.help = { type = "description", order = 0, name = "The bar stays on the player frame, and moves and "
+        .. "sizes with it in Edit Mode." }
+    look.manaColor = option("color", "manaColor", "Mana color", 3.5)
+    look.backgroundColor.order = 3.7
+    look.reset = ns.ResetPositionOption(8, function()
+        local p = D.db.profile
+        p.x, p.y = defaults.x, defaults.y
+        apply()
+    end, "Puts the bar back under the player frame's health and power bars.")
     return { name = D.info.name, type = "group", args = {
         general = { type = "group", name = "General", order = 1, args = {
-            bar = ns.Section("Bar", 1, {
-                help = { type = "description", order = 0, name = "The bar stays on the player frame, and moves and "
-                    .. "sizes with it in Edit Mode." },
-                width = option("range", "width", "Width", 1, { min = 40, max = 400, step = 1 }),
-                height = option("range", "height", "Height", 2, { min = 2, max = 40, step = 1 }),
-                texture = ns.MediaOption(profile, "statusbar", "texture", "Texture", 3, nil, apply),
-                manaColor = option("color", "manaColor", "Mana color", 4),
-                backgroundColor = option("color", "backgroundColor", "Background", 5),
-                border = option("range", "border", "Border", 6, { min = 0, max = 4, step = 1 }),
-                borderColor = option("color", "borderColor", "Border color", 7, { disabled = noBorder }),
-                reset = { type = "execute", name = "Reset position", order = 8,
-                    desc = "Puts the bar back under the player frame's health and power bars.",
-                    func = function()
-                        local p = D.db.profile
-                        p.x, p.y = defaults.x, defaults.y
-                        apply()
-                    end },
-            }),
+            bar = ns.Section("Bar", 1, look),
             text = ns.Section("Text", 2, {
                 showText = option("toggle", "showText", "Show text", 1),
                 textFormat = option("select", "textFormat", "Text", 2,

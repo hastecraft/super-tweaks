@@ -11,11 +11,8 @@ local M = {}
 S.Recipes = M
 
 local K = S.Kit
-local Money = ns.Money
-local ItemInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
 local floor = math.floor
 local match, gmatch, find, lower = string.match, string.gmatch, string.find, string.lower
-local AH_CUT = 0.95
 -- A read waits this long after the game says the list changed, then takes this many recipes a frame.
 local READ_AFTER, BATCH = 0.3, 40
 
@@ -28,11 +25,12 @@ local function CharacterKey()
     return HST.charKey
 end
 
--- This character's saved recipes, by profession.
-local function Mine(create)
+-- S.db.global[name][character key]: this character's part of a store kept by character key (recipes here, the crafting
+-- queue's targets in Queue.lua). With create it's made when missing.
+function M.Store(name, create)
     local key = CharacterKey()
     if not key then return nil end
-    local all = S.db.global.recipes
+    local all = S.db.global[name]
     local mine = all[key]
     if not mine and create then
         mine = {}
@@ -40,6 +38,9 @@ local function Mine(create)
     end
     return mine
 end
+
+-- This character's saved recipes, by profession.
+local function Mine(create) return M.Store("recipes", create) end
 
 ---------------------------------------------------------------------------
 -- Saving a profession's recipes while its window is open, a batch a frame. The game lists the recipes its filters
@@ -62,7 +63,7 @@ local function OwnList()
         or Is("IsTradeSkillGuildMember") or Is("IsNPCCrafting") or Is("IsRuneforging"))
 end
 
-M.CharacterKey, M.OwnList = CharacterKey, OwnList
+M.OwnList = OwnList
 
 local StartRead
 
@@ -248,8 +249,11 @@ local function Price(row)
     local price = S.Prices.Get(row.itemID)
     local sale = price and floor(price * row.quantity) or nil
     row.cost, row.sale = cost, sale
-    row.profit = cost and sale and floor(sale * AH_CUT) - cost or nil
+    row.profit = cost and sale and floor(sale * S.AH_NET) - cost or nil
     row.percent = row.profit and cost > 0 and row.profit / cost or nil
+    local tsm = S.Compat.TSMEnabled() and S.Compat.TSMData(row.itemID) or nil
+    row.saleRate = tsm and tsm.saleRate or nil
+    row.soldPerDay = tsm and tsm.soldPerDay or nil
 end
 
 local function Fill(keepScroll)
@@ -267,7 +271,7 @@ local function Fill(keepScroll)
             view.several, columns = several, true
             view.professions:SetShown(several)
             view.profit:ClearAllPoints()
-            view.profit:SetPoint("LEFT", several and view.professions or view.filter, "RIGHT", 6, 0)
+            view.profit:SetPoint("LEFT", several and view.professions or view.filter, "RIGHT", 8, 0)
         end
     end
     wipe(shown)
@@ -323,7 +327,7 @@ local function RowTip(row, owner)
         local name = C_Item.GetItemNameByID(id) or S.Prices.NameOf(id) or ("Item " .. id)
         local price = MaterialCost(id)
         GameTooltip:AddDoubleLine(count .. " " .. name .. (vendor[id] and ", vendor" or ""),
-            price and Money(price * count) or "Unknown", 1, 1, 1, 1, 1, 1)
+            price and K.Money(price * count) or "Unknown", 1, 1, 1, 1, 1, 1)
     end
     GameTooltip:Show()
 end
@@ -345,7 +349,7 @@ end
 local function RowClick(row, button, owner)
     if button == "RightButton" then return RowMenu(row, owner) end
     if IsModifiedClick() then
-        local _, link = ItemInfo(row.itemID)
+        local _, link = C_Item.GetItemInfo(row.itemID)
         if link and HandleModifiedItemClick(link) then return end
     end
     S.ItemPage.Open({ name = row.name, key = row.itemID, itemID = row.itemID })
@@ -356,20 +360,34 @@ local function TargetOf(row)
     local target = S.Queue.Target(row.recipeID)
     return target and target.stock or nil
 end
-local function ProfitColor(row)
-    if not row.profit then return P.text end
+-- A row's profit in the gain or loss color. Queue.lua's table uses it too.
+function M.ProfitColor(row)
+    if not row.profit then return K.Palette().text end
     return row.profit >= 0 and K.GAIN or K.LOSS
+end
+local ProfitColor = M.ProfitColor
+
+-- What the Crafting tab's tables share (Queue.lua's too): the bar over the table, hidden with it while there's
+-- nothing to show, and a first column naming each row's item.
+function M.TopBar(frame, view)
+    view.frame = frame
+    local top = CreateFrame("Frame", nil, frame)
+    view.top = top
+    top:SetPoint("TOPLEFT", 16, -4)
+    top:SetPoint("TOPRIGHT", -16, -4)
+    top:SetHeight(28)
+    return top
+end
+local function ItemIcon(e) return C_Item.GetItemIconByID(e.itemID) end
+local function Label(e) return e.label end
+local function Lower(e) return e.lower end
+function M.NameColumn(title)
+    return { key = "name", title = title, fill = 1, icon = ItemIcon, text = Label, sort = Lower }
 end
 
 local function Build(frame)
     P = K.Palette()
-    view.frame = frame
-    -- The bar over the table, hidden with it while nothing is saved.
-    local top = CreateFrame("Frame", nil, frame)
-    view.top = top
-    top:SetPoint("TOPLEFT", 14, -2)
-    top:SetPoint("TOPRIGHT", -14, -2)
-    top:SetHeight(24)
+    local top = M.TopBar(frame, view)
     view.filter = K.Input(top, { placeholder = "Filter by name", width = 220, clear = true, onChange = function(text)
         filterText = lower(strtrim(text))
         Fill()
@@ -378,15 +396,59 @@ local function Build(frame)
     view.professions = K.Select(top, function() return professions, professionOrder end,
         function() return filterProfession end, function(key) filterProfession = key; Fill() end)
     view.professions:SetWidth(170)
-    view.professions:SetPoint("LEFT", view.filter, "RIGHT", 6, 0)
+    view.professions:SetPoint("LEFT", view.filter, "RIGHT", 8, 0)
     view.professions:Hide()
     view.profit = K.Toggle(top, "Profit only", function() return profitOnly end, function(on) profitOnly = on; Fill() end)
-    view.profit:SetPoint("LEFT", view.filter, "RIGHT", 6, 0)
+    view.profit:SetPoint("LEFT", view.filter, "RIGHT", 8, 0)
+    view.restockBtn = K.Button(top, "Restock Profitable", "primary")
+    view.restockBtn:Fit(130)
+    view.restockBtn:SetPoint("RIGHT")
+    view.restockBtn.tipTitle = "Restock Profitable Crafts"
+    view.restockBtn.tipText = "Adds missing materials for the top profitable recipes (liquid items first when TSM data is active) to a Shopping list."
+    view.restockBtn:SetScript("OnClick", function()
+        local picks = {}
+        local useTSM = S.Compat.TSMEnabled()
+        for _, row in ipairs(shown) do
+            if row.profit and row.profit > 0 and #row.reagents > 0 then
+                if not useTSM or not row.saleRate or row.saleRate >= 0.05 then
+                    picks[#picks + 1] = row
+                end
+            end
+        end
+        if #picks == 0 then
+            return S.Window.Status("No profitable recipes with priced materials match.")
+        end
+        table.sort(picks, function(a, b)
+            local sa = (a.profit or 0) * math.max(0.25, a.soldPerDay or 1)
+            local sb = (b.profit or 0) * math.max(0.25, b.soldPerDay or 1)
+            return sa > sb
+        end)
+        local n = math.min(#picks, 10)
+        K.Dialog({
+            title = "Restock profitable crafts",
+            text = "Add missing materials for the top " .. n .. " profitable recipes to a Shopping list.\nCrafts per recipe:",
+            input = "Crafts", inputText = "3", inputNumeric = true, confirm = "Add to Shopping",
+            onConfirm = function(_, text)
+                local crafts = math.max(1, math.min(200, tonumber(text) or 3))
+                local totals, ids = {}, {}
+                for i = 1, n do
+                    local reagents = picks[i].reagents
+                    for j = 1, #reagents, 2 do
+                        local id, cnt = reagents[j], reagents[j + 1] * crafts
+                        totals[id] = (totals[id] or 0) + cnt
+                    end
+                end
+                for id, cnt in pairs(totals) do
+                    ids[#ids + 1] = { id = id, quantity = cnt }
+                end
+                if #ids > 0 then S.Crafting.AddMissing(ids, 1) end
+            end,
+        })
+    end)
     view.table = K.Table(frame, {
         id = "recipes", empty = "No recipes match.",
         columns = {
-            { key = "name", title = "Recipe", fill = 1, icon = function(e) return C_Item.GetItemIconByID(e.itemID) end,
-              text = function(e) return e.label end, sort = function(e) return e.lower end },
+            M.NameColumn("Recipe"),
             { key = "profession", title = "Profession", width = 110, hide = function() return #professionOrder <= 2 end },
             { key = "cost", title = "Materials", width = 120, justify = "RIGHT",
               money = function(e) return Unknown(e.cost) end },
@@ -396,6 +458,22 @@ local function Build(frame)
               money = function(e) return e.profit end, color = ProfitColor },
             { key = "percent", title = "Profit %", width = 76, justify = "RIGHT",
               text = function(e) return e.percent and K.Percent(e.percent) or "" end, color = ProfitColor },
+            { key = "velocity", title = "Sold/Day", width = 76, justify = "RIGHT",
+              hide = function() return not S.Compat.TSMEnabled() end,
+              sort = function(e) return e.soldPerDay or -1 end,
+              text = function(e)
+                  if e.soldPerDay and e.soldPerDay >= 0.1 then
+                      return e.soldPerDay >= 10 and (floor(e.soldPerDay + 0.5) .. "/d") or string.format("%.1f/d", e.soldPerDay)
+                  elseif e.saleRate and e.saleRate > 0 then
+                      return floor(e.saleRate * 100 + 0.5) .. "%"
+                  end
+                  return ""
+              end,
+              color = function(e)
+                  local r = e.saleRate
+                  if not r then return P.muted end
+                  return r >= 0.25 and K.GAIN or r >= 0.08 and P.text or P.warning
+              end },
             { key = "history", title = "Price history", width = 100, noSort = true,
               spark = function(e) return S.Prices.Series(e.itemID) end },
             -- The stock the crafting queue keeps of it.
@@ -405,8 +483,8 @@ local function Build(frame)
         },
         onClick = RowClick, onEnter = RowTip,
     })
-    view.table:SetPoint("TOPLEFT", 12, -34)
-    view.table:SetPoint("BOTTOMRIGHT", -12, 10)
+    view.table:SetPoint("TOPLEFT", 16, -40)
+    view.table:SetPoint("BOTTOMRIGHT", -16, 16)
     view.table:SortBy("profit", true)
     view.empty = K.Empty(frame)
     view.empty:SetPoint("CENTER", view.table, "CENTER", 0, 10)
@@ -457,6 +535,11 @@ end
 ---------------------------------------------------------------------------
 local Tab = {}
 S.CraftTab = Tab
+
+-- The queue's craft key belongs to this tab as far as the window is concerned.
+function Tab.UnbindKeys()
+    S.Queue.UnbindKeys()
+end
 
 function Tab.Build(frame)
     Tab.views = K.Views(frame, "crafting", { key = "recipes", name = "Recipes", build = Build,

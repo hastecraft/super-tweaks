@@ -17,7 +17,7 @@ local UNKNOWN_NAME = UNKNOWNOBJECT or "Unknown"
 
 local I = HST:NewFeature("InstanceTracker", {
     name = "Instance Tracker", category = "pvp", order = 1,
-    summary = "Keeps a history of your dungeon and raid runs and counts your instances an hour.",
+    summary = "Records your dungeon and raid runs and counts instances an hour.",
     examples = { "sayEnter", "sayLeave", "limitHour" },
     description = "Records each dungeon and raid run: its time, XP, gold, kills, loot and who came along. Its window "
         .. "shows your runs and how many instances you've entered against the game's hourly limit. /hit opens "
@@ -32,7 +32,8 @@ I.PERIOD_ORDER = { "today", "week", "month", "all" }
 
 I.defaults = { profile = {
     -- Window
-    scale = 1, posX = nil, posY = nil, view = "runs", scope = "char", period = "all",
+    -- scaleKnown: see ns.OwnWindowScale; a default so a shared profile string carries it.
+    scale = 1, scaleOverride = false, scaleKnown = false, posX = nil, posY = nil, view = "runs", scope = "char", period = "all",
     -- Limits
     limitHour = 5,
     -- Tracking
@@ -52,30 +53,45 @@ ns.LazyOptions(I, function(m)
     return { name = m.info.name, type = "group", args = {
         general = { type = "group", name = "General", order = 1, args = {
             window = ns.Section("Window", 1, {
-                open = { type = "execute", name = "Open the window", order = 1, func = function() m:Toggle() end },
+                open = { type = "execute", name = "Open Window", order = 1, func = function() m:Toggle() end },
                 reset = { type = "execute", name = "Reset position", order = 2, func = function() m:ResetPosition() end },
-                scale = ns.Option(profile, "range", "scale", "Scale", 3, { min = 0.6, max = 1.5, step = 0.05 }, apply),
+                scale = { type = "range", name = "Scale", order = 3, min = 0.6, max = 1.5, step = 0.05, isPercent = true,
+                    desc = "Follows the main settings window's scale until you set one here or in the window's title "
+                        .. "bar. Click the percentage in that title bar to follow it again.",
+                    get = function()
+                        return ns.OwnWindowScale(profile()) or ns.Widgets.MainScale()
+                    end,
+                    set = function(_, v)
+                        local p = profile()
+                        p.scale = v
+                        p.scaleOverride = true
+                        apply()
+                    end },
             }),
             limits = ns.Section("Limits", 2, {
-                limitHour = ns.Option(profile, "range", "limitHour", "Instances an hour", 1, { min = 1, max = 20, step = 1,
+                limitHour = ns.Option(profile, "range", "limitHour", "Hourly Limit", 1, { min = 1, max = 20, step = 1,
                     desc = "The game's limit is 5 instances an hour, counted across your characters on the realm." }, apply),
             }),
             tracking = ns.Section("Tracking", 3, {
-                lootQuality = ns.Option(profile, "select", "lootQuality", "Keep loot", 2,
-                    { values = m.QUALITIES, sorting = m.QUALITY_ORDER }),
-                keep = ns.Option(profile, "range", "keep", "Runs kept per character", 3, { min = 50, max = 1000, step = 50 }),
-                auction = ns.Option(profile, "toggle", "auction", "Auction value of loot", 4,
+                lootQuality = ns.Option(profile, "select", "lootQuality", "Loot Min Quality", 2,
+                    { values = m.QUALITIES, sorting = m.QUALITY_ORDER, desc = "Minimum item quality recorded in run loot." }),
+                keep = ns.Option(profile, "range", "keep", "Runs per Character", 3,
+                    { min = 50, max = 1000, step = 50, desc = "Maximum number of runs kept per character." }),
+                auction = ns.Option(profile, "toggle", "auction", "Loot Auction Value", 4,
                     { desc = "Needs Super Auction House on.", disabled = ns.AuctionPricesOff }),
             }),
-            chat = ns.Section("In chat", 4, {
-                sayEnter = ns.Option(profile, "toggle", "sayEnter", "Say it when you enter", 1,
+            chat = ns.Section("Chat", 4, {
+                sayEnter = ns.Option(profile, "toggle", "sayEnter", "Announce on Enter", 1,
                     { desc = "Names the instance and how many you've entered this hour." }),
-                sayLeave = ns.Option(profile, "toggle", "sayLeave", "Say what the run gave when you leave", 2),
-                sayLeaveGroup = ns.Option(profile, "toggle", "sayLeaveGroup", "Tell your party what the run gave", 3,
-                    { disabled = function() return not m.db.profile.sayLeave end }),
-                sayFree = ns.Option(profile, "toggle", "sayFree", "Say when you can enter another instance", 4),
-                sayReset = ns.Option(profile, "toggle", "sayReset", "Tell your group when you reset instances", 5,
-                    { desc = "As the group's leader." }),
+                sayLeave = ns.Option(profile, "toggle", "sayLeave", "Run Summary (Chat)", 2,
+                    { desc = "Prints what the run gave in chat when you leave." }),
+                sayLeaveGroup = ns.Option(profile, "toggle", "sayLeaveGroup", "Run Summary (Party)", 3,
+                    { desc = "Posts the run summary to party chat when you leave.",
+                        disabled = function() return not m.db.profile.sayLeave end }),
+                sayFree = ns.Option(profile, "toggle", "sayFree", "Hourly Slot Free", 4,
+                    { desc = "Says in chat when an instance slot frees up again, after the hourly limit was full." }),
+                sayReset = ns.Option(profile, "toggle", "sayReset", "Announce Reset", 5,
+                    { desc = "Tells your group when you reset instances as the group's leader." }),
             }),
         } },
     } }
@@ -326,15 +342,7 @@ function I:Live()
     return run, run.d + (GetTime() - self.since)
 end
 
-local function Number(value)
-    if IsSecret(value) or type(value) ~= "number" then return nil end
-    return value
-end
-
-local function Text(value)
-    if IsSecret(value) or type(value) ~= "string" or value == "" then return nil end
-    return value
-end
+local Number, Text = ns.Number, ns.Text
 
 -- Runs the game closed inside (a crash, a logout in the instance) never saw you leave: they end where they were last
 -- seen, unless this login is back inside one (Enter continues it).
@@ -373,8 +381,7 @@ local rosterNames = {}
 -- The map you're on inside: wings of one instance (Scarlet Monastery's, Dire Maul's) share a name and an instance map
 -- but have maps of their own, so a run remembers the maps it was seen on.
 local function MapHere()
-    local map = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
-    return Number(map)
+    return Number(C_Map.GetBestMapForUnit("player"))
 end
 
 local function Seen(run, map)
@@ -431,8 +438,7 @@ end
 local function SendGroup(text)
     local channel = IsInRaid() and "RAID" or IsInGroup() and "PARTY" or nil
     if not channel then return end
-    local send = C_ChatInfo and C_ChatInfo.SendChatMessage or SendChatMessage
-    pcall(send, (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")), channel)
+    pcall(C_ChatInfo.SendChatMessage, (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")), channel)
 end
 
 local TOO_MANY = TRANSFER_ABORT_TOO_MANY_INSTANCES or "You have entered too many instances recently."
@@ -781,10 +787,10 @@ function I:Loot(message)
     local id = tonumber(message:match("item:(%d+)"))
     if not id then return end
     -- Asked whether it's hidden before anything else: a hidden value can't even be compared with nil.
-    local quality = C_Item and C_Item.GetItemQualityByID and C_Item.GetItemQualityByID(id)
+    local quality = C_Item.GetItemQualityByID(id)
     local hidden = IsSecret(quality)
-    if not hidden and quality == nil and GetItemInfo then
-        quality = select(3, GetItemInfo(id))
+    if not hidden and quality == nil then
+        quality = select(3, C_Item.GetItemInfo(id))
         hidden = IsSecret(quality)
     end
     local count
@@ -880,7 +886,7 @@ ns.Listen(I, { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA" }, function(self
     elseif event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_SUCCEEDED" then
         self:LearnCopy(b)
     elseif ID_UNITS[event] then
-        self:LearnCopy(UnitGUID and UnitGUID(ID_UNITS[event]), true)
+        self:LearnCopy(UnitGUID(ID_UNITS[event]), true)
     end
 end)
 
@@ -925,7 +931,7 @@ end
 
 -- /hit and /hst instances open or close the window; with "settings", the settings.
 local function Command(rest)
-    rest = (rest or ""):lower():match("^%s*(.-)%s*$")
+    rest = ns.Trim((rest or ""):lower())
     if rest == "settings" then return HST:OpenSettings("InstanceTracker") end
     I:Toggle()
 end

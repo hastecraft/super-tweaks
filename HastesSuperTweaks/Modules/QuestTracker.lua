@@ -18,15 +18,13 @@ ns.QuestTracker = T
 if not ObjectiveTrackerFrame then T.info.unavailable = "This client's quest tracker can't be hidden this way." end
 
 ns.Configure(T, { instances = true, pvp = false, combat = false, always = false }, function(m)
-    local function profile() return m.db.profile end
-    local function option(key, name, order, desc)
-        return ns.Option(profile, "toggle", key, name, order, { desc = desc }, function() m:Update() end)
-    end
+    local _, option = ns.OptionsFor(m, function() m:Update() end)
+    local function toggle(key, name, order, desc) return option("toggle", key, name, order, { desc = desc }) end
     return ns.OnePage(m.info.name, "hide", "Settings", {
-        instances = option("instances", "In dungeons and raids", 1),
-        pvp = option("pvp", "In battlegrounds and arenas", 2),
-        combat = option("combat", "In combat", 3),
-        always = option("always", "Always", 4),
+        instances = toggle("instances", "Hide in Instances", 1, "Hides the quest tracker in dungeons and raids."),
+        pvp = toggle("pvp", "Hide in PvP", 2, "Hides the quest tracker in battlegrounds and arenas."),
+        combat = toggle("combat", "Hide in Combat", 3, "Hides the quest tracker while you are in combat."),
+        always = toggle("always", "Always Hide", 4, "Always hides the quest tracker."),
     })
 end, "Update")
 

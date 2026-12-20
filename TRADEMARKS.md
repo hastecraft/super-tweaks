@@ -8,4 +8,4 @@ The Haste brand logo is reserved in every form: the art files `HastesSuperTweaks
 
 You're welcome to fork, change and redistribute the code under MPL-2.0. A fork that's published or shared must use its own name and its own logo, and must not present itself as Haste's Super Tweaks or as made or endorsed by Haste. Saying that your fork is based on Haste's Super Tweaks, with a link back, is fine and appreciated.
 
-The other icons in `Art` (cog, chevron, close, grip, search, heart, loot page) are covered by MPL-2.0 like the code. The GitHub mark belongs to GitHub and is used only to link to this project. `IssueReporter.tga` is a screenshot of the game's own button and belongs to Blizzard Entertainment.
+The other icons in `Art` (cog, chevron, close, grip, search, heart, loot page) are covered by MPL-2.0 like the code. The GitHub mark belongs to GitHub and is used only to link to this project.

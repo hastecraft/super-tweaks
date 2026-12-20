@@ -153,7 +153,7 @@ local function NameKey(name)
     local key = nameKeys[name]
     if not key then
         if ns.RegionalNames() then key = ns.NameKey(name)
-        else key = lower(Ambiguate and Ambiguate(name, "none") or name) end
+        else key = lower(Ambiguate(name, "none")) end
         if nameKeyCount >= 500 then wipe(nameKeys); nameKeyCount = 0 end
         nameKeys[name], nameKeyCount = key, nameKeyCount + 1
     end
@@ -352,7 +352,7 @@ function F:Apply()
         -- A Find members answer that won't be heard now: later /who answers go back to chat, as LearnWho does.
         if self.scanning then
             self.scanning = nil
-            if C_FriendList and C_FriendList.SetWhoToUi then C_FriendList.SetWhoToUi(false) end
+            C_FriendList.SetWhoToUi(false)
         end
     end
 end
@@ -364,9 +364,9 @@ function F:OnDisable() self:Apply() end
 -- Settings
 ---------------------------------------------------------------------------
 ns.Configure(F, defaults, function(m)
-    local function profile() return m.db.profile end
     local function apply() m:Apply() end
-    local function toggle(key, name, order, desc) return ns.Option(profile, "toggle", key, name, order, { desc = desc }, apply) end
+    local profile, option = ns.OptionsFor(m, apply)
+    local function toggle(key, name, order, desc) return option("toggle", key, name, order, { desc = desc }) end
     local lists, words = {}, {}
     for i, list in ipairs(m.LISTS) do
         lists[list.key] = toggle(list.key, list.name, i)
@@ -375,7 +375,7 @@ ns.Configure(F, defaults, function(m)
             desc = "Separate words and phrases with commas or lines; capitals don't matter. Press Enter to apply, "
                 .. "Shift+Enter for a new line." }, apply)
     end
-    lists.guildTags = toggle("guildTags", "Any message naming a <Guild>", #m.LISTS + 1,
+    lists.guildTags = toggle("guildTags", "<Guild> Tags", #m.LISTS + 1,
         "Hides every message with a name in angle brackets, as guild recruiters write their guild's name.")
     words.reset = { type = "execute", name = "Reset word lists", order = #m.LISTS + 1, confirm = true,
         confirmText = "Put the word lists back to their defaults? Your own words are cleared.",
@@ -410,9 +410,9 @@ ns.Configure(F, defaults, function(m)
                 help = { type = "description", order = 0, name = function()
                     return "Trade, general, local defense and looking for group are always filtered. Hidden since you "
                         .. "logged in: " .. m.hidden .. "." end },
-                customChannels = toggle("customChannels", "Channels players made", 1,
+                customChannels = toggle("customChannels", "Custom Channels", 1,
                     "Also filters channels you joined that players created, such as a world chat channel."),
-                sayYell = toggle("sayYell", "Say and yell", 2, "Also filters /say and /yell, where spammers in cities post too."),
+                sayYell = toggle("sayYell", "Say & Yell", 2, "Also filters /say and /yell, where spammers in cities post too."),
             }),
         } },
     } }

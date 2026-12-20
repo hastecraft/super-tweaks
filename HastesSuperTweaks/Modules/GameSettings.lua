@@ -20,8 +20,7 @@ ns.GameSettings = G
 
 -- WoW Forever, told apart from Classic Era by its item data: Forever files Linen Cloth by kind (Trade Goods, subclass
 -- 5); Classic Era as plain Trade Goods (subclass 0).
-local ItemInfoInstant = C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
-local FOREVER = ItemInfoInstant ~= nil and select(7, ItemInfoInstant(2589)) == 5
+local FOREVER = select(7, C_Item.GetItemInfoInstant(2589)) == 5
 
 -- The settings, each a switch (key) and the console setting it holds: at a fixed value (on), or at its slider's
 -- (value, with its range) or menu's (value, with values and sorting) value. Two settings with one key share its switch,
@@ -53,7 +52,7 @@ G.SETTINGS = {
         valueName = "Show debuffs", section = "combat", check = true,
         values = { ["1"] = "Every player's", ["0"] = "Only yours" }, sorting = { "1", "0" },
         desc = "Which debuffs your target's frame shows on mobs: every player's (the game's default) or only yours." },
-    { key = "outline", cvar = "Outline", name = "NPC and object outlines", value = "outlineMode", valueName = "Outline",
+    { key = "outline", cvar = "Outline", name = "Outline Mode", value = "outlineMode", valueName = "Outline",
         section = "world", check = true, forever = "Classic Era's own options have it.",
         values = { ["0"] = "Off", ["1"] = "Quest objectives", ["2"] = "Plus mouseover", ["3"] = "Plus your target" },
         sorting = { "0", "1", "2", "3" },
@@ -67,7 +66,7 @@ G.SETTINGS = {
     { key = "mapFade", cvar = "mapFade", on = "0", name = "No map fade", section = "interface", check = true,
         forever = "Classic Era's map doesn't fade.",
         desc = "The world map stays solid while you move, instead of fading to half unless you point at it." },
-    { key = "questWatch", cvar = "autoQuestWatch", on = "0", name = "No automatic quest tracking", section = "interface",
+    { key = "questWatch", cvar = "autoQuestWatch", on = "0", name = "Disable Auto-Track", section = "interface",
         check = true, forever = "Classic Era's own options have it.",
         desc = "Quests you accept or make progress on aren't added to your quest tracker: you choose what it tracks." },
     { key = "praise", cvar = "PraiseTheSun", on = "1", name = "Praise the Sun", section = "interface", check = true,
@@ -92,11 +91,8 @@ G.defaults = { profile = defaults, global = { cvars = {}, heldAs = {} }, char = 
 
 -- Where a setting's value before is kept: with the character when the game keeps the setting per character.
 function G:Records(name)
-    local perCharacter = false
-    if C_CVar and C_CVar.GetCVarInfo then
-        local ok, _, _, _, character = pcall(C_CVar.GetCVarInfo, name)
-        perCharacter = ok and character == true
-    end
+    local ok, _, _, _, character = pcall(C_CVar.GetCVarInfo, name)
+    local perCharacter = ok and character == true
     local records = perCharacter and self.db.char or self.db.global
     return records.cvars, records.heldAs
 end
@@ -105,13 +101,8 @@ end
 -- isn't WoW Forever (forever says why not elsewhere), or the game doesn't let addons change the setting.
 function G:Unusable(setting)
     if not setting.check then return nil end
-    local value, locked, secure, readOnly
-    if C_CVar and C_CVar.GetCVarInfo then
-        local ok, current, _, _, _, isLocked, isSecure, isReadOnly = pcall(C_CVar.GetCVarInfo, setting.cvar)
-        if ok then value, locked, secure, readOnly = current, isLocked, isSecure, isReadOnly end
-    else
-        value = ReadCVar(setting.cvar)
-    end
+    local ok, value, _, _, _, locked, secure, readOnly = pcall(C_CVar.GetCVarInfo, setting.cvar)
+    if not ok then value = nil end
     if value == nil then return "This client doesn't have this setting." end
     if setting.forever and not FOREVER then return setting.forever end
     if locked or secure or readOnly then return "The game doesn't let addons change it." end
@@ -220,7 +211,6 @@ local function OwnLayouts(info)
 end
 
 function G:Backup(quiet)
-    if not (C_EditMode and C_EditMode.GetLayouts) then return end
     local info = C_EditMode.GetLayouts()
     local count = OwnLayouts(info)
     -- Nothing of your own (the game's preset layouts only, as after losing them): the last backup is kept.
@@ -241,7 +231,7 @@ end
 
 function G:Restore()
     local backup = self.db.char.backup
-    if not (backup and C_EditMode and C_EditMode.SaveLayouts) then return HST:Print("There's no backup to restore.") end
+    if not backup then return HST:Print("There's no backup to restore.") end
     if InCombatLockdown() then return HST:Print("Can't restore during combat. Try again after the fight.") end
     C_EditMode.SaveLayouts(backup.layouts)
     -- Settings switched on above keep their values; the rest go back to the backup's, those this client can use.
@@ -294,8 +284,7 @@ function G:OnUnlisten() self:Apply() end
 local SECTIONS = { camera = { "Camera", 1 }, world = { "World", 2 }, combat = { "Combat", 3 }, interface = { "Interface", 4 } }
 
 ns.LazyOptions(G, function(m)
-    local function profile() return m.db.profile end
-    local function apply() m:Apply() end
+    local profile, option = ns.OptionsFor(m, function() m:Apply() end)
     local groups = {}
     for key, section in pairs(SECTIONS) do groups[key] = ns.Section(section[1], section[2], {}) end
     for i, setting in ipairs(m.SETTINGS) do
@@ -310,22 +299,22 @@ ns.LazyOptions(G, function(m)
                     return why and (setting.desc .. " " .. why) or setting.desc
                 end
             end
-            args[setting.key] = ns.Option(profile, "toggle", setting.key, setting.name, i * 2 - 1,
-                { desc = desc, disabled = setting.check and unusable or nil }, apply)
+            args[setting.key] = option("toggle", setting.key, setting.name, i * 2 - 1,
+                { desc = desc, disabled = setting.check and unusable or nil })
         end
         local function off() return not m.db.profile[setting.key] or unusable() end
         if setting.values then
-            args[setting.value] = ns.Option(profile, "select", setting.value, setting.valueName, i * 2,
-                { values = setting.values, sorting = setting.sorting, desc = setting.valueDesc, disabled = off }, apply)
+            args[setting.value] = option("select", setting.value, setting.valueName, i * 2,
+                { values = setting.values, sorting = setting.sorting, desc = setting.valueDesc, disabled = off })
         elseif setting.value then
-            args[setting.value] = ns.Option(profile, "range", setting.value, setting.valueName, i * 2,
-                { min = setting.min, max = setting.max, step = setting.step, disabled = off }, apply)
+            args[setting.value] = option("range", setting.value, setting.valueName, i * 2,
+                { min = setting.min, max = setting.max, step = setting.step, disabled = off })
         end
     end
-    groups.camera.args.actionCam = ns.Option(profile, "select", "actionCam", "Action camera", 10, {
+    groups.camera.args.actionCam = option("select", "actionCam", "Action camera", 10, {
         values = m.ACTION_CAM, sorting = m.ACTION_CAM_ORDER,
         desc = "The game's experimental action camera. Full adds head movement and focus on your target. Turns off "
-            .. "Keep Character Centered while on." }, apply)
+            .. "Keep Character Centered while on." })
     return { name = m.info.name, type = "group", args = {
         general = { type = "group", name = "Settings", order = 1, args = {
             help = { type = "description", order = 0, fontSize = "medium", name = "Each setting is set again every "
@@ -338,8 +327,8 @@ ns.LazyOptions(G, function(m)
                 help = { type = "description", order = 0, name = function() return "Saves your Edit Mode layouts and the "
                     .. "console settings above on this character, to restore if the game loses them (after a crash, or "
                     .. "switching between gamepad and keyboard). " .. m:BackupText() end },
-                backupAtLogin = ns.Option(profile, "toggle", "backupAtLogin", "Back up at every login", 1,
-                    { desc = "Only while you have layouts of your own, so losing them never replaces a good backup." }),
+                backupAtLogin = ns.Option(profile, "toggle", "backupAtLogin", "Backup on Login", 1,
+                    { desc = "Backs up your Edit Mode layouts and settings at every login, only while you have layouts of your own so losing them never replaces a good backup." }),
                 now = { type = "execute", name = "Back up now", order = 2, func = function() m:Backup() end },
                 restore = { type = "execute", name = "Restore", order = 3, confirm = true,
                     confirmText = "Restore your Edit Mode layouts and console settings from the backup? Your interface "

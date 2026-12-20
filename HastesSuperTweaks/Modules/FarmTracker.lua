@@ -17,6 +17,7 @@
 local ADDON, ns = ...
 local HST = ns.HST
 local IsSecret = ns.IsSecret
+local Widgets = ns.Widgets
 local floor, max, min = math.floor, math.max, math.min
 
 local F = HST:NewFeature("FarmTracker", {
@@ -49,15 +50,7 @@ function F:OnInitialize()
     ns.OnProfile(self, "Apply")
 end
 
-local function Number(value)
-    if IsSecret(value) or type(value) ~= "number" then return nil end
-    return value
-end
-
-local function Text(value)
-    if IsSecret(value) or type(value) ~= "string" or value == "" then return nil end
-    return value
-end
+local Number, Text = ns.Number, ns.Text
 
 ---------------------------------------------------------------------------
 -- Stats. A session, a day, a zone and all time each keep the same counts: d (seconds counted), kills, items, quests
@@ -196,7 +189,7 @@ function F:PartyKill(guid)
         return Kill(nil)
     end
     if type(guid) ~= "string" or guid:find("^Player%-") then return end
-    Kill(UnitNameFromGUID and Text(UnitNameFromGUID(guid)) or nil)
+    Kill(Text(UnitNameFromGUID(guid)))
 end
 
 -- Until the game's kill event is heard: a mob you or your group tagged (or nobody did) that is dead.
@@ -246,7 +239,6 @@ end
 ---------------------------------------------------------------------------
 local LOOT = (LOOT_ITEM_SELF or "You receive loot: %s."):match("^(.-)%%s")
 local LootCount = ns.InstanceTracker.LootCount
-local GetInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
 
 -- TradeSkillMaster's market value in copper, when that addon is loaded: nil without it or without a price. Its item
 -- keys ("i:2589") are kept, so a loot builds no string.
@@ -271,7 +263,7 @@ end
 
 -- What an item counts for, by its quality's price or its list: nil while the game hasn't loaded the item.
 function F:Value(id, link)
-    local name, _, quality, _, _, _, _, _, _, _, price = GetInfo(id)
+    local name, _, quality, _, _, _, _, _, _, _, price = C_Item.GetItemInfo(id)
     if name == nil then return nil end
     quality = Number(quality) or 1
     local p = self.db.profile
@@ -303,9 +295,9 @@ function F:Worth(id, link, count, value, quality)
     end
     local p = self.db.profile
     if (p.alertQuality >= 0 and quality >= p.alertQuality) or (p.alertValue > 0 and value >= p.alertValue * 10000) then
-        link = link or select(2, GetInfo(id)) or ("item:" .. id)
+        link = link or select(2, C_Item.GetItemInfo(id)) or ("item:" .. id)
         HST:Print(link .. (count > 1 and " x" .. count or "") .. (value > 0 and "  " .. ns.Money(value) or ""))
-        if p.alertSound and SOUNDKIT then PlaySound(SOUNDKIT.RAID_WARNING, "Master") end
+        if p.alertSound then ns.RaidWarningSound() end
     end
 end
 
@@ -508,10 +500,7 @@ local function Set(text, value)
     text:SetText(value)
 end
 
-local function Clock(seconds)
-    seconds = floor(seconds)
-    return ("%d:%02d:%02d"):format(floor(seconds / 3600), floor(seconds / 60) % 60, seconds % 60)
-end
+local function Clock(seconds) return ns.Clock(floor(seconds), true) end
 
 local function NewText(v, justify)
     -- A font from the start: the game refuses text on a font string without one, and names are set before Style runs.
@@ -535,7 +524,7 @@ local function NewPanel(parent, name)
         local row = { key = def[1], setting = def[3], quality = def[4], bit = 2 ^ (i - 1), name = NewText(v, "LEFT"),
             value = NewText(v, "RIGHT") }
         row.name:SetText(def[2])
-        local color = row.quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[row.quality]
+        local color = ns.QualityColor(row.quality)
         if color then row.name:SetTextColor(color.r, color.g, color.b) end
         v.rows[i] = row
     end
@@ -552,14 +541,22 @@ local function Style(v, p)
     v.bg:SetColorTexture(0, 0, 0, p.background)
     local nameWidth = 0
     for _, row in ipairs(v.rows) do nameWidth = max(nameWidth, row.name:GetStringWidth()) end
-    local probe = v.rows[1].value
+    -- The width is measured in a row's own text, which leaves the widest money sitting in it: the row that lent
+    -- it has to forget what it shows, or its own line is never put back (see Paint's caches).
+    local lender = v.rows[1]
+    local probe = lender.value
     probe:SetText(ns.Money(99999999, p.fontSize))
     local valueWidth = probe:GetStringWidth()
     probe.hstText = nil
+    lender.day, lender.hour, lender.limit, lender.wait, lender.number = nil, nil, nil, nil, nil
     v.fontSize, v.rowHeight = p.fontSize, floor(p.fontSize + GAP + 0.5)
     v:SetWidth(floor(PAD * 2 + nameWidth + 16 + valueWidth + 0.5))
     v.layout = nil
-    for _, row in ipairs(v.rows) do row.shown = nil end
+    -- Restyled (or shown again), every number is written as it is on the next paint rather than rolled.
+    for _, row in ipairs(v.rows) do
+        row.shown = nil
+        Widgets.RollReset(row.value)
+    end
     v.moneyStyle = nil
 end
 
@@ -584,9 +581,15 @@ local function Layout(v, mask)
             y = y - h
         end
         if shown ~= row.shown then
+            -- A row that comes in while the panel is up (loot of a quality not seen yet) fades in.
+            local arriving = shown and row.shown == false
             row.shown = shown
             row.name:SetShown(shown)
             row.value:SetShown(shown)
+            if arriving then
+                Widgets.Arrive(row.name)
+                Widgets.Arrive(row.value)
+            end
         end
     end
     v:SetHeight(-y + PAD - GAP)
@@ -611,19 +614,33 @@ local function Paint(v, p, d)
         if paused then v.clock:SetTextColor(0.62, 0.62, 0.62) else v.clock:SetTextColor(0.25, 0.88, 0.25) end
     end
     local mask = 0
+    -- Gold an hour falls a little every second as the clock runs: that's written as it is, and it rolls only when
+    -- gold came in.
+    local earned = v.total ~= d.total
+    v.total = d.total
     for _, row in ipairs(v.rows) do
         local key = row.key
         if p[row.setting] and (key ~= "instances" or d.hour) and (not row.quality or d[key] > 0) then
             mask = mask + row.bit
             if key == "instances" then
-                local full = d.hour >= d.limit
-                local wait = d.wait and ("  " .. (full and ORANGE or GREY) .. ("%d:%02d"):format(floor(d.wait / 60), d.wait % 60) .. "|r") or ""
-                Set(row.value, ("%d  |  %s%d/%d|r%s"):format(d.day, full and ORANGE or GREEN, d.hour, d.limit, wait))
+                -- Repainted every second while the panel shows, and almost always the same line: built only when
+                -- one of the numbers in it moved.
+                local wait = d.wait or false
+                if row.day ~= d.day or row.hour ~= d.hour or row.limit ~= d.limit or row.wait ~= wait then
+                    row.day, row.hour, row.limit, row.wait = d.day, d.hour, d.limit, wait
+                    local full = d.hour >= d.limit
+                    local waitText = wait and ("  " .. (full and ORANGE or GREY)
+                        .. ("%d:%02d"):format(floor(wait / 60), wait % 60) .. "|r") or ""
+                    Set(row.value, ("%d  |  %s%d/%d|r%s"):format(d.day, full and ORANGE or GREEN,
+                        d.hour, d.limit, waitText))
+                end
             else
                 local number = d[key]
                 if row.number ~= number then
                     row.number = number
-                    Set(row.value, MONEY_ROWS[key] and ns.Money(number, v.fontSize) or tostring(number))
+                    -- Money rows at the panel's font size, for each amount they roll through.
+                    Widgets.Roll(row.value, number, MONEY_ROWS[key] and ns.Money or nil, v.fontSize,
+                        key == "rate" and not earned)
                 end
             end
         end
@@ -697,9 +714,8 @@ local function Total(b) return b.quests + b.coin + b.loot end
 local function Rate(b) return b.d >= 60 and floor(Total(b) * 3600 / b.d) or 0 end
 
 local function Report(label, b, channel)
-    local send = C_ChatInfo and C_ChatInfo.SendChatMessage or SendChatMessage
-    send(("Farm Tracker, %s: %s, %d mobs killed, %d items looted, %s in all, %s an hour"):format(label, Clock(b.d),
-        b.kills, b.items, Plain(Total(b)), Plain(Rate(b))), channel)
+    C_ChatInfo.SendChatMessage(("Farm Tracker, %s: %s, %d mobs killed, %d items looted, %s in all, %s an hour"):format(
+        label, Clock(b.d), b.kills, b.items, Plain(Total(b)), Plain(Rate(b))), channel)
 end
 
 -- Keys of a count table, most first.
@@ -746,12 +762,12 @@ local function StatsMenu(root, name, label, b)
             if i > LIST_MOST then break end
             -- Asking makes the game load an item it hasn't yet; it has by the time this list opens, so the line takes
             -- its name then.
-            local link = select(2, GetInfo(id))
+            local link = select(2, C_Item.GetItemInfo(id))
             local tail = (" x%d  %s"):format(b.n[id], ns.Money(worth[id]))
             local title = Title(items, (link or ("item:" .. id)) .. tail)
             if not link and title and title.AddInitializer then
                 title:AddInitializer(function(frame)
-                    local loaded = select(2, GetInfo(id))
+                    local loaded = select(2, C_Item.GetItemInfo(id))
                     if loaded and frame.fontString then frame.fontString:SetTextToFit(loaded .. tail) end
                 end)
             end
@@ -857,7 +873,7 @@ end
 -- /hft shows or hides the panel ("show" and "hide" choose which); with "settings", the settings. /hst farm takes the
 -- same words, and on its own opens the settings.
 local function Command(rest)
-    rest = (rest or ""):lower():match("^%s*(.-)%s*$")
+    rest = ns.Trim((rest or ""):lower())
     if rest == "settings" then return HST:OpenSettings("FarmTracker") end
     if not F:IsEnabled() then return HST:Print("Farm Tracker is off.") end
     local p = F.db.profile
@@ -886,9 +902,8 @@ function F:ApplyEditMode()
 end
 
 ns.LazyOptions(F, function(m)
-    local function profile() return m.db.profile end
     local function apply() m:Apply() end
-    local function option(kind, key, name, order, extra) return ns.Option(profile, kind, key, name, order, extra, apply) end
+    local profile, option = ns.OptionsFor(m, apply)
     local function off() return not m:IsEnabled() end
     local function items(list, name, order)
         return { type = "items", name = name, order = order,
@@ -904,48 +919,54 @@ ns.LazyOptions(F, function(m)
                     .. "price when that's higher."
                 or nil })
     end
-    prices.disenchant = option("toggle", "disenchant", "Count the disenchant value when it's higher", 7,
-        { desc = "Needs Super Auction House on, for the materials' prices." })
-    prices.vendorItems = items("vendorItems", "Count at vendor price", 8)
-    prices.ignoreItems = items("ignoreItems", "Don't count", 9)
+    prices.disenchant = option("toggle", "disenchant", "Use Higher DE Value", 7,
+        { desc = "Counts an item's disenchant value when it's higher than its auction or vendor price. Needs Super Auction House on, for the materials' prices." })
+    prices.vendorItems = items("vendorItems", "Vendor-Price Items", 8)
+    prices.ignoreItems = items("ignoreItems", "Ignored Items", 9)
     return { name = m.info.name, type = "group", args = {
         general = { type = "group", name = "General", order = 1, args = {
             session = ns.Section("Session", 1, {
-                new = { type = "execute", name = "Start a new session", order = 1, func = function() m:NewSession() end,
+                new = { type = "execute", name = "New Session", order = 1, func = function() m:NewSession() end,
                     disabled = off },
-                paused = { type = "toggle", name = "Pause the session", order = 2, disabled = off,
+                paused = { type = "toggle", name = "Pause Session", order = 2, disabled = off,
                     get = function() return m.session and m.session.paused or false end,
                     set = function(_, value) m:SetPaused(value) end },
-                menu = option("toggle", "menu", "Right-click the panel for its menu (out of combat)", 3),
-                newAfter = ns.Option(profile, "range", "newAfter", "Start a new session after logging out for (minutes)", 4,
-                    { min = 0, max = 720, step = 5, desc = "0: every login and reload starts one." }),
-                newZone = ns.Option(profile, "toggle", "newZone", "Start a new session in another zone", 5),
-                hidden = option("toggle", "hidden", "Hide the panel", 6,
+                menu = option("toggle", "menu", "Right-Click Menu", 3,
+                    { desc = "Right-click the panel out of combat to open its menu." }),
+                newAfter = ns.Option(profile, "range", "newAfter", "Logout Split (min)", 4,
+                    { min = 0, max = 720, step = 5,
+                        desc = "Starts a new session after being logged out this many minutes. 0: every login and reload starts one." }),
+                newZone = ns.Option(profile, "toggle", "newZone", "Split on Zone Change", 5,
+                    { desc = "Automatically starts a new session when you enter another zone." }),
+                hidden = option("toggle", "hidden", "Hide Panel", 6,
                     { desc = "The session keeps counting. /hft shows or hides the panel too." }),
             }),
             rows = ns.Section("Rows", 2, {
-                showInstances = option("toggle", "showInstances", "Instances today and this hour", 1,
-                    { desc = "Needs Instance Tracker on." }),
+                showInstances = option("toggle", "showInstances", "Instance Counts", 1,
+                    { desc = "Shows instances entered today and this hour. Needs Instance Tracker on." }),
                 showKills = option("toggle", "showKills", "Mobs killed", 2),
                 showItems = option("toggle", "showItems", "Items looted", 3),
                 showQuests = option("toggle", "showQuests", "Quest gold", 4),
                 showCoin = option("toggle", "showCoin", "Looted gold", 5),
                 showLoot = option("toggle", "showLoot", "Loot value", 6),
-                showQuality = option("toggle", "showQuality", "Loot value by quality", 7),
-                showRate = option("toggle", "showRate", "Gold an hour", 8),
+                showQuality = option("toggle", "showQuality", "Value by Quality", 7),
+                showRate = option("toggle", "showRate", "Gold per Hour", 8),
                 showTotal = option("toggle", "showTotal", "Total gold", 9),
             }),
             prices = ns.Section("Prices", 3, prices),
             alerts = ns.Section("Alerts", 4, {
-                alertQuality = ns.Option(profile, "select", "alertQuality", "Say loot of this quality or better", 1,
-                    { values = m.QUALITIES, sorting = m.QUALITY_ORDER }),
-                alertValue = ns.Option(profile, "range", "alertValue", "Say loot worth at least (gold)", 2,
-                    { min = 0, max = 500, step = 1, desc = "0: off." }),
-                alertSound = ns.Option(profile, "toggle", "alertSound", "Play the raid warning sound", 3),
+                alertQuality = ns.Option(profile, "select", "alertQuality", "Loot Chat Quality", 1,
+                    { values = m.QUALITIES, sorting = m.QUALITY_ORDER,
+                        desc = "Announces looted items of this quality or better in chat." }),
+                alertValue = ns.Option(profile, "range", "alertValue", "Loot Chat Min (gold)", 2,
+                    { min = 0, max = 500, step = 1,
+                        desc = "Announces looted items worth at least this much gold in chat. 0: off." }),
+                alertSound = ns.Option(profile, "toggle", "alertSound", "Raid Warning Sound", 3,
+                    { desc = "Plays the raid warning sound on loot alerts." }),
             }),
             history = ns.Section("History", 5, {
-                keepDays = ns.Option(profile, "range", "keepDays", "Keep each day's stats for (days)", 1,
-                    { min = 7, max = 365, step = 1 }),
+                keepDays = ns.Option(profile, "range", "keepDays", "History Days", 1,
+                    { min = 7, max = 365, step = 1, desc = "Number of days to keep daily farming stats." }),
                 clear = { type = "execute", name = "Clear history", order = 2, confirm = true, disabled = off,
                     func = function() m:ClearHistory() end },
             }),
@@ -956,11 +977,11 @@ ns.LazyOptions(F, function(m)
                     ns.OutlineChoices("Drop shadow"))),
                 background = option("range", "background", "Background opacity", 4,
                     { min = 0, max = 1, step = 0.05, isPercent = true }),
-                reset = { type = "execute", name = "Reset position", order = 5, func = function()
+                reset = ns.ResetPositionOption(5, function()
                     local p = m.db.profile
                     p.x, p.y = m.DEFAULT_X, m.DEFAULT_Y
                     apply()
-                end },
+                end),
             }),
         } },
     } }

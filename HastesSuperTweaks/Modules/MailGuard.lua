@@ -28,28 +28,28 @@ ns.Configure(G, {
     items = false, cod = true, characters = true, friends = true, guild = true, communities = false,
     openAll = true, announce = true,
 }, function(m)
-    local function profile() return m.db.profile end
+    local _, toggle = ns.OptionsFor(m, function() m:Changed() end)
     local function option(key, name, order, desc, disabled)
-        return ns.Option(profile, "toggle", key, name, order, { desc = desc, disabled = disabled }, function() m:Changed() end)
+        return toggle("toggle", key, name, order, { desc = desc, disabled = disabled })
     end
     return { name = m.info.name, type = "group", args = {
         general = { type = "group", name = "General", order = 1, args = {
-            mark = ns.Section("Mark mail from strangers", 1, {
+            mark = ns.Section("Mark Stranger Mail", 1, {
                 help = { type = "description", order = 0, name = "Mail with gold from another player is marked unless "
                     .. "they're someone you trust below." },
-                cod = option("cod", "Cash on delivery mail", 1),
-                items = option("items", "Mail with items", 2),
-                openAll = option("openAll", "Open All leaves marked mail", 3),
-                announce = option("announce", "Say what Open All left", 4, nil,
+                cod = option("cod", "C.O.D. Mail", 1, "Marks cash on delivery mail from untrusted senders."),
+                items = option("items", "Mail With Items", 2),
+                openAll = option("openAll", "Skip in Open All", 3, "Open All leaves marked mail untouched in your inbox."),
+                announce = option("announce", "Chat Summary", 4, "Prints in chat how much marked mail Open All left behind.",
                     function() return not m.db.profile.openAll end),
             }),
             trust = ns.Section("Trust", 2, {
-                characters = option("characters", "Your characters", 1,
+                characters = option("characters", "Your Characters", 1,
                     "Your characters on this realm, once this addon has seen each: logged in with Mail Expiry & Alt "
                         .. "List on, or at a mailbox."),
                 friends = option("friends", "Friends", 2, "Including Battle.net friends."),
-                guild = option("guild", "Guild members", 3),
-                communities = option("communities", "Community members", 4),
+                guild = option("guild", "Guild Members", 3),
+                communities = option("communities", "Community Members", 4),
             }),
         } },
     } }
@@ -113,9 +113,13 @@ local function OwnCharacter(sender)
         return false
     end
     local name, realm = sender:match("^([^%-]+)%-(.+)$")
-    name, realm = name or sender, Realm(realm) or Realm(GetRealmName())
+    local here = GetRealmName()
+    if type(here) ~= "string" or here == "" then here = nil end
+    name, realm = name or sender, Realm(realm) or Realm(here)
     for _, character in pairs(characters) do
-        if character.name == name and Realm(character.realm) == realm then return true end
+        -- With no realm to go by (the game hasn't named it yet, and the sender gave none), the name alone decides:
+        -- taking "" for a realm would make every one of your characters a stranger.
+        if character.name == name and (not realm or Realm(character.realm) == realm) then return true end
     end
     return false
 end

@@ -4,7 +4,7 @@
 ## Author: Haste
 ## Version: 6.6.0
 ## SavedVariables: HastesSuperTweaksDB
-## OptionalDeps: EllesmereUI, SharedMedia, SharedMedia_Inter, LibSharedMedia-3.0, Questie, Blizzard_PTRFeedback
+## OptionalDeps: EllesmereUI, SharedMedia, SharedMedia_Inter, LibSharedMedia-3.0, Questie
 ## IconTexture: Interface\AddOns\HastesSuperTweaks\Art\Logo
 ## AddonCompartmentFunc: HastesSuperTweaks_OnAddonCompartmentClick
 ## Category: Interface
@@ -24,15 +24,16 @@ Media.lua
 Glows.lua
 Settings\Widgets.lua
 Settings\Panel.lua
+Settings\Welcome.lua
+Settings\MinimapButton.lua
 EditMode.lua
 Modules\XPTracker.lua
 Modules\XPTrackerOptions.lua
 Modules\XPTrackerEditMode.lua
 Modules\RepTracker.lua
 Modules\RepTrackerOptions.lua
-Modules\HideIssueReporter.lua
 Modules\HideGhostEffect.lua
-Modules\MinimapButton.lua
+Modules\GameMenu.lua
 Modules\Tooltip.lua
 Modules\TooltipExtras.lua
 Modules\TooltipAllies.lua
@@ -56,9 +57,7 @@ Modules\SellClutter.lua
 Modules\Blocks.lua
 Modules\MuteSounds.lua
 Modules\AuraSounds.lua
-Modules\WindfurySound.lua
 Modules\Loot.lua
-Modules\LootRolls.lua
 Modules\SpellRanks.lua
 Modules\ConsumableMacros.lua
 Modules\AutoBags.lua
@@ -76,10 +75,12 @@ Modules\SuperAuctionHouse\Net.lua
 Modules\SuperAuctionHouse\Search.lua
 Modules\SuperAuctionHouse\Lists.lua
 Modules\SuperAuctionHouse\Kit.lua
+Modules\SuperAuctionHouse\Anim.lua
 Modules\SuperAuctionHouse\Chart.lua
 Modules\SuperAuctionHouse\Parts.lua
 Modules\SuperAuctionHouse\Formula.lua
 Modules\SuperAuctionHouse\Rules.lua
+Modules\SuperAuctionHouse\CancelScan.lua
 Modules\SuperAuctionHouse\Watch.lua
 Modules\SuperAuctionHouse\Owned.lua
 Modules\SuperAuctionHouse\Alts.lua
@@ -91,6 +92,7 @@ Modules\SuperAuctionHouse\Smart.lua
 Modules\SuperAuctionHouse\Buy.lua
 Modules\SuperAuctionHouse\Shopping.lua
 Modules\SuperAuctionHouse\Sniper.lua
+Modules\SuperAuctionHouse\Upgrades.lua
 Modules\SuperAuctionHouse\Home.lua
 Modules\SuperAuctionHouse\Selling.lua
 Modules\SuperAuctionHouse\Auctions.lua
@@ -98,6 +100,9 @@ Modules\SuperAuctionHouse\Bids.lua
 Modules\SuperAuctionHouse\History.lua
 Modules\SuperAuctionHouse\Mail.lua
 Modules\SuperAuctionHouse\Window.lua
+Modules\SuperAuctionHouse\PostScan.lua
+Modules\SuperAuctionHouse\Palette.lua
+Modules\SuperAuctionHouse\Desk.lua
 Modules\SuperAuctionHouse\Crafting.lua
 Modules\SuperAuctionHouse\Recipes.lua
 Modules\SuperAuctionHouse\Queue.lua
@@ -128,10 +133,13 @@ Modules\ChatFilter.lua
 Modules\AutoInvite.lua
 Modules\PetChatter.lua
 Modules\BattlegroundAlerts.lua
-Modules\BattlegroundCountdown.lua
-Modules\FactionTracker.lua
 Modules\EnemyAlerter.lua
 Modules\NameplateMarkers.lua
 Modules\NameplateComboPoints.lua
 Modules\ErrorFilter.lua
 Modules\GameSettings.lua
+Modules\BarSnapshot.lua
+Modules\AltDashboard.lua
+Modules\FlightTimer.lua
+Modules\DeathRecap.lua
+Modules\BetterCursor.lua

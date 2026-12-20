@@ -56,7 +56,9 @@ C_CombatText = {
     GetActiveUnit = function() return COMBAT_TEXT_UNIT end,
     SetActiveUnit = function(unit) COMBAT_TEXT_UNIT = unit end,
 }
-C_Spell = { GetSpellTexture = function(name) return 'icon:' .. tostring(name) end }
+-- Spells: none have a name here (so no spell alert is matched), none can be cast and none waits out a cooldown.
+C_Spell = { GetSpellTexture = function(name) return 'icon:' .. tostring(name) end, GetSpellName = function() return nil end,
+    IsSpellUsable = function() return false, false end, GetSpellCooldown = function() return { startTime = 0, duration = 0 } end }
 -- The font the game draws its damage numbers over enemies in, read as you log in.
 DAMAGE_TEXT_FONT = 'Fonts\\FRIZQT__.TTF'
 state.cvars.enableFloatingCombatText = '0'

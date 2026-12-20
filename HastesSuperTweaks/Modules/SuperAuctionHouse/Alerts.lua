@@ -25,30 +25,7 @@ local LOGIN_WAIT = 8 -- seconds after login before the line about auctions that 
 ---------------------------------------------------------------------------
 -- The sound: the game's own short alerts (Aura Sounds' list), then other addons' LibSharedMedia sounds.
 ---------------------------------------------------------------------------
-local function SoundFile(name)
-    if not name or name == "" then return nil end
-    for _, choice in ipairs(ns.AuraSounds and ns.AuraSounds.SOUNDS or {}) do
-        if choice[1] == name then return choice[2] end
-    end
-    local file = HST.LSM:Fetch("sound", name, true)
-    if file == nil or file == 1 then return nil end
-    return file
-end
-
-local soundMenu
-local function SoundChoices()
-    local names = HST.LSM:List("sound") or {}
-    if soundMenu and soundMenu.count == #names then return soundMenu end
-    soundMenu = { count = #names, values = {}, sorting = {} }
-    local function add(name)
-        if soundMenu.values[name] or name == "None" then return end
-        soundMenu.values[name] = name
-        soundMenu.sorting[#soundMenu.sorting + 1] = name
-    end
-    for _, choice in ipairs(ns.AuraSounds and ns.AuraSounds.SOUNDS or {}) do add(choice[1]) end
-    for _, name in ipairs(names) do add(name) end
-    return soundMenu
-end
+local soundCache, SOUND_OPTS = { count = -1 }, { auraSounds = true }
 
 local lastSound = 0
 local function Sound(sample)
@@ -57,8 +34,7 @@ local function Sound(sample)
     local now = GetTime()
     if not sample and now - lastSound < SOUND_GAP then return end
     lastSound = now
-    local file = SoundFile(profile.alertSoundKey)
-    if file then PlaySoundFile(file, "Master") end
+    ns.PlaySoundChoice(profile.alertSoundKey)
 end
 
 ---------------------------------------------------------------------------
@@ -80,6 +56,9 @@ end
 -- each (a buyer can take some of it and leave the rest up), anything else's price.
 local function Sold(name, auctionID)
     local row = O.Find(auctionID, name)
+    -- Only by the game's own auction ID: a row found by name alone can be another auction of the same item, still up.
+    -- Without an ID the sale is graded when the auction house lists it as sold (Owned.lua).
+    if auctionID then S.Rules.ResolvePost(auctionID, "sold") end
     if row then
         local say = S.db.profile.alertSay
         if row.material then
@@ -113,6 +92,9 @@ local function Notified(_, notification, name, auctionID)
     elseif notification == EXPIRED then
         local row = O.Find(auctionID, name, true)
         if row then O.Remove(row) end
+        -- The game says it ran out, which is the one moment an expiry is certain (Rules.lua grades it here). Only by
+        -- the game's own auction ID: the row matched by name alone can be another auction of the same item.
+        if auctionID then S.Rules.ResolvePost(auctionID, "expired") end
         O.Stale()
     elseif notification == OUTBID or notification == WON then
         Sound()
@@ -147,13 +129,15 @@ end)
 ---------------------------------------------------------------------------
 S.Extend(function(args, option, profile)
     local page = args.auctions.args.auctions.args
-    page.alertSay = option("toggle", "alertSay", "Say what was sold", 4)
-    page.alertSound = option("toggle", "alertSound", "Play a sound", 5,
-        { desc = "When an auction sells, when you're outbid and when you win an auction." })
+    page.alertSay = option("toggle", "alertSay", "Sale Chat Alert", 4,
+        { desc = "Prints a chat message when an auction sells." })
+    page.alertSound = option("toggle", "alertSound", "Sale Sound Alert", 5,
+        { desc = "Play a sound when an auction sells, when you're outbid and when you win an auction." })
     page.alertSoundKey = option("select", "alertSoundKey", "Sound", 6, {
-        values = function() return SoundChoices().values end,
-        sorting = function() return SoundChoices().sorting end,
+        values = function() return (ns.SoundMenu(soundCache, SOUND_OPTS)) end,
+        sorting = function() return select(2, ns.SoundMenu(soundCache, SOUND_OPTS)) end,
         disabled = function() return not profile().alertSound end })
     page.alertSample = { type = "execute", name = "Play sample", order = 7, func = function() Sound(true) end }
-    page.alertLogin = option("toggle", "alertLogin", "Say at login how many auctions have ended", 8)
+    page.alertLogin = option("toggle", "alertLogin", "Login Ended Summary", 8,
+        { desc = "Prints in chat at login how many of your auctions have ended." })
 end)

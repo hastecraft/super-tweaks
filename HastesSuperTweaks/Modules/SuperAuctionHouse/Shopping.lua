@@ -17,14 +17,16 @@ local RECENT_LIMIT = 30
 local AUTOCOMPLETE_ROWS = 8
 local AUTOCOMPLETE_OWN = 3
 local AUTOCOMPLETE_MIN = 2
-local SIDE_WIDTH = 270
-local RESULTS_TOP = 34 -- the search row and the progress line
-local CHIP_ROW = 24 -- the row under them, for a search's limits and Buy Next
+local SIDE_WIDTH = 264
+local RESULTS_TOP = 40 -- the 30px search row + 10px breathing room
+local CHIP_ROW = 26 -- the row under them, for a search's limits and Buy Next
 
 local floor, max, min = math.floor, math.max, math.min
 
 local selected, expanded = nil, {}
+local railCollapsed = { lists = false, smart = false, radar = false, browse = true, crafting = true }
 local category -- the chosen category, as a path like "Armor/Plate/Feet"
+local categoryIsTheirs -- true while it came with a search rather than being picked in the sidebar
 local held -- what the box's search has that can't be typed (T.Typed): it shows as chips, and stays while the name does
 local smartKey -- the smart list whose items are showing
 local searched -- the one search whose results are showing, for the chips under the box
@@ -33,6 +35,53 @@ local RefreshSide, PaintChips, PaintCost, ShowHome, OpenBuy, BoxTerm
 
 local function Lists() return S.db.global.lists end
 local function Recents() return S.db.global.recents end
+
+---------------------------------------------------------------------------
+-- Habits: which item you go on to open after typing some words. habits[words] = { t = last time, keys = { [item
+-- key] = score } }; a score counts picks and halves every HABIT_HALF seconds unused, so an old habit fades as a new
+-- one takes its place. The suggestions under the box put an item you keep picking for what's typed first.
+---------------------------------------------------------------------------
+local HABIT_HALF, HABIT_KEYS, HABIT_WORDS, HABIT_SHOWN = 30 * 86400, 8, 300, 3
+local habitWords -- what was typed for the search showing, while it came from the box; nil otherwise
+local habitPending -- what was typed, for the search about to run (Sh.Run takes it)
+local habitTaken = {} -- the items already counted for the search showing, so clicking one twice counts it once
+
+local function HabitWords(text)
+    text = strtrim((((text or ""):lower():gsub('"', "")):gsub("%s+", " ")))
+    return #text >= 2 and text or nil
+end
+
+local function HabitFaded(score, since) return score * 0.5 ^ ((time() - since) / HABIT_HALF) end
+
+local function LearnHabit(words, key)
+    if not (words and key) or habitTaken[key] then return end
+    habitTaken[key] = true
+    local habits = S.db.global.habits
+    local h = habits[words]
+    local now = time()
+    if not h then
+        -- Past the cap, the words used longest ago make room.
+        local count, oldest, oldestAt = 0, nil, now
+        for w, other in pairs(habits) do
+            count = count + 1
+            if other.t < oldestAt then oldest, oldestAt = w, other.t end
+        end
+        if count >= HABIT_WORDS and oldest then habits[oldest] = nil end
+        h = { t = now, keys = {} }
+        habits[words] = h
+    end
+    local keys, fade = h.keys, 0.5 ^ ((now - h.t) / HABIT_HALF)
+    local kept, weakest, weakestScore = 0, nil, math.huge
+    for k, score in pairs(keys) do
+        score = score * fade
+        keys[k] = score
+        kept = kept + 1
+        if k ~= key and score < weakestScore then weakest, weakestScore = k, score end
+    end
+    if not keys[key] and kept >= HABIT_KEYS and weakest then keys[weakest] = nil end
+    keys[key] = (keys[key] or 0) + 1
+    h.t = now
+end
 local function Status(text) S.Window.Status(text) end
 
 ---------------------------------------------------------------------------
@@ -118,12 +167,17 @@ local function DeleteList(list)
     if selected == list then selected = nil end
     expanded[list] = nil
 end
-Sh.DeleteList = DeleteList
 
 local function AddRecent(text)
     if text == "" then return end
+    -- Skip empty-query category sweeps ("Everything (Armor...)") so Recent searches stays signal-rich.
+    local parsed = T.Parse(text)
+    if (not parsed.query or parsed.query == "") and parsed.category then return end
+    local pretty = T.Pretty(text)
     local recents = Recents()
-    for i = #recents, 1, -1 do if recents[i] == text then table.remove(recents, i) end end
+    for i = #recents, 1, -1 do
+        if recents[i] == text or T.Pretty(recents[i]) == pretty then table.remove(recents, i) end
+    end
     table.insert(recents, 1, text)
     while #recents > RECENT_LIMIT do recents[#recents] = nil end
 end
@@ -149,7 +203,7 @@ end
 -- The game's categories come with its auction window, which it loads at your first auction house. Away from one
 -- they're loaded the first time they're asked for.
 local function Categories()
-    if not AuctionCategories and C_AddOns and C_AddOns.LoadAddOn then
+    if not AuctionCategories then
         pcall(C_AddOns.LoadAddOn, "Blizzard_AuctionHouseUI")
     end
     return AuctionCategories
@@ -182,44 +236,145 @@ function Sh.AddView(view)
     Sh.sideViewOrder[#Sh.sideViewOrder + 1] = view.key
 end
 
-local function SideEntries()
-    local entries = {}
-    local shown = S.db.profile.shoppingView
-    local extra = Sh.sideViews[shown]
-    if extra then return extra.entries() end
-    if shown == "categories" then
-        local categories = Categories()
-        if categories then AddCategories(entries, categories, nil, 0) end
-    elseif shown == "recipes" then
-        return S.RecipeBook.Entries()
-    elseif shown == "recents" then
-        for i, text in ipairs(Recents()) do
-            entries[i] = { kind = "recent", text = text, name = T.Pretty(text) }
-        end
-    elseif shown == "smart" then
-        local smart = S.Smart and S.Smart.LISTS
-        for i = 1, smart and #smart or 0 do
-            entries[i] = { kind = "smart", key = smart[i].key, name = smart[i].name }
-        end
-    else
-        for _, list in ipairs(Lists()) do
-            -- A list that says how many to buy counts the items you have enough of.
+-- Builds the unified outline for K.Rail: Market Home (pinned), Lists, Smart Deals, Deal Radar, Browse, Crafting.
+local function RailItems()
+    local items = {}
+    items[#items + 1] = { kind = "pinned", key = "home", label = "Market Home" }
+
+    -- LISTS (open by default)
+    local lists = Lists()
+    items[#items + 1] = { kind = "section", key = "lists", label = "Lists", count = #lists,
+        collapsed = railCollapsed.lists }
+    if not railCollapsed.lists then
+        for _, list in ipairs(lists) do
             local have, wanted = S.Lists.Progress(list)
-            entries[#entries + 1] = { kind = "list", list = list,
-                name = list.temporary and (list.name .. " (temporary)") or list.name,
-                count = wanted > 0 and (have .. "/" .. wanted) or #list.terms, done = wanted > 0 and have >= wanted }
+            local done = wanted > 0 and have >= wanted
+            items[#items + 1] = {
+                kind = "item", sub = "list", key = "list:" .. list.name, list = list,
+                label = list.temporary and (list.name .. " (temp)") or list.name,
+                value = wanted > 0 and (have .. "/" .. wanted) or tostring(#list.terms),
+                valueColor = done and K.GAIN or nil,
+            }
             if expanded[list] then
-                for i, text in ipairs(list.terms) do entries[#entries + 1] = TermEntry(list, i, text) end
+                for i, text in ipairs(list.terms) do
+                    local te = TermEntry(list, i, text)
+                    items[#items + 1] = {
+                        kind = "item", sub = "term", key = "term:" .. list.name .. ":" .. i,
+                        label = te.name, icon = te.icon, indent = 1,
+                        value = te.price and K.Money(te.price) or "",
+                        valueColor = te.deal and K.GAIN or nil,
+                        raw = te,
+                    }
+                end
             end
         end
     end
-    return entries
+
+    -- SMART DEALS (open by default)
+    local smart = S.Smart.LISTS
+    items[#items + 1] = { kind = "section", key = "smart", label = "Smart Deals", count = #smart,
+        collapsed = railCollapsed.smart }
+    if not railCollapsed.smart then
+        for i = 1, #smart do
+            local sm = smart[i]
+            items[#items + 1] = {
+                kind = "item", sub = "smart", key = "smart:" .. sm.key,
+                smartKey = sm.key, label = sm.name,
+            }
+        end
+    end
+
+    -- DEAL RADAR (1-click entry; reveals Sniper sources when active)
+    items[#items + 1] = { kind = "section", key = "radar", label = "Deal Radar",
+        collapsed = railCollapsed.radar }
+    if not railCollapsed.radar then
+        items[#items + 1] = { kind = "item", sub = "sniper_open", key = "sniper_open", label = "Open Deal Radar" }
+        local sniperView = Sh.sideViews.sniper
+        if S.db.profile.shoppingView == "sniper" and sniperView then
+            for _, se in ipairs(sniperView.entries()) do
+                items[#items + 1] = {
+                    kind = "item", sub = "view", key = "sniper:" .. tostring(se.key),
+                    label = se.name, indent = 1 + (se.depth or 0),
+                    value = se.count and tostring(se.count) or "",
+                    raw = se,
+                }
+            end
+        end
+    end
+
+    -- BROWSE (collapsed by default so the rail stays clean)
+    items[#items + 1] = { kind = "section", key = "browse", label = "Browse",
+        collapsed = railCollapsed.browse }
+    if not railCollapsed.browse then
+        local categories = Categories()
+        if categories then
+            local cats = {}
+            AddCategories(cats, categories, nil, 0)
+            for i = 1, #cats do
+                local c = cats[i]
+                items[#items + 1] = {
+                    kind = "item", sub = "category", key = "cat:" .. c.path,
+                    label = c.name, indent = c.depth, raw = c,
+                }
+            end
+        end
+    end
+
+    -- CRAFTING (collapsed by default)
+    items[#items + 1] = { kind = "section", key = "crafting", label = "Crafting",
+        collapsed = railCollapsed.crafting }
+    if not railCollapsed.crafting then
+        if S.Crafting.CanSearchTracked() then
+            items[#items + 1] = { kind = "item", sub = "tracked_crafts", key = "tracked_crafts",
+                label = "Search Tracked Recipes" }
+        end
+        for _, re in ipairs(S.RecipeBook.Entries()) do
+            local val = ""
+            if re.kind == "recipe" then
+                val = S.RecipeBook.CostText(re)
+            elseif re.steps then
+                val = S.RecipeBook.PlanCostText(re)
+            elseif re.count then
+                val = tostring(re.count)
+            end
+            items[#items + 1] = {
+                kind = "item", sub = re.kind, key = "rb:" .. tostring(re.key or re.name),
+                label = re.name, icon = re.icon, indent = re.depth or 0,
+                value = val, raw = re,
+            }
+        end
+    end
+
+    -- Any extra views added via Sh.AddView besides sniper
+    for _, vkey in ipairs(Sh.sideViewOrder) do
+        if vkey ~= "sniper" then
+            local v = Sh.sideViews[vkey]
+            local secKey = "view_" .. vkey
+            if railCollapsed[secKey] == nil then railCollapsed[secKey] = true end
+            items[#items + 1] = { kind = "section", key = secKey, label = v.name or vkey,
+                collapsed = railCollapsed[secKey] }
+            if not railCollapsed[secKey] then
+                for _, ve in ipairs(v.entries()) do
+                    items[#items + 1] = {
+                        kind = "item", sub = "view", key = vkey .. ":" .. tostring(ve.key or ve.name),
+                        label = ve.name, icon = ve.icon, indent = ve.depth or 0,
+                        value = ve.price and K.Money(ve.price) or (ve.count and tostring(ve.count) or ""),
+                        valueColor = ve.deal and K.GAIN or nil,
+                        raw = ve,
+                    }
+                end
+            end
+        end
+    end
+
+    return items
 end
 
-RefreshSide = function()
-    if not Sh.side then return end
-    Sh.side:SetEntries(SideEntries(), true)
-    if fresh then S.Home.Refresh() end
+-- The home view's cards show the lists and searches the sidebar does. homeShown: it was just shown, and read them.
+RefreshSide = function(homeShown)
+    if not Sh.rail then return end
+    Sh.rail:SetItems(RailItems(), true)
+    if fresh and not homeShown then S.Home.RefreshCards() end
 end
 Sh.RefreshSide = RefreshSide
 
@@ -259,8 +414,8 @@ local function ChangeOf(e)
     local change = e.change
     if change == nil then
         local key = e.price and KeyOf(e)
-        local usual = key and S.Prices.Usual(key)
-        change = usual and usual > 0 and (e.price - usual) / usual or false
+        local ref = key and (S.Prices.FMV(key) or S.Prices.Usual(key))
+        change = ref and ref > 0 and (e.price - ref) / ref or false
         e.change = change
     end
     return change or nil
@@ -568,10 +723,13 @@ function Sh.Run(terms)
     -- A view that draws over the results (the Sniper) gives way to them.
     local shown = Sh.sideViews[S.db.profile.shoppingView]
     if shown and shown.covers and Sh.SetView then Sh.SetView("lists") end
-    if S.Smart and S.Smart.Stop then S.Smart.Stop() end
+    S.Smart.Stop()
     local wasSmart = smartKey ~= nil
     smartKey = nil
     searched = #terms == 1 and terms[1] or nil
+    -- Only a search typed in the box teaches habits: one from a list or the left side wasn't asked for in words.
+    habitWords, habitPending = habitPending, nil
+    wipe(habitTaken)
     arriving, walk = nil, nil
     -- The buy screen closes first: what it passed over belongs to the results it came from.
     if S.Buy.IsOpen() then S.Buy.Close() end
@@ -585,7 +743,7 @@ function Sh.Run(terms)
     Sh.results:SetEmpty(saved and "No saved price matches." or "Nothing listed.")
     Sh.results:SetEntries(Sh.entries)
     if saved then return RunSaved(terms) end
-    if S.Scan.HoldsBrowse() then S.Scan.Stop() end
+    if S.Scan.HoldsBrowse() then S.Scan.Yield() end
     Sh.results:SetLoading(true)
     Sh.progress:SetProgress(0.03)
     Status("Searching.")
@@ -614,13 +772,15 @@ end
 
 -- Back to the home view, with nothing searched for.
 function Sh.Clear()
+    local shown = Sh.sideViews[S.db.profile.shoppingView]
+    if shown and shown.covers and Sh.SetView then Sh.SetView("lists") end
+    if S.Buy.IsOpen() then S.Buy.Close() end
     if S.Search.IsRunning() then S.Search.Stop() end
-    if S.Smart and S.Smart.Stop then S.Smart.Stop() end
-    local wasSmart = smartKey ~= nil
-    arriving, walk, searched, smartKey, held = nil, nil, nil, nil, nil
+    S.Smart.Stop()
+    arriving, walk, searched, smartKey, held, selected, category = nil, nil, nil, nil, nil, nil, nil
+    categoryIsTheirs = nil
     wipe(skipped)
     if not Sh.results then return end
-    if wasSmart then RefreshSide() end
     Sh.entries = {}
     Sh.results:SetLoading(false)
     Sh.results:ClearCursor()
@@ -628,10 +788,13 @@ function Sh.Clear()
     PaintChips()
     PaintCost()
     ShowHome(true)
+    RefreshSide(true)
 end
 
 -- A smart list's items: worked out from saved prices (Smart.lua), which can come a batch at a time.
 local function RunSmart(key, name)
+    local shown = Sh.sideViews[S.db.profile.shoppingView]
+    if shown and shown.covers and Sh.SetView then Sh.SetView("lists") end
     if S.Search.IsRunning() then S.Search.Stop() end
     S.Smart.Stop()
     arriving, walk, searched = nil, nil, nil
@@ -683,8 +846,10 @@ local function ShowTerm(text)
     local typed, rest = T.Typed(text)
     held = rest
     if rest and rest.category and rest.category ~= category then
-        category = rest.category
-        if S.db.profile.shoppingView == "categories" then RefreshSide() end
+        -- This search's own category, not one picked on the left: it goes when the search does, or the next thing
+        -- typed would be looked for inside a category nothing on screen says is set.
+        category, categoryIsTheirs = rest.category, true
+        RefreshSide()
     end
     Sh.box:SetText(typed)
 end
@@ -693,7 +858,6 @@ end
 local function RunTerm(text)
     ShowTerm(text)
     AddRecent(text)
-    if S.db.profile.shoppingView == "recents" then RefreshSide() end
     Sh.Run({ text })
 end
 Sh.RunTerm = RunTerm
@@ -711,8 +875,13 @@ BoxTerm = function(typed)
         end
     else
         held = nil
+        if categoryIsTheirs then
+            category, categoryIsTheirs = nil, nil
+            RefreshSide()
+        end
     end
-    if category and S.db.profile.shoppingView == "categories" then term.category = category end
+    -- Categories are picked in the sidebar now, whichever view it shows, so a chosen one always limits the search.
+    if category then term.category = category end
     return term
 end
 
@@ -721,17 +890,15 @@ local function SearchBox(exact)
     if exact then
         held = nil
         if category then
-            category = nil
+            category, categoryIsTheirs = nil, nil
             RefreshSide()
         end
     end
     local term = BoxTerm(typed)
     if typed == "" and not term.category then return AskForText() end
     local text = T.Compose(term)
-    if typed ~= "" then
-        AddRecent(text)
-        if S.db.profile.shoppingView == "recents" then RefreshSide() end
-    end
+    if typed ~= "" then AddRecent(text) end
+    habitPending = HabitWords(typed)
     Sh.Run({ text })
 end
 
@@ -766,7 +933,7 @@ local function RemoveLimit(chip)
     for i = 2, #fields do
         term[fields[i]] = nil
         if fields[i] == "category" and category then
-            category = nil
+            category, categoryIsTheirs = nil, nil
             RefreshSide()
         end
     end
@@ -778,15 +945,39 @@ local function RemoveLimit(chip)
     RunTerm(text)
 end
 
+-- A limit chip: a tag with 5-unit corners as the buttons and fields have, the limit's name, and the close mark that
+-- takes it off. Pointing at it lights the whole chip, since a click anywhere on it removes the limit.
+local CHIP_H, CHIP_X, CHIP_ICON = 22, 10, 8
+local function PaintChip(chip)
+    local lit = chip.lit
+    chip.box:SetFill(lit and P.halo or P.accentWash)
+    chip.box:SetRim(lit and P.accent or P.tagRim)
+    W.Paint(chip.label, lit and P.bright or P.text)
+    W.Paint(chip.close, lit and P.bright or P.accent)
+end
 local function NewChip(row)
     local chip = CreateFrame("Button", nil, row)
-    chip:SetHeight(20)
-    chip.box = K.Box(chip, P.wash, nil, K.PILL)
-    chip.label = K.Text(chip, "GameFontHighlightSmall", P.accent, "CENTER")
-    chip.label:SetPoint("CENTER")
+    chip:SetHeight(CHIP_H)
+    chip.box = K.Box(chip, P.accentWash, P.tagRim, { radius = 5 })
+    chip.label = K.Text(chip, "GameFontHighlightSmall", P.text, "LEFT")
+    chip.label:SetPoint("LEFT", CHIP_X, 0)
+    chip.label:SetWordWrap(false)
+    chip.close = W.CloseIcon(chip, CHIP_ICON, P.accent)
+    chip.close:ClearAllPoints()
+    chip.close:SetPoint("RIGHT", -CHIP_X + 1, 0)
+    chip.tipTitle, chip.tipText = "Remove limit", "Searches again without it."
     chip:SetScript("OnClick", RemoveLimit)
-    chip:SetScript("OnEnter", function(self) W.Paint(self.label, P.bright) end)
-    chip:SetScript("OnLeave", function(self) W.Paint(self.label, P.accent) end)
+    chip:SetScript("OnEnter", function(self)
+        self.lit = true
+        PaintChip(self)
+        W.ShowTooltip(self, self.tipTitle, self.tipText)
+    end)
+    chip:SetScript("OnLeave", function(self)
+        self.lit = false
+        PaintChip(self)
+        W.HideTooltip(self)
+    end)
+    PaintChip(chip)
     return chip
 end
 
@@ -830,8 +1021,9 @@ PaintChips = function()
             row.chips[i] = chip
         end
         chip.fields = limits[i]
-        chip.label:SetText(limits[i][1] .. "  x")
-        local width = floor((chip.label:GetStringWidth() or 40) + 22)
+        chip.label:SetText(limits[i][1])
+        -- Text, a gap, the close mark, and the same padding at both ends.
+        local width = floor((chip.label:GetStringWidth() or 40) + CHIP_X * 2 + 8 + CHIP_ICON)
         chip:SetWidth(width)
         chip:ClearAllPoints()
         chip:SetPoint("LEFT", row, "LEFT", x, 0)
@@ -1012,6 +1204,21 @@ end
 local function ListMenu(owner, list)
     K.Menu(owner, function(root)
         root:CreateButton("Search", function() SearchList(list) end)
+        root:CreateButton(expanded[list] and "Hide items" or "Show items", function()
+            expanded[list] = not expanded[list] or nil
+            RefreshSide()
+        end)
+        root:CreateButton("Add search", function()
+            local text = T.Compose(BoxTerm(strtrim(Sh.box and Sh.box:GetText() or "")))
+            if text ~= "" then
+                list.terms[#list.terms + 1] = text
+                expanded[list] = true
+                RefreshSide()
+                Status("Added to " .. list.name .. ".")
+            else
+                Sh.OpenFilters("", list, #list.terms + 1)
+            end
+        end)
         root:CreateButton("Rename", function()
             AskName("Rename list", list.name, function(name)
                 local other = FindList(name)
@@ -1078,21 +1285,6 @@ local function TermMenu(owner, list, index, text)
     end)
 end
 
-local function RecentMenu(owner, text)
-    K.Menu(owner, function(root)
-        root:CreateButton("Search", function()
-            ShowTerm(text)
-            Sh.Run({ text })
-        end)
-        root:CreateButton("Add to list", function() AddToListMenu(owner, text) end)
-        root:CreateButton("Delete", function()
-            local recents = Recents()
-            for i = #recents, 1, -1 do if recents[i] == text then table.remove(recents, i) end end
-            RefreshSide()
-        end)
-    end)
-end
-
 local function CategoryMenu(owner, path)
     local text = T.Compose({ category = path })
     K.Menu(owner, function(root)
@@ -1101,44 +1293,58 @@ local function CategoryMenu(owner, path)
     end)
 end
 
-local function SideClick(e, button, row)
-    if e.view then return e.view.click(e, button, row) end
-    if e.kind == "heading" then return end
-    if e.kind == "book" then return S.RecipeBook.Toggle(e) end
-    if e.kind == "recipe" then return S.RecipeBook.Click(e, button, row) end
-    if e.kind == "plan" then return S.RecipeBook.ClickPlan(e, button, row) end
-    if e.kind == "smart" then
-        if button == "LeftButton" then RunSmart(e.key, e.name) end
-    elseif e.kind == "category" then
+local function RailClick(item, button, row)
+    if item.key == "home" then
+        if button == "LeftButton" then
+            if Sh.box then Sh.box:SetText("") end
+            Sh.Clear()
+        end
+        return
+    end
+    local sub = item.sub
+    if sub == "list" then
+        if button == "RightButton" then return ListMenu(row, item.list) end
+        -- Picking a list opens it; it is searched when you ask for that (Auto-Search List), and whenever you pick the
+        -- list you already had open.
+        local again = selected == item.list
+        selected = item.list
+        if again or S.db.profile.autoListSearch then
+            SearchList(item.list)
+        else
+            expanded[item.list] = true
+            RefreshSide()
+        end
+    elseif sub == "term" then
+        local te = item.raw
+        if button == "RightButton" then return TermMenu(row, te.list, te.index, te.text) end
+        ShowTerm(te.text)
+        Sh.Run({ te.text })
+    elseif sub == "smart" then
+        if button == "LeftButton" then RunSmart(item.smartKey, item.label) end
+    elseif sub == "sniper_open" then
+        if button == "LeftButton" then Sh.OpenSniper() end
+    elseif sub == "view" then
+        local ve = item.raw
+        if ve and ve.view then return ve.view.click(ve, button, row) end
+    elseif sub == "category" then
+        local c = item.raw
         if button == "RightButton" then
-            if e.searches then CategoryMenu(row, e.path) end
+            if c.searches then CategoryMenu(row, c.path) end
             return
         end
-        -- A click chooses a category and opens it; a click on the chosen one goes back to the one above. One with
-        -- nothing under it is searched at once, and the rest wait for Search: all of Armor is a long search.
-        local chosen = category ~= e.path
-        category = chosen and e.path or e.up
+        local chosen = category ~= c.path
+        category, categoryIsTheirs = chosen and c.path or c.up, nil
         if held then held.category = nil end
         RefreshSide()
-        if chosen and e.searches and not e.parent then SearchBox() end
-    elseif e.kind == "list" then
-        if button == "RightButton" then return ListMenu(row, e.list) end
-        local wasSelected = selected == e.list
-        selected = e.list
-        if wasSelected or not S.db.profile.autoListSearch then
-            expanded[e.list] = not expanded[e.list] or nil
-            RefreshSide()
-        else
-            SearchList(e.list)
-        end
-    elseif e.kind == "term" then
-        if button == "RightButton" then return TermMenu(row, e.list, e.index, e.text) end
-        ShowTerm(e.text)
-        Sh.Run({ e.text })
-    else
-        if button == "RightButton" then return RecentMenu(row, e.text) end
-        ShowTerm(e.text)
-        Sh.Run({ e.text })
+        if chosen and c.searches and not c.parent then SearchBox() end
+    elseif sub == "tracked_crafts" then
+        if button == "LeftButton" then S.Crafting.SearchTracked() end
+    elseif sub == "book" then
+        S.RecipeBook.Toggle(item.raw)
+    elseif sub == "recipe" then
+        S.RecipeBook.Click(item.raw, button, row)
+    elseif sub == "plan" then
+        S.RecipeBook.ClickPlan(item.raw, button, row)
     end
 end
 
@@ -1147,6 +1353,36 @@ end
 ---------------------------------------------------------------------------
 -- Your own searches that start with the text, then items whose names hold it; with nothing typed, your last
 -- searches. An item's suggestion searches for exactly that item.
+local habitScore, habitOrder = {}, {}
+local function ByHabit(a, b) return habitScore[a] > habitScore[b] end
+
+-- The items you've picked after typing words like these, best first, up to HABIT_SHOWN: words that start with what's
+-- typed (typing "fla" when you've picked after "flask"), or that what's typed starts with ("flask of"), and only items
+-- whose names still hold what's typed.
+local function HabitPicks(prefix, found, seen)
+    wipe(habitScore); wipe(habitOrder)
+    for words, h in pairs(S.db.global.habits) do
+        if words:sub(1, #prefix) == prefix or prefix:sub(1, #words) == words then
+            for key, score in pairs(h.keys) do
+                if not habitScore[key] then habitOrder[#habitOrder + 1] = key end
+                habitScore[key] = (habitScore[key] or 0) + HabitFaded(score, h.t)
+            end
+        end
+    end
+    if #habitOrder == 0 then return end
+    table.sort(habitOrder, ByHabit)
+    for _, key in ipairs(habitOrder) do
+        if #found >= HABIT_SHOWN or habitScore[key] < 0.5 then break end
+        local name, quality = S.Prices.NameOf(key)
+        local term = name and '"' .. name .. '"'
+        if term and not seen[term] and name:lower():find(prefix, 1, true) then
+            seen[term] = true
+            found[#found + 1] = { value = term, key = key, label = K.QualityCode(quality) .. name .. "|r",
+                icon = S.Prices.IconOf(key), price = S.Prices.Get(key) }
+        end
+    end
+end
+
 local function Suggestions(text)
     local found, seen = {}, {}
     if text == "" then
@@ -1157,8 +1393,10 @@ local function Suggestions(text)
         return found
     end
     local prefix = text:lower()
+    if #text >= AUTOCOMPLETE_MIN then HabitPicks(strtrim(prefix), found, seen) end
+    local learned = #found
     local function consider(term)
-        if #found < AUTOCOMPLETE_OWN and not seen[term] and term:lower():sub(1, #prefix) == prefix then
+        if #found < learned + AUTOCOMPLETE_OWN and not seen[term] and term:lower():sub(1, #prefix) == prefix then
             seen[term] = true
             found[#found + 1] = { value = term, label = T.Pretty(term) }
         end
@@ -1174,8 +1412,8 @@ local function Suggestions(text)
             local term = '"' .. name .. '"'
             if not seen[term] then
                 seen[term] = true
-                found[#found + 1] = { value = term, label = K.QualityCode(quality) .. name .. "|r", icon = S.Prices.IconOf(key),
-                    price = S.Prices.Get(key) }
+                found[#found + 1] = { value = term, key = key, label = K.QualityCode(quality) .. name .. "|r",
+                    icon = S.Prices.IconOf(key), price = S.Prices.Get(key) }
             end
         end
     end
@@ -1198,12 +1436,13 @@ local function ShowSuggestions(text)
     for i, row in ipairs(flyout.rows) do
         local item = found[i]
         row.value = item and item.value
+        row.key = item and item.key
         row:SetShown(item ~= nil)
         if item then
             row.label:SetText(item.label)
             row.icon:SetTexture(item.icon)
             row.icon:SetShown(item.icon ~= nil)
-            row.price:SetMoney(item.price)
+            row.price:SetText(item.price and K.Money(item.price) or "")
         end
     end
     PaintSuggestion()
@@ -1215,10 +1454,14 @@ local function ChooseSuggestion(row)
     Sh.flyout:Hide()
     Sh.box.edit:ClearFocus()
     if category then
-        category = nil
+        category, categoryIsTheirs = nil, nil
         RefreshSide()
     end
+    local words = HabitWords(Sh.box:GetText())
+    -- An item picked here is the habit itself; a search picked here can still end with an item opened from it.
     RunTerm(row.value)
+    habitWords = words
+    if row.key then LearnHabit(words, row.key) end
 end
 
 -- Up and down walk the suggestions; Enter takes the one lit.
@@ -1235,23 +1478,25 @@ local function BuildFlyout()
     flyout:SetFrameLevel(Sh.frame:GetFrameLevel() + 30)
     flyout:SetPoint("TOPLEFT", Sh.box, "BOTTOMLEFT", 0, -2)
     flyout:SetPoint("TOPRIGHT", Sh.box, "BOTTOMRIGHT", 0, -2)
-    K.Box(flyout, P.card, P.line)
+    K.Box(flyout, P.overlay, P.hairline, { radius = 6 })
     flyout.rows = {}
     flyout.count = 0
     for i = 1, AUTOCOMPLETE_ROWS do
         local row = CreateFrame("Button", nil, flyout)
         row:SetHeight(24)
-        row:SetPoint("TOPLEFT", 3, -3 - (i - 1) * 24)
-        row:SetPoint("TOPRIGHT", -3, -3 - (i - 1) * 24)
-        row.tint = W.Tint(row, P.hover, K.TINT)
+        row:SetPoint("TOPLEFT", 4, -3 - (i - 1) * 24)
+        row:SetPoint("TOPRIGHT", -4, -3 - (i - 1) * 24)
+        row.tint = W.Fill(row, P.hoverRow, "BACKGROUND")
+        row.tint:SetAllPoints()
+        row.tint:Hide()
         row.icon = row:CreateTexture(nil, "ARTWORK")
         row.icon:SetSize(18, 18)
-        row.icon:SetPoint("LEFT", 5, 0)
-        row.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-        row.price = W.MoneyText(row, "GameFontHighlightSmall", P.text)
+        row.icon:SetPoint("LEFT", 6, 0)
+        row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        row.price = K.Text(row, "note", P.bright, "RIGHT")
         row.price:SetPoint("RIGHT", -8, 0)
-        row.label = K.Text(row, "GameFontHighlight", P.text)
-        row.label:SetPoint("LEFT", 28, 0)
+        row.label = K.Text(row, "body", P.text)
+        row.label:SetPoint("LEFT", 30, 0)
         row.label:SetPoint("RIGHT", row.price, "LEFT", -8, 0)
         row.label:SetWordWrap(false)
         row:SetScript("OnEnter", function(self) self.over = true; PaintSuggestion() end)
@@ -1407,7 +1652,7 @@ local function BuildFilters()
         v:Hide()
     end
     local go = K.Button(card, "Search", "primary")
-    go:SetWidth(90)
+    go:Fit(90)
     go:SetPoint("BOTTOMRIGHT", -16, 14)
     go:SetScript("OnClick", function()
         if v.most:HasProblem() then return Status("The formula can't be read.") end
@@ -1437,12 +1682,12 @@ local function BuildFilters()
     end)
     v.add = add
     local cancel = K.Button(card, "Cancel")
-    cancel:SetWidth(70)
+    cancel:Fit(70)
     cancel:SetPoint("BOTTOMLEFT", 16, 14)
     cancel:SetScript("OnClick", close)
     v:SetScript("OnMouseDown", close)
     local clear = K.Button(card, "Clear")
-    clear:SetWidth(70)
+    clear:Fit(70)
     clear:SetPoint("LEFT", cancel, "RIGHT", 6, 0)
     clear:SetScript("OnClick", function() Sh.FillFilters("") end)
     v:Hide()
@@ -1493,6 +1738,10 @@ local function Buyable(e)
 end
 
 local function BuyClosed(boughtSome)
+    -- The Deal Radar and the other views that cover the pane close the buy screen as they open: putting the pane
+    -- back then would leave it showing underneath them.
+    local covering = Sh.sideViews and Sh.sideViews[S.db.profile.shoppingView]
+    if Sh.searchPane then Sh.searchPane:SetShown(not (covering and covering.covers)) end
     local e = opened
     opened = nil
     if e then
@@ -1506,10 +1755,12 @@ local function BuyClosed(boughtSome)
 end
 
 -- byKey: Buy Next opened it, so the screen closes again once you've bought.
+-- Real view swap: hides Sh.searchPane so nothing from Shopping can ever bleed through Buy!
 OpenBuy = function(e, byKey)
     e.have = nil
     e.need = e.purchase and max(1, e.purchase - HaveOf(e)) or nil
     opened, openedByKey = e, byKey
+    if Sh.searchPane then Sh.searchPane:Hide() end
     S.Buy.Open(e, BuyClosed, byKey)
 end
 
@@ -1573,6 +1824,8 @@ local function ResultClick(e, button, row)
         return
     end
     if button == "RightButton" then return ResultMenu(e, row or Sh.results) end
+    -- Opening an item from a search you typed teaches what those words were looking for.
+    if habitWords and e.key then LearnHabit(habitWords, e.key) end
     local link = LinkOf(e)
     if IsShiftKeyDown() then
         local chatting = ChatFrameUtil and ChatFrameUtil.GetActiveWindow and ChatFrameUtil.GetActiveWindow()
@@ -1600,35 +1853,82 @@ end
 ---------------------------------------------------------------------------
 function Sh.Build(frame)
     P = K.Palette()
-    -- Side panel
-    local side = CreateFrame("Frame", nil, frame)
-    side:SetPoint("TOPLEFT", 10, -10)
-    side:SetPoint("BOTTOMLEFT", 10, 10)
-    side:SetWidth(SIDE_WIDTH)
-    K.Box(side, P.card, P.border)
-    -- One dropdown picks what the panel lists, so the list under it has the panel's whole height.
-    local names = { lists = "Lists", smart = "Smart lists", recents = "Recent", categories = "Categories",
-        recipes = "Recipes" }
-    local order = { "lists", "smart", "recents", "categories", "recipes" }
-    for _, key in ipairs(Sh.sideViewOrder) do
-        names[key] = Sh.sideViews[key].name
-        order[#order + 1] = key
-    end
-    if not names[S.db.profile.shoppingView] then S.db.profile.shoppingView = "lists" end
-    local view = K.Select(side, function() return names, order end, function() return S.db.profile.shoppingView end,
-        function(key) Sh.SetView(key) end)
-    view:SetHeight(26)
-    view:SetPoint("TOPLEFT", 8, -8)
-    view:SetPoint("TOPRIGHT", -8, -8)
-    Sh.view = view
-    -- Under the list: what the view can add to. Only your lists and the recipes have something there.
-    local newList = K.Button(side, "New list")
-    newList:SetPoint("BOTTOMLEFT", 8, 8)
-    newList:SetPoint("BOTTOMRIGHT", side, "BOTTOM", -2, 8)
+    -- Unified K.Rail sidebar (264px P.chrome + 1px right hairline, resizable via K.Splitter)
+    local splitter = K.Splitter(frame, "shoppingSide", SIDE_WIDTH, 200, 400, function(w)
+        if Sh.rail then
+            Sh.rail:SetWidth(w)
+            Sh.rail:Redraw()
+        end
+        if Sh.results then Sh.results:Layout() end
+    end)
+    local rail = K.Rail(frame, {
+        width = splitter.GetWidthValue(),
+        footerHeight = 42,
+        -- Finding one recipe among several professions by opening books and categories by hand is slow: a name
+        -- typed here lists every recipe holding it, under Crafting, which opens to show them.
+        placeholder = "Filter recipes",
+        onFilter = function(text)
+            if not S.RecipeBook then return end
+            -- Opened before the filter is set, so the one redraw SetFilter makes already shows the matches.
+            if #strtrim(text or "") >= 2 then railCollapsed.crafting = false end
+            S.RecipeBook.SetFilter(text)
+        end,
+        onSelect = RailClick,
+        onToggleSection = function(secKey)
+            railCollapsed[secKey] = not railCollapsed[secKey]
+            RefreshSide()
+        end,
+        isSelected = function(item)
+            local inSniper = S.db.profile.shoppingView == "sniper"
+            if item.key == "home" then
+                return fresh and not inSniper and not S.Buy.IsOpen()
+            end
+            local sub = item.sub
+            if sub == "sniper_open" then
+                return inSniper
+            elseif sub == "view" then
+                local ve = item.raw
+                return inSniper and ve and ve.view and ve.view.isSelected and ve.view.isSelected(ve) or false
+            elseif sub == "list" then
+                return not inSniper and not fresh and item.list == selected
+            elseif sub == "smart" then
+                return not inSniper and item.smartKey == smartKey
+            elseif sub == "category" then
+                return not inSniper and item.raw and item.raw.path == category
+            elseif sub == "recipe" or sub == "plan" then
+                return S.RecipeBook.IsSelected(item.raw) or false
+            end
+            return false
+        end,
+        onEnter = function(item, row)
+            local sub, raw = item.sub, item.raw
+            if not raw then return end
+            if raw.link and (sub == "term" or sub == "view") then K.ItemTip(row, raw.link) end
+            if sub == "recipe" and S.RecipeBook then S.RecipeBook.Tip(raw, row) end
+            if raw.steps and S.RecipeBook then S.RecipeBook.PlanTip(raw, row) end
+        end,
+    })
+    rail:SetPoint("TOPLEFT")
+    rail:SetPoint("BOTTOMLEFT")
+    Sh.rail = rail
+    Sh.side = rail
+
+    splitter:SetPoint("TOPLEFT", rail, "TOPRIGHT", -2, 0)
+    splitter:SetPoint("BOTTOMLEFT", rail, "BOTTOMRIGHT", -2, 0)
+
+    -- Quiet ghost footer inside the rail (+ New list / Import)
+    local footSep = K.Hairline(rail)
+    footSep:SetPoint("BOTTOMLEFT", 0, 42)
+    footSep:SetPoint("BOTTOMRIGHT", -1, 42)
+    local newList = K.Button(rail, "+ New list", "ghost")
+    newList:SetHeight(28)
+    newList:SetPoint("BOTTOMLEFT", 8, 7)
+    newList:SetPoint("BOTTOMRIGHT", rail, "BOTTOM", -2, 7)
     newList:SetScript("OnClick", function() NewListWith() end)
-    local listsMore = K.Button(side, "Import and export")
-    listsMore:SetPoint("BOTTOMLEFT", side, "BOTTOM", 2, 8)
-    listsMore:SetPoint("BOTTOMRIGHT", -8, 8)
+    local listsMore = K.Button(rail, "Import", "ghost")
+    listsMore:SetHeight(28)
+    listsMore:SetPoint("BOTTOMLEFT", rail, "BOTTOM", 2, 7)
+    listsMore:SetPoint("BOTTOMRIGHT", -9, 7)
     listsMore:SetScript("OnClick", function(self)
         K.Menu(self, function(root)
             root:CreateButton("Import lists", ShowImport)
@@ -1638,71 +1938,30 @@ function Sh.Build(frame)
             root:CreateButton("Export all lists", function() ShowExport(Lists()) end)
         end)
     end)
-    local recipeFilter = K.Input(side, { placeholder = "Filter recipes", clear = true,
-        onChange = function(text) S.RecipeBook.SetFilter(text) end })
-    recipeFilter:SetPoint("BOTTOMLEFT", 8, 8)
-    recipeFilter:SetPoint("BOTTOMRIGHT", -8, 8)
-    Sh.ShowViewParts = function()
-        local shown = S.db.profile.shoppingView
-        recipeFilter:SetShown(shown == "recipes")
-        newList:SetShown(shown == "lists")
-        listsMore:SetShown(shown == "lists")
-        Sh.side:SetPoint("BOTTOMRIGHT", -6, (shown == "lists" or shown == "recipes") and 38 or 6)
-    end
-    -- Shows a view of the panel. A view from another file hears that it came up or went away.
+
+    -- Shows a side view by key ("sniper", "lists", or one added with Sh.AddView); nil is the lists.
     function Sh.SetView(key)
-        if not names[key] then key = "lists" end
         local leaving, coming = Sh.sideViews[S.db.profile.shoppingView], Sh.sideViews[key]
-        S.db.profile.shoppingView = key
+        S.db.profile.shoppingView = key or "lists"
+        if key == "sniper" then railCollapsed.radar = false end
         if leaving and leaving ~= coming and leaving.hide then leaving.hide() end
-        view:Refresh()
-        Sh.ShowViewParts()
+        if Sh.searchPane then
+            Sh.searchPane:SetShown(not (coming and coming.covers) and not S.Buy.IsOpen())
+        end
         RefreshSide()
         if coming and coming.show then coming.show() end
     end
-    Sh.side = K.Table(side, { rowHeight = 24, empty = "Nothing here yet.", noHeader = true,
-        columns = {
-            { key = "name", title = "", fill = 1, noSort = true, icon = function(e) return e.icon end,
-              indent = function(e) return e.kind == "term" and 12 or (e.depth or 0) * 12 end,
-              color = function(e)
-                  if e.kind == "heading" then return P.muted end
-                  if e.deal then return K.GAIN end
-                  return (e.kind == "list" or e.kind == "smart" or e.depth == 0) and P.bright or P.text
-              end },
-            -- A list's count or progress; for one of its items, the saved price.
-            { key = "count", title = "", width = 62, justify = "RIGHT", noSort = true,
-              text = function(e)
-                  if e.kind == "term" or e.view then return e.price and K.ShortMoney(e.price) or e.count or "" end
-                  if e.kind == "recipe" then return S.RecipeBook.CostText(e) end
-                  if e.steps then return S.RecipeBook.PlanCostText(e) end
-                  return e.count or ""
-              end,
-              color = function(e) return (e.deal or e.done) and K.GAIN or P.muted end },
-        },
-        isSelected = function(e)
-            if e.view then return e.view.isSelected ~= nil and e.view.isSelected(e) end
-            if e.kind == "category" then return e.path == category end
-            if e.kind == "smart" then return e.key == smartKey end
-            if e.kind == "recipe" or e.kind == "plan" then return S.RecipeBook.IsSelected(e) end
-            return e.kind == "list" and e.list == selected
-        end,
-        onClick = SideClick,
-        onEnter = function(e, row)
-            if e.link and (e.kind == "term" or e.view) then K.ItemTip(row, e.link) end
-            if e.kind == "recipe" then S.RecipeBook.Tip(e, row) end
-            if e.steps then S.RecipeBook.PlanTip(e, row) end
-        end,
-    })
-    Sh.side:SetPoint("TOPLEFT", 6, -42)
-    Sh.ShowViewParts()
 
-    -- Search row
+    -- Main canvas with clean 16px margins; Sh.searchPane swaps cleanly with Buy and Sniper (zero bleed-through!).
     local main = CreateFrame("Frame", nil, frame)
-    main:SetPoint("TOPLEFT", side, "TOPRIGHT", 10, 0)
-    main:SetPoint("BOTTOMRIGHT", -10, 10)
+    main:SetPoint("TOPLEFT", rail, "TOPRIGHT", 16, -16)
+    main:SetPoint("BOTTOMRIGHT", -16, 16)
     Sh.main = main
-    local more = K.Button(main, "More")
-    more:Fit(56)
+    local searchPane = CreateFrame("Frame", nil, main)
+    searchPane:SetAllPoints()
+    Sh.searchPane = searchPane
+    local more = K.Button(searchPane, "More", "ghost")
+    more:Fit(52)
     more:SetPoint("TOPRIGHT")
     more:SetScript("OnClick", function(self)
         K.Menu(self, function(root)
@@ -1716,26 +1975,26 @@ function Sh.Build(frame)
             end)
         end)
     end)
-    local addTerm = K.Button(main, "Add to list")
-    addTerm:Fit(80)
-    addTerm:SetPoint("RIGHT", more, "LEFT", -4, 0)
+    local addTerm = K.Button(searchPane, "Add to list")
+    addTerm:Fit(84)
+    addTerm:SetPoint("RIGHT", more, "LEFT", -6, 0)
     addTerm:SetScript("OnClick", function(self)
         local text = T.Compose(BoxTerm(strtrim(Sh.box:GetText())))
         if text == "" then return AskForText() end
         AddToListMenu(self, text)
     end)
-    local search = K.Button(main, "Search", "primary")
-    search:SetWidth(80)
+    local search = K.Button(searchPane, "Search", "primary")
+    search:Fit(84)
     search:SetPoint("RIGHT", addTerm, "LEFT", -8, 0)
     search:SetScript("OnClick", function()
         if S.Search.IsRunning() then S.Search.Stop() else SearchBox() end
     end)
     Sh.searchButton = search
-    local filters = K.Button(main, "Filters")
-    filters:Fit(64)
-    filters:SetPoint("RIGHT", search, "LEFT", -4, 0)
+    local filters = K.Button(searchPane, "Filters")
+    filters:Fit(68)
+    filters:SetPoint("RIGHT", search, "LEFT", -6, 0)
     filters:SetScript("OnClick", function() Sh.OpenFilters(T.Compose(BoxTerm(strtrim(Sh.box:GetText())))) end)
-    Sh.box = K.Input(main, { placeholder = 'Search for an item, like "ore <50s"', clear = true,
+    Sh.box = K.Input(searchPane, { placeholder = 'Search for an item, like "ore <50s"', clear = true,
         onClear = function() Sh.Clear() end,
         onChange = ShowSuggestions,
         onEnter = function()
@@ -1765,19 +2024,19 @@ function Sh.Build(frame)
         end,
     })
     Sh.box:SetPoint("TOPLEFT")
-    Sh.box:SetPoint("RIGHT", filters, "LEFT", -6, 0)
+    Sh.box:SetPoint("RIGHT", filters, "LEFT", -8, 0)
     BuildFlyout()
 
     -- Under the search row: the search's limits, and Buy Next
-    local chips = CreateFrame("Frame", nil, main)
+    local chips = CreateFrame("Frame", nil, searchPane)
     chips:SetPoint("TOPLEFT", 0, -(RESULTS_TOP - 2))
     chips:SetPoint("TOPRIGHT", 0, -(RESULTS_TOP - 2))
-    chips:SetHeight(20)
+    chips:SetHeight(22)
     chips.chips, chips.limits, chips.costs = {}, 0, false
-    chips.cost = K.Text(chips, "GameFontHighlightSmall", P.muted, "RIGHT")
+    chips.cost = K.Text(chips, "note", P.muted, "RIGHT")
     chips:Hide()
     local buyNext = K.Button(chips, "Buy Next", "primary")
-    buyNext:SetHeight(20)
+    buyNext:SetHeight(22)
     buyNext:Fit(76)
     buyNext:SetPoint("RIGHT")
     buyNext:SetScript("OnClick", function() Sh.BuyNext() end)
@@ -1785,14 +2044,13 @@ function Sh.Build(frame)
     chips.buyNext = buyNext
     Sh.chips = chips
 
-    -- Results
-    Sh.progress = K.Progress(main)
-    Sh.progress:SetPoint("TOPLEFT", 0, -28)
-    Sh.progress:SetPoint("TOPRIGHT", 0, -28)
-    local body = CreateFrame("Frame", nil, main)
+    -- Results (borderless on P.canvas)
+    Sh.progress = K.Progress(searchPane)
+    Sh.progress:SetPoint("TOPLEFT", 0, -34)
+    Sh.progress:SetPoint("TOPRIGHT", 0, -34)
+    local body = CreateFrame("Frame", nil, searchPane)
     body:SetPoint("TOPLEFT", 0, -RESULTS_TOP)
     body:SetPoint("BOTTOMRIGHT")
-    K.Box(body, P.card, P.border)
     Sh.body = body
     Sh.results = K.Table(body, {
         id = "shopping", rowHeight = 26, empty = "Nothing listed.",
@@ -1803,12 +2061,12 @@ function Sh.Build(frame)
                   return K.QualityCode(e.quality) .. (e.name or "") .. "|r"
               end,
               color = function(e) return e.heading and P.accent or nil end },
-            { key = "level", title = "Item level", width = 64, justify = "RIGHT", hide = function() return not shownLevels end,
+            { key = "level", title = "iLvl", width = 54, justify = "RIGHT", hide = function() return not shownLevels end,
               text = function(e) return (e.level and e.level > 0) and e.level or "" end },
             -- Green at or under the most you'd pay.
             { key = "price", title = "Price", width = 124, justify = "RIGHT", money = function(e) return e.price end,
               color = function(e) return e.most and e.price and e.price <= e.most and K.GAIN or nil end },
-            { key = "change", title = "Vs usual", width = 64, justify = "RIGHT", sort = ChangeOf, color = ChangeColor,
+            { key = "change", title = "vs usual", width = 68, justify = "RIGHT", sort = ChangeOf, color = ChangeColor,
               text = function(e)
                   local change = ChangeOf(e)
                   return change and K.Percent(change) or ""
@@ -1817,9 +2075,9 @@ function Sh.Build(frame)
               text = function() return "" end },
             { key = "have", title = "Have", width = 58, justify = "RIGHT", sort = HaveOf, text = HaveText,
               color = function(e) return e.purchase and HaveOf(e) >= e.purchase and K.GAIN or P.muted end },
-            { key = "owned", title = "Yours", width = 46, justify = "CENTER", sort = function(e) return e.owned and 1 or 0 end,
+            { key = "owned", title = "Yours", width = 60, justify = "CENTER", sort = function(e) return e.owned and 1 or 0 end,
               text = function(e) return e.owned and "Yes" or "" end, hide = function() return S.Window.mode == "saved" end },
-            { key = "available", title = "Available", width = 74, justify = "RIGHT",
+            { key = "available", title = "Avail", width = 74, justify = "RIGHT",
               text = function(e) return e.available and FormatLargeNumber(e.available) or "" end },
             -- What a smart list says of the row.
             { key = "note", title = "Note", fill = 0.9, noSort = true, hide = function() return not shownNotes end,
@@ -1843,8 +2101,7 @@ function Sh.Build(frame)
             K.ItemTip(row, e.link, e.itemKey, not e.saved)
         end,
     })
-    Sh.results:SetPoint("TOPLEFT", 6, -4)
-    Sh.results:SetPoint("BOTTOMRIGHT", -2, 4)
+    Sh.results:SetAllPoints()
     Sh.results:SortBy("price")
     Sh.entries = {}
 
@@ -1853,7 +2110,7 @@ function Sh.Build(frame)
     S.Buy.frame:SetAllPoints()
     S.Buy.frame:SetFrameLevel(main:GetFrameLevel() + 20)
     S.Buy.frame:EnableMouse(true)
-    W.Fill(S.Buy.frame, P.window, "BACKGROUND", -1):SetAllPoints()
+    K.Surface(S.Buy.frame, P.canvas, "BACKGROUND", -1)
     S.Buy.Build(S.Buy.frame)
     K.BackLayer(S.Buy.frame, function() S.Buy.Close() end)
 
@@ -1870,14 +2127,22 @@ function Sh.Build(frame)
         end
     end
     ShowHome(true)
-    RefreshSide()
+    RefreshSide(true)
     -- The view the panel was left on comes up as it did then.
     local shown = Sh.sideViews[S.db.profile.shoppingView]
-    if shown and shown.show then shown.show() end
+    if shown and shown.show then
+        if shown.covers and Sh.searchPane then Sh.searchPane:Hide() end
+        shown.show()
+    end
 end
 
 function Sh.OnShow()
     if Sh.frame then RefreshSide() end
+end
+
+function Sh.OnHide()
+    if Sh.frame and Sh.frame:IsShown() then return end
+    if Sh.flyout then Sh.flyout:Hide() end
 end
 
 -- The key for the search box.
@@ -1897,6 +2162,7 @@ function Sh.ModeChanged()
     local shown = Sh.sideViews[S.db.profile.shoppingView]
     if shown and shown.changed then shown.changed() end
     if S.Buy.IsOpen() then S.Buy.Close() end
+    if Sh.searchPane then Sh.searchPane:Show() end
     Sh.Clear()
     Sh.results:Layout()
 end
@@ -1922,6 +2188,11 @@ function Sh.External(name, terms, stay)
     end
     if not stay then Sh.SetView("lists") end
     SearchList(list)
+end
+
+-- Opens the Deal Radar / Sniper view from Desk or Command Palette.
+function Sh.OpenSniper()
+    if Sh.SetView and Sh.sideViews.sniper then Sh.SetView("sniper") end
 end
 
 -- Lets the other tabs search for an item by name.

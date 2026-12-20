@@ -13,16 +13,8 @@ local P
 -- Gains and losses, the same in every theme.
 K.GAIN, K.LOSS = { 0.40, 0.82, 0.48 }, { 0.95, 0.42, 0.40 }
 
--- Money for where there's little room (a chart's axis, a card): its two biggest coins, as letters.
-local LETTER_G, LETTER_S, LETTER_C = "|cffffd700g|r", "|cffc7c7cfs|r", "|cffeda55fc|r"
-function K.ShortMoney(copper)
-    copper = floor(abs(copper or 0) + 0.5)
-    local gold, silver, rest = floor(copper / 10000), floor(copper / 100) % 100, copper % 100
-    if gold >= 100 then return (BreakUpLargeNumbers and BreakUpLargeNumbers(gold) or gold) .. LETTER_G end
-    if gold > 0 then return gold .. LETTER_G .. (silver > 0 and (" " .. silver .. LETTER_S) or "") end
-    if silver > 0 then return silver .. LETTER_S .. (rest > 0 and (" " .. rest .. LETTER_C) or "") end
-    return rest .. LETTER_C
-end
+-- Money for where there's little room (a chart's axis, a card): the size of the amount, without its sign.
+function K.ShortMoney(copper) return K.Money(abs(copper or 0), "hero") end
 
 -- A change as a percentage with its sign: "+12%", "-30%".
 function K.Percent(change)
@@ -533,7 +525,7 @@ function K.Chart(parent, spec)
     c.marks = { used = 0, line = true, layer = "ARTWORK", sub = 3 }
     c.rules, c.yLabels, c.xLabels, c.markLabels, c.dots, c.legend = {}, {}, {}, {}, {}, {}
     c.stale = true
-    c.none = K.Text(c, "GameFontDisableSmall", P.muted, "CENTER")
+    c.none = K.Text(c, "note", P.muted, "CENTER")
     c.none:SetPoint("CENTER")
     c.none:SetText(spec.empty or "Nothing to show yet")
     c.none:Hide()

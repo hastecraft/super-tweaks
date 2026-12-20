@@ -22,14 +22,12 @@ ns.GearShift = G
 local IsSecret = ns.IsSecret
 local Bags = C_Container
 local Sets = C_EquipmentSet
-local ItemInfoInstant = C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
-local SpellName = C_Spell and C_Spell.GetSpellName or function(id) return (GetSpellInfo(id)) end
-local AuraByName = C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName
+local ItemInfoInstant = C_Item.GetItemInfoInstant
+local SpellName = ns.SpellName
 local Spec = C_SpecializationInfo
 local NumSpecGroups = GetNumSpecGroups or function() return 1 end
-local DualWield = CanDualWield or function() return true end
 local GetTime, max, min = GetTime, math.max, math.min
-local LAST_BAG = NUM_BAG_SLOTS or 4
+local LAST_BAG = NUM_BAG_SLOTS
 
 local defaults = { slots = { [13] = true, [14] = true }, setButton = true, specButton = true, size = 36, spacing = 2, vertical = false,
     menus = "hover", flyout = "AUTO", alpha = 1, mouseover = false, cdText = true, cdFont = "Inter Semi Bold", cdSize = 14,
@@ -81,7 +79,7 @@ local function Fits(equipLoc, slot)
     if not home then return false end
     if home == slot then return true end
     if not TWO_PLACES[equipLoc] or TWIN[home] ~= slot then return false end
-    return equipLoc ~= "INVTYPE_WEAPON" or DualWield()
+    return equipLoc ~= "INVTYPE_WEAPON" or CanDualWield()
 end
 
 local function SetsUsable()
@@ -359,18 +357,17 @@ local function Has(check)
 end
 
 -- Whether a spell is instant (UNIT_SPELLCAST_SENT's spell ID, which can be secret).
-local SpellInfo = C_Spell and C_Spell.GetSpellInfo
 local function InstantSpell(spellID)
-    if IsSecret(spellID) or type(spellID) ~= "number" or not SpellInfo then return false end
-    local info = SpellInfo(spellID)
+    if IsSecret(spellID) or type(spellID) ~= "number" then return false end
+    local info = C_Spell.GetSpellInfo(spellID)
     if IsSecret(info) or not info then return false end
     local castTime = info.castTime
     return not IsSecret(castTime) and castTime == 0
 end
 
 local function AuraNamed(name)
-    if not (name and AuraByName and name ~= "") then return false end
-    local aura = AuraByName("player", name, "HELPFUL")
+    if not (name and name ~= "") then return false end
+    local aura = C_UnitAuras.GetAuraDataBySpellName("player", name, "HELPFUL")
     if IsSecret(aura) then return false end
     return aura ~= nil
 end
@@ -800,8 +797,8 @@ end
 function G:SpecName(group)
     local name = self.db.char.specNames[group]
     if name and name ~= "" then return name end
-    if group == 1 then return DUAL_SPEC_PRIMARY or "Primary" end
-    return DUAL_SPEC_SECONDARY or "Secondary"
+    if group == 1 then return DUAL_SPEC_PRIMARY end
+    return DUAL_SPEC_SECONDARY
 end
 
 function G:SpecIcon(group)
@@ -834,7 +831,6 @@ local function Dress(f, size)
     if size then f:SetSize(size, size) end
     return f
 end
-G.DressButton = Dress
 
 -- The cooldown numbers' look, set again on a button whenever the settings changed since (G.cdLook counts changes).
 G.cdLook = 0
@@ -1177,7 +1173,7 @@ function G:ShowCooldowns()
     for slot, b in pairs(self.shown) do
         if slot > 0 then
             local start, duration, enable = GetInventoryItemCooldown("player", slot)
-            if IsSecret(start) or IsSecret(duration) or IsSecret(enable) then start, duration, enable = 0, 0, 1 end
+            if IsSecret(start) or IsSecret(duration) or IsSecret(enable) then start, duration = 0, 0 end
             local running = type(start) == "number" and type(duration) == "number" and start > 0 and duration > 0
             if not running then start, duration = 0, 0 end
             if b.cdStart ~= start or b.cdDuration ~= duration then
@@ -1596,10 +1592,10 @@ local function SpecIconPicker(parent, group)
 end
 
 function G:BuildOptions()
-    local function profile() return self.db.profile end
+    local function apply() self:Apply() end
+    local profile, option = ns.OptionsFor(self, apply)
     local function char() return self.db.char end
     local function slots() return self.db.profile.slots end
-    local function apply() self:Apply() end
     local function noSets() return not SetsUsable() end
 
     local slotArgs = {
@@ -1672,7 +1668,7 @@ function G:BuildOptions()
             end
             local args = {
                 set = { type = "select", name = "Gear set", order = 1, disabled = noSets,
-                    desc = function() return SetsUsable() and nil or NO_SETS end,
+                    desc = function() if not SetsUsable() then return NO_SETS end end,
                     values = function() return (SetChoices("None")) end,
                     sorting = function() return select(2, SetChoices("None")) end,
                     get = function() return char().situations[s.key] or "" end,
@@ -1753,7 +1749,8 @@ function G:BuildOptions()
                 end,
                 set = function(_, value)
                     value = strtrim(value or "")
-                    char().specIcons[group] = value == "" and nil or tonumber(value) or ICONS .. value
+                    -- Cleared means no icon of your own, not the icons folder with nothing after it.
+                    char().specIcons[group] = value ~= "" and (tonumber(value) or ICONS .. value) or nil
                     self:ShowSpec()
                 end },
         })
@@ -1763,38 +1760,38 @@ function G:BuildOptions()
     return { name = self.info.name, type = "group", args = {
         general = { type = "group", name = "General", order = 1, args = {
             bar = ns.Section("Bar", 1, {
-                setButton = ns.Option(profile, "toggle", "setButton", "Set button", 1,
-                    { desc = "Hover it for your gear sets from the game's Equipment Manager." }, apply),
-                specButton = ns.Option(profile, "toggle", "specButton", "Spec button", 1.5,
-                    { desc = "Switches to your other talent spec. Shows once you've learned dual spec." }, apply),
-                size = ns.Option(profile, "range", "size", "Size", 2, { min = 24, max = 56, step = 1 }, apply),
-                spacing = ns.Option(profile, "range", "spacing", "Gap", 3, { min = 0, max = 12, step = 1 }, apply),
-                vertical = ns.Option(profile, "toggle", "vertical", "Vertical", 4, nil, apply),
+                setButton = option("toggle", "setButton", "Set button", 1,
+                    { desc = "Hover it for your gear sets from the game's Equipment Manager." }),
+                specButton = option("toggle", "specButton", "Spec button", 1.5,
+                    { desc = "Switches to your other talent spec. Shows once you've learned dual spec." }),
+                size = option("range", "size", "Size", 2, { min = 24, max = 56, step = 1 }),
+                spacing = option("range", "spacing", "Gap", 3, { min = 0, max = 12, step = 1 }),
+                vertical = option("toggle", "vertical", "Vertical", 4),
                 menus = ns.Option(profile, "select", "menus", "Open menus", 5, {
                     values = { hover = "On hover", alt = "On hover with Alt held" }, sorting = { "hover", "alt" } }),
-                flyout = ns.Option(profile, "select", "flyout", "Menu direction", 6, {
+                flyout = option("select", "flyout", "Menu direction", 6, {
                     values = { AUTO = "Away from the screen edge", UP = "Up", DOWN = "Down", LEFT = "Left", RIGHT = "Right" },
-                    sorting = { "AUTO", "UP", "DOWN", "LEFT", "RIGHT" } }, apply),
-                queueMarks = ns.Option(profile, "toggle", "queueMarks", "Show queue on or off", 6.2, nil, apply),
-                mouseover = ns.Option(profile, "toggle", "mouseover", "Show only on mouseover", 6.5, nil, apply),
-                alpha = ns.Option(profile, "range", "alpha", "Opacity", 7,
-                    { min = 0.1, max = 1, step = 0.05, isPercent = true }, apply),
+                    sorting = { "AUTO", "UP", "DOWN", "LEFT", "RIGHT" } }),
+                queueMarks = option("toggle", "queueMarks", "Show queue on or off", 6.2),
+                mouseover = option("toggle", "mouseover", "Show only on mouseover", 6.5),
+                alpha = option("range", "alpha", "Opacity", 7,
+                    { min = 0.1, max = 1, step = 0.05, isPercent = true }),
             }),
             cooldown = ns.Section("Text", 2, {
-                cdText = ns.Option(profile, "toggle", "cdText", "Show cooldown numbers", 1, nil, apply),
+                cdText = option("toggle", "cdText", "Show cooldown numbers", 1),
                 cdFont = ns.MediaOption(profile, "font", "cdFont", "Font", 2, { disabled = noCdText }, apply),
-                cdSize = ns.Option(profile, "range", "cdSize", "Size", 3,
-                    { min = 8, max = 32, step = 1, disabled = noCdText }, apply),
-                cdOutline = ns.Option(profile, "select", "cdOutline", "Outline", 4, ns.With({ desc = ns.OutlineDesc(),
-                    disabled = noCdText }, ns.OutlineChoices("Drop shadow")), apply),
-                cdColor = ns.Option(profile, "color", "cdColor", "Color", 5, { disabled = noCdText }, apply),
+                cdSize = option("range", "cdSize", "Size", 3,
+                    { min = 8, max = 32, step = 1, disabled = noCdText }),
+                cdOutline = option("select", "cdOutline", "Outline", 4, ns.With({ desc = ns.OutlineDesc(),
+                    disabled = noCdText }, ns.OutlineChoices("Drop shadow"))),
+                cdColor = option("color", "cdColor", "Color", 5, { disabled = noCdText }),
             }),
             position = ns.Section("Position", 3, {
-                reset = { type = "execute", name = "Reset position", order = 1, func = function()
+                reset = ns.ResetPositionOption(1, function()
                     local p = profile()
                     p.x, p.y = defaults.x, defaults.y
                     apply()
-                end },
+                end),
             }),
         } },
         slots = { type = "group", name = "Slots", order = 2, args = { slots = ns.Section("Settings", 1, slotArgs) } },

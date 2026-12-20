@@ -177,7 +177,6 @@ end
 -- load later, it's hooked then). Hooks can't be removed; each checks the module state.
 function S:HookBars()
     if self.hooked then return true end
-    if not hooksecurefunc then return false end
     for _, kind in ipairs(BARS) do
         local frame = _G[kind.frame]
         if not (frame and frame.ResetSwingTimer and frame.GetStatusBar and type(frame.barTexture) == "string") then return false end
@@ -240,10 +239,7 @@ local LOOP, SWINGS, AWAY_FROM, AWAY_TO = 8, { { 0, 2, 2, 4 }, { 0.8, 2.4, 2.4, 4
 -- The game's text color out of range.
 local RED = RED_FONT_COLOR or { r = 1, g = 0.1, b = 0.1 }
 
--- Whether the game has an atlas (Texture:SetAtlas says nothing when it doesn't).
-local function HasAtlas(atlas)
-    return C_Texture ~= nil and C_Texture.GetAtlasInfo ~= nil and C_Texture.GetAtlasInfo(atlas) ~= nil
-end
+local HasAtlas = ns.HasAtlas
 
 -- A bar drawn as the game draws its own: background and frame art, the fill inset in them, the pip at the fill's end,
 -- and the bar's name and time left on it.
@@ -347,9 +343,8 @@ end
 -- Settings
 ---------------------------------------------------------------------------
 function S:BuildOptions()
-    local function profile() return S.db.profile end
     local function apply() S:Apply() end
-    local function option(kind, key, name, order, extra) return ns.Option(profile, kind, key, name, order, extra, apply) end
+    local profile, option = ns.OptionsFor(S, apply)
     local function unset(key) return function() return not S.db.profile[key] end end
     local noColors = unset("recolor")
     return { name = S.info.name, type = "group", args = {
@@ -357,7 +352,8 @@ function S:BuildOptions()
             help = { type = "description", order = 0, name = "These are the game's own swing timer bars: turn them on in "
                 .. "the game's options, and move and size them in Edit Mode." },
             fill = ns.Section("Fill", 1, {
-                recolor = option("toggle", "recolor", "Your colors and texture", 1),
+                recolor = option("toggle", "recolor", "Custom Bar Style", 1, {
+                    desc = "Applies your chosen colors and texture to the swing timer bars." }),
                 texture = ns.MediaOption(profile, "statusbar", "texture", "Texture", 2, { disabled = noColors,
                     desc = "Game texture keeps the swing timer's own art, grayed so your colors show as chosen." },
                     apply, "Game texture"),
@@ -366,13 +362,14 @@ function S:BuildOptions()
                 ranged = option("color", "ranged", "Ranged", 5, { disabled = noColors }),
             }),
             range = ns.Section("Out of range", 2, {
-                rangeColor = option("toggle", "rangeColor", "Color while out of range", 1),
-                outOfRange = option("color", "outOfRange", "Out of range color", 2, { disabled = unset("rangeColor") }),
+                rangeColor = option("toggle", "rangeColor", "Out-of-Range Color", 1, {
+                    desc = "Recolors the swing bar while your target is out of range." }),
+                outOfRange = option("color", "outOfRange", "Bar Color", 2, { disabled = unset("rangeColor") }),
             }),
             hide = ns.Section("Hide", 3, {
-                hideIdle = option("toggle", "hideIdle", "Hide bars that aren't swinging", 1, {
+                hideIdle = option("toggle", "hideIdle", "Hide Idle Bars", 1, {
                     desc = "A bar shows from your swing until a moment after it fills." }),
-                takeTurns = option("toggle", "takeTurns", "Melee and ranged take turns", 2, { disabled = unset("hideIdle"),
+                takeTurns = option("toggle", "takeTurns", "Share Melee/Ranged", 2, { disabled = unset("hideIdle"),
                     desc = "A melee swing hides the ranged bar at once, and a shot the melee bars, so bars in one spot "
                         .. "don't cover each other." }),
             }),

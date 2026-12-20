@@ -23,17 +23,7 @@ S.defaults.profile.keyCraft = ""
 ---------------------------------------------------------------------------
 -- Targets
 ---------------------------------------------------------------------------
-local function Targets(create)
-    local key = S.Recipes.CharacterKey()
-    if not key then return nil end
-    local all = S.db.global.craftTargets
-    local mine = all[key]
-    if not mine and create then
-        mine = {}
-        all[key] = mine
-    end
-    return mine
-end
+local function Targets(create) return S.Recipes.Store("craftTargets", create) end
 
 local stale = true
 local Refresh, RefreshCraft
@@ -196,7 +186,18 @@ local function PaintBar()
     local e = selected and Find(selected)
     local target = e and Qu.Target(e.recipeID)
     view.bar:SetShown(target ~= nil)
-    view.split:SetPoint("BOTTOMRIGHT", -12, target and 84 or 10)
+    -- Every bag update redraws this: the split only moves when the bar below it appears or goes away.
+    local overBar = target ~= nil
+    if view.splitOverBar ~= overBar then
+        view.splitOverBar = overBar
+        view.split:ClearAllPoints()
+        view.split:SetPoint("TOPRIGHT", -16, -40)
+        if overBar then
+            view.split:SetPoint("BOTTOMRIGHT", view.bar, "TOPRIGHT", 0, 12)
+        else
+            view.split:SetPoint("BOTTOMRIGHT", -16, 16)
+        end
+    end
     if not target then return end
     view.barName:SetText(e.label)
     -- A box you're typing in keeps what you typed, unless another recipe was picked.
@@ -229,11 +230,6 @@ end
 
 Refresh = function() if view.frame and view.frame:IsVisible() then Fill(true) end end
 
-local function ProfitColor(e)
-    if not e.profit then return P.text end
-    return e.profit >= 0 and K.GAIN or K.LOSS
-end
-
 local function RowMenu(e, owner)
     K.ItemMenu(owner, { name = e.name, key = e.itemID, itemID = e.itemID }, function(root)
         root:CreateButton("Take off the queue", function()
@@ -264,12 +260,7 @@ end
 
 local function Build(frame)
     P = K.Palette()
-    view.frame = frame
-    local top = CreateFrame("Frame", nil, frame)
-    view.top = top
-    top:SetPoint("TOPLEFT", 14, -2)
-    top:SetPoint("TOPRIGHT", -14, -2)
-    top:SetHeight(24)
+    local top = S.Recipes.TopBar(frame, view)
     view.buy = K.Button(top, "Search materials", "primary")
     view.buy:Fit(130)
     view.buy:SetPoint("LEFT")
@@ -279,26 +270,25 @@ local function Build(frame)
     end)
     view.add = K.Button(top, "Add missing to shopping list")
     view.add:Fit(180)
-    view.add:SetPoint("LEFT", view.buy, "RIGHT", 6, 0)
+    view.add:SetPoint("LEFT", view.buy, "RIGHT", 8, 0)
     view.add:SetScript("OnClick", function()
         local ids = Missing()
         if #ids > 0 then S.Crafting.AddMissing(ids, 1) end
     end)
-    view.total = K.Text(top, "GameFontHighlightSmall", P.muted, "RIGHT")
+    view.total = K.Text(top, "note", P.muted, "RIGHT")
     view.total:SetPoint("RIGHT")
 
     -- The materials, to the right of the queue.
     local split = CreateFrame("Frame", nil, frame)
     view.split = split
-    split:SetPoint("TOPRIGHT", -12, -34)
-    split:SetPoint("BOTTOMRIGHT", -12, 10)
+    split:SetPoint("TOPRIGHT", -16, -40)
+    split:SetPoint("BOTTOMRIGHT", -16, 16)
     split:SetWidth(380)
-    K.Box(split, P.card, P.border)
+    K.Box(split, P.raised, P.clear, { radius = 6 })
     view.materials = K.Table(split, {
         id = "queueMaterials", empty = "No materials needed.",
         columns = {
-            { key = "name", title = "Material", fill = 1, icon = function(e) return C_Item.GetItemIconByID(e.itemID) end,
-              text = function(e) return e.label end, sort = function(e) return e.lower end },
+            S.Recipes.NameColumn("Material"),
             { key = "have", title = "Have", width = 76, justify = "RIGHT", sort = function(e) return e.have / e.need end,
               text = function(e) return e.have .. "/" .. e.need end,
               color = function(e) return e.missing > 0 and P.text or K.GAIN end },
@@ -315,15 +305,14 @@ local function Build(frame)
         end,
         onEnter = function(e, row) K.ItemTip(row, "item:" .. e.itemID) end,
     })
-    view.materials:SetPoint("TOPLEFT", 6, -4)
-    view.materials:SetPoint("BOTTOMRIGHT", -2, 4)
+    view.materials:SetPoint("TOPLEFT", 8, -8)
+    view.materials:SetPoint("BOTTOMRIGHT", -8, 8)
     view.materials:SortBy("missing", true)
 
     view.table = K.Table(frame, {
         id = "queue", empty = "",
         columns = {
-            { key = "name", title = "Recipe", fill = 1, icon = function(e) return C_Item.GetItemIconByID(e.itemID) end,
-              text = function(e) return e.label end, sort = function(e) return e.lower end },
+            S.Recipes.NameColumn("Recipe"),
             { key = "stock", title = "Stock", width = 70, justify = "RIGHT",
               sort = function(e) return e.have / e.target end,
               text = function(e) return e.have .. "/" .. e.target end,
@@ -331,7 +320,7 @@ local function Build(frame)
             { key = "crafts", title = "Crafts", width = 56, justify = "RIGHT",
               text = function(e) return e.crafts > 0 and e.crafts or "" end },
             { key = "profit", title = "Profit a craft", width = 120, justify = "RIGHT", signed = true,
-              money = function(e) return e.profit or "Unknown" end, color = ProfitColor },
+              money = function(e) return e.profit or "Unknown" end, color = S.Recipes.ProfitColor },
         },
         -- Not short, or not worth crafting at these prices.
         dim = function(e) return not e.queued end,
@@ -344,28 +333,31 @@ local function Build(frame)
         end,
         onEnter = function(e, row) K.ItemTip(row, "item:" .. e.itemID) end,
     })
-    view.table:SetPoint("TOPLEFT", 12, -34)
-    view.table:SetPoint("BOTTOMRIGHT", split, "BOTTOMLEFT", -8, 0)
+    view.table:SetPoint("TOPLEFT", 16, -40)
+    view.table:SetPoint("BOTTOMRIGHT", split, "BOTTOMLEFT", -12, 0)
     view.table:SortBy("crafts", true)
 
     -- The bar under the queue: the picked recipe's target.
     local bar = CreateFrame("Frame", nil, frame)
     view.bar = bar
-    bar:SetPoint("BOTTOMLEFT", 12, 10)
-    bar:SetPoint("BOTTOMRIGHT", -12, 10)
-    bar:SetHeight(64)
-    K.Box(bar, P.card, P.border)
-    view.barName = K.Text(bar, "GameFontHighlight", P.muted)
-    view.barName:SetPoint("TOPLEFT", 12, -9)
-    view.barName:SetPoint("RIGHT", -12, 0)
+    bar:SetPoint("BOTTOMLEFT", 16, 16)
+    bar:SetPoint("BOTTOMRIGHT", -16, 16)
+    bar:SetHeight(68)
+    K.Box(bar, P.raised, P.clear, { radius = 6 })
+    local barRule = K.Hairline(bar)
+    barRule:SetPoint("TOPLEFT", 12, 0)
+    barRule:SetPoint("TOPRIGHT", -12, 0)
+    view.barName = K.Text(bar, "body", P.bright)
+    view.barName:SetPoint("TOPLEFT", 16, -10)
+    view.barName:SetPoint("RIGHT", -16, 0)
     view.barName:SetWordWrap(false)
-    local stockLabel = K.Text(bar, "GameFontHighlightSmall", P.muted)
-    stockLabel:SetPoint("BOTTOMLEFT", 12, 15)
+    local stockLabel = K.Text(bar, "note", P.muted)
+    stockLabel:SetPoint("BOTTOMLEFT", 16, 16)
     stockLabel:SetText("Target stock")
     view.stock = K.Input(bar, { numeric = true, width = 56, onChange = SaveBar })
     view.stock:SetPoint("LEFT", stockLabel, "RIGHT", 8, 0)
-    local profitLabel = K.Text(bar, "GameFontHighlightSmall", P.muted)
-    profitLabel:SetPoint("LEFT", view.stock, "RIGHT", 14, 0)
+    local profitLabel = K.Text(bar, "note", P.muted)
+    profitLabel:SetPoint("LEFT", view.stock, "RIGHT", 16, 0)
     profitLabel:SetText("Minimum profit a craft")
     view.profit = K.PriceInput(bar, SaveBar)
     view.profit:SetPoint("LEFT", profitLabel, "RIGHT", 8, 0)
@@ -428,6 +420,9 @@ local function Unbind()
     boundKey = nil
     ClearOverrideBindings(craft)
 end
+
+-- Called by the window when the interface is hidden with the Crafting tab open: the key goes with the rest.
+function Qu.UnbindKeys() Unbind() end
 
 local function BuildCraft()
     local panel = S.Crafting.panel
@@ -567,8 +562,8 @@ S.Window.OnApply(function() craftText = nil end)
 S.Extend(function(args, option)
     args.crafting = { type = "group", name = "Crafting", order = 5.5, args = {
         crafting = ns.Section("Settings", 1, {
-            keyCraft = option("input", "keyCraft", "Key to craft the next recipe in your queue", 1,
-                { desc = "Works while the professions window is open." }),
+            keyCraft = option("input", "keyCraft", "Craft Next Key", 1,
+                { desc = "Keybind to craft the next recipe in your queue. Works while the professions window is open." }),
         }),
     } }
 end)

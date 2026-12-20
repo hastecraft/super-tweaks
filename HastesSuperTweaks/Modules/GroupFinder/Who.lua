@@ -3,7 +3,6 @@
 -- SPDX-License-Identifier: MPL-2.0
 local ADDON, ns = ...
 local G = ns.GroupFinder
-local W = ns.Widgets
 local Win = G.Window
 local Who = {}
 G.Who = Who
@@ -206,6 +205,8 @@ end
 ---------------------------------------------------------------------------
 -- Rows.
 ---------------------------------------------------------------------------
+local function Tint(row) list:PaintTint(row) end
+
 local function BuildRow(row)
     row.name = K.Text(row, "GameFontNormal")
     row.name:SetWordWrap(false)
@@ -218,23 +219,11 @@ local function BuildRow(row)
     row.guild:SetWordWrap(false)
     row.zone = K.Text(row, "GameFontHighlight", P.body)
     row.zone:SetWordWrap(false)
-    row.whisper = Win.RowButton(row, "Whisper", "Whisper")
-    row.whisper:SetScript("OnClick", function() if row.entry then G.Whisper(row.entry.name) end end)
-    row.invite = Win.RowButton(row, "Invite", "Invite")
-    row.invite:SetScript("OnClick", function()
+    G.RowActions(row, Tint, function() if row.entry then G.Whisper(row.entry.name) end end, function()
         if not row.entry then return end
         G.Invite(row.entry.name)
         Win.Status("Invited " .. row.entry.name)
     end)
-    for _, b in ipairs({ row.whisper, row.invite }) do
-        b:HookScript("OnEnter", function() row.over = true; list:PaintTint(row) end)
-        b:HookScript("OnLeave", function()
-            if not row:IsMouseOver() then
-                row.over = false
-                list:PaintTint(row)
-            end
-        end)
-    end
 end
 
 local function PlaceRow(row, l)
@@ -285,7 +274,7 @@ local function QuickChip(key, text, tip)
         quick[key] = not quick[key]
         self:SetOn(quick[key])
         if key == "guildless" then Show() end
-    end)
+    end, true)
     chip.tipTitle = tip
     chipList[#chipList + 1] = chip
     return chip
@@ -296,15 +285,8 @@ end
 ---------------------------------------------------------------------------
 function Who.Build(page)
     K, P = Win.K, Win.P
-    local toolbar = CreateFrame("Frame", nil, page)
+    local toolbar = G.Toolbar(page, TOOLBAR)
     Who.toolbar = toolbar
-    toolbar:SetPoint("TOPLEFT")
-    toolbar:SetPoint("TOPRIGHT")
-    toolbar:SetHeight(TOOLBAR)
-    local rule = W.Fill(toolbar, P.divider, "ARTWORK")
-    rule:SetPoint("BOTTOMLEFT")
-    rule:SetPoint("BOTTOMRIGHT")
-    W.Line(rule)
 
     send = K.Button(toolbar, "Who", "primary")
     send:Fit(70)
@@ -316,11 +298,11 @@ function Who.Build(page)
     local guildless = QuickChip("guildless", "No guild")
     guildless:SetPoint("RIGHT", send, "LEFT", -12, 0)
     local class = QuickChip("class", "My class")
-    class:SetPoint("RIGHT", guildless, "LEFT", -4, 0)
+    class:SetPoint("RIGHT", guildless, "LEFT", -6, 0)
     local zone = QuickChip("zone", "My zone")
-    zone:SetPoint("RIGHT", class, "LEFT", -4, 0)
+    zone:SetPoint("RIGHT", class, "LEFT", -6, 0)
     local near = QuickChip("near", "Near my level", "Your level, 3 below to 3 above")
-    near:SetPoint("RIGHT", zone, "LEFT", -4, 0)
+    near:SetPoint("RIGHT", zone, "LEFT", -6, 0)
 
     input = K.Input(toolbar, {
         placeholder = "Name, guild, zone, class or levels (50-55)", clear = true,
@@ -332,6 +314,7 @@ function Who.Build(page)
     input.edit:HookScript("OnTextChanged", function(self) G.db.profile.whoText = self:GetText() end)
 
     list = Win.List(page, {
+        key = function(e) return e.name end,
         rowHeight = ROW_H,
         columns = {
             { key = "name", title = "Name", fill = 1.1 },
@@ -383,6 +366,10 @@ function Who.OnEvent(event)
         if Win.current ~= "who" then return end
         ReadResults()
         Show()
+    elseif event == "GROUP_ROSTER_UPDATE" then
+        -- Joining a group as a member, or filling the last seat, takes the Invite buttons away. Only then: a raid's
+        -- roster changes constantly, and redrawing the list would throw it back to the top every time.
+        if Win.current == "who" and #shown > 0 and (G.CanInvite() and true or false) ~= canInvite then Show(true) end
     elseif event == "PLAYER_REGEN_DISABLED" then
         SecureShown(false)
     end

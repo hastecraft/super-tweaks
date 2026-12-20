@@ -19,10 +19,13 @@ local P
 local floor, max, min = math.floor, math.max, math.min
 
 -- Sizes. list: the bag items' panel, and listWidest: the widest the list by value makes it, leaving saleRoom for the
--- rest of the tab. listTop: where the bag items start, under the filter box. sale: the sale panel's height. chart: the
--- price history chart's height, and chartRoom: the least height of its pane that it shows in.
-local SIZE = { list = 290, listWidest = 480, listTop = 40, saleRoom = 610, sale = 262, chart = 96, chartRoom = 190 }
-local AH_CUT = 0.95
+-- rest of the tab. listTop: where the bag items start, under the filter box. sale: the sale panel's height; formTop:
+-- where its columns start, under the item's line; rail: its right column's width (how long, what it comes to, Post);
+-- queue: the width of "Posting 3 of 12". chart: the price history chart's height, and chartRoom: the least height of its
+-- pane that it shows in.
+local SIZE = { list = 268, listWidest = 380, listTop = 88, saleRoom = 560, sale = 280, formTop = 84, rail = 188, queue = 104,
+    chart = 96, chartRoom = 190 }
+local AH_CUT = S.AH_NET
 -- Seconds. post: a post waits for the game's next word before it's given up on. popup: the game's warning popup is
 -- waited on. outside: a post sent outside this window waits for the game to say it was made. load: items the game
 -- hasn't loaded are waited for. reread: from an item arriving to the next reading, so a burst of them is one reading.
@@ -48,8 +51,6 @@ local buttons, headers = {}, {}
 -- only meanwhile, and for a few seconds at most). awaited: their item IDs, and awaiting: how many of them; gaveUp: the
 -- ones that didn't come this visit; held: bag slots with an item at the last reading; emptyTries: the readings more
 -- made when bags with items had none to sell (EMPTY_TRIES at most). The functions that listen and read again are here too.
-local IsCached = C_Item and C_Item.RequestLoadItemData and C_Item.IsItemDataCached
-local RequestLoad = C_Item and C_Item.RequestLoadItemData
 local EMPTY_TRIES = 3
 local bags = { awaited = {}, gaveUp = {}, awaiting = 0, held = 0, hearing = false, rereading = false, waitToken = 0,
     emptyTries = 0 }
@@ -95,26 +96,16 @@ S.defaults.profile.sellView = "grid"
 
 S.Extend(function(args, option, profile)
     local price = args.selling.args.price.args
-    price.skipBait = option("toggle", "skipBait", "Don't undercut a few priced far below the rest", 3.5)
-    price.emptyPercent = option("range", "emptyPercent", "With no auctions, post at (% of average)", 4.5,
-        { min = 50, max = 300, step = 5 })
-    price.bidPercent = option("range", "bidPercent", "Starting bid (% of buyout)", 7.5,
-        { min = 0, max = 95, step = 5, desc = "0: start empty.", disabled = function() return not profile().showBid end })
+    price.skipBait = option("toggle", "skipBait", "Skip far-under listings", 3.5,
+        { desc = "Ignore a small number of listings priced far below the rest of the market when undercutting." })
+    price.emptyPercent = option("range", "emptyPercent", "No-Market Post (%)", 4.5,
+        { min = 50, max = 300, step = 5,
+          desc = "Percentage of the average price to post at when no other auctions are listed." })
+    price.bidPercent = option("range", "bidPercent", "Starting Bid (%)", 7.5,
+        { min = 0, max = 95, step = 5,
+          desc = "Starting bid as a percentage of the buyout price. 0: start empty.",
+          disabled = function() return not profile().showBid end })
 end)
-
--- This realm's part of one of those tables, made when there's something to put in it.
-local realmName
-local function Realm(name, make)
-    realmName = realmName or S.Prices.RealmName()
-    if not realmName then return nil end
-    local all = Global()[name]
-    local mine = all[realmName]
-    if not mine and make then
-        mine = {}
-        all[realmName] = mine
-    end
-    return mine
-end
 
 -- The item ID in a price key that has a level or suffix in it ("g:2140:18"), or nil.
 local function BaseID(key)
@@ -125,7 +116,7 @@ end
 -- What's saved for a price key. An item that has since got a price of its own per level or suffix still finds what
 -- was saved under its item ID.
 local function Saved(name, key)
-    local mine = key and Realm(name)
+    local mine = key and S.RealmStore(name)
     if not mine then return nil end
     local value = mine[key]
     if value == nil then
@@ -136,7 +127,7 @@ local function Saved(name, key)
 end
 
 local function Save(name, key, value)
-    local mine = Realm(name, value ~= nil)
+    local mine = S.RealmStore(name, value ~= nil)
     if not mine then return end
     mine[key] = value
     -- Cleared: what was saved under the item's ID goes too.
@@ -224,7 +215,7 @@ end
 -- How many of an item you have on sale: what your auctions list knows, or more once this visit's posts are counted.
 local function OnSale(itemID)
     if not itemID then return 0 end
-    local up = S.Owned and S.Owned.Count and S.Owned.Count(itemID) or 0
+    local up = S.Owned.Count(itemID)
     local posted = upNow[itemID]
     return posted and posted > up and posted or up
 end
@@ -238,7 +229,7 @@ local function StatsOf(item)
     local known = stats[item.key or id]
     if known == nil then
         known = false
-        local read = S.History.ItemStats and S.History.ItemStats(id, item.name)
+        local read = S.History.ItemStats(id, item.name)
         if read then
             local last = read.lastSold
             known = { sold = read.sold or 0, expired = read.expired or 0, soldQuantity = read.soldQuantity or 0,
@@ -260,10 +251,10 @@ local function ScanBags()
         local location = ItemLocation:CreateFromBagAndSlot(bag, slot)
         bags.held = bags.held + 1
         local id = info.itemID
-        if IsCached and id and not awaited[id] and not gaveUp[id] and location:IsValid() and not IsCached(location) then
+        if id and not awaited[id] and not gaveUp[id] and location:IsValid() and not C_Item.IsItemDataCached(location) then
             awaited[id] = true
             bags.awaiting = bags.awaiting + 1
-            RequestLoad(location)
+            C_Item.RequestLoadItemData(location)
         end
         -- The item being posted is locked, which can read as not sellable.
         local isCurrent = cur ~= nil and cur.bag == bag and cur.slot == slot
@@ -308,7 +299,7 @@ local function Describe(items)
         local price = S.Prices.Get(key)
         item.priceKey = key
         -- The list by value keeps each row's texts until what they say changes.
-        if item.saved ~= price then item.saved, item.savedText = price, nil end
+        item.saved = price
         local value = price and price * item.count or nil
         if item.value ~= value then item.value, item.valueText = value, nil end
         item.floor, item.keep = Saved("floors", key), Saved("keepOnSale", key)
@@ -588,7 +579,7 @@ local function BagClick(owner, item, button)
     if button == "RightButton" then return BagMenu(owner, item) end
     if IsModifiedClick("CHATLINK") and item.link and HandleModifiedItemClick(item.link) then return end
     if item.missing then
-        if S.Shopping and item.name then S.Shopping.SearchExact(item.name) end
+        if item.name then S.Shopping.SearchExact(item.name) end
         return
     end
     Se.Select(item)
@@ -667,10 +658,13 @@ function build.ItemButton(parent)
     b:RegisterForDrag("LeftButton")
     b.back = W.Fill(b, P.well, "BACKGROUND")
     b.back:SetAllPoints()
-    b.rim = W.Border(b, P.border, "OVERLAY")
+    b.rim = W.Border(b, P.hairline, "OVERLAY")
     b.icon = b:CreateTexture(nil, "ARTWORK")
     W.Inside(b.icon, b)
-    b.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    b.hover = W.Fill(b, P.hoverRow, "OVERLAY", 1)
+    b.hover:SetAllPoints()
+    b.hover:Hide()
     b.count = K.Text(b, "NumberFontNormalSmall", nil, "RIGHT")
     b.count:SetPoint("BOTTOMRIGHT", -2, 2)
     -- The item's mark, in its corner.
@@ -681,9 +675,13 @@ function build.ItemButton(parent)
         if self.item then BagClick(self, self.item, button) end
     end)
     b:SetScript("OnEnter", function(self)
+        self.hover:Show()
         if self.item then BagTip(self, self.item) end
     end)
-    b:SetScript("OnLeave", K.HideItemTip)
+    b:SetScript("OnLeave", function(self)
+        self.hover:Hide()
+        K.HideItemTip()
+    end)
     b:SetScript("OnDragStart", drag.Start)
     b:SetScript("OnDragStop", function() drag.Stop(true) end)
     return b
@@ -693,12 +691,17 @@ function build.Header(parent)
     local h = CreateFrame("Button", nil, parent)
     h:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     h:SetHeight(24)
+    h.hover = W.Fill(h, P.hoverRow, "BACKGROUND")
+    h.hover:SetAllPoints()
+    h.hover:Hide()
     h.chevron = W.Chevron(h, 10, P.muted)
     h.chevron:SetPoint("LEFT", 4, 0)
-    h.label = K.Text(h, "GameFontHighlightSmall", P.header or P.text)
+    h.label = K.Text(h, "micro", P.muted)
     h.label:SetPoint("LEFT", 18, 0)
-    h.amount = K.Text(h, "GameFontHighlightSmall", P.muted, "RIGHT")
+    h.amount = K.Text(h, "micro", P.muted, "RIGHT")
     h.amount:SetPoint("RIGHT", -4, 0)
+    h:SetScript("OnEnter", function(self) self.hover:Show() end)
+    h:SetScript("OnLeave", function(self) self.hover:Hide() end)
     h:SetScript("OnClick", function(self, button)
         if button == "RightButton" then return HeaderMenu(self, self.section) end
         local collapsed = Profile().collapsed
@@ -718,7 +721,7 @@ local rims = {}
 local function RimColor(quality)
     local rim = rims[quality]
     if rim == nil then
-        local color = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
+        local color = ns.QualityColor(quality)
         rim = color and { color.r, color.g, color.b, 0.7 } or false
         rims[quality] = rim
     end
@@ -764,7 +767,7 @@ local function LayoutGrid()
                     b.icon:SetDesaturated(dim and true or false)
                     b:SetAlpha(dim and 0.5 or 1)
                     b.count:SetText(item.count and item.count > 1 and item.count or "")
-                    b.rim((cur and cur.key == item.key) and P.accent or (item.quality and RimColor(item.quality)) or P.border)
+                    b.rim((cur and cur.key == item.key) and P.accent or (item.quality and RimColor(item.quality)) or P.hairline)
                     local mark = item.mark and MARKS[item.mark]
                     if mark and b.markColor ~= mark.color then
                         b.markColor = mark.color
@@ -843,9 +846,9 @@ function Se.Layout()
     end
     if not none then
         none = K.Empty(Se.listPanel)
-        none:SetWidth(SIZE.list - 30)
-        none.text:SetWidth(SIZE.list - 50)
-        none:SetPoint("TOP", 0, -(SIZE.listTop + 40))
+        none:SetWidth(max(180, (Se.listWidth or SIZE.list) - 32))
+        none.text:SetWidth(max(160, (Se.listWidth or SIZE.list) - 48))
+        none:SetPoint("TOP", 0, -(SIZE.listTop + 32))
         Se.none = none
     end
     if filter ~= "" then
@@ -859,7 +862,7 @@ end
 -- The list by value: one row an item, the most valuable first. Built the first time it's chosen.
 function build.BagColumns()
     -- At its narrowest it leaves out the price each and the line of past prices.
-    local function narrow() return (Se.listPanel:GetWidth() or 0) < 380 end
+    local function narrow() return (Se.listPanel:GetWidth() or 0) < 320 end
     local function mark(e) return e.mark and MARKS[e.mark] end
     return {
         { key = "name", title = "Item", fill = 1, icon = function(e) return e.icon end, text = function(e)
@@ -870,28 +873,14 @@ function build.BagColumns()
             end
             return label
         end },
-        { key = "count", title = "Have", width = 40, justify = "RIGHT" },
-        { key = "saved", title = "Price", width = 62, justify = "RIGHT", hide = narrow, text = function(e)
-            if not e.saved then return "" end
-            local text = e.savedText
-            if not text then
-                text = K.ShortMoney(e.saved)
-                e.savedText = text
-            end
-            return text
-        end },
-        { key = "value", title = "Value", width = 62, justify = "RIGHT", text = function(e)
-            if not e.value then return "" end
-            local text = e.valueText
-            if not text then
-                text = K.ShortMoney(e.value)
-                e.valueText = text
-            end
-            return text
-        end },
-        { key = "past", title = "", width = 46, noSort = true, hide = narrow,
+        { key = "count", title = "Qty", width = 36, justify = "RIGHT" },
+        { key = "saved", title = "Each", width = 70, justify = "RIGHT", hide = narrow,
+          money = function(e) return e.saved end },
+        { key = "value", title = "Value", width = 76, justify = "RIGHT",
+          money = function(e) return e.value end },
+        { key = "past", title = "", width = 44, noSort = true, hide = narrow,
           spark = function(e) return S.Prices.Series(e.priceKey) end },
-        { key = "mark", title = "Note", width = 62,
+        { key = "mark", title = "Note", width = 54, hide = narrow,
           text = function(e)
               local m = mark(e)
               return m and m.word or ""
@@ -905,14 +894,15 @@ end
 
 function build.BagTable()
     local t = K.Table(Se.listPanel, { id = "sellingBags", columns = build.BagColumns(),
+        rowHeight = 28, accentRail = true,
         onClick = function(item, button, row) BagClick(row, item, button) end,
         onEnter = function(item, row) BagTip(row, item) end,
         isSelected = function(item) return cur ~= nil and cur.key == item.key end,
         dim = function(item) return item.damaged end,
         -- Items whose auction expired stay on top, whichever column sorts the rest.
         group = function(item) return item.expiredAt and 0 or 1 end })
-    t:SetPoint("TOPLEFT", 8, -SIZE.listTop)
-    t:SetPoint("BOTTOMRIGHT", -4, 8)
+    t:SetPoint("TOPLEFT", 0, -SIZE.listTop)
+    t:SetPoint("BOTTOMRIGHT", -1, 8)
     t:SortBy("value", true)
     Se.bagTable = t
 end
@@ -984,13 +974,12 @@ end
 
 -- Your auctions list was read again. Once that's after this visit's last post it knows what's on sale, and the items'
 -- marks follow it.
-if S.Owned and S.Owned.Listen then
-    S.Owned.Listen("selling", function()
-        local at, seen = upNow.at, S.Owned.Seen()
-        if at and seen and seen > at then wipe(upNow) end
-        if Se.frame and Se.frame:IsVisible() and not post then Redescribe() end
-    end)
-end
+S.Owned.Listen("selling", function()
+    local at, seen = upNow.at, S.Owned.Seen()
+    if at and seen and seen > at then wipe(upNow) end
+    if Se.sellMode == "batch" then return end
+    if Se.frame and Se.frame:IsVisible() and not post then Redescribe() end
+end)
 
 ---------------------------------------------------------------------------
 -- The item being posted
@@ -1063,9 +1052,16 @@ local function KeepLine(keep, up)
     return "Keeping " .. keep .. " on sale: " .. up .. K.Plural(up, " is", " are") .. " up."
 end
 
+-- Whether this pane has a post waiting on the game (Post Scan reads it, so two posts are never in flight at once:
+-- the game's own events can't say which job they belong to, and one sell frame holds one pending post).
+function Se.IsPosting() return post ~= nil end
+
 -- Why the post can't go: nil when it can, a line to show, or "" when the boxes say it themselves.
 local function Blocked()
+    paint.floorBlocked = false
     if not cur or post then return "" end
+    -- A batch post is still landing: the game would settle both on the same event.
+    if S.PostScan.IsPosting() then return "Posting a batch item." end
     -- The item's rules say not to post it, until you set a price yourself.
     if not priceTouched then
         local stop = cur.ruleStop or hint.stop
@@ -1087,6 +1083,8 @@ local function Blocked()
     local least = Least()
     -- With a buyout the floor is for the buyout; a starting bid alone has to keep to it.
     if least and ((price > 0 and price < least) or (price <= 0 and bid > 0 and bid < least)) then
+        -- The notice offers to raise the price to it (paint.Reason).
+        paint.floorBlocked = true
         return cur.floorIsRule and "Under your minimum." or "Under your Never post below."
     end
     local deposit = Deposit()
@@ -1108,47 +1106,90 @@ local function CanAlwaysSell(itemID)
     return not (selling and selling[itemID])
 end
 
--- Where your price sits: against the cheapest auction, the usual price, and the lowest and highest of the saved days.
-function paint.Meter(price)
-    local low, usual = hint.low, cur.usual
-    local from, to = cur.rangeLow, cur.rangeHigh
-    local lo, hi = from, to
-    if low then lo, hi = min(lo or low, low), max(hi or low, low) end
-    if usual then lo, hi = min(lo or usual, usual), max(hi or usual, usual) end
-    if price > 0 then lo, hi = min(lo or price, price), max(hi or price, price) end
-    local meter = Se.meter
-    local yours = price > 0 and price or nil
-    -- Drawn again only when one of its figures moved.
-    if lo and not (Se.meterLow == low and Se.meterUsual == usual and Se.meterYours == yours and Se.meterFrom == from
-        and Se.meterTo == to) then
-        Se.meterLow, Se.meterUsual, Se.meterYours, Se.meterFrom, Se.meterTo = low, usual, yours, from, to
-        local pad = hi > lo and (hi - lo) * 0.08 or max(1, hi * 0.1)
-        meter:Mark(1, low, P.text)
-        meter:Mark(2, usual, P.accent)
-        meter:Mark(3, yours, K.GAIN)
-        meter:Set(lo - pad, hi + pad, from, to)
-    end
-    meter:SetShown(lo ~= nil)
-    if Se.shownLow ~= low then
-        Se.shownLow = low
-        Se.lowText:SetText(low and ("Lowest " .. K.ShortMoney(low)) or "")
-    end
-    if Se.shownUsual ~= usual then
-        Se.shownUsual = usual
-        Se.usualText:SetText(usual and ("Usual " .. K.ShortMoney(usual)) or "")
+-- The price's context along one line, each part after the last one shown: what's left off is what doesn't fit, the
+-- last parts first. Run when a part's words change and when the column's width does, never per refresh.
+local CONTEXT_GAP = 14
+function paint.ContextFit()
+    local parts = Se.context
+    if not parts then return end
+    local room, x = Se.contextLine:GetWidth() or 0, 0
+    for i = 1, #parts do
+        local part = parts[i]
+        local show = part.want
+        if show then
+            local width = part.GetUnboundedStringWidth and part:GetUnboundedStringWidth() or part:GetWidth()
+            show = x + width <= room
+            if show then
+                part:ClearAllPoints()
+                part:SetPoint("LEFT", Se.contextLine, "LEFT", x, 0)
+                x = x + width + (part.gap or CONTEXT_GAP)
+            end
+        end
+        part:SetShown(show)
     end
 end
 
--- One line under the price: why the post can't go, that a vendor pays more, or what the suggested price did.
+-- Under the price, what it's measured against: the cheapest auction, the usual price (with the saved days as a line),
+-- what a vendor pays and your minimum. Beside the price's label, how far your price is from the usual one (or from the
+-- cheapest auction while there's no usual one). Words are made again only when a figure in them moved.
+function paint.Context(price)
+    local low, usual, vendor, least = hint.low, cur.usual, cur.vendor, Least()
+    if vendor and vendor <= 0 then vendor = nil end
+    if Se.ctxLow ~= low or Se.ctxUsual ~= usual or Se.ctxVendor ~= vendor or Se.ctxLeast ~= least then
+        Se.ctxLow, Se.ctxUsual, Se.ctxVendor, Se.ctxLeast = low, usual, vendor, least
+        local t = Se.lowText
+        t.want = low ~= nil
+        t:SetText(low and ("Lowest " .. K.ShortMoney(low)) or "")
+        t = Se.usualText
+        t.want = usual ~= nil
+        t:SetText(usual and ("Usual " .. K.ShortMoney(usual)) or "")
+        Se.spark.want = usual ~= nil
+        t = Se.vendorText
+        t.want = vendor ~= nil
+        t:SetText(vendor and ("Vendor " .. K.ShortMoney(vendor)) or "")
+        t = Se.leastText
+        t.want = least ~= nil
+        t:SetText(least and ("Min " .. K.ShortMoney(least)) or "")
+        paint.ContextFit()
+    end
+    local base, against = usual, "usual"
+    if not base then base, against = low, "lowest" end
+    local percent = (base and base > 0 and price > 0) and floor((price - base) * 100 / base + 0.5) or nil
+    if Se.deltaPercent ~= percent or Se.deltaAgainst ~= against then
+        Se.deltaPercent, Se.deltaAgainst = percent, against
+        local text = ""
+        if percent == 0 then
+            text = "Same as " .. against
+        elseif percent then
+            text = (percent < 0 and -percent or percent) .. "% " .. (percent < 0 and "under " or "over ") .. against
+        end
+        Se.delta:SetText(text)
+    end
+end
+
+-- The notice's words as wide as they need, up to what leaves room for its button right after them.
+function paint.NoticeFit()
+    local reason, fix = Se.reason, Se.fix
+    if not fix then return end
+    local room = (Se.notice:GetWidth() or 0) - 10 - (fix:IsShown() and (fix:GetWidth() + 8) or 0)
+    local width = reason.GetUnboundedStringWidth and reason:GetUnboundedStringWidth() or reason:GetStringWidth() or 0
+    reason:SetWidth(max(1, min(math.ceil(width), room)))
+end
+
+-- The notice under the price: why the post can't go, that a vendor pays more, or what the suggested price did. A
+-- warning has a mark beside it and, where one thing fixes it, a button for that.
 function paint.Reason(blocked, price)
-    local text, color, vendor = "", P.muted, false
+    local text, warn, fix = "", false, nil
     if blocked and blocked ~= "" then
-        text, color = blocked, P.warning
+        text, warn = blocked, true
+        if paint.floorBlocked then fix = "floor" end
     elseif cur then
         local asked = price > 0 and price or (Se.bid:IsShown() and Se.bid:GetValue() or 0)
         local pays = cur.vendor
         if pays and asked > 0 and pays > floor(asked * AH_CUT) then
-            text, color, vendor = "A vendor pays more: " .. K.Money(pays) .. " each.", P.warning, true
+            text, warn = "A vendor pays more: " .. K.Money(pays) .. " each.", true
+            -- The item can go on Sell Clutter's Always sell list instead.
+            if CanAlwaysSell(cur.itemID) then fix = "vendor" end
         elseif priceTouched then
             text = cur.keep and KeepLine(cur.keep, OnSale(cur.itemID)) or ""
         elseif hint.rule then
@@ -1165,36 +1206,96 @@ function paint.Reason(blocked, price)
             text = KeepLine(cur.keep, OnSale(cur.itemID))
         end
     end
+    local fit = false
     if Se.reasonText ~= text then
         Se.reasonText = text
         Se.reason:SetText(text)
+        fit = true
     end
-    if Se.reasonColor ~= color then
-        Se.reasonColor = color
-        W.Paint(Se.reason, color)
+    if Se.reasonWarn ~= warn then
+        Se.reasonWarn = warn
+        W.Paint(Se.reason, warn and P.warning or P.muted)
+        Se.noticeMark:SetShown(warn)
     end
-    -- With the vendor's line: a button that puts the item on Sell Clutter's Always sell list.
-    Se.vendorButton:SetShown(vendor and CanAlwaysSell(cur.itemID))
+    if Se.fixKind ~= fix then
+        Se.fixKind = fix
+        local b = Se.fix
+        if fix == "vendor" then
+            b:SetText("Add to Always sell")
+            b.tipText = "On Sell Clutter's Always sell list, it's sold at vendors."
+        elseif fix == "floor" then
+            b:SetText("Raise to minimum")
+            b.tipText = "Prices it at the least you post it for."
+        end
+        if fix then b:Fit(60, 22) end
+        b:SetShown(fix ~= nil)
+        fit = true
+    end
+    if fit then paint.NoticeFit() end
 end
 
-local function FillSummary()
+-- A batch post ended, so what this pane says about it is out of date (Blocked names it while one is in flight).
+-- FillSummary is declared here so BatchDone can call it; it is filled in below.
+local FillSummary
+function Se.BatchDone()
+    if Se.frame and Se.frame:IsShown() and cur then FillSummary() end
+end
+
+-- A line of the summary, written again only when its sum changed, with the coins in their colors as everywhere else
+-- money shows.
+function paint.Money(field, copper, sign)
+    if field.copper == copper then return end
+    field.copper = copper
+    if not copper then return field.value:SetText("") end
+    field.value:SetText((sign or "") .. K.Money(copper, "exact"))
+end
+
+function FillSummary()
     local quantity = Se.quantity:GetNumber()
     local price = Se.price:GetValue()
-    local deposit = Deposit()
-    Se.deposit:SetMoney(deposit)
+    paint.Money(Se.deposit, Deposit())
     local total = (cur and price > 0 and quantity > 0) and price * quantity or nil
-    Se.total:SetMoney(total)
+    local cut = total and (total - floor(total * AH_CUT)) or nil
+    paint.Money(Se.total, cut, "-")
     -- What a sale leaves after the auction house's cut. The deposit comes back with it.
-    Se.youGet:SetMoney(total and floor(total * AH_CUT) or nil)
+    paint.Money(Se.youGet, total and floor(total * AH_CUT) or nil)
     local blocked = Blocked()
     Se.post:SetDisabled(blocked ~= nil)
-    if cur then paint.Meter(price) end
+    if cur then paint.Context(price) end
     paint.Reason(blocked, price)
 end
 
 local function BidShown()
     if cur == nil or cur.commodity then return false end
     return Profile().showBid or (cur.rule ~= nil and cur.rule.bid ~= nil)
+end
+
+-- The starting bid beside the price while the column has room for both boxes; else under it, with the rows below
+-- moved down and the panel made taller by as much, so the box never reaches the column's divider. Run as the bid shows
+-- or hides and as the column's width changes.
+local BID_X, BID_DROP = 184, 56
+function paint.BidRow()
+    local col = Se.priceColumn
+    if not col then return end
+    local shown = BidShown()
+    Se.bid:SetShown(shown)
+    Se.bidLabel:SetShown(shown)
+    local stacked = shown and (col:GetWidth() or 0) < BID_X + Se.bid:GetWidth()
+    if stacked == Se.bidStacked then return end
+    Se.bidStacked = stacked
+    local drop = stacked and BID_DROP or 0
+    Se.bidLabel:ClearAllPoints()
+    Se.bidLabel:SetPoint("TOPLEFT", stacked and 0 or BID_X, stacked and -58 or -2)
+    Se.bid:ClearAllPoints()
+    Se.bid:SetPoint("TOPLEFT", stacked and 0 or BID_X, stacked and -76 or -20)
+    local rows = Se.priceRows
+    for i = 1, #rows do
+        local row = rows[i]
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", 0, row.y - drop)
+        if row.wide then row:SetPoint("TOPRIGHT", 0, row.y - drop) end
+    end
+    Se.sale:SetHeight(SIZE.sale + drop)
 end
 
 -- The starting bid that goes with a price, by "Starting bid (% of buyout)", until you type one. It stays under the
@@ -1313,10 +1414,11 @@ local function FindThreshold()
     end
 end
 
--- The average of the saved days, for when nothing's listed to price from.
+-- The average of the saved days, for when nothing's listed to price from. In TSM mode, TSM's market value.
 local function AveragePrice()
     local key = cur.priceKey
-    return S.Prices.Mean(key, S.Prices.HistoryDays()) or S.Prices.Usual(key) or S.Prices.Get(key)
+    return S.Prices.TSMValue(key) or S.Prices.Mean(key, S.Prices.HistoryDays()) or S.Prices.Usual(key)
+        or S.Prices.Get(key)
 end
 
 local function FillListing(entries, isCommodity, final)
@@ -1326,6 +1428,14 @@ local function FillListing(entries, isCommodity, final)
         Se.progress:SetProgress(nil)
         Se.current:SetLoading(false)
     end
+    local maxQ = 1
+    if entries then
+        for i = 1, #entries do
+            local q = entries[i].quantity or 0
+            if q > maxQ then maxQ = q end
+        end
+    end
+    Se.listingMaxQty = maxQ
     Se.current:SetEntries(entries, true)
     FindThreshold()
     -- The cheapest come first, so the first page has the price: the rest of a long list needn't be waited for.
@@ -1374,59 +1484,33 @@ local function QueryListing()
     end)
 end
 
--- Your rules for an item: the least it's posted for, and how many to keep on sale.
+-- Your rules for an item: the least it's posted for, and how many to keep on sale. Post Scan reads them the same way,
+-- so a batch posts by the same rules as a single item (Se.ReadRules).
 local function ReadRules(item)
     item.floor, item.keep = Saved("floors", item.priceKey), Saved("keepOnSale", item.priceKey)
     S.Rules.Read(item, StatsOf(item))
 end
+Se.ReadRules = ReadRules
 
--- The first two buttons' words, and how wide the two then are. In a row with no room for them (a narrow window, a
--- long key on Post) what you've set is written short.
-local function RuleLabels(short)
-    local least, keep = Saved("floors", cur.priceKey), Saved("keepOnSale", cur.priceKey)
-    local b = Se.floorButton
-    b:SetText(least and ((short and "Not below " or "Never post below ") .. K.ShortMoney(least)) or "Never post below")
-    b:Fit(60, 22)
-    local width = b:GetWidth()
-    b = Se.keepButton
-    b:SetText(keep and (short and ("Keep " .. keep) or ("Keep " .. keep .. " on sale")) or "Keep on sale")
-    b:Fit(60, 22)
-    Se.rulesShort = short
-    return width + b:GetWidth()
+-- The item's last post, for "Like last time", in the words its menu entry shows.
+local function LastPostWords(last)
+    local length = last.d and S.DurationNames()[last.d]
+    return (last.q or 1) .. " at " .. K.Money(last.p or last.b or 0) .. " each"
+        .. (length and (", " .. length) or "") .. (last.t and (", " .. Ago(last.t, time())) or "")
 end
 
--- The row ends before Post: 14 at each end, 6 between its four buttons and 10 before Post.
-local function FitRules()
-    if not (cur and Se.rulesFull) then return end
-    local width = Se.form:GetWidth() or 0
-    if width <= 0 then return end
-    local room = width - Se.post:GetWidth() - Se.lastButton:GetWidth() - Se.rulesButton:GetWidth() - 56
-    local short = Se.rulesFull > room
-    if short ~= Se.rulesShort then RuleLabels(short) end
-end
-
--- The buttons for the item's rules and its last post. The first two show what you've set for the item yourself:
--- a minimum or a most on sale from its rules shows in the rules, where it can be changed.
+-- The Price rules button: what's set for the item, on its tooltip; the menu itself is made as it opens
+-- (build.RulesMenu). Run as the item is picked and as its rules change.
 function paint.Rules()
-    local least, keep = Saved("floors", cur.priceKey), Saved("keepOnSale", cur.priceKey)
-    Se.floorButton:SetStyle(least and "primary" or nil)
-    Se.keepButton:SetStyle(keep and "primary" or nil)
-    Se.rulesFull = RuleLabels(false)
-    FitRules()
-    local b = Se.rulesButton
-    b:SetStyle(cur.rule and "primary" or nil)
-    b.tipText = cur.ruleFrom and ("From the group " .. cur.ruleFrom .. ".") or nil
-    local last = Saved("lastPost", cur.priceKey)
+    local key = cur.priceKey
+    local least, keep = Saved("floors", key), Saved("keepOnSale", key)
+    local last = Saved("lastPost", key)
     cur.last = last
-    b = Se.lastButton
-    b:SetDisabled(not last)
-    if last then
-        local length = last.d and S.DurationNames()[last.d]
-        b.tipText = (last.q or 1) .. " at " .. K.Money(last.p or last.b or 0) .. " each"
-            .. (length and (", " .. length) or "") .. (last.t and (", " .. Ago(last.t, time())) or "")
-    else
-        b.tipText = "Not posted yet."
-    end
+    local text = "Never post below: " .. (least and K.Money(least) or "not set")
+        .. "\nKeep on sale: " .. (keep or "not set")
+        .. (cur.ruleFrom and ("\nFrom the group " .. cur.ruleFrom .. ".") or "")
+        .. "\nLike last time: " .. (last and LastPostWords(last) or "not posted yet")
+    Se.rulesButton.tipText = text
 end
 
 -- The parts of the panel that follow the item, whatever its price.
@@ -1435,24 +1519,14 @@ function paint.Item()
     local record = StatsOf(cur)
     local sales = Se.stats
     if record and (record.sold > 0 or record.expired > 0) then
-        sales.label:SetText("Sold " .. record.sold .. ", expired " .. record.expired)
+        sales.label:SetText("·  Sold " .. record.sold .. ", expired " .. record.expired)
         sales:SetWidth(floor((sales.label:GetStringWidth() or 60) + 4))
-        sales:ClearAllPoints()
-        if cur.level and cur.level > 0 then
-            sales:SetPoint("LEFT", Se.level, "RIGHT", 10, 0)
-        else
-            sales:SetPoint("TOPLEFT", Se.name, "BOTTOMLEFT", 0, -3)
-        end
         sales:Show()
     else
         sales:Hide()
     end
-    -- The saved days as a line, and how far the price is from its usual one.
-    local key = cur.priceKey
-    Se.spark:SetValues(S.Prices.Series(key))
-    local change = S.Prices.Change(key)
-    Se.trend:SetText(change and K.Percent(change) or "")
-    W.Paint(Se.trend, change and (change > 0 and K.GAIN or change < 0 and K.LOSS) or P.muted)
+    -- The saved days as a line, beside the usual price.
+    Se.spark:SetValues(S.Prices.Series(cur.priceKey))
     paint.Rules()
 end
 
@@ -1475,6 +1549,7 @@ local function ClearPanel()
     Se.price:SetValue(0)
     Se.bid:SetValue(0)
     Se.post:SetDisabled(true)
+    Se.refresh:SetDisabled(true)
     Se.progress:SetProgress(nil)
     Se.current:SetLoading(false)
     Se.current:SetEntries(NONE)
@@ -1535,13 +1610,15 @@ function Se.Select(item)
     Se.form:Show()
     Se.slot:SetTexture(item.icon)
     Se.name:SetText(K.QualityCode(item.quality) .. item.name .. "|r")
-    Se.level:SetText((item.level and item.level > 0) and ("Item level " .. item.level) or "")
+    -- Under the name: its level, and how many of it you could post.
+    local have = "You have " .. (cur.max or item.count or 0)
+    Se.level:SetText((item.level and item.level > 0) and ("Item level " .. item.level .. "  ·  " .. have) or have)
+    Se.refresh:SetDisabled(false)
     Se.durations:Choose(duration)
     Se.quantity:SetText(DefaultQuantity(item))
     Se.quantities:SetMost(cur.max or 0)
     Se.bid:SetValue(0)
-    Se.bid:SetShown(BidShown())
-    Se.bidLabel:SetShown(BidShown())
+    paint.BidRow()
     Se.current:SetEntries(NONE)
     SetHistory(S.Prices.ReadHistory(key))
     Se.yours:SetEntries(Global().posting[tostring(key)] or NONE)
@@ -1556,7 +1633,8 @@ end
 function Se.SelectLocation(location)
     if not (Se.frame and location and location:IsValid() and C_Item.DoesItemExist(location)) then return end
     if not AH.IsSellItemValid(location, true) then return end
-    Se.Refresh()
+    -- SetSellMode reads the bags itself, so the pane is refreshed here only when it was already in single mode.
+    if Se.sellMode ~= "single" then Se.SetSellMode("single") else Se.Refresh() end
     local itemKey = AH.GetItemKeyFromItem(location)
     local item = itemKey and Se.byKey and Se.byKey[N.KeyString(itemKey)]
     if item then
@@ -1567,9 +1645,11 @@ function Se.SelectLocation(location)
 end
 
 -- A rule of an item's changed ("Never post below", "Keep on sale"): the list's marks follow, and for the item being
--- posted its buttons, its quantity and the suggested price.
+-- posted its Price rules, its quantity and the suggested price.
 RuleChanged = function(key)
     Redescribe()
+    -- A batch row priced under the old rule is no longer ready: Space would post it under the floor just set.
+    S.PostScan.RulesChanged(key)
     if not (cur and cur.priceKey == key) then return end
     ReadRules(cur)
     paint.Rules()
@@ -1579,9 +1659,7 @@ RuleChanged = function(key)
         duration, Se.ruleDuration = ruled or Profile().duration, ruled and true or nil
         Se.durations:Choose(duration)
     end
-    local bidShown = BidShown()
-    Se.bid:SetShown(bidShown)
-    Se.bidLabel:SetShown(bidShown)
+    paint.BidRow()
     Se.quantity:SetText(DefaultQuantity(cur))
     if priceTouched then return FillSummary() end
     SetPrice(Lifted(StartingPrice()))
@@ -1591,28 +1669,6 @@ end
 -- Rules.lua changed a group's rules (no key) or an item's.
 function Se.RulesChanged(key)
     if Se.frame then RuleChanged(key or (cur and cur.priceKey)) end
-end
-
--- The "Never post below" button: the price in the box, a typed one, or none.
-local function FloorMenu(owner)
-    local item = cur
-    if not item then return end
-    K.Menu(owner, function(root)
-        local price = Se.price:GetValue()
-        if price > 0 then
-            root:CreateButton("Set to " .. K.Money(price), function()
-                Save("floors", item.priceKey, price)
-                RuleChanged(item.priceKey)
-            end)
-        end
-        root:CreateButton("Type a price", function() AskFloor(item) end)
-        if Saved("floors", item.priceKey) then
-            root:CreateButton("Clear", function()
-                Save("floors", item.priceKey, nil)
-                RuleChanged(item.priceKey)
-            end)
-        end
-    end)
 end
 
 -- Fills the panel as the item was last posted: price, starting bid, duration and quantity.
@@ -1640,6 +1696,41 @@ local function AlwaysSell()
     FillSummary()
 end
 
+-- The Price rules menu: "Never post below" (the price in the box, a typed one, or none), "Keep on sale", the item's
+-- rules, and filling the panel as the item was last posted. Each entry says what's set now.
+function build.RulesMenu(owner)
+    local item = cur
+    if not item then return end
+    K.Menu(owner, function(root)
+        local key = item.priceKey
+        local least = Saved("floors", key)
+        local floorMenu = root:CreateButton(least and ("Never post below: " .. K.Money(least)) or "Never post below")
+        local price = Se.price:GetValue()
+        if price > 0 then
+            floorMenu:CreateButton("Set to " .. K.Money(price), function()
+                Save("floors", key, price)
+                RuleChanged(key)
+            end)
+        end
+        floorMenu:CreateButton("Type a price", function() AskFloor(item) end)
+        if least then
+            floorMenu:CreateButton("Clear", function()
+                Save("floors", key, nil)
+                RuleChanged(key)
+            end)
+        end
+        local keep = Saved("keepOnSale", key)
+        root:CreateButton(keep and ("Keep " .. keep .. " on sale") or "Keep on sale", function() AskKeep(item) end)
+        root:CreateButton(item.ruleFrom and ("Rules (group " .. item.ruleFrom .. ")") or "Rules",
+            function() S.Rules.EditItem(item) end)
+        if root.CreateDivider then root:CreateDivider() end
+        local last = item.last
+        local like = root:CreateButton(last and ("Like last time: " .. LastPostWords(last)) or "Like last time",
+            function() if cur == item then LikeLastTime() end end)
+        if not last and like.SetEnabled then like:SetEnabled(false) end
+    end)
+end
+
 ---------------------------------------------------------------------------
 -- Posting
 ---------------------------------------------------------------------------
@@ -1655,7 +1746,7 @@ local function RememberPost(job)
     -- For "Like last time", and the tooltip's "You posted at".
     Save("lastPost", job.priceKey, { p = job.price > 0 and job.price or nil, b = job.bid ~= 0 and job.bid or nil,
         d = job.duration, q = job.quantity, t = time() })
-    if S.Tooltip and S.Tooltip.Forget then S.Tooltip.Forget() end
+    S.Tooltip.Forget()
 end
 
 local function SayPosted(job)
@@ -1674,6 +1765,9 @@ local function EndPost(job, failed)
     post = nil
     if job.item ~= cur then Unlock(job.item) elseif failed then Lock() end
     Se.progressBar:SetProgress(nil)
+    -- A batch took over while this was in flight: the hidden pane lets the item go rather than keeping it picked
+    -- and locked, which would hide it from the batch and keep re-querying it.
+    if Se.sellMode == "batch" then return Se.Clear() end
     if cur then FillSummary() end
 end
 
@@ -1705,7 +1799,14 @@ local function PopupClosed()
     if not (job and job.state == "awaitingGamePopup" and job.popupShown) then return end
     local game = AuctionHouseFrame
     local sellFrame = game and (job.commodity and game.CommoditiesSellFrame or game.ItemSellFrame)
-    if sellFrame and sellFrame.pendingPost then EndPost(job) else Posting(job) end
+    if sellFrame and sellFrame.pendingPost then
+        -- You said no, but the game keeps the post it was asking about: the next warning you say yes to confirms
+        -- the materials pane first, so a batch post's yes would put this one up at the price you turned down.
+        if sellFrame.ClearPost then sellFrame:ClearPost() end
+        EndPost(job)
+    else
+        Posting(job)
+    end
 end
 
 local function WatchPopup()
@@ -1857,7 +1958,7 @@ local function PostLanded(stopped)
             done = done + 1
         end
     end
-    Se.Refresh()
+    if Se.sellMode == "batch" then Se.Clear() else Se.Refresh() end
     if not job then return end
     if job.quantity > 0 then
         RememberPost(job)
@@ -1868,6 +1969,9 @@ local function PostLanded(stopped)
         S.History.AddPosted(job.name, job.itemID, job.quantity, deposit)
     end
     Status(stopped and "Posting stopped." or "Posted.")
+    -- Switched to a batch while this post was on its way: the single pane stops here rather than picking the next
+    -- item, which would lock that item out of the batch and take the live search back from Post Scan.
+    if Se.sellMode == "batch" then return end
     -- Another item picked while this posted stays picked.
     if cur and cur.key ~= job.key then return end
     local p = Profile()
@@ -1892,8 +1996,10 @@ end
 ---------------------------------------------------------------------------
 -- price: the buyout, or a material's price each.
 local function SentOutside(location, length, quantity, price, bid, commodity)
-    -- This window's own post is set before it's sent (see DoPost).
+    -- This window's own post is set before it's sent (see DoPost), and so is Post Scan's: a batch's posts are its own
+    -- to record, and writing them here as well would put every one in the history twice.
     if post or not outside.on then return end
+    if S.PostScan.IsPosting() then return end
     if IsSecret(quantity) or IsSecret(price) or IsSecret(bid) or type(quantity) ~= "number" then return end
     if type(location) ~= "table" or not location.IsValid or not location:IsValid() or not C_Item.DoesItemExist(location) then
         return
@@ -2036,23 +2142,24 @@ function Se.BindKeys()
     if not Se.keyOwner or InCombatLockdown() then return end
     ClearOverrideBindings(Se.keyOwner)
     if not (Se.frame and Se.frame:IsVisible()) then return end
+    if Se.sellMode == "batch" then return S.PostScan.BindKeys() end
     local p = Profile()
     if cur then
         if p.keyPost ~= "" then SetOverrideBinding(Se.keyOwner, true, p.keyPost, "CLICK HSTSuperAHPost:LeftButton") end
         if p.keySkip ~= "" then SetOverrideBinding(Se.keyOwner, true, p.keySkip, "CLICK HSTSuperAHSkip:LeftButton") end
     end
     if p.keyPrev ~= "" then SetOverrideBinding(Se.keyOwner, true, p.keyPrev, "CLICK HSTSuperAHPrev:LeftButton") end
-    -- As wide as its key needs: the buttons along the bottom reach it at the smallest window.
     Se.post:SetKey(p.keyPost)
-    Se.post:Fit(110)
-    FitRules()
     Se.skip:SetKey(p.keySkip)
     Se.prev:SetKey(p.keyPrev)
 end
 
-local function UnbindKeys()
+-- Also called by the window when the interface is hidden with this tab open.
+function Se.UnbindKeys()
     if Se.keyOwner and not InCombatLockdown() then ClearOverrideBindings(Se.keyOwner) end
+    S.PostScan.UnbindKeys()
 end
+local UnbindKeys = Se.UnbindKeys
 
 ---------------------------------------------------------------------------
 -- Bag shortcut
@@ -2083,17 +2190,17 @@ end
 
 function build.CurrentColumns()
     return {
-        { key = "price", title = "Price", fill = 1.2, justify = "RIGHT", money = function(e)
+        { key = "price", title = "Price", fill = 1.2, justify = "RIGHT", exact = true, money = function(e)
             return (e.price and e.price > 0) and e.price or "None"
         end },
-        { key = "bid", title = "Bid", fill = 1, justify = "RIGHT", sort = function(e) return e.bid or e.minBid or 0 end,
+        { key = "bid", title = "Bid", fill = 1, justify = "RIGHT", exact = true, sort = function(e) return e.bid or e.minBid or 0 end,
           money = function(e) return e.bid or e.minBid end },
-        { key = "quantity", title = "Quantity", width = 70, justify = "RIGHT",
+        { key = "quantity", title = "Qty", width = 58, justify = "RIGHT",
           text = function(e) return FormatLargeNumber(e.quantity or 0) end },
-        { key = "level", title = "Item level", width = 66, justify = "RIGHT" },
+        { key = "level", title = "iLvl", width = 56, justify = "RIGHT" },
         { key = "seconds", title = "Time left", width = 70, justify = "RIGHT", sort = function(e) return e.seconds or e.band or 0 end,
           text = function(e) return e.seconds and K.Time(e.seconds) or K.Band(e.band) end },
-        { key = "owned", title = "Yours", width = 50, justify = "CENTER", sort = function(e) return e.owned and 1 or 0 end,
+        { key = "owned", title = "Yours", width = 58, justify = "CENTER", sort = function(e) return e.owned and 1 or 0 end,
           text = function(e) return e.owned and (e.ownedCount or "Yes") or "" end },
     }
 end
@@ -2101,8 +2208,8 @@ end
 function build.YoursColumns()
     return {
         { key = "time", title = "Date", width = 110, text = function(e) return date("%b %d %H:%M", e.time) end },
-        { key = "price", title = "Price", fill = 1, justify = "RIGHT", money = function(e) return e.price end },
-        { key = "quantity", title = "Quantity", width = 70, justify = "RIGHT" },
+        { key = "price", title = "Price", fill = 1, justify = "RIGHT", exact = true, money = function(e) return e.price end },
+        { key = "quantity", title = "Qty", width = 58, justify = "RIGHT" },
     }
 end
 
@@ -2116,8 +2223,10 @@ local function FitHistory()
         chart = K.Chart(pane, {
             series = {
                 { key = "available", kind = "bars", axis = "right", name = "Available", format = FormatLargeNumber,
-                  color = K.Faded(P.accent, 0.3) },
-                { key = "low", kind = "line", name = "Lowest" },
+                  color = K.Faded(P.accent, 0.28) },
+                { lo = "low", hi = "high", kind = "band", name = "Ask range", color = P.accent, alpha = 0.14 },
+                { key = "typical", kind = "line", name = "Typical", color = P.accent, thick = 1.6 },
+                { key = "low", kind = "line", name = "Lowest", color = K.GAIN, thick = 1.2 },
             },
             label = function(point)
                 local ago = S.Prices.Today() - point.day
@@ -2148,11 +2257,12 @@ local function ShowPane(key)
     FitHistory()
 end
 
--- The bag items' panel is wider for the list by value, as far as the tab's width leaves room for the rest.
+-- Respects the user's K.Splitter width, clamped when the window is narrow.
 local function FitList()
-    local width = SIZE.list
-    if Profile().sellView == "list" then
-        width = min(SIZE.listWidest, max(SIZE.list, floor((Se.frame:GetWidth() or 0) - SIZE.saleRoom)))
+    local width = Se.splitter and Se.splitter.GetWidthValue() or SIZE.list
+    local frameW = Se.frame and Se.frame:GetWidth() or 0
+    if frameW > 0 then
+        width = min(width, max(220, floor(frameW - SIZE.saleRoom)))
     end
     if width == Se.listWidth then return end
     Se.listWidth = width
@@ -2190,15 +2300,16 @@ function Se.Apply()
     if Se.bagTable then Se.bagTable:SetShown(byValue) end
     FitList()
     Se.listPanel:SetShown(p.showBag)
+    if Se.splitter then Se.splitter:SetShown(p.showBag) end
+    Se.mainPanel:ClearAllPoints()
     if p.showBag then
-        Se.mainPanel:SetPoint("TOPLEFT", Se.listPanel, "TOPRIGHT", 10, 0)
+        Se.mainPanel:SetPoint("TOPLEFT", Se.listPanel, "TOPRIGHT", 16, -16)
     else
-        Se.mainPanel:SetPoint("TOPLEFT", Se.frame, "TOPLEFT", 10, -10)
+        Se.mainPanel:SetPoint("TOPLEFT", Se.singlePane, "TOPLEFT", 16, -16)
     end
+    Se.mainPanel:SetPoint("BOTTOMRIGHT", Se.singlePane, "BOTTOMRIGHT", -16, 16)
     if cur then
-        local bidShown = BidShown()
-        Se.bid:SetShown(bidShown)
-        Se.bidLabel:SetShown(bidShown)
+        paint.BidRow()
         -- A setting for the suggested price may have changed: it's worked out again from the auctions already here.
         if listing then FillListing(listing, cur.commodity, listingFinal) else FillSummary() end
     end
@@ -2229,22 +2340,31 @@ function tip.Stats(owner)
     t:Show()
 end
 
--- The meter: what each of its marks is, in the mark's color.
-function tip.Meter(owner)
+-- The price's context in full: yours against the cheapest auction, the usual price and the saved days' range, how
+-- the saved price stands against the usual one, what a vendor pays and your minimum.
+function tip.Price(owner)
     if not cur then return end
-    local t = GameTooltip
+    local t, c = GameTooltip, P.body
     t:SetOwner(owner, "ANCHOR_RIGHT")
     t:SetText("Price each", 1, 1, 1)
     local price = Se.price:GetValue()
-    local c = K.GAIN
     if price > 0 then t:AddDoubleLine("Yours", K.Money(price), c[1], c[2], c[3], 1, 1, 1) end
-    c = P.text
     if hint.low then t:AddDoubleLine("Lowest auction", K.Money(hint.low), c[1], c[2], c[3], 1, 1, 1) end
-    c = P.accent
     if cur.usual then t:AddDoubleLine("Usual", K.Money(cur.usual), c[1], c[2], c[3], 1, 1, 1) end
     if cur.rangeLow then
         t:AddDoubleLine("Saved days", K.Money(cur.rangeLow) .. " to " .. K.Money(cur.rangeHigh), c[1], c[2], c[3], 1, 1, 1)
     end
+    local change = S.Prices.Change(cur.priceKey)
+    if change then t:AddDoubleLine("Saved price vs usual", K.Percent(change), c[1], c[2], c[3], 1, 1, 1) end
+    if cur.vendor and cur.vendor > 0 then
+        t:AddDoubleLine("A vendor pays", K.Money(cur.vendor), c[1], c[2], c[3], 1, 1, 1)
+    end
+    local least = Least()
+    if least then
+        t:AddDoubleLine(cur.floorIsRule and "Minimum" or "Never post below", K.Money(least), c[1], c[2], c[3], 1, 1, 1)
+    end
+    c = P.muted
+    if owner == Se.info then t:AddLine("Click for how this price was worked out.", c[1], c[2], c[3], true) end
     t:Show()
 end
 
@@ -2281,27 +2401,51 @@ function tip.Queue(owner)
     t:Show()
 end
 
--- The bag items: a filter and the choice of view over them.
+-- The bag items: a resizable sidebar on the window's chrome color, with the filter and the Icons/List switch.
 function build.List(frame)
     local list = CreateFrame("Frame", nil, frame)
-    list:SetPoint("TOPLEFT", 10, -10)
-    list:SetPoint("BOTTOMLEFT", 10, 10)
-    list:SetWidth(SIZE.list)
-    K.Box(list, P.card, P.border)
-    Se.listPanel, Se.listWidth = list, SIZE.list
+    list:SetPoint("TOPLEFT", 0, 0)
+    list:SetPoint("BOTTOMLEFT", 0, 0)
+    K.Surface(list, P.chrome)
+    local rightLine = K.Hairline(list, true)
+    rightLine:SetPoint("TOPRIGHT", 0, 0)
+    rightLine:SetPoint("BOTTOMRIGHT", 0, 0)
+
+    local splitter = K.Splitter(frame, "sellingBags", SIZE.list, 220, 380, function(w)
+        Se.listWidth = w
+        list:SetWidth(w)
+        if Se.bagTable and Se.bagTable:IsShown() then Se.bagTable:Layout() end
+        Se.Layout()
+    end)
+    splitter:SetPoint("TOPLEFT", list, "TOPRIGHT", -3, 0)
+    splitter:SetPoint("BOTTOMLEFT", list, "BOTTOMRIGHT", -3, 0)
+    splitter:SetFrameLevel(list:GetFrameLevel() + 4)
+    Se.splitter = splitter
+
+    local initW = splitter.GetWidthValue()
+    list:SetWidth(initW)
+    Se.listPanel, Se.listWidth = list, initW
     list:SetScript("OnEvent", bags.Arrived)
+
+    Se.filter = K.Input(list, { placeholder = "Filter bags...", clear = true, onChange = Refilter })
+    Se.filter:SetPoint("TOPLEFT", 10, -10)
+    Se.filter:SetPoint("TOPRIGHT", -10, -10)
+
     Se.views = K.Pills(list, { { "grid", "Icons" }, { "list", "List" } }, function(key)
         Profile().sellView = key
         Se.Apply()
-    end)
-    Se.views:SetPoint("TOPRIGHT", -8, -8)
-    Se.filter = K.Input(list, { placeholder = "Filter", clear = true, onChange = Refilter })
-    Se.filter:SetPoint("TOPLEFT", 8, -8)
-    Se.filter:SetPoint("RIGHT", Se.views, "LEFT", -6, 0)
+    end, K.CONTROL_H, true)
+    Se.views:SetPoint("TOPLEFT", Se.filter, "BOTTOMLEFT", 0, -8)
+    Se.views:SetPoint("TOPRIGHT", Se.filter, "BOTTOMRIGHT", 0, -8)
+
+    local listSep = K.Hairline(list)
+    listSep:SetPoint("TOPLEFT", 0, -82)
+    listSep:SetPoint("TOPRIGHT", 0, -82)
+
     local area = W.ScrollArea(list)
     area:SetPoint("TOPLEFT", 8, -SIZE.listTop)
-    area:SetPoint("BOTTOMRIGHT", -14, 8)
-    area.child:SetWidth(SIZE.list - 22)
+    area:SetPoint("BOTTOMRIGHT", -10, 8)
+    area.child:SetWidth(initW - 18)
     local sized = area:GetScript("OnSizeChanged")
     area:SetScript("OnSizeChanged", function(self, ...)
         if sized then sized(self, ...) end
@@ -2310,28 +2454,86 @@ function build.List(frame)
     Se.listArea = area
 end
 
--- The item's line: its name and level, your sales of it, and its saved prices as a line beside Refresh.
+-- The price's info mark: pointed at, the price's context in full (tip.Price); clicked, how the price was worked out.
+function build.Info(parent)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(16, 16)
+    b.ring = W.Ring(b, 14, P.muted)
+    b.ring:SetPoint("CENTER")
+    b.glyph = K.Text(b, "micro", P.muted, "CENTER")
+    b.glyph:SetPoint("CENTER")
+    b.glyph:SetText("i")
+    b:SetScript("OnEnter", function(self)
+        W.Paint(self.ring, P.bright)
+        W.Paint(self.glyph, P.bright)
+        tip.Price(self)
+    end)
+    b:SetScript("OnLeave", function(self)
+        W.Paint(self.ring, P.muted)
+        W.Paint(self.glyph, P.muted)
+        K.HideItemTip()
+    end)
+    b:SetScript("OnClick", function(self)
+        if not cur then return end
+        local book = listing and S.Prices.AnalyzeBook(listing, S.Prices.Metrics(cur.priceKey), Deposit() or 0)
+        K.ShowProvenance(self, cur.priceKey, cur.name, {
+            price = Se.price:GetValue(),
+            source = cur.ruleFrom and ("Group: " .. cur.ruleFrom) or (cur.rule and "Item rule") or "Auctions on sale now",
+            book = book,
+            reason = hint.rule or hint.stop
+                or (hint.bait and ("Skipped " .. hint.bait .. " priced far under the rest") or "Priced from the lowest auctions"),
+        })
+    end)
+    return b
+end
+
+-- Where the item sits in the items left to post ("Posting 3 of 12" over a line of how far you are), with Previous and
+-- Skip beside it, at the right of the item's line. The two buttons stay while no item is picked: Previous goes back
+-- to the last one.
+function build.Queue(form, sale)
+    local skip = K.Button(sale, "Skip", nil, "HSTSuperAHSkip")
+    skip:Fit(60)
+    skip:SetPoint("TOPRIGHT", -16, -24)
+    skip:SetScript("OnClick", function() Step(1) end)
+    skip.tipText = "Leaves this item for now and picks the next."
+    local prev = K.Button(sale, "Previous", nil, "HSTSuperAHPrev")
+    prev:Fit(60)
+    prev:SetPoint("RIGHT", skip, "LEFT", -6, 0)
+    prev:SetScript("OnClick", function() Step(-1) end)
+    prev.tipText = "Picks the item before this one."
+    Se.skip, Se.prev = skip, prev
+    local queue = CreateFrame("Frame", nil, form)
+    queue:SetSize(SIZE.queue, K.CONTROL_H)
+    queue:SetPoint("RIGHT", prev, "LEFT", -12, 0)
+    queue:EnableMouse(true)
+    queue.label = K.Text(queue, "note", P.muted, "RIGHT")
+    queue.label:SetPoint("TOPRIGHT", 0, -4)
+    local track = K.Hairline(queue)
+    track:SetPoint("BOTTOMLEFT", 0, 6)
+    track:SetPoint("BOTTOMRIGHT", 0, 6)
+    Se.queueBar = K.Progress(queue)
+    Se.queueBar:SetPoint("BOTTOMLEFT", 0, 5)
+    Se.queueBar:SetPoint("BOTTOMRIGHT", 0, 5)
+    queue:SetScript("OnEnter", tip.Queue)
+    queue:SetScript("OnLeave", K.HideItemTip)
+    queue:Hide()
+    Se.queue = queue
+end
+
+-- The item's line: its name, and under it its level, how many you have and your sales of it.
 function build.Item(form, slotFrame)
-    local refresh = K.Button(form, "Refresh")
-    refresh:Fit(64)
-    refresh:SetPoint("TOPRIGHT", -14, -14)
-    refresh:SetScript("OnClick", function() if cur then QueryListing() end end)
-    Se.spark = K.Spark(form, 70, 22)
-    Se.spark:SetPoint("RIGHT", refresh, "LEFT", -10, 0)
-    -- How far the price is from its usual one.
-    Se.trend = K.Text(form, "GameFontHighlightSmall", P.muted, "RIGHT")
-    Se.trend:SetPoint("RIGHT", Se.spark, "LEFT", -6, 0)
-    Se.name = K.Text(form, "GameFontNormal", P.bright)
-    Se.name:SetPoint("TOPLEFT", slotFrame, "TOPRIGHT", 10, -4)
-    Se.name:SetPoint("RIGHT", Se.trend, "LEFT", -8, 0)
+    Se.name = K.Text(form, "title", P.bright)
+    Se.name:SetPoint("TOPLEFT", slotFrame, "TOPRIGHT", 12, -4)
+    Se.name:SetPoint("RIGHT", Se.prev, "LEFT", -(SIZE.queue + 24), 0)
     Se.name:SetWordWrap(false)
-    Se.level = K.Text(form, "GameFontHighlightSmall", P.muted)
-    Se.level:SetPoint("TOPLEFT", Se.name, "BOTTOMLEFT", 0, -4)
+    Se.level = K.Text(form, "note", P.muted)
+    Se.level:SetPoint("TOPLEFT", Se.name, "BOTTOMLEFT", 0, -6)
     -- Sold against expired, from your history.
     local sales = CreateFrame("Frame", nil, form)
     sales:SetSize(60, 14)
+    sales:SetPoint("LEFT", Se.level, "RIGHT", 6, 0)
     sales:EnableMouse(true)
-    sales.label = K.Text(sales, "GameFontHighlightSmall", P.muted)
+    sales.label = K.Text(sales, "note", P.muted)
     sales.label:SetPoint("LEFT")
     sales:SetScript("OnEnter", tip.Stats)
     sales:SetScript("OnLeave", K.HideItemTip)
@@ -2339,145 +2541,201 @@ function build.Item(form, slotFrame)
     Se.stats = sales
 end
 
--- The boxes, and under them where the price sits, what it did, how long the auction runs and what it comes to.
-function build.Inputs(form, slotFrame)
-    local function label(text, anchor, x, y)
-        local l = K.Text(form, "GameFontHighlightSmall", P.muted)
-        l:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", x or 0, y or -12)
-        l:SetText(text)
+-- Under the item's line, read left to right: the price with what it's measured against and a notice of anything wrong
+-- with it, then how many, on the left; how long, what the post comes to, and Post on the right.
+function build.Inputs(form)
+    local top = -SIZE.formTop
+    local rule = K.Hairline(form)
+    rule:SetPoint("TOPLEFT", 16, top + 12)
+    rule:SetPoint("TOPRIGHT", -16, top + 12)
+    local rail = CreateFrame("Frame", nil, form)
+    rail:SetPoint("TOPRIGHT", -16, top)
+    rail:SetPoint("BOTTOMRIGHT", -16, 16)
+    rail:SetWidth(SIZE.rail)
+    local railLine = K.Hairline(form, true)
+    railLine:SetPoint("TOPRIGHT", rail, "TOPLEFT", -16, 0)
+    railLine:SetPoint("BOTTOMRIGHT", rail, "BOTTOMLEFT", -16, 0)
+    local col = CreateFrame("Frame", nil, form)
+    col:SetPoint("TOPLEFT", 16, top)
+    col:SetPoint("BOTTOMRIGHT", railLine, "BOTTOMLEFT", -16, 0)
+    col:SetScript("OnSizeChanged", paint.BidRow)
+    Se.priceColumn = col
+    local function label(parent, text, x, y)
+        local l = K.Text(parent, "micro", P.muted)
+        l:SetPoint("TOPLEFT", x, y)
+        l:SetText(string.upper(text))
         return l
     end
     local function enter() Post() end
-    local quantityLabel = label("Quantity", slotFrame)
-    Se.quantity = K.Input(form, { numeric = true, width = 74, onChange = FillSummary, onEnter = enter })
-    Se.quantity:SetPoint("TOPLEFT", quantityLabel, "BOTTOMLEFT", 0, -4)
-    Se.quantities = K.QuantityRow(form, { 1, 5, 10, 20, "Max" }, function(amount)
+
+    -- The price: its label with the info mark and how far it is from the usual price, and the Price rules menu.
+    local priceLabel = label(col, "Price each", 0, -2)
+    Se.info = build.Info(col)
+    Se.info:SetPoint("LEFT", priceLabel, "RIGHT", 6, 0)
+    local rules = K.Button(col, "Price rules", "ghost")
+    K.ButtonFont(rules, "note")
+    rules:SetHeight(22)
+    rules:Fit(60, 36)
+    rules:SetPoint("RIGHT", col, "TOPRIGHT", 0, -7)
+    rules.chevron = W.Chevron(rules, 10, P.muted)
+    rules.chevron:Point("DOWN")
+    rules.chevron:SetPoint("RIGHT", -10, 0)
+    rules.tipTitle = "Price rules"
+    rules:SetScript("OnClick", build.RulesMenu)
+    Se.rulesButton = rules
+    Se.delta = K.Text(col, "note", P.muted)
+    Se.delta:SetPoint("LEFT", Se.info, "RIGHT", 8, 0)
+    Se.delta:SetPoint("RIGHT", rules, "LEFT", -8, 0)
+    Se.delta:SetWordWrap(false)
+    Se.price = K.MoneyInput(col, function(copper)
+        priceTouched = true
+        SetPrice(copper, true)
+    end, enter)
+    Se.price:SetPoint("TOPLEFT", 0, -20)
+    Se.bidLabel = label(col, "Starting bid", 184, -2)
+    Se.bid = K.MoneyInput(col, function()
+        bidTouched = true
+        FillSummary()
+    end, enter)
+    Se.bid:SetPoint("TOPLEFT", 184, -20)
+    Se.bid:Hide()
+    Se.bidLabel:Hide()
+
+    -- What the price is measured against (paint.Context), pointed at for all of it.
+    local line = CreateFrame("Frame", nil, col)
+    line:SetPoint("TOPLEFT", 0, -58)
+    line:SetPoint("TOPRIGHT", 0, -58)
+    line.y, line.wide = -58, true
+    line:SetHeight(14)
+    line:EnableMouse(true)
+    line:SetScript("OnEnter", tip.Price)
+    line:SetScript("OnLeave", K.HideItemTip)
+    line:SetScript("OnSizeChanged", paint.ContextFit)
+    Se.contextLine = line
+    local function part()
+        local t = K.Text(line, "note", P.text)
+        t:SetWordWrap(false)
+        t:Hide()
+        return t
+    end
+    Se.lowText, Se.usualText = part(), part()
+    Se.usualText.gap = 6
+    Se.spark = K.Spark(line, 44, 14)
+    Se.spark:Hide()
+    Se.vendorText, Se.leastText = part(), part()
+    Se.context = { Se.lowText, Se.usualText, Se.spark, Se.vendorText, Se.leastText }
+
+    -- The notice (paint.Reason): a warning's mark, its words, and the one button that fixes it.
+    local notice = CreateFrame("Frame", nil, col)
+    notice:SetPoint("TOPLEFT", 0, -78)
+    notice:SetPoint("TOPRIGHT", 0, -78)
+    notice.y, notice.wide = -78, true
+    notice:SetHeight(22)
+    notice:SetScript("OnSizeChanged", paint.NoticeFit)
+    Se.notice = notice
+    local mark = W.Fill(notice, P.warning, "ARTWORK")
+    mark:SetSize(2, 14)
+    mark:SetPoint("LEFT")
+    mark:Hide()
+    Se.noticeMark = mark
+    Se.reason = K.Text(notice, "note", P.muted)
+    Se.reason:SetPoint("LEFT", 10, 0)
+    Se.reason:SetWordWrap(false)
+    local fix = K.Button(notice, "")
+    K.ButtonFont(fix, "note")
+    fix:SetHeight(22)
+    fix:SetPoint("LEFT", Se.reason, "RIGHT", 8, 0)
+    fix:SetScript("OnClick", function()
+        if Se.fixKind == "vendor" then return AlwaysSell() end
+        local least = Least()
+        if Se.fixKind == "floor" and least then
+            priceTouched = true
+            SetPrice(least)
+        end
+    end)
+    fix:Hide()
+    Se.fix = fix
+
+    local quantityLabel = label(col, "Quantity", 0, -116)
+    quantityLabel.y = -116
+    Se.quantity = K.Input(col, { numeric = true, width = 64, onChange = FillSummary, onEnter = enter })
+    Se.quantity:SetPoint("TOPLEFT", 0, -132)
+    Se.quantity.y = -132
+    -- The rows under the price, moved down while the starting bid sits under it (paint.BidRow).
+    Se.priceRows = { line, notice, quantityLabel, Se.quantity }
+    Se.quantities = K.QuantityRow(col, { 1, 5, 10, 20, "Max" }, function(amount)
         if cur then
             Se.quantity:SetText(amount == "Max" and (cur.max or 1) or amount)
             FillSummary()
         end
     end)
-    Se.quantities:SetPoint("TOPLEFT", Se.quantity, "BOTTOMLEFT", 0, -4)
+    Se.quantities:SetPoint("LEFT", Se.quantity, "RIGHT", 8, 0)
     Se.quantities:SetMost(0)
-    local priceLabel = K.Text(form, "GameFontHighlightSmall", P.muted)
-    priceLabel:SetPoint("LEFT", quantityLabel, "LEFT", 134, 0)
-    priceLabel:SetText("Price each")
-    Se.price = K.MoneyInput(form, function(copper)
-        priceTouched = true
-        SetPrice(copper, true)
-    end, enter)
-    Se.price:SetPoint("TOPLEFT", priceLabel, "BOTTOMLEFT", 0, -4)
-    Se.bidLabel = K.Text(form, "GameFontHighlightSmall", P.muted)
-    Se.bidLabel:SetPoint("LEFT", priceLabel, "LEFT", 190, 0)
-    Se.bidLabel:SetText("Starting bid")
-    Se.bid = K.MoneyInput(form, function()
-        bidTouched = true
-        FillSummary()
-    end, enter)
-    Se.bid:SetPoint("TOPLEFT", Se.bidLabel, "BOTTOMLEFT", 0, -4)
-    Se.bid:Hide()
-    Se.bidLabel:Hide()
-    -- Where the price sits, under its box: marks for the cheapest auction, the usual price and yours, over the saved
-    -- days' range.
-    local meter = K.Meter(form, 144)
-    meter:SetPoint("TOPRIGHT", Se.price, "BOTTOMRIGHT", -2, -9)
-    meter:EnableMouse(true)
-    meter:SetScript("OnEnter", tip.Meter)
-    meter:SetScript("OnLeave", K.HideItemTip)
-    meter:Hide()
-    Se.meter = meter
-    Se.lowText = K.Text(form, "GameFontHighlightSmall", P.text)
-    Se.lowText:SetPoint("LEFT", meter, "RIGHT", 12, 0)
-    Se.usualText = K.Text(form, "GameFontHighlightSmall", P.accent)
-    Se.usualText:SetPoint("LEFT", Se.lowText, "RIGHT", 10, 0)
-    -- One line for what stops the post or what the suggested price did, and beside it a vendor's better offer.
-    Se.reason = K.Text(form, "GameFontHighlightSmall", P.muted)
-    Se.reason:SetPoint("TOPLEFT", Se.quantities, "BOTTOMLEFT", 0, -6)
-    Se.reason:SetPoint("RIGHT", form, "RIGHT", -170, 0)
-    Se.reason:SetHeight(12)
-    Se.reason:SetWordWrap(false)
-    local vendor = K.Button(form, "Add to Always sell")
-    vendor:SetHeight(20)
-    vendor:Fit(60, 20)
-    vendor:SetPoint("RIGHT", Se.reason, "RIGHT", 156, 0)
-    vendor:SetScript("OnClick", AlwaysSell)
-    vendor.tipText = "On Sell Clutter's Always sell list, it's sold at vendors."
-    vendor:Hide()
-    Se.vendorButton = vendor
 
-    local durationLabel = label("Duration", Se.reason, 0, -8)
+    -- How long, then what the post comes to: the deposit and the cut, and what a sale leaves you.
+    label(rail, "Duration", 0, -2)
+    -- Short labels ("2H", "8H", "24H") that always fit the rail; the game's own name is on each pill's tooltip.
     local names = S.DurationNames()
-    Se.durations = K.Pills(form, { { 1, names[1] }, { 2, names[2] }, { 3, names[3] } }, function(key)
+    local SHORT = { "2H", "8H", "24H" }
+    Se.durations = K.Pills(rail, { { 1, SHORT[1] }, { 2, SHORT[2] }, { 3, SHORT[3] } }, function(key)
         duration, Se.ruleDuration = key, nil
         if Profile().saveDuration then Profile().duration = key end
         FillSummary()
-    end)
-    Se.durations:SetPoint("TOPLEFT", durationLabel, "BOTTOMLEFT", 0, -4)
+    end, nil, true)
+    Se.durations:SetPoint("TOPLEFT", 0, -20)
+    Se.durations:SetPoint("TOPRIGHT", 0, -20)
     Se.durations:Choose(Profile().duration)
-    -- What it comes to, beside the buttons that post.
-    Se.deposit = K.Field(form, "Deposit", 160)
-    Se.deposit:SetPoint("TOPRIGHT", form, "TOPRIGHT", -170, -160)
-    Se.total = K.Field(form, "Total", 160)
-    Se.total:SetPoint("TOPLEFT", Se.deposit, "BOTTOMLEFT", 0, -2)
-    Se.youGet = K.Field(form, "You get", 160)
-    Se.youGet:SetPoint("TOPLEFT", Se.total, "BOTTOMLEFT", 0, -2)
+    local pills = Se.durations.buttons
+    for i = 1, #pills do
+        local b = pills[i]
+        b.full = names[b.key]
+        b:HookScript("OnEnter", function(self) W.ShowTooltip(self, self.full) end)
+        b:HookScript("OnLeave", function(self) W.HideTooltip(self) end)
+    end
+    Se.deposit = K.Field(rail, "Deposit", SIZE.rail)
+    Se.deposit:SetPoint("TOPLEFT", 0, -60)
+    W.Paint(Se.deposit.value, P.text)
+    Se.total = K.Field(rail, "Auction house cut", SIZE.rail)
+    Se.total:SetPoint("TOPLEFT", Se.deposit, "BOTTOMLEFT", 0, 0)
+    W.Paint(Se.total.value, P.text)
+    local sum = K.Hairline(rail)
+    sum:SetPoint("TOPLEFT", Se.total, "BOTTOMLEFT", 0, -5)
+    sum:SetPoint("TOPRIGHT", Se.total, "BOTTOMRIGHT", 0, -5)
+    Se.youGet = K.Field(rail, "You get", SIZE.rail)
+    Se.youGet:SetHeight(24)
+    Se.youGet:SetPoint("TOPLEFT", Se.total, "BOTTOMLEFT", 0, -10)
+    W.Paint(Se.youGet.label, P.text)
+    K.UseFont(Se.youGet.value, "title")
+    W.Paint(Se.youGet.value, P.bright)
     Se.youGet:EnableMouse(true)
     Se.youGet:SetScript("OnEnter", tip.YouGet)
     Se.youGet:SetScript("OnLeave", K.HideItemTip)
 end
 
--- Your rules for the item, and its last post.
-function build.Rules(form)
-    local least = K.Button(form, "Never post below")
-    least:SetHeight(22)
-    least:Fit(60, 22)
-    least:SetPoint("BOTTOMLEFT", 14, 14)
-    least:SetScript("OnClick", FloorMenu)
-    Se.floorButton = least
-    local keep = K.Button(form, "Keep on sale")
-    keep:SetHeight(22)
-    keep:Fit(60, 22)
-    keep:SetPoint("LEFT", least, "RIGHT", 6, 0)
-    keep:SetScript("OnClick", function() if cur then AskKeep(cur) end end)
-    Se.keepButton = keep
-    local last = K.Button(form, "Like last time")
-    last:SetHeight(22)
-    last:Fit(60, 22)
-    last:SetPoint("LEFT", keep, "RIGHT", 6, 0)
-    last:SetScript("OnClick", LikeLastTime)
-    Se.lastButton = last
-    local rules = K.Button(form, "Rules")
-    rules:SetHeight(22)
-    rules:Fit(50, 22)
-    rules:SetPoint("LEFT", last, "RIGHT", 6, 0)
-    rules:SetScript("OnClick", function() if cur then S.Rules.EditItem(cur) end end)
-    Se.rulesButton = rules
-    form:SetScript("OnSizeChanged", FitRules)
-end
-
--- The panel for the item being posted: its slot and the buttons that post, and between them the item's form, or what
+-- The panel for the item being posted: its slot, Previous and Skip, and Post, and between them the item's form, or what
 -- to do while none is picked.
 function build.Sale(main)
     local sale = CreateFrame("Frame", nil, main)
     sale:SetPoint("TOPLEFT")
     sale:SetPoint("TOPRIGHT")
     sale:SetHeight(SIZE.sale)
-    K.Box(sale, P.card, P.border)
+    Se.sale = sale
+    K.Box(sale, P.raised, P.clear, { radius = 6 })
     Se.progressBar = K.Progress(sale)
     Se.progressBar:SetPoint("TOPLEFT", 1, -1)
     Se.progressBar:SetPoint("TOPRIGHT", -1, -1)
 
     local slotFrame = CreateFrame("Button", nil, sale)
     slotFrame:SetSize(44, 44)
-    slotFrame:SetPoint("TOPLEFT", 14, -14)
+    slotFrame:SetPoint("TOPLEFT", 16, -16)
     slotFrame:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     W.Fill(slotFrame, P.well, "BACKGROUND"):SetAllPoints()
-    W.Border(slotFrame, P.line, "OVERLAY")
+    W.Border(slotFrame, P.hairline, "OVERLAY")
     Se.slot = slotFrame:CreateTexture(nil, "ARTWORK")
     W.Inside(Se.slot, slotFrame)
-    Se.slot:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    Se.slot:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     local function dropped()
-        local location = C_Cursor and C_Cursor.GetCursorItem and C_Cursor.GetCursorItem()
+        local location = C_Cursor.GetCursorItem()
         if not location then return false end
         ClearCursor()
         Se.SelectLocation(location)
@@ -2501,37 +2759,15 @@ function build.Sale(main)
     local form = CreateFrame("Frame", nil, sale)
     form:SetAllPoints()
     Se.form = form
+    build.Queue(form, sale)
     build.Item(form, slotFrame)
-    build.Inputs(form, slotFrame)
-    build.Rules(form)
+    build.Inputs(form)
 
+    -- At the foot of the right column, under what the post comes to.
     Se.post = K.Button(sale, "Post", "primary", "HSTSuperAHPost")
-    Se.post:SetSize(110, 30)
-    Se.post:SetPoint("BOTTOMRIGHT", -14, 14)
+    Se.post:SetSize(SIZE.rail, 34)
+    Se.post:SetPoint("BOTTOMRIGHT", -16, 16)
     Se.post:SetScript("OnClick", Post)
-    local skip = K.Button(sale, "Skip", nil, "HSTSuperAHSkip")
-    skip:SetSize(70, 24)
-    skip:SetPoint("BOTTOMRIGHT", Se.post, "TOPRIGHT", 0, 6)
-    skip:SetScript("OnClick", function() Step(1) end)
-    local prev = K.Button(sale, "Previous", nil, "HSTSuperAHPrev")
-    prev:SetSize(70, 24)
-    prev:SetPoint("RIGHT", skip, "LEFT", -4, 0)
-    prev:SetScript("OnClick", function() Step(-1) end)
-    Se.skip, Se.prev = skip, prev
-    -- "Posting 3 of 12", over them.
-    Se.queueBar = K.Progress(form)
-    Se.queueBar:SetWidth(144)
-    Se.queueBar:SetPoint("BOTTOMRIGHT", skip, "TOPRIGHT", 0, 6)
-    local queue = CreateFrame("Frame", nil, form)
-    queue:SetSize(144, 14)
-    queue:SetPoint("BOTTOMRIGHT", Se.queueBar, "TOPRIGHT", 0, 3)
-    queue:EnableMouse(true)
-    queue.label = K.Text(queue, "GameFontHighlightSmall", P.muted, "RIGHT")
-    queue.label:SetPoint("RIGHT")
-    queue:SetScript("OnEnter", tip.Queue)
-    queue:SetScript("OnLeave", K.HideItemTip)
-    queue:Hide()
-    Se.queue = queue
     return sale
 end
 
@@ -2539,17 +2775,30 @@ end
 function build.Panes(main, sale)
     Se.paneTabs = K.Pills(main, { { "current", "Current prices" }, { "history", "Price history" }, { "yours", "Your history" } },
         function(key) ShowPane(key) end)
-    Se.paneTabs:SetPoint("TOPLEFT", sale, "BOTTOMLEFT", 0, -10)
+    Se.paneTabs:SetPoint("TOPLEFT", sale, "BOTTOMLEFT", 0, -16)
     Se.paneTabs:Choose("current")
+    -- Beside the panes it fills: the auctions for the item, read again.
+    local refresh = K.Button(main, "Refresh")
+    refresh:Fit(64)
+    refresh:SetPoint("TOPRIGHT", sale, "BOTTOMRIGHT", 0, -16)
+    refresh.tipText = "Reads the auctions for this item again."
+    refresh:SetScript("OnClick", function() if cur then QueryListing() end end)
+    Se.refresh = refresh
     Se.progress = K.Progress(main)
     Se.progress:SetPoint("TOPLEFT", Se.paneTabs, "BOTTOMLEFT", 0, -4)
     Se.progress:SetPoint("RIGHT", main, "RIGHT")
     local body = CreateFrame("Frame", nil, main)
-    body:SetPoint("TOPLEFT", Se.paneTabs, "BOTTOMLEFT", 0, -8)
+    body:SetPoint("TOPLEFT", Se.paneTabs, "BOTTOMLEFT", 0, -12)
     body:SetPoint("BOTTOMRIGHT")
     Se.paneBody = body
     Se.current = build.PricePane(body, "sellingCurrent", build.CurrentColumns(), {
         empty = "No auctions.", isSelected = nil,
+        accentRail = true,
+        depthBar = function(e)
+            local mq = Se.listingMaxQty or 1
+            return (e.quantity and mq > 0) and (e.quantity / mq) or 0
+        end,
+        depthColor = function(e) return e.owned and P.wash or P.depthNeutral end,
         onClick = auction.Click,
         onEnter = function(e, row)
             local link = e.link or cur and cur.link
@@ -2575,10 +2824,15 @@ function build.Events(frame)
     local function confirmed()
         if post and post.state == "awaitingGamePopup" and not popupWatched then Posting(post) end
     end
-    N.On("AUCTION_HOUSE_AUCTION_CREATED", function()
+    N.On("AUCTION_HOUSE_AUCTION_CREATED", function(_, auctionID)
         confirmed()
-        if post and post.state == "posting" then PostLanded()
-        elseif cur and not post then QueryListing() end
+        if post and post.state == "posting" then
+            -- Nothing is recorded for a preset here: a single sell's price comes from undercutting, the average or
+            -- what you typed, never from a preset, so counting it would grade the preset for someone else's work.
+            PostLanded()
+        elseif cur and not post then
+            QueryListing()
+        end
     end)
     N.On("AUCTION_MULTISELL_START", function()
         confirmed()
@@ -2602,6 +2856,9 @@ function build.Events(frame)
         PostLanded(true)
     end)
     N.On("BAG_UPDATE_DELAYED", function()
+        -- The single-item pane is hidden behind a batch: reading the bags for it would be work for nothing, on an
+        -- event that fires throughout a Post Scan.
+        if Se.sellMode == "batch" then return end
         if frame:IsVisible() and not (post and post.state ~= "awaitingGamePopup") then Se.Refresh() end
     end)
     N.On("PLAYER_REGEN_DISABLED", UnbindKeys)
@@ -2635,6 +2892,37 @@ function build.Events(frame)
     N.On("COMMODITY_PURCHASE_SUCCEEDED", reloadListing)
 end
 
+function Se.SetSellMode(mode)
+    mode = mode == "batch" and "batch" or "single"
+    Se.sellMode = mode
+    if Se.modePills then Se.modePills:Choose(mode) end
+    if Se.batchPane then Se.batchPane:SetShown(mode == "batch") end
+    if Se.singlePane then Se.singlePane:SetShown(mode == "single") end
+    if mode == "batch" then
+        UnbindKeys()
+        -- The item picked by hand is let go: left picked it stays locked, so a Post Scan skips it, and its hidden
+        -- pane would go on reading the bags and taking over the live search on every bag change and every post.
+        if not post then Se.Clear() end
+        if Se.batchPane then S.PostScan.Show(Se.batchPane) end
+    else
+        S.PostScan.Hide()
+        Se.Refresh()
+        Se.BindKeys()
+    end
+end
+
+function Se.OpenPostScan(autoStart)
+    if not Se.frame then return end
+    Se.SetSellMode("batch")
+    if autoStart and S.PostScan then S.PostScan.Start() end
+end
+
+function Se.ShowSingle(item)
+    if not Se.frame then return end
+    Se.SetSellMode("single")
+    if item and item.location then Se.SelectLocation(item.location) end
+end
+
 function Se.Build(frame)
     P = K.Palette()
     Se.keyOwner = frame
@@ -2645,13 +2933,34 @@ function Se.Build(frame)
         floor = { word = "Limit", color = P.accent },
         noPrice = { word = "No price", color = P.muted },
     }
-    build.List(frame)
-    local main = CreateFrame("Frame", nil, frame)
-    main:SetPoint("TOPLEFT", Se.listPanel, "TOPRIGHT", 10, 0)
-    main:SetPoint("BOTTOMRIGHT", -10, 10)
+    -- Top mode bar: Batch Post Scan vs Single Item workbench.
+    Se.modePills = K.Pills(frame, { { "batch", "Batch Post Scan" }, { "single", "Single Item" } }, function(mode)
+        Se.SetSellMode(mode)
+    end)
+    Se.modePills:SetPoint("TOPLEFT", 16, -12)
+
+    local modeSep = K.Hairline(frame)
+    modeSep:SetPoint("TOPLEFT", 0, -45)
+    modeSep:SetPoint("TOPRIGHT", 0, -45)
+
+    Se.batchPane = CreateFrame("Frame", nil, frame)
+    Se.batchPane:SetPoint("TOPLEFT", 0, -46)
+    Se.batchPane:SetPoint("BOTTOMRIGHT")
+    Se.batchPane:Hide()
+
+    Se.singlePane = CreateFrame("Frame", nil, frame)
+    Se.singlePane:SetPoint("TOPLEFT", 0, -46)
+    Se.singlePane:SetPoint("BOTTOMRIGHT")
+
+    build.List(Se.singlePane)
+    local main = CreateFrame("Frame", nil, Se.singlePane)
+    main:SetPoint("TOPLEFT", Se.listPanel, "TOPRIGHT", 16, -16)
+    main:SetPoint("BOTTOMRIGHT", -16, 16)
     Se.mainPanel = main
     build.Panes(main, build.Sale(main))
     Se.pane = "current"
+    Se.sellMode = "single"
+    Se.modePills:Choose("single")
     ClearPanel()
     Se.Apply()
     -- The list by value takes what room the tab's width leaves it.
@@ -2665,12 +2974,17 @@ function Se.OnShow()
     -- Your history may have sales and expired auctions it didn't when the tab last showed.
     wipe(stats)
     done = 0
-    Se.Refresh()
-    Se.BindKeys()
+    if Se.sellMode == "batch" then
+        if Se.batchPane then S.PostScan.Show(Se.batchPane) end
+    else
+        Se.Refresh()
+        Se.BindKeys()
+    end
 end
 
 function Se.OnHide()
     UnbindKeys()
+    if S.PostScan then S.PostScan.Hide() end
     bags.StopHearing()
     drag.Stop()
 end
@@ -2687,8 +3001,6 @@ function Se.OnClosed()
     wipe(hint)
     outside.sent = nil
     done = 0
-    -- Without your auctions list to say what's on sale, this visit's count doesn't outlast it.
-    if not (S.Owned and S.Owned.Listen) then wipe(upNow) end
     drag.Stop()
     if Se.quantity then ClearPanel() end
     bags.StopHearing()

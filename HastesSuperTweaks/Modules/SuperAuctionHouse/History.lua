@@ -17,6 +17,9 @@ local abs, floor, max, min = math.abs, math.floor, math.max, math.min
 
 -- What you're worth, a number a day: worth[realm][character][day] = copper (see Worth, below).
 S.defaults.global.worth = {}
+-- How far TSM's accounting has been brought in, by realm and kind of row: tsmLedger[realm][kind] = the save time
+-- TSM stamped on the newest rows read (see ImportTSM, below).
+S.defaults.global.tsmLedger = {}
 
 local DAY = 86400
 local MAIL_DAYS = 30 -- how long the game keeps auction mail, which says how long ago a letter came
@@ -870,7 +873,7 @@ local function Columns()
           end },
         { key = "name", title = "Item", fill = 1.5, sort = function(e) return e.lower end,
           icon = function(e) return ItemIcon(e.record) end, text = ItemName },
-        { key = "quantity", title = "Quantity", width = 62, justify = "RIGHT", sort = function(e) return e.record.q end,
+        { key = "quantity", title = "Qty", width = 56, justify = "RIGHT", sort = function(e) return e.record.q end,
           text = function(e) return e.record.q end },
         { key = "each", title = "Each", width = 104, justify = "RIGHT", money = function(e) return e.each end },
         { key = "change", title = "Gold", width = 118, justify = "RIGHT", signed = true,
@@ -890,7 +893,7 @@ local function FlipColumns()
         { key = "time", title = "Sold", width = 104, sort = TimeOf, text = TimeText },
         { key = "name", title = "Item", fill = 1.5, sort = function(e) return e.lower end,
           icon = function(e) return ItemIcon(e.record) end, text = ItemName },
-        { key = "quantity", title = "Quantity", width = 62, justify = "RIGHT" },
+        { key = "quantity", title = "Qty", width = 56, justify = "RIGHT" },
         { key = "cost", title = "Bought for", width = 112, justify = "RIGHT", money = function(e) return e.cost end },
         { key = "revenue", title = "Sold for", width = 112, justify = "RIGHT", money = function(e) return e.revenue end },
         { key = "profit", title = "Profit", width = 118, justify = "RIGHT", signed = true, color = color,
@@ -905,11 +908,8 @@ end
 ---------------------------------------------------------------------------
 -- The cards
 ---------------------------------------------------------------------------
--- A card's figure with its sign, in the gain or loss color.
-local function SetSigned(card, amount)
-    card:SetMoney(abs(amount), amount < 0 and "-" or amount > 0 and "+" or nil)
-    card.money:SetColor(amount > 0 and GAIN or amount < 0 and LOSS or P.bright)
-end
+-- How the cards' figures roll to a new amount.
+local ROLL, ROLL_SIGNED = { compact = true }, { signed = true, compact = true }
 
 -- A card's tag: how far its figure is from the one before it, as a percentage. costly: more of it is worse.
 local function Compare(card, value, before, costly)
@@ -1223,18 +1223,15 @@ function H.Fill()
 
     local profit = earned - spent - fees
     local days = span or max(1, first and today - DayOf(first, offset) + 1 or 1)
-    SetSigned(H.profit, profit)
+    S.Anim.RollMoney(H.profit.value, profit, ROLL_SIGNED)
+    W.Paint(H.profit.value, profit > 0 and GAIN or profit < 0 and LOSS or P.bright)
+    S.Anim.RollMoney(H.earned.value, earned, ROLL)
+    S.Anim.RollMoney(H.spent.value, spent, ROLL)
+    S.Anim.RollMoney(H.fees.value, fees < 0 and -fees or fees, fees < 0 and ROLL_SIGNED or ROLL)
+    W.Paint(H.fees.value, fees < 0 and GAIN or P.bright)
     H.profit:SetNote(SignedShort(floor(profit / days)) .. " a day")
-    H.earned:SetMoney(earned)
     H.earned:SetNote(FormatLargeNumber(sold) .. " sold, " .. K.ShortMoney(cut) .. " cut")
-    H.spent:SetMoney(spent)
     H.spent:SetNote(FormatLargeNumber(bought) .. " bought")
-    if fees < 0 then
-        SetSigned(H.fees, -fees)
-    else
-        H.fees:SetMoney(fees)
-        H.fees.money:SetColor(P.bright)
-    end
     H.fees:SetNote(posted .. " posted, " .. expired .. " expired")
     Compare(H.profit, profit, before and earnedBefore - spentBefore - feesBefore, false)
     Compare(H.earned, earned, before and earnedBefore, false)
@@ -1285,10 +1282,15 @@ function H.Fill()
     H.side:SetEmpty(none and "" or NO_MATCH)
     H.side:SetEntries(sideList)
     if side == "flips" and #sideList > 0 then
-        H.sideTotal:SetMoney(abs(flipProfit), flipProfit < 0 and "-" or flipProfit > 0 and "+" or nil)
-        H.sideTotal:SetColor(flipProfit > 0 and GAIN or flipProfit < 0 and LOSS or P.bright)
+        local sign = flipProfit < 0 and "-" or flipProfit > 0 and "+" or ""
+        H.sideTotal:SetText("Total: " .. sign .. K.Money(abs(flipProfit), "hero"))
+        W.Paint(H.sideTotal, flipProfit > 0 and GAIN or flipProfit < 0 and LOSS or P.bright)
+        H.sideTotal:Show()
+        H.side:SetPoint("TOPLEFT", 8, -58)
     else
-        H.sideTotal:SetMoney(nil)
+        H.sideTotal:SetText("")
+        H.sideTotal:Hide()
+        H.side:SetPoint("TOPLEFT", 8, -40)
     end
 
     if showFlips then
@@ -1324,9 +1326,11 @@ end
 ---------------------------------------------------------------------------
 -- Export and import
 ---------------------------------------------------------------------------
+-- A CSV field in quotes; Scan.lua's price export uses these two as well.
 local function Quoted(text) return '"' .. text:gsub('"', '""') .. '"' end
 -- Gold as a number a spreadsheet can add up, down to the copper.
 local function Gold(copper) return string.format("%.4f", (copper or 0) / 10000) end
+S.CSVQuote, S.CSVGold = Quoted, Gold
 
 -- What's in the list, in its order, as CSV. Flips have columns of their own, which an import doesn't read.
 function H.Export()
@@ -1483,6 +1487,300 @@ local function ShowImport()
 end
 
 ---------------------------------------------------------------------------
+-- TSM's accounting. In TSM mode, once a session and a little after login, what TradeSkillMaster saved of your auction
+-- sales, purchases and expired and cancelled auctions is added to this realm's history. TSM writes it as CSV text per
+-- realm ("r@<realm>@internalData@csvSales" and so on) when you log out, and stamps each row with the time it was
+-- first saved, in a list beside it: rows stamped after the newest one read last time are new, so nothing is read
+-- twice. A row this history already has, from a letter it read itself, is the same sale: same kind, item, character,
+-- quantity and price, within TSM_SAME seconds. Its vendor, trade and COD rows, its other income and expenses and its
+-- gold log aren't auction house rows, and stay where they are.
+---------------------------------------------------------------------------
+local TSM_SAME = 600 -- TSM groups a character's like rows within five minutes into one, dated by the first of them
+local TSM_BATCH = 100 -- rows read a frame
+local TSM_WAIT = 10 -- seconds after login before reading starts
+local TSM_NAME_TRIES = 3 -- passes over rows whose item the game hadn't loaded yet
+local TSM_SOURCES = {
+    { kind = "sold", csv = "csvSales", times = "saveTimeSales", tag = "sale", priced = true },
+    { kind = "bought", csv = "csvBuys", times = "saveTimeBuys", tag = "buy", priced = true },
+    { kind = "expired", csv = "csvExpired", times = "saveTimeExpires", tag = "expire" },
+    { kind = "cancelled", csv = "csvCancelled", times = "saveTimeCancels", tag = "cancel" },
+}
+local PRICED_ROW = "^([^,]*),(%d+),(%d+),(%d+),([^,]*),([^,]*),([%d%.]+),([^,]*)$"
+local PLAIN_ROW = "^([^,]*),(%d+),(%d+),([^,]*),([%d%.]+)$"
+
+-- The realm TSM keeps this character's accounting under: on WoW Forever that's the realm's rules ("PvP", "Normal"),
+-- not its name. Its own list of characters says, as "First Surname - Realm".
+local function TSMRealm(db, me)
+    local scopes = type(db._scopeKeys) == "table" and db._scopeKeys or nil
+    local chars = scopes and scopes.char
+    if type(chars) == "table" then
+        local prefix = me .. " - "
+        for _, entry in ipairs(chars) do
+            if type(entry) == "string" and entry:sub(1, #prefix) == prefix then return entry:sub(#prefix + 1) end
+        end
+    end
+    local realms = scopes and scopes.realm
+    if type(realms) == "table" and #realms == 1 then return realms[1] end
+    return nil
+end
+
+-- An item's ID and its name from TSM's item string ("i:6563::1:12719": item, suffix, then bonus IDs), as its letter
+-- would name it. The name is nil while the game hasn't loaded the item; asking loads it. A plain item's name can also
+-- come from the names saved at the auction house.
+local function TSMItem(itemString)
+    local id, suffix, bonus = itemString:match("^i:(%d+):?([^:]*):?(.*)$")
+    id = tonumber(id)
+    if not id then return nil end
+    if suffix == "" and bonus == "" then return id, C_Item.GetItemInfo(id) or (S.Prices.NameOf(id)) end
+    return id, (C_Item.GetItemInfo("item:" .. id .. "::::::" .. suffix .. "::::::" .. bonus))
+end
+
+-- A record of the history written by this character, or by its first name before surnames were kept.
+local function SameCharacter(record, character)
+    local c = record.c
+    return c == nil or c == character or (not c:find(" ", 1, true) and c == FirstName(character))
+end
+
+-- The record already here that is this part of a TSM row, taken so it answers for one part only.
+local function TakeKnown(bucket, used, kind, character, when, quantity, gold, priced)
+    if not bucket then return nil end
+    for i = 1, #bucket do
+        local record = bucket[i]
+        if not used[record] and record.q == quantity and SameCharacter(record, character) then
+            local gap = abs((record.t or 0) - when)
+            -- A sale noted as it happened is dated then, its letter (and TSM's row) about an hour later.
+            local near = gap <= TSM_SAME or (record.p and gap <= SALE_DELAY + 2 * SAME_LETTER)
+            local same = not priced or abs((record.g or 0) - gold) <= quantity + floor((record.g or 0) / 200)
+            if near and same then
+                used[record] = true
+                return record
+            end
+        end
+    end
+    return nil
+end
+
+local tsmRun -- the import under way
+local tsmDone = false -- it's run, or can't, this session
+
+local function TSMFinish(run, keepMarks)
+    tsmRun, tsmDone = nil, true
+    if keepMarks then
+        for tag, mark in pairs(run.marks) do run.from[tag] = mark end
+    end
+    if run.added > 0 then
+        table.sort(run.book, function(a, b) return (a.t or 0) < (b.t or 0) end)
+        idByName = nil
+        Changed()
+        Refill()
+        ns.HST:Print("Ledger: " .. run.added .. K.Plural(run.added, " row", " rows") .. " added from TradeSkillMaster.")
+    end
+end
+
+-- One TSM row. TSM adds like rows together, so a row of quantity 6 in stacks of 2 is three auctions, as three letters
+-- would be; each is looked for here, and what isn't found is added. Returns false, having taken nothing, when a part
+-- is to be added and the game hasn't named the item yet.
+local function TSMRow(run, row)
+    local source = row.source
+    local itemID, name = TSMItem(row.itemString)
+    if not itemID then
+        run.skipped = run.skipped + 1
+        return true
+    end
+    local stack, quantity, price = max(1, row.stack), row.quantity, row.price
+    local bucket = run.index[source.kind .. itemID]
+    local taken, missing = {}, {}
+    local whole, rest = floor(quantity / stack), quantity % stack
+    for part = 1, whole + (rest > 0 and 1 or 0) do
+        local q = part <= whole and stack or rest
+        local record = TakeKnown(bucket, run.used, source.kind, row.character, row.when, q, price * q, source.priced)
+        if record then taken[#taken + 1] = record else missing[#missing + 1] = q end
+    end
+    if #missing > 0 and not name then
+        for i = 1, #taken do run.used[taken[i]] = nil end
+        return false
+    end
+    run.known = run.known + #taken
+    for i = 1, #missing do
+        local q = missing[i]
+        local record = { k = source.kind, t = row.when, n = name, i = itemID, q = q, g = price * q, c = row.character }
+        if row.who and row.who ~= "" then record.w = row.who end
+        run.book[#run.book + 1] = record
+        run.added = run.added + 1
+    end
+    return true
+end
+
+-- Starts reading the next kind of row. After the last: the rows whose item hadn't loaded are read again a second
+-- later, a few times; then the import is done, and what's still unnamed is left for the next session by keeping the
+-- mark of its kind before it.
+local function TSMNextSource(run)
+    run.at = run.at + 1
+    local source = TSM_SOURCES[run.at]
+    if source then
+        local prefix = "r@" .. run.realm .. "@internalData@"
+        local csv, times = run.data[prefix .. source.csv], run.data[prefix .. source.times]
+        if type(csv) ~= "string" or type(times) ~= "string" then return TSMNextSource(run) end
+        run.source, run.csv, run.times = source, csv, times
+        -- The first line names the columns.
+        local header = csv:find("\n", 1, true)
+        run.pos, run.timePos = header and header + 1 or #csv + 1, 1
+        run.since = run.from[source.tag] or 0
+        run.marks[source.tag] = run.marks[source.tag] or run.since
+        return
+    end
+    if #run.later > 0 and run.tries < TSM_NAME_TRIES then
+        run.tries = run.tries + 1
+        run.again, run.againAt, run.later = run.later, 1, {}
+        run.delay = 1
+        return
+    end
+    run.unnamed = #run.later
+    for i = 1, #run.later do
+        local row = run.later[i]
+        local tag = row.source.tag
+        if row.saved - 1 < run.marks[tag] then run.marks[tag] = row.saved - 1 end
+    end
+    TSMFinish(run, true)
+end
+
+-- The next save time from the list beside a kind's rows.
+local function NextSaved(run)
+    local times = run.times
+    if run.timePos > #times then return nil end
+    local comma = times:find(",", run.timePos, true)
+    local value = tonumber(times:sub(run.timePos, (comma or #times + 1) - 1))
+    run.timePos = comma and comma + 1 or #times + 1
+    return value
+end
+
+-- The history, by kind and item: what TSM's rows are looked for in.
+local function IndexBook(run)
+    local index, ids = {}, IDByName(run.book)
+    for _, record in ipairs(run.book) do
+        local itemID = record.i or ids[record.n]
+        if itemID then
+            local key = record.k .. itemID
+            local bucket = index[key]
+            if not bucket then
+                bucket = {}
+                index[key] = bucket
+            end
+            bucket[#bucket + 1] = record
+        end
+    end
+    run.index = index
+end
+
+-- Reads up to TSM_BATCH lines of the kind under way.
+local function ReadLines(run)
+    local source, csv = run.source, run.csv
+    for _ = 1, TSM_BATCH do
+        if run.pos > #csv then break end
+        local stop = csv:find("\n", run.pos, true)
+        local line = csv:sub(run.pos, (stop or #csv + 1) - 1)
+        run.pos = stop and stop + 1 or #csv + 1
+        local itemString, stack, quantity, price, who, character, when, origin
+        if source.priced then
+            itemString, stack, quantity, price, who, character, when, origin = line:match(PRICED_ROW)
+            origin = origin or line:match(",([^,]*)$")
+        else
+            itemString, stack, quantity, character, when = line:match(PLAIN_ROW)
+            price, origin = 0, "Auction"
+        end
+        -- Only TSM's auction house rows have a save time; its vendor, trade and COD rows aren't this history's.
+        local saved = origin == "Auction" and NextSaved(run) or nil
+        if origin ~= "Auction" then
+            run.other = run.other + 1
+        elseif not (itemString and saved) then
+            run.skipped = run.skipped + 1
+        elseif saved > run.since then
+            if saved > run.marks[source.tag] then run.marks[source.tag] = saved end
+            when = floor(tonumber(when))
+            -- Deleting the history leaves out what came before.
+            if when < run.ledgerFrom then
+                run.skipped = run.skipped + 1
+            else
+                local row = { source = source, itemString = itemString, stack = tonumber(stack),
+                    quantity = tonumber(quantity), price = tonumber(price), who = who, character = character,
+                    when = when, saved = saved }
+                if not TSMRow(run, row) then run.later[#run.later + 1] = row end
+            end
+        end
+    end
+    if run.pos > #csv then TSMNextSource(run) end
+end
+
+-- Reads up to TSM_BATCH of the rows waiting for their item's name.
+local function ReadAgain(run)
+    local again, at = run.again, run.againAt
+    local last = min(#again, at + TSM_BATCH - 1)
+    for i = at, last do
+        if not TSMRow(run, again[i]) then run.later[#run.later + 1] = again[i] end
+    end
+    run.againAt = last + 1
+    if run.againAt > #again then
+        run.again = nil
+        TSMNextSource(run)
+    end
+end
+
+local function TSMStep()
+    local run = tsmRun
+    if not run then return end
+    run.delay = nil
+    if S.db.global.ledger[run.realmName] ~= run.book then
+        -- The history was deleted: nothing read goes in, and the mark stays.
+        tsmRun, tsmDone = nil, true
+        return
+    end
+    if not (S:IsEnabled() and Keeping() and S.Compat.TSMFirst()) then
+        -- Turned off: what's read so far stays, and the mark stays, so the rest is read next time.
+        return TSMFinish(run, false)
+    end
+    if not run.index then
+        IndexBook(run)
+        TSMNextSource(run)
+    elseif run.again then
+        ReadAgain(run)
+    else
+        ReadLines(run)
+    end
+    if tsmRun then C_Timer.After(run.delay or 0, TSMStep) end
+end
+
+-- Starts the import, unless it's run this session or can't: TSM mode off, the history not kept, no TSM data, or the
+-- game not knowing this character or realm yet (it's tried again later then).
+function H.ImportTSM()
+    if tsmDone or tsmRun or not (Keeping() and S.Compat.TSMFirst()) then return end
+    local data = _G.TradeSkillMasterDB
+    if type(data) ~= "table" then
+        tsmDone = true
+        return
+    end
+    local me, realmName = Me(), S.Prices.RealmName()
+    local book = realmName and me and Book()
+    if not book then return C_Timer.After(TSM_WAIT, H.ImportTSM) end
+    local realm = TSMRealm(data, me)
+    if not realm then
+        tsmDone = true
+        return
+    end
+    local all = S.db.global.tsmLedger
+    local from = all[realmName]
+    if not from then
+        from = {}
+        all[realmName] = from
+    end
+    tsmRun = { data = data, realm = realm, realmName = realmName, book = book, from = from, marks = {}, used = {},
+        later = {}, at = 0, tries = 0, added = 0, known = 0, skipped = 0, other = 0, unnamed = 0,
+        ledgerFrom = From() }
+    C_Timer.After(0, TSMStep)
+end
+
+S.WhenOn(function() C_Timer.After(TSM_WAIT, H.ImportTSM) end)
+
+---------------------------------------------------------------------------
 -- Building it
 ---------------------------------------------------------------------------
 -- A card with a tag for how its figure compares, and what pointing at it shows. spark: it draws a line too.
@@ -1507,22 +1805,10 @@ local function Card(parent, title, onEnter, spark)
     return card
 end
 
-local function PlaceCards(row, width)
-    local count = #row.cards
-    local each = (width - (count - 1) * CARD_GAP) / count
-    for i, card in ipairs(row.cards) do
-        card:ClearAllPoints()
-        card:SetPoint("TOPLEFT", row, "TOPLEFT", (i - 1) * (each + CARD_GAP), 0)
-        card:SetPoint("BOTTOM", row, "BOTTOM")
-        card:SetWidth(each)
-        if card.spark then
-            -- A narrow card's line is shorter, and its note stops before it.
-            local sparkWidth = each >= 190 and 64 or 40
-            card.spark:Resize(sparkWidth, 18)
-            card.sparkWidth = sparkWidth
-            FitWorthNote()
-        end
-    end
+-- A card's note stops before its line.
+local function FitNote(card, sparkWidth)
+    card.sparkWidth = sparkWidth
+    FitWorthNote()
 end
 
 -- A row's item, for its right-click menu.
@@ -1556,7 +1842,7 @@ BuildFlipTable = function()
     H.flipTable = K.Table(H.frame, { id = "historyFlips", rowHeight = 24, empty = NO_MATCH, columns = FlipColumns(),
         onClick = RowClicked, onEnter = RowEntered, onLeave = K.HideItemTip })
     H.flipTable:SetPoint("TOPLEFT", H.kinds, "BOTTOMLEFT", 0, -8)
-    H.flipTable:SetPoint("BOTTOMRIGHT", -10, 10)
+    H.flipTable:SetPoint("BOTTOMRIGHT", -16, 16)
     H.flipTable:SortBy("time", true)
 end
 
@@ -1570,8 +1856,8 @@ function H.Build(frame)
         period = key
         dayFrom, dayTo, dayLabel = nil, nil, nil
         H.Fill()
-    end, 24)
-    H.periods:SetPoint("TOPLEFT", 10, -10)
+    end)
+    H.periods:SetPoint("TOPLEFT", 16, -16)
     H.periods:Choose(period)
     H.who = K.Select(frame, function() return Characters(Book() or NONE) end, function() return characterShown end,
         function(key)
@@ -1579,11 +1865,11 @@ function H.Build(frame)
             H.Fill()
         end)
     H.who:SetWidth(160)
-    H.who:SetPoint("LEFT", H.periods, "RIGHT", 10, 0)
+    H.who:SetPoint("LEFT", H.periods, "RIGHT", 12, 0)
     H.who:Hide()
     H.more = K.Button(frame, "More")
     H.more:Fit(64)
-    H.more:SetPoint("TOPRIGHT", -10, -10)
+    H.more:SetPoint("TOPRIGHT", -16, -16)
     H.more:SetScript("OnClick", function(self)
         K.Menu(self, function(root)
             root:CreateButton("Export", function() H.Export() end)
@@ -1603,8 +1889,8 @@ function H.Build(frame)
     PlaceSearch()
 
     local cards = CreateFrame("Frame", nil, frame)
-    cards:SetPoint("TOPLEFT", H.periods, "BOTTOMLEFT", 0, -10)
-    cards:SetPoint("RIGHT", -10, 0)
+    cards:SetPoint("TOPLEFT", H.periods, "BOTTOMLEFT", 0, -12)
+    cards:SetPoint("RIGHT", -16, 0)
     cards:SetHeight(72)
     H.profit = Card(cards, "Profit", ShowBefore, true)
     H.profit.signed = true
@@ -1613,38 +1899,41 @@ function H.Build(frame)
     H.fees = Card(cards, "Deposits and fees", ShowBefore)
     H.worth = Card(cards, "Net worth", ShowWorth, true)
     cards.cards = { H.profit, H.earned, H.spent, H.fees, H.worth }
-    cards:SetScript("OnSizeChanged", PlaceCards)
+    cards.gap, cards.onSpark = CARD_GAP, FitNote
+    cards:SetScript("OnSizeChanged", S.ItemPage.PlaceCards)
 
     -- Beside the chart: the items that earned the most, expired the most, or flipped for the most.
     local sidePanel = CreateFrame("Frame", nil, frame)
-    sidePanel:SetPoint("TOPRIGHT", cards, "BOTTOMRIGHT", 0, -8)
-    sidePanel:SetSize(320, 148)
-    K.Box(sidePanel, P.card, P.border)
+    sidePanel:SetPoint("TOPRIGHT", cards, "BOTTOMRIGHT", 0, -12)
+    sidePanel:SetSize(340, 184)
+    K.Box(sidePanel, P.raised, P.clear, { radius = 6 })
     H.sides = K.Pills(sidePanel, SIDES, function(key)
         sideShown = key
         H.Fill()
-    end, 20)
-    H.sides:SetPoint("TOPLEFT", 8, -7)
+    end, 24)
+    H.sides:SetPoint("TOPLEFT", 12, -10)
     H.sides:Choose(sideShown)
-    -- What the flips listed made in all.
-    H.sideTotal = W.MoneyText(sidePanel, "GameFontHighlightSmall", P.bright)
-    H.sideTotal:SetPoint("RIGHT", sidePanel, "TOPRIGHT", -12, -17)
+    -- What the flips listed made in all, on its own dedicated line below the pills so it never overlaps.
+    H.sideTotal = K.Text(sidePanel, "body", P.bright, "RIGHT")
+    H.sideTotal:SetPoint("TOPRIGHT", sidePanel, "TOPRIGHT", -12, -40)
+    H.sideTotal:SetPoint("LEFT", sidePanel, "LEFT", 12, 0)
+    H.sideTotal:Hide()
     H.sideValue = { key = "amount", title = "Gold", width = 110, justify = "RIGHT",
         money = function(e) return e.text or e.amount end, color = function(e) return e.color end }
-    H.side = K.Table(sidePanel, { rowHeight = 19, noHeader = true, empty = NO_MATCH,
+    H.side = K.Table(sidePanel, { rowHeight = 24, noHeader = true, empty = NO_MATCH,
         columns = {
             { key = "name", title = "Item", fill = 1, icon = function(e) return ItemIcon(e.record) end,
               bar = function(e) return e.share end, barColor = function(e) return e.barColor end },
             H.sideValue,
         },
         onClick = SideClicked })
-    H.side:SetPoint("TOPLEFT", 6, -32)
-    H.side:SetPoint("BOTTOMRIGHT", -2, 2)
+    H.side:SetPoint("TOPLEFT", 8, -40)
+    H.side:SetPoint("BOTTOMRIGHT", -8, 8)
 
     local panel = CreateFrame("Frame", nil, frame)
-    panel:SetPoint("TOPLEFT", cards, "BOTTOMLEFT", 0, -8)
-    panel:SetPoint("BOTTOMRIGHT", sidePanel, "BOTTOMLEFT", -8, 0)
-    K.Box(panel, P.card, P.border)
+    panel:SetPoint("TOPLEFT", cards, "BOTTOMLEFT", 0, -12)
+    panel:SetPoint("BOTTOMRIGHT", sidePanel, "BOTTOMLEFT", -12, 0)
+    K.Box(panel, P.raised, P.clear, { radius = 6 })
     H.chart = K.Chart(panel, {
         series = {
             { key = "earned", kind = "bars", color = GAIN, name = "Earned" },
@@ -1654,36 +1943,36 @@ function H.Build(frame)
         legend = true, empty = NO_CHART, format = AxisMoney, label = function(bar) return bar.label end, tip = BarTip,
         onClick = BarClicked,
     })
-    H.chart:SetPoint("TOPLEFT", 6, -4)
-    H.chart:SetPoint("BOTTOMRIGHT", -4, 4)
+    H.chart:SetPoint("TOPLEFT", 8, -8)
+    H.chart:SetPoint("BOTTOMRIGHT", -8, 8)
     -- A line where nothing was earned or spent, and one through the bar the list is held to.
     H.chart:SetMarks({ { y = 0, color = P.line }, dayMark })
-    H.chartNote = K.Text(panel, "GameFontHighlightSmall", P.muted, "RIGHT")
-    H.chartNote:SetPoint("TOPRIGHT", -12, -9)
+    H.chartNote = K.Text(panel, "note", P.muted, "RIGHT")
+    H.chartNote:SetPoint("TOPRIGHT", -12, -10)
 
     -- Over the list, what it's held to: a kind of row, and a bar of the chart once one is clicked.
     H.kinds = K.Pills(frame, KINDS, function(key)
         kindShown = key
         H.Fill()
-    end, 24)
-    H.kinds:SetPoint("TOPLEFT", panel, "BOTTOMLEFT", 0, -8)
+    end)
+    H.kinds:SetPoint("TOPLEFT", panel, "BOTTOMLEFT", 0, -12)
     H.kinds:Choose(kindShown)
     H.dayClear = K.Button(frame, "Show all days")
     H.dayClear:Fit(90)
     H.dayClear:SetPoint("TOP", H.kinds, "TOP")
-    H.dayClear:SetPoint("RIGHT", -10, 0)
+    H.dayClear:SetPoint("RIGHT", -16, 0)
     H.dayClear:SetScript("OnClick", function()
         dayFrom, dayTo, dayLabel = nil, nil, nil
         H.Fill()
     end)
     H.dayClear:Hide()
-    H.dayText = K.Text(frame, "GameFontHighlightSmall", P.accent, "RIGHT")
+    H.dayText = K.Text(frame, "note", P.accent, "RIGHT")
     H.dayText:SetPoint("RIGHT", H.dayClear, "LEFT", -8, 0)
 
     H.table = K.Table(frame, { id = "history", rowHeight = 24, empty = NO_MATCH, columns = Columns(),
         onClick = RowClicked, onEnter = RowEntered, onLeave = K.HideItemTip })
     H.table:SetPoint("TOPLEFT", H.kinds, "BOTTOMLEFT", 0, -8)
-    H.table:SetPoint("BOTTOMRIGHT", -10, 10)
+    H.table:SetPoint("BOTTOMRIGHT", -16, 16)
     H.table:SortBy("time", true)
     -- With no history at all: what brings it in.
     H.empty = K.Empty(frame)

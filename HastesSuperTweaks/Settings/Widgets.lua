@@ -102,7 +102,7 @@ local THEMES = {
 }
 
 -- The original Ember colors, which windows shown in play (the Loot window, the whispers list, the guild message) keep
--- whatever the theme (W.INGAME).
+-- whatever the theme (W.INGAME): Ember's, with darker surfaces and no logo color.
 local INGAME = { colors = {
         window = { 0.067, 0.058, 0.051, 0.98 },
         titlebar = { 0.047, 0.041, 0.036, 1 },
@@ -113,24 +113,12 @@ local INGAME = { colors = {
         well = { 0.035, 0.030, 0.027, 1 },
         border = { 0.25, 0.21, 0.16, 1 },
         divider = { 0.25, 0.21, 0.16, 0.45 },
-        line = { 0.50, 0.41, 0.30, 1 },
-        text = { 0.86, 0.77, 0.65 },
-        bright = { 1, 1, 1 },
-        title = { 1, 0.80, 0.40 },
-        header = { 0.66, 0.55, 0.43 },
-        body = { 0.72, 0.69, 0.64 },
         muted = { 0.56, 0.52, 0.47 },
-        accent = { 1, 0.80, 0.40 },
-        onAccent = { 0.12, 0.08, 0.03 },
-        warning = { 0.95, 0.52, 0.22 },
-        disabled = { 0.45, 0.45, 0.45 },
-        hover = { 1, 0.86, 0.60, 0.07 },
-        selected = { 1, 0.80, 0.40, 0.13 },
-        knob = { 0.66, 0.58, 0.49, 1 },
-        knobOn = { 1, 0.97, 0.90, 1 },
         trackOff = { 0.14, 0.12, 0.105, 1 },
-        trackOn = { 0.86, 0.62, 0.24, 1 },
 } }
+for key, color in pairs(THEMES.ember.colors) do
+    if INGAME.colors[key] == nil and key ~= "logo" then INGAME.colors[key] = color end
+end
 local DEFAULT_THEME = "graphite"
 for key, theme in pairs(THEMES) do theme.key = key end
 W.THEMES, W.DEFAULT_THEME = THEMES, DEFAULT_THEME
@@ -152,15 +140,24 @@ local WHITE = { 1, 1, 1 }
 -- The accent Graphite takes in place of its violet ({ r, g, b }: the player's class color), or nil (W.SetAccent).
 local accent
 
--- Whether a color is light enough that a white knob on it would hardly show (relative luminance over a half).
-local function Light(color)
-    local l = 0
-    for i, weight in ipairs({ 0.2126, 0.7152, 0.0722 }) do
-        local c = color[i]
-        l = l + weight * (c <= 0.04045 and c / 12.92 or ((c + 0.055) / 1.055) ^ 2.4)
-    end
-    return l > 0.5
+-- sRGB relative luminance.
+local function Linear(c)
+    c = c or 0
+    return c <= 0.04045 and c / 12.92 or ((c + 0.055) / 1.055) ^ 2.4
 end
+
+local function Luminance(color)
+    return 0.2126 * Linear(color[1]) + 0.7152 * Linear(color[2]) + 0.0722 * Linear(color[3])
+end
+
+-- Does dark ink read better on this fill than white? White and a near-black are equally legible at about 0.20
+-- relative luminance, which is where they swap. Anything brighter -- a gold, a Mage's cyan, a Paladin's pink -- takes
+-- dark ink, where white would be about 2:1 against it; only the genuinely dark fills take white.
+local function DarkInk(color)
+    if not color then return false end
+    return Luminance(color) >= 0.20
+end
+W.InkIsDark = DarkInk
 
 -- Fills a palette (`into`) with a theme's colors and the colors made from them, each in a table of its own.
 local function FillPalette(into, theme)
@@ -169,31 +166,88 @@ local function FillPalette(into, theme)
         into[key] = c
         c[1], c[2], c[3], c[4] = color[1], color[2], color[3], color[4]
     end
+    local function made(key)
+        into[key] = into[key] or {}
+        return into[key]
+    end
+    local onAcc = made("onAccent")
+    -- The slider's thumb rides the card, not the accent track a switch's knob rides, so it keeps the theme's own light
+    -- knob color whatever the accent turns the knob into.
+    local thumbOn = made("thumbOn")
+    thumbOn[1], thumbOn[2], thumbOn[3], thumbOn[4] = into.knobOn[1], into.knobOn[2], into.knobOn[3], into.knobOn[4]
     if theme.accentable and accent then
         local a, logo, track, knob = into.accent, into.logo, into.trackOn, into.knobOn
         a[1], a[2], a[3], a[4] = accent[1], accent[2], accent[3], nil
         logo[1], logo[2], logo[3] = accent[1], accent[2], accent[3]
         track[1], track[2], track[3], track[4] = accent[1], accent[2], accent[3], 1
-        local k = Light(accent) and 0.1 or 1
+        local dark = DarkInk(accent)
+        local k = dark and 0.10 or 1
         knob[1], knob[2], knob[3], knob[4] = k, k, k, 1
+        if dark then
+            onAcc[1], onAcc[2], onAcc[3], onAcc[4] = into.well[1], into.well[2], into.well[3], 1
+        else
+            onAcc[1], onAcc[2], onAcc[3], onAcc[4] = 1, 1, 1, 1
+        end
+    -- A theme dark enough that white reads best takes white; the rest keep the ink the theme chose for itself.
+    elseif not DarkInk(into.trackOn or into.accent) then
+        onAcc[1], onAcc[2], onAcc[3], onAcc[4] = 1, 1, 1, 1
     end
-    local function made(key)
-        into[key] = into[key] or {}
-        return into[key]
-    end
+    -- Theme-tinted 2-column grid surface tokens (inherit each theme's text temperature, never muddy black).
+    Mix(made("rowOdd"), into.text, into.card, 0.036)
+    Mix(made("rowHover"), into.text, into.card, 0.072)
+    Mix(made("rowDivider"), into.text, into.card, 0.105)
+    Mix(made("btnRim"), into.text, into.pane, 0.14)
+    Mix(made("inputRim"), into.text, into.field, 0.16)
     Mix(made("selectedFill"), into.selected, into.pane)
     Mix(made("tagFill"), into.selected, into.card)
     Mix(made("tagRim"), into.accent, into.card, 0.5)
     Mix(made("buttonLit"), into.hover, into.pane)
     Mix(made("primaryLit"), WHITE, into.trackOn, 0.12)
-    Fade(made("menuHover"), into.hover, into.hover[4] + 0.03)
+    -- A primary button: the accent at half strength, so a bright class color doesn't glare, in white ink, or in dark
+    -- ink where the accent over the window comes out light enough (a priest's white, a rogue's yellow) that white
+    -- wouldn't read.
+    Fade(made("primaryFill"), into.accent, 0.5)
+    Fade(made("primaryFillLit"), into.accent, 0.66)
+    local seen = made("primarySeen")
+    Mix(seen, into.accent, into.window, 0.5)
+    local ink = made("onPrimary")
+    if DarkInk(seen) then
+        ink[1], ink[2], ink[3], ink[4] = 0.08, 0.08, 0.09, 1
+    else
+        ink[1], ink[2], ink[3], ink[4] = 1, 1, 1, 1
+    end
+    Fade(made("menuHover"), into.hover, into.hover[4] + 0.04)
     Fade(made("pipTint"), into.border, 0.7)
     Fade(made("pipLit"), into.line, 0.55)
     Fade(made("thumb"), into.line, 0.7)
     Fade(made("shade"), into.window, 0.82)
     Fade(made("veil"), into.window, 0.6)
     Fade(made("accentWash"), into.accent, 0.12)
+    -- A title bar's close button while pointed at: red whatever the theme, as closing is.
+    local closeHover = made("closeHover")
+    closeHover[1], closeHover[2], closeHover[3], closeHover[4] = 0.8, 0.25, 0.15, 0.25
     Fade(made("halo"), into.accent, 0.25)
+    Fade(made("navGlow"), into.accent, 0.18)
+    -- The auction house window's quiet structure (S.Kit): the theme's text color at low strength, laid over whichever
+    -- surface it lands on, so lines and tints keep each theme's temperature. The strengths are a touch above what pure
+    -- white would need, since every theme's text is a little dimmer than white.
+    Fade(made("hairline"), into.text, 0.09)
+    Fade(made("tableHead"), into.text, 0.035)
+    Fade(made("tableHeadRule"), into.text, 0.12)
+    Fade(made("quietBtn"), into.text, 0.09)
+    Fade(made("quietBtnHover"), into.text, 0.155)
+    Fade(made("quietBtnDown"), into.text, 0.055)
+    Fade(made("btnRimLit"), into.text, 0.33)
+    Fade(made("btnRimOff"), into.text, 0.065)
+    Fade(made("pillTrackRim"), into.text, 0.12)
+    Fade(made("pillActiveRim"), into.text, 0.24)
+    Fade(made("inputRimHover"), into.text, 0.31)
+    Fade(made("inputSep"), into.text, 0.09)
+    Fade(made("hoverRow"), into.text, 0.05)
+    Fade(made("selRow"), into.text, 0.10)
+    Fade(made("depthNeutral"), into.text, 0.09)
+    -- The well is each theme's darkest surface: a shade of it sinks an input without going muddy black.
+    Fade(made("inputShadow"), into.well, 0.5)
     return into
 end
 
@@ -234,9 +288,19 @@ local function Apply(region, color)
     end
 end
 
+-- Forgets what W.Paint last put on a region, for the one thing that changes its color behind the painter's back:
+-- SetFontObject, which brings the font object's own color with it. The next W.Paint then really paints.
+function W.ForgetPaint(region) painted[region] = nil end
+
 -- Paints text (its color), a flat fill (W.Fill, W.Border), a fading line (W.FadeLine) or other art (its tint).
+-- Skips redundant widget calls when painting the same live palette token (Repaint() calls Apply() directly on theme switch).
 function W.Paint(region, color)
-    painted[region] = palette[color] and color or nil
+    if palette[color] then
+        if painted[region] == color then return end
+        painted[region] = color
+    else
+        painted[region] = nil
+    end
     Apply(region, color)
 end
 
@@ -281,6 +345,233 @@ local function Play(sound)
 end
 W.Play = Play
 
+---------------------------------------------------------------------------
+-- Zero-idle shared motion engine: single hidden-when-idle tween driver
+-- created lazily on first play (zero frames/CPU when unused). Never slides
+-- frames holding text; uses alpha arrivals, clipped height unrolls, and
+-- texture-only glides (tab underlines, pill backdrops).
+---------------------------------------------------------------------------
+local tweenDriver
+local activeTweens, tweenCount = {}, 0
+local tweenByKey = {}
+-- Finished tweens' records, used again by the next ones: a window's numbers roll and its rows arrive on every change,
+-- and none of that should leave a table behind.
+local spareTweens, spareCount = {}, 0
+-- Whether the driver is shown: a burst of tweens started by one event shows it once. tweenClock is the time tweens
+-- start from: read when the driver starts, then each frame it runs, so a tween started while others run (a window's
+-- numbers rolling together) doesn't read the clock again.
+local tweenDriverOn, tweenClock = false, 0
+-- Whether windows animate: the settings window's "Animate previews". Off, every transition below lands at once.
+local animate = true
+
+local function EaseOutCubic(t)
+    local inv = 1 - t
+    return 1 - inv * inv * inv
+end
+
+local function RemoveTweenAt(i)
+    local tw = activeTweens[i]
+    local bucket = tw.kind and tweenByKey[tw.kind]
+    if bucket then bucket[tw.owner] = nil end
+    local last = activeTweens[tweenCount]
+    activeTweens[i] = last
+    activeTweens[tweenCount] = nil
+    tweenCount = tweenCount - 1
+    if i <= tweenCount and last and last.kind then
+        local lb = tweenByKey[last.kind]
+        if lb then lb[last.owner] = i end
+    end
+    if tweenCount == 0 and tweenDriver then
+        tweenDriverOn = false
+        tweenDriver:Hide()
+    end
+    return tw
+end
+
+-- A finished record is emptied and put aside before its last step and done run: one of those may start a tween that
+-- takes this very record, so nothing is read from it afterwards.
+local function SpareTween(tw)
+    tw.kind, tw.owner, tw.from, tw.to, tw.start, tw.dur, tw.apply, tw.done = nil, nil, nil, nil, nil, nil, nil, nil
+    spareCount = spareCount + 1
+    spareTweens[spareCount] = tw
+end
+
+local function StepTweens()
+    local now = GetTime()
+    tweenClock = now
+    local i = 1
+    while i <= tweenCount do
+        local tw = activeTweens[i]
+        local dur = tw.dur
+        local p = dur > 0 and (now - tw.start) / dur or 1
+        if p >= 1 then
+            RemoveTweenAt(i)
+            local owner, to, apply, done = tw.owner, tw.to, tw.apply, tw.done
+            SpareTween(tw)
+            apply(owner, to, 1)
+            if done then done(owner) end
+        else
+            local e = EaseOutCubic(p < 0 and 0 or p)
+            tw.apply(tw.owner, tw.from + (tw.to - tw.from) * e, e)
+            i = i + 1
+        end
+    end
+end
+
+function W.CancelTween(owner, kind, settle)
+    if not owner or tweenCount == 0 then return end
+    local bucket = tweenByKey[kind]
+    local idx = bucket and bucket[owner]
+    if not idx then return end
+    local tw = RemoveTweenAt(idx)
+    local to, apply, done = tw.to, tw.apply, tw.done
+    SpareTween(tw)
+    if settle then
+        apply(owner, to, 1)
+        if done then done(owner) end
+    end
+end
+
+-- apply(owner, value, progress) runs every frame until progress reaches 1, then done(owner). The record returned is
+-- used again once the tween ends: don't keep it.
+function W.Tween(owner, kind, from, to, dur, apply, done)
+    if not owner then return nil end
+    if from == to or not dur or dur <= 0 then
+        W.CancelTween(owner, kind, false)
+        apply(owner, to, 1)
+        if done then done(owner) end
+        return nil
+    end
+    local bucket = tweenByKey[kind]
+    if not bucket then
+        bucket = setmetatable({}, { __mode = "k" })
+        tweenByKey[kind] = bucket
+    end
+    local idx = bucket[owner]
+    local tw
+    if idx then
+        tw = activeTweens[idx]
+    else
+        tweenCount = tweenCount + 1
+        if spareCount > 0 then
+            tw = spareTweens[spareCount]
+            spareTweens[spareCount] = nil
+            spareCount = spareCount - 1
+        else
+            tw = {}
+        end
+        activeTweens[tweenCount] = tw
+        bucket[owner] = tweenCount
+    end
+    tw.kind, tw.owner, tw.from, tw.to = kind, owner, from, to
+    if not tweenDriver then
+        tweenDriver = CreateFrame("Frame")
+        tweenDriver:Hide()
+        tweenDriver:SetScript("OnUpdate", StepTweens)
+    end
+    if not tweenDriverOn then
+        tweenDriverOn = true
+        tweenClock = GetTime()
+        tweenDriver:Show()
+    end
+    tw.start, tw.dur, tw.apply, tw.done = tweenClock, dur, apply, done
+    return tw
+end
+
+-- Whether a tween of this kind is running on owner.
+function W.Tweening(owner, kind)
+    local bucket = tweenCount > 0 and tweenByKey[kind]
+    return bucket and bucket[owner] ~= nil or false
+end
+
+local function ApplyAlpha(frame, alpha) frame:SetAlpha(alpha) end
+
+-- A window or page that has just opened fades in from fromAlpha.
+function W.FadeIn(frame, dur, fromAlpha)
+    if not frame then return end
+    if not (animate and frame:IsVisible()) then
+        W.CancelTween(frame, "fade", false)
+        return frame:SetAlpha(1)
+    end
+    local start = fromAlpha or 0.30
+    frame:SetAlpha(start)
+    W.Tween(frame, "fade", start, 1, dur or 0.12, ApplyAlpha)
+end
+
+-- Glide: a texture-only marker (a tab's underline, a segmented control's active backdrop) moves from where it is to
+-- x along its parent's `point`, y off it, w wide. It glides with animate (and animations on, and the marker on screen,
+-- on the same line as before); otherwise it's put there. Whole units only, so its edges stay crisp; nothing holding
+-- text ever moves this way.
+local function PlaceGlide(bar, x, w)
+    bar.hstGlideX, bar.hstGlideW = x, w
+    local rx, rw = math.floor(x + 0.5), math.max(1, math.floor(w + 0.5))
+    if rx == bar.hstGlideRX and rw == bar.hstGlideRW and bar.hstGlidePlacedY == bar.hstGlideY then return end
+    bar.hstGlideRX, bar.hstGlideRW, bar.hstGlidePlacedY = rx, rw, bar.hstGlideY
+    bar:ClearAllPoints()
+    bar:SetPoint(bar.hstGlidePoint, bar:GetParent(), bar.hstGlidePoint, rx, bar.hstGlideY)
+    bar:SetWidth(rw)
+end
+
+local function GlideStep(bar, p)
+    local fx, fw = bar.hstGlideFX, bar.hstGlideFW
+    PlaceGlide(bar, fx + (bar.hstGlideTX - fx) * p, fw + (bar.hstGlideTW - fw) * p)
+end
+
+function W.Glide(bar, point, x, y, w, glide, dur)
+    local fx, fw = bar.hstGlideX, bar.hstGlideW
+    local sameLine = bar.hstGlidePoint == point and bar.hstGlideY == y
+    bar.hstGlidePoint, bar.hstGlideY = point, y
+    if glide and animate and fx and sameLine and bar:IsVisible()
+        and (math.abs(fx - x) > 0.5 or math.abs(fw - w) > 0.5) then
+        bar.hstGlideFX, bar.hstGlideFW, bar.hstGlideTX, bar.hstGlideTW = fx, fw, x, w
+        W.Tween(bar, "glide", 0, 1, dur or 0.16, GlideStep)
+        return
+    end
+    W.CancelTween(bar, "glide", false)
+    PlaceGlide(bar, x, w)
+end
+
+-- Unroll: a panel that opens (a dropdown, a popover, a folded section) grows from a quarter of its height to all of it
+-- as it fades in, clipping what it holds only while it grows. Nothing in it moves: the bottom edge travels over it.
+local function UnrollStep(frame, p)
+    local from, to = frame.hstUnrollFrom, frame.hstUnrollTo
+    frame:SetHeight(math.max(1, math.floor(from + (to - from) * p + 0.5)))
+    frame:SetAlpha(p < 0.72 and (0.18 + 0.82 * (p / 0.72)) or 1)
+end
+
+local function UnrollDone(frame)
+    frame:SetHeight(frame.hstUnrollTo)
+    frame:SetAlpha(1)
+    if frame.SetClipsChildren then frame:SetClipsChildren(false) end
+end
+
+function W.Unroll(frame, height, dur)
+    if not frame then return end
+    height = height or frame:GetHeight() or 0
+    frame.hstUnrollTo = height
+    if not (animate and frame:IsVisible()) then
+        W.CancelTween(frame, "unroll", false)
+        return UnrollDone(frame)
+    end
+    -- Too short to read as unrolling: it fades in instead.
+    if height <= 24 then
+        frame:SetHeight(height)
+        return W.FadeIn(frame, dur or 0.14, 0.25)
+    end
+    local from = math.max(14, math.floor(height * 0.24))
+    frame.hstUnrollFrom = from
+    if frame.SetClipsChildren then frame:SetClipsChildren(true) end
+    frame:SetHeight(from)
+    frame:SetAlpha(0.18)
+    W.Tween(frame, "unroll", 0, 1, dur or 0.18, UnrollStep, UnrollDone)
+end
+
+-- Gives a frame that may be unrolling a new height: one unrolling goes on to it, any other takes it now.
+function W.UnrollHeight(frame, height)
+    frame.hstUnrollTo = height
+    if not W.Tweening(frame, "unroll") then frame:SetHeight(height) end
+end
+
 function W.Fill(parent, color, layer, sublevel)
     local t = parent:CreateTexture(nil, layer or "BACKGROUND", nil, sublevel)
     t.hstFlat = true
@@ -322,9 +613,16 @@ function W.Header(parent, text)
     return h
 end
 
+-- anchor: a GameTooltip anchor ("ANCHOR_RIGHT" unless given), or "ABOVE" for a row in a list or grid: over its left
+-- end, where it covers neither the row beside it nor anything past the window's edge.
 function W.ShowTooltip(owner, title, text, anchor)
     if not title and not text then return end
-    GameTooltip:SetOwner(owner, anchor or "ANCHOR_RIGHT")
+    if anchor == "ABOVE" then
+        GameTooltip:SetOwner(owner, "ANCHOR_NONE")
+        GameTooltip:SetPoint("BOTTOMLEFT", owner, "TOPLEFT", -6, 2)
+    else
+        GameTooltip:SetOwner(owner, anchor or "ANCHOR_RIGHT")
+    end
     if title then GameTooltip:SetText(title, 1, 1, 1, 1, true) end
     if text and text ~= "" then GameTooltip:AddLine(text, C.body[1], C.body[2], C.body[3], true) end
     GameTooltip:Show()
@@ -368,8 +666,8 @@ local function ScreenHeight()
 end
 
 -- screen: the screen's height, when the caller read it for a pass over many textures.
-local function FitIcon(t, screen)
-    local scale = t:GetEffectiveScale()
+local function FitIcon(t, screen, _, _, scale)
+    scale = scale or t:GetEffectiveScale()
     screen = screen or ScreenHeight()
     if scale == t.fitScale and screen == t.fitScreen then return end
     t.fitScale, t.fitScreen = scale, screen
@@ -401,19 +699,29 @@ function W.FitIcons(frame)
     end
     for t in pairs(icons) do t:Fit(screen) end
 end
+-- Fits again only the icons inside `root` (a window whose scale changed): every other icon kept its scale.
+function W.FitIconsIn(root)
+    local screen = ScreenHeight()
+    for t in pairs(icons) do
+        local p = t.hstParent or t:GetParent()
+        while p and p ~= root do p = p:GetParent() end
+        if p then t:Fit(screen) end
+    end
+end
 -- A pixel-exact texture, fitted again when its parent shows (one OnShow hook per parent) and, with `sized`, when its
 -- parent changes size. Set its fields (hstParent, the frame it was made on: these are never moved to another), then
 -- Fit it.
 local function FitShown(parent)
-    local list, screen = parent.hstIcons, ScreenHeight()
+    local list, screen, scale = parent.hstIcons, ScreenHeight(), parent:GetEffectiveScale()
     -- Only shapes read their parent's size.
     local width, height
     if parent.hstShapes then width, height = parent:GetWidth(), parent:GetHeight() end
-    for i = 1, #list do list[i]:Fit(screen, width, height) end
+    for i = 1, #list do list[i]:Fit(screen, width, height, scale) end
 end
 local function FitSized(parent)
-    local shapes, screen, width, height = parent.hstShapes, ScreenHeight(), parent:GetWidth(), parent:GetHeight()
-    for i = 1, #shapes do shapes[i]:Fit(screen, width, height) end
+    local shapes, screen, scale = parent.hstShapes, ScreenHeight(), parent:GetEffectiveScale()
+    local width, height = parent:GetWidth(), parent:GetHeight()
+    for i = 1, #shapes do shapes[i]:Fit(screen, width, height, scale) end
 end
 -- Has W.FitIcons fit a texture again.
 local function Listed(t) icons[t] = true end
@@ -600,8 +908,8 @@ local INSETS = {
 -- pill, twice the radius for corners, never wider than the frame. Insets are whole pixels too, so shapes inside one
 -- another stay concentric. screen, width and height: the screen's height and the frame's size, when the caller read
 -- them for a pass over many textures.
-local function FitRound(t, screen, width, height)
-    local scale = t:GetEffectiveScale()
+local function FitRound(t, screen, width, height, scale)
+    scale = scale or t:GetEffectiveScale()
     screen = screen or ScreenHeight()
     -- A dot's size is its own.
     if t.size then
@@ -613,13 +921,16 @@ local function FitRound(t, screen, width, height)
     if scale == t.fitScale and screen == t.fitScreen and width == t.fitWidth and height == t.fitHeight then return end
     t.fitScale, t.fitScreen, t.fitWidth, t.fitHeight = scale, screen, width, height
     local px = 768 / screen / scale -- units per screen pixel here
-    local n, x, top, bottom = 0, 0, 0, 0
+    local n
+    local x, top, bottom = 0, 0, 0
     if t.size then
         n = 2 * math.floor(t.size / px / 2 + 0.5)
     else
         x, top, bottom = math.floor(t.insetX / px + 0.5), math.floor(t.insetTop / px + 0.5),
             math.floor(t.insetBottom / px + 0.5)
-        local fit = math.min(math.floor(width / px + 0.5) - 2 * x, math.floor(height / px + 0.5) - top - bottom)
+        -- The width rounds down: a pill's two halves sit at the frame's two ends, and a size rounded up overlaps them
+        -- in the middle of a square frame (a scale button's hover), drawing a line down it where both halves paint.
+        local fit = math.min(math.floor(width / px) - 2 * x, math.floor(height / px + 0.5) - top - bottom)
         -- Corners keep their radius until the frame is laid out (a frame anchored to a hidden one can read 0 wide
         -- when this runs, and isn't always fitted again when it shows), then shrink only to fit a smaller frame.
         local corner = t.radius and 2 * math.floor((t.radius - t.insetX) / px + 0.5)
@@ -893,12 +1204,9 @@ end
 local SWITCH_W, SWITCH_H, KNOB = 34, 18, 12
 local KNOB_OFF, KNOB_ON, SLIDE = 3, SWITCH_W - 3 - KNOB, 0.12
 
-local function SlideKnob(s, elapsed)
-    s.slide = s.slide + elapsed
-    local t = math.min(1, s.slide / SLIDE)
-    t = 1 - (1 - t) * (1 - t)
-    s.knob:SetPoint("LEFT", s.from + (s.to - s.from) * t, 0)
-    if t >= 1 then s:SetScript("OnUpdate", nil) end
+local function SlideKnob(s, x)
+    s.knobX = x
+    s.knob:SetPoint("LEFT", x, 0)
 end
 
 function W.Switch(parent)
@@ -916,9 +1224,9 @@ function W.Switch(parent)
         self.SetTrack(on and C.trackOn or C.trackOff)
         W.Paint(self.knob, on and C.knobOn or C.knob)
     end
-    -- Only what changed is set: every settings change refreshes the page. animate slides the knob there, except the
+    -- Only what changed is set: every settings change refreshes the page. slide moves the knob there, except the
     -- first time (the switch is drawn off until then).
-    function s:SetOn(on, animate)
+    function s:SetOn(on, slide)
         on = on and true or false
         if on == self.on then return end
         local first = self.on == nil
@@ -926,15 +1234,9 @@ function W.Switch(parent)
         if first and not on then return end
         self:Paint()
         local x = on and KNOB_ON or KNOB_OFF
-        if animate and not first and self:IsVisible() then
-            local point = self.knob.slideX
-            self.from, self.to, self.slide = point or (on and KNOB_OFF or KNOB_ON), x, 0
-            self:SetScript("OnUpdate", SlideKnob)
-        else
-            self:SetScript("OnUpdate", nil)
-            self.knob:SetPoint("LEFT", x, 0)
-        end
-        self.knob.slideX = x
+        -- From where the knob is: a switch flipped again mid-slide turns back from there.
+        W.Tween(self, "knob", self.knobX or (on and KNOB_OFF or KNOB_ON), x,
+            (slide and animate and not first and self:IsVisible()) and SLIDE or 0, SlideKnob)
     end
     function s:SetLit(lit) self.lit = lit; self:Paint() end
     function s:SetDisabledLook(off)
@@ -966,21 +1268,23 @@ end
 -- Setting rows. A row has its label at the left and its control at the right;
 -- pointing at it shows its description in a tooltip. row:Layout(width) places
 -- them for that width and returns the row's height; row:SetDisabled(off) dims it.
+-- Inside 2-column sections (c.inGrid = true), labels stay single-line with
+-- clean ellipsis and surface the full label + description in the hover tooltip.
 ---------------------------------------------------------------------------
-local HEAD, ROW_PAD = 30, 4
+local HEAD, ROW_PAD = 34, 3
+W.CONTROL_H = 28
 
--- How wide a row's control is.
+-- How wide a row's control is (adapts seamlessly to both 2-column cells and full-width rows).
 function W.ControlWidth(width)
-    return math.max(140, math.min(280, math.floor(width * 0.46)))
+    if width < 460 then
+        return math.max(128, math.min(196, math.floor(width * 0.48)))
+    end
+    return math.max(150, math.min(260, math.floor(width * 0.44)))
 end
 
 local function NewRow(parent, kind)
     local c = CreateFrame(kind or "Frame", nil, parent)
     c.label = W.Text(c, "GameFontHighlight", C.text)
-    c.divider = W.Fill(c, C.divider, "BORDER")
-    c.divider:SetPoint("TOPLEFT", 0, 0)
-    c.divider:SetPoint("TOPRIGHT", 0, 0)
-    W.Line(c.divider)
     return c
 end
 
@@ -988,22 +1292,30 @@ end
 local function PlaceText(c, width, control, head)
     head = head or HEAD
     local label = c.label
-    label:SetWidth(math.max(40, width - control - 16))
+    local leftPad = c.inGrid and 12 or 2
+    local rightPad = c.inGrid and 12 or 2
+    local maxW = math.max(40, width - control - leftPad - rightPad - 10)
+    label:SetWidth(maxW)
+    local wrap = not c.inGrid
+    if label.hstWrap ~= wrap then label.hstWrap = wrap; label:SetWordWrap(wrap) end
     label:ClearAllPoints()
     local labelHeight = label:GetStringHeight()
-    if labelHeight > head - 10 then head = labelHeight + 12 end
-    label:SetPoint("TOPLEFT", 2, -ROW_PAD - (head - labelHeight) / 2)
+    if not c.inGrid and labelHeight > head - 10 then head = labelHeight + 12 end
+    label:SetPoint("TOPLEFT", leftPad, -ROW_PAD - (head - labelHeight) / 2)
     return head + ROW_PAD * 2, head
 end
 
--- The row's description in a tooltip above it, under the setting's name; nothing for a row without one.
+-- The row's description (or full label when truncated in a 2-col cell) in a tooltip above it.
 local function ShowTip(c)
     local text = c.descText
-    if not text or text == "" then return end
+    local truncated = c.label and c.label.IsTruncated and c.label:IsTruncated()
+    if (not text or text == "") and not truncated then return end
     GameTooltip:SetOwner(c, "ANCHOR_NONE")
     GameTooltip:SetPoint("BOTTOMLEFT", c, "TOPLEFT", -6, 2)
     GameTooltip:SetText(c.labelText or "", 1, 1, 1, 1, true)
-    GameTooltip:AddLine(text, C.body[1], C.body[2], C.body[3], true)
+    if text and text ~= "" then
+        GameTooltip:AddLine(text, C.body[1], C.body[2], C.body[3], true)
+    end
     GameTooltip:Show()
 end
 
@@ -1029,9 +1341,11 @@ local function Tipped(c)
 end
 
 -- A row that is one big button: hovering lights it, clicking it does what its control does.
-local ROW_HOVER = { x = -6 }
+-- The light is the row's own width: rows now sit against the card's rim, so one any wider would draw over it,
+-- and in two columns over the divider into the row beside it.
+local ROW_HOVER = { x = 0 }
 local function Clickable(c)
-    c.hover = W.Tint(c, C.hover, { radius = 6, x = -6 }, ROW_HOVER)
+    c.hover = W.Tint(c, C.hover, { radius = 6 }, ROW_HOVER)
     c:SetMotionScriptsWhileDisabled(true)
     c:SetScript("OnEnter", function(self)
         ShowTip(self)
@@ -1053,9 +1367,10 @@ end
 -- A row that leads somewhere else, with an arrow at its right; the whole row is the button (c.onClick).
 function W.LinkRow(parent)
     local c = NewRow(parent, "Button")
+    c.gridCell = true
     Clickable(c)
     c.arrow = W.Chevron(c, 14, C.header)
-    c.arrow:SetPoint("TOPRIGHT", -4, -ROW_PAD - (HEAD - 14) / 2)
+    c.arrow:SetPoint("TOPRIGHT", -12, -ROW_PAD - (HEAD - 14) / 2)
     c:HookScript("OnEnter", function(self) W.Paint(self.arrow, C.accent) end)
     c:HookScript("OnLeave", function(self) W.Paint(self.arrow, C.header) end)
     c:SetScript("OnClick", function(self)
@@ -1070,10 +1385,11 @@ end
 -- A switch row; the whole row toggles it.
 function W.ToggleRow(parent)
     local c = NewRow(parent, "Button")
+    c.gridCell = true
     c.off = false
     Clickable(c)
     c.switch = W.Switch(c)
-    c.switch:SetPoint("TOPRIGHT", -2, -ROW_PAD - (HEAD - SWITCH_H) / 2)
+    c.switch:SetPoint("TOPRIGHT", -12, -ROW_PAD - (HEAD - SWITCH_H) / 2)
     local function toggle(value)
         if c.onToggle then c.onToggle(value) end
     end
@@ -1102,14 +1418,14 @@ end
 -- A small field showing a value; typing a new one and pressing Enter sets it (parse returns it, or nil).
 local function ValueBox(parent, width)
     local e = CreateFrame("EditBox", nil, parent)
-    e:SetSize(width, 20)
+    e:SetSize(width, 22)
     e:SetFontObject("GameFontHighlightSmall")
     e:SetJustifyH("CENTER")
     e:SetTextInsets(6, 6, 0, 0)
     e:SetAutoFocus(false)
-    e.SetBorderColor = W.Outline(e, nil, C.border, C.field)
+    e.SetBorderColor = W.Outline(e, 4, C.inputRim, C.field)
     e:SetScript("OnEditFocusGained", function(self) self.SetBorderColor(C.accent); self:HighlightText() end)
-    e:SetScript("OnEditFocusLost", function(self) self.SetBorderColor(C.border); self:SetText(self.shown or "") end)
+    e:SetScript("OnEditFocusLost", function(self) self.SetBorderColor(C.inputRim); self:SetText(self.shown or "") end)
     e:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
     e:SetScript("OnEnterPressed", function(self)
         local text = self:GetText()
@@ -1129,7 +1445,7 @@ end
 -- steppers move it a step. Values snap to steps. s:SetRange(low, high, step), s:SetValue(value) (which doesn't call
 -- back), s.onChange(value) for each new value picked, s:SetDisabledLook(off).
 ---------------------------------------------------------------------------
-local THUMB, RAIL, STEPPER_W = 12, 4, 14
+local THUMB, RAIL, STEPPER_W = 12, 3, 12
 
 local function SnapValue(s, value)
     local steps = math.floor((value - s.low) / s.step + 0.5)
@@ -1225,7 +1541,7 @@ function W.Slider(parent)
     s.halo = W.Dot(s.knob, THUMB + 8, C.halo, nil, "BACKGROUND")
     s.halo:SetPoint("CENTER")
     s.halo:Hide()
-    W.Dot(s.knob, THUMB, C.knobOn):SetPoint("CENTER")
+    W.Dot(s.knob, THUMB, C.thumbOn):SetPoint("CENTER")
     track:SetScript("OnSizeChanged", function() s.thumbX = nil; PlaceThumb(s) end)
     track:SetScript("OnEnter", function() s.lit = true; PaintSlider(s) end)
     track:SetScript("OnLeave", function() s.lit = nil; PaintSlider(s) end)
@@ -1261,12 +1577,13 @@ function W.Slider(parent)
 end
 
 -- A slider with a box showing (and taking) the exact value.
-local VALUE_W = 50
+local VALUE_W = 46
 function W.SliderRow(parent)
     local c = NewRow(parent)
+    c.gridCell = true
     Tipped(c)
     c.value = ValueBox(c, VALUE_W)
-    c.value:SetPoint("TOPRIGHT", -2, -ROW_PAD - (HEAD - 20) / 2)
+    c.value:SetPoint("TOPRIGHT", -12, -ROW_PAD - (HEAD - 22) / 2)
     c.value.onCommit = function(text) if c.onText then c.onText(text) end end
     c.slider = W.Slider(c)
     c.slider:SetPoint("RIGHT", c.value, "LEFT", -6, 0)
@@ -1298,7 +1615,7 @@ end
 -- optionally, fontFor(key), a font file to show that entry in. A source that picks several has isChosen(key) instead
 -- of getValue(): its menu stays open, and onSelect(key) turns an entry on or off.
 ---------------------------------------------------------------------------
-local SELECT_H, MENU_ROW, MENU_ROWS, MENU_PAD, MENU_RADIUS = 24, 20, 14, 4, 7
+local SELECT_H, MENU_ROW, MENU_ROWS, MENU_PAD, MENU_RADIUS = W.CONTROL_H, 24, 14, 4, 6
 local menu
 
 local function PaintSelect(s)
@@ -1306,7 +1623,7 @@ local function PaintSelect(s)
     -- A select can have a look of its own (source.look: rim, fill, lit, open, chevron), for a window where the
     -- settings window's quiet field would be lost among other parts.
     local look = s.source.look
-    s.SetRim(s.off and C.border or (open or s.lit) and C.accent or look and look.rim or C.border)
+    s.SetRim(s.off and C.border or (open or s.lit) and C.accent or look and look.rim or C.inputRim)
     if look then s.SetFill(s.off and C.field or open and look.open or s.lit and look.lit or look.fill) end
     W.Paint(s.label, s.off and C.disabled or C.bright)
     W.Paint(s.chevron, s.off and C.disabled or (open or s.lit) and C.accent or look and look.chevron or C.header)
@@ -1427,6 +1744,7 @@ local function CreateMenu()
     end)
     menu:SetScript("OnShow", function(self) self:RegisterEvent("GLOBAL_MOUSE_DOWN") end)
     menu:SetScript("OnHide", function(self)
+        W.CancelTween(self, "unroll", true)
         self:UnregisterEvent("GLOBAL_MOUSE_DOWN")
         local owner = self.owner
         if owner then PaintSelect(owner) end
@@ -1461,6 +1779,7 @@ local function OpenMenu(s)
     menu:Raise()
     FillMenu()
     PaintSelect(s)
+    W.Unroll(menu, height, 0.16)
 end
 
 function W.Select(parent, source)
@@ -1468,7 +1787,10 @@ function W.Select(parent, source)
     s.source = source
     s:SetHeight(SELECT_H)
     local look = source.look
-    s.SetRim, s.SetFill = W.Outline(s, nil, look and look.rim or C.border, look and look.fill or C.field)
+    -- Shaped as a text field is (K.Input, W.PillInput): 5-unit corners in a round theme, square in a square one.
+    local box = W.Box(s, look and look.fill or C.field, look and look.rim or C.inputRim, { radius = 5 })
+    s.SetRim = function(color) box:SetRim(color) end
+    s.SetFill = function(color) box:SetFill(color) end
     s.label = W.Text(s, "GameFontHighlight", C.bright)
     s.label:SetPoint("LEFT", 12, 0)
     s.label:SetPoint("RIGHT", -28, 0)
@@ -1499,10 +1821,11 @@ end
 -- A select row. Its source is the row: set getEntries, getValue, onSelect and fontFor on it (see W.Select).
 function W.DropdownRow(parent)
     local c = NewRow(parent)
+    c.gridCell = true
     c.off = false
     Tipped(c)
     c.dropdown = W.Select(c, c)
-    c.dropdown:SetPoint("TOPRIGHT", -2, -ROW_PAD - (HEAD - SELECT_H) / 2)
+    c.dropdown:SetPoint("TOPRIGHT", -12, -ROW_PAD - (HEAD - SELECT_H) / 2)
     function c:Layout(width)
         local control = W.ControlWidth(width)
         self.dropdown:SetWidth(control)
@@ -1534,10 +1857,11 @@ end
 -- A color swatch over a checkerboard (so opacity shows); the whole row opens Blizzard's color picker.
 function W.ColorRow(parent)
     local c = NewRow(parent, "Button")
+    c.gridCell = true
     Clickable(c)
     c.swatch = CreateFrame("Frame", nil, c)
-    c.swatch:SetSize(38, 18)
-    c.swatch:SetPoint("TOPRIGHT", -2, -ROW_PAD - (HEAD - 18) / 2)
+    c.swatch:SetSize(38, 20)
+    c.swatch:SetPoint("TOPRIGHT", -12, -ROW_PAD - (HEAD - 20) / 2)
     W.Fill(c.swatch, { 0.5, 0.5, 0.5, 1 }):SetAllPoints()
     for i = 0, 3 do
         local square = W.Fill(c.swatch, { 0.85, 0.85, 0.85, 1 }, "BACKGROUND", 1)
@@ -1594,57 +1918,33 @@ function W.ColorRow(parent)
     return c
 end
 
--- A text field. Enter applies, Escape reverts; unsaved edits light the border. A full row has the field under the
--- label, across the row. Given onEdit, the row is live: onEdit(text) gets each change as it's typed or pasted, and the
--- field takes text of any length.
-function W.InputRow(parent, full, onEdit)
-    local c = NewRow(parent)
-    Tipped(c)
-    local e = CreateFrame("EditBox", nil, c)
-    e:SetHeight(22)
-    e:SetFontObject("ChatFontNormal")
-    e:SetTextInsets(11, 11, 0, 0)
-    e:SetAutoFocus(false)
-    e.SetBorderColor = W.Outline(e, nil, C.border, C.field)
-    local function dirty() return e:GetText() ~= (c.saved or "") end
-    local function paint() e.SetBorderColor((e:HasFocus() or dirty()) and C.accent or C.border) end
-    e:SetScript("OnEditFocusGained", paint)
-    e:SetScript("OnEditFocusLost", paint)
-    if onEdit then
-        c.live = true
-        e:SetMaxLetters(0)
-        e:SetScript("OnTextChanged", function(self, userInput)
-            paint()
-            if userInput then onEdit(self:GetText()) end
-        end)
-    else
-        e:SetScript("OnTextChanged", paint)
+-- What W.InputRow and W.TextAreaRow share: row.hstEdit is the edit box (its .hstRow the row), row.hstRim sets the
+-- border's color. The border lights while the box has the focus or holds an unsaved edit.
+do
+    local function EditDirty(c) return c.hstEdit:GetText() ~= (c.saved or "") end
+    local function EditPaint(c) c.hstRim((c.hstEdit:HasFocus() or EditDirty(c)) and C.accent or C.inputRim) end
+    local function EditFocus(e) EditPaint(e.hstRow) end
+    local function EditChanged(e, userInput)
+        local c = e.hstRow
+        EditPaint(c)
+        if userInput and c.hstOnEdit then c.hstOnEdit(e:GetText()) end
     end
-    e:SetScript("OnEscapePressed", function(self) self:SetText(c.saved or ""); self:ClearFocus() end)
-    e:SetScript("OnEnterPressed", function(self)
-        self:ClearFocus()
-        if c.onCommit then c.onCommit(self:GetText()) end
-    end)
-    function c:Layout(width)
-        e:ClearAllPoints()
-        if not full then
-            local control = W.ControlWidth(width)
-            e:SetWidth(control)
-            e:SetPoint("TOPRIGHT", -2, -ROW_PAD - (HEAD - 22) / 2)
-            return (PlaceText(self, width, control))
-        end
-        -- The label alone on the first line, the field under it.
-        local _, head = PlaceText(self, width, 0, 22)
-        e:SetPoint("TOPLEFT", 0, -ROW_PAD - head)
-        e:SetPoint("TOPRIGHT", -2, -ROW_PAD - head)
-        return ROW_PAD * 2 + head + 26
+    local function EditEscape(e)
+        e:SetText(e.hstRow.saved or "")
+        e:ClearFocus()
     end
-    function c:SetValue(text, off)
-        -- An unsaved edit stays (its border lit) until Enter or Escape, unless the setting itself changed meanwhile. A
-        -- live row's edits are already saved, so it only follows changes made elsewhere (emptied once used).
-        local saved = text or ""
+    local function EditEnter(e)
+        if e.hstMultiline and IsShiftKeyDown() then return e:Insert("\n") end
+        e:ClearFocus()
+        local c = e.hstRow
+        if c.onCommit then c.onCommit(e:GetText()) end
+    end
+    -- An unsaved edit stays (its border lit) until Enter or Escape, unless the setting itself changed meanwhile. A live
+    -- row's edits are already saved, so it only follows changes made elsewhere (emptied once used).
+    local function EditSetValue(self, text, off)
+        local e, saved = self.hstEdit, text or ""
         local kept
-        if self.live then kept = e:GetText() == saved else kept = e:HasFocus() or (saved == self.saved and dirty()) end
+        if self.live then kept = e:GetText() == saved else kept = e:HasFocus() or (saved == self.saved and EditDirty(self)) end
         self.saved = saved
         if not kept then e:SetText(saved) end
         off = off and true or false
@@ -1654,101 +1954,108 @@ function W.InputRow(parent, full, onEdit)
             self.off = off
             DimLabel(self, off)
         end
-        paint()
+        EditPaint(self)
     end
-    return c
-end
+    -- Enter applies (Shift+Enter starts a new line when multiline), Escape reverts; onEdit makes the row live.
+    local function WireEdit(c, e, rim, onEdit, multiline)
+        c.hstEdit, c.hstRim, c.hstOnEdit, e.hstRow, e.hstMultiline = e, rim, onEdit, c, multiline
+        if onEdit then c.live = true end
+        e:SetScript("OnEditFocusGained", EditFocus)
+        e:SetScript("OnEditFocusLost", EditFocus)
+        e:SetScript("OnTextChanged", EditChanged)
+        e:SetScript("OnEscapePressed", EditEscape)
+        e:SetScript("OnEnterPressed", EditEnter)
+        c.SetValue = EditSetValue
+    end
 
--- A text box `lines` lines tall (3 unless given) for long text, such as word lists: the label above it, the text
--- wrapping inside it and scrolling past that. Enter applies, Shift+Enter starts a new line, Escape reverts; unsaved
--- edits light the border. It takes text of any length. Given onEdit, the box is live, as W.InputRow's is.
-function W.TextAreaRow(parent, lines, onEdit)
-    local c = NewRow(parent)
-    Tipped(c)
-    local box = CreateFrame("Frame", nil, c)
-    box.SetBorderColor = W.Outline(box, 7, C.border, C.field)
-    local area = W.ScrollArea(box)
-    area:SetPoint("TOPLEFT", 11, -5)
-    area:SetPoint("BOTTOMRIGHT", -14, 5)
-    area:EnableMouseWheel(false)
-    local e = CreateFrame("EditBox", nil, area.child)
-    e:SetPoint("TOPLEFT")
-    e:SetPoint("TOPRIGHT")
-    e:SetMultiLine(true)
-    e:SetMaxLetters(0)
-    e:SetFontObject("ChatFontNormal")
-    e:SetAutoFocus(false)
-    local _, size = e:GetFont()
-    local line = math.floor((size or 14) + 2.5)
-    box:SetHeight((lines or 3) * line + 10)
-    local function dirty() return e:GetText() ~= (c.saved or "") end
-    local function paint() box.SetBorderColor((e:HasFocus() or dirty()) and C.accent or C.border) end
-    -- Keeps the cursor in view as it moves or the text grows.
-    local function follow()
-        if not (e:HasFocus() and c.cursorY) then return end
-        local top, view, scroll = -c.cursorY, area:GetHeight(), area:GetVerticalScroll()
-        if top < scroll then area:ScrollTo(top)
-        elseif top + c.cursorH > scroll + view then area:ScrollTo(top + c.cursorH - view) end
-    end
-    e:SetScript("OnCursorChanged", function(_, _, y, _, h) c.cursorY, c.cursorH = y, h; follow() end)
-    e:SetScript("OnSizeChanged", function(_, _, height)
-        area:SetContentHeight(height)
-        -- The wheel scrolls the page around the box unless the box has text to scroll.
-        area:EnableMouseWheel(area:GetVerticalScrollRange() > 0.5)
-        follow()
-    end)
-    area:SetScript("OnMouseWheel", function(self, delta) self:ScrollTo(self:GetVerticalScroll() - delta * line * 2) end)
-    e:SetScript("OnEditFocusGained", paint)
-    e:SetScript("OnEditFocusLost", paint)
-    if onEdit then
-        c.live = true
-        e:SetScript("OnTextChanged", function(self, userInput)
-            paint()
-            if userInput then onEdit(self:GetText()) end
-        end)
-    else
-        e:SetScript("OnTextChanged", paint)
-    end
-    e:SetScript("OnEscapePressed", function(self) self:SetText(c.saved or ""); self:ClearFocus() end)
-    e:SetScript("OnEnterPressed", function(self)
-        if IsShiftKeyDown() then return self:Insert("\n") end
-        self:ClearFocus()
-        if c.onCommit then c.onCommit(self:GetText()) end
-    end)
-    -- Clicking the box under the text puts the cursor at its end.
-    box:EnableMouse(true)
-    box:SetScript("OnMouseDown", function()
-        if c.off then return end
-        e:SetFocus()
-        e:SetCursorPosition(#e:GetText())
-    end)
-    function c:Layout(width)
-        -- The label alone on the first line, the box under it.
-        local _, head = PlaceText(self, width, 0, 22)
-        local tall = box:GetHeight()
-        box:ClearAllPoints()
-        box:SetPoint("TOPLEFT", 0, -ROW_PAD - head)
-        box:SetPoint("TOPRIGHT", -2, -ROW_PAD - head)
-        return ROW_PAD * 2 + head + tall + 4
-    end
-    function c:SetValue(text, off)
-        -- An unsaved edit stays (its border lit) until Enter or Escape, unless the setting itself changed meanwhile. A
-        -- live box's edits are already saved, so it only follows changes made elsewhere.
-        local saved = text or ""
-        local kept
-        if self.live then kept = e:GetText() == saved else kept = e:HasFocus() or (saved == self.saved and dirty()) end
-        self.saved = saved
-        if not kept then e:SetText(saved) end
-        off = off and true or false
-        if off ~= self.off then
-            e:SetEnabled(not off)
-            W.Paint(e, off and C.disabled or C.bright)
-            self.off = off
-            DimLabel(self, off)
+    -- A text field. Enter applies, Escape reverts; unsaved edits light the border. A full row has the field under the
+    -- label, across the row. Given onEdit, the row is live: onEdit(text) gets each change as it's typed or pasted, and the
+    -- field takes text of any length.
+    function W.InputRow(parent, full, onEdit)
+        local c = NewRow(parent)
+        if not full then c.gridCell = true end
+        Tipped(c)
+        local e = CreateFrame("EditBox", nil, c)
+        e:SetHeight(24)
+        e:SetFontObject("ChatFontNormal")
+        e:SetTextInsets(10, 10, 0, 0)
+        e:SetAutoFocus(false)
+        e.SetBorderColor = W.Outline(e, 5, C.inputRim, C.field)
+        WireEdit(c, e, e.SetBorderColor, onEdit)
+        if onEdit then e:SetMaxLetters(0) end
+        function c:Layout(width)
+            e:ClearAllPoints()
+            if not full then
+                local control = W.ControlWidth(width)
+                e:SetWidth(control)
+                e:SetPoint("TOPRIGHT", -12, -ROW_PAD - (HEAD - 24) / 2)
+                return (PlaceText(self, width, control))
+            end
+            -- The label alone on the first line, the field under it.
+            local _, head = PlaceText(self, width, 0, 22)
+            e:SetPoint("TOPLEFT", 12, -ROW_PAD - head)
+            e:SetPoint("TOPRIGHT", -12, -ROW_PAD - head)
+            return ROW_PAD * 2 + head + 28
         end
-        paint()
+        return c
     end
-    return c
+
+    -- A text box `lines` lines tall (3 unless given) for long text, such as word lists: the label above it, the text
+    -- wrapping inside it and scrolling past that. Enter applies, Shift+Enter starts a new line, Escape reverts; unsaved
+    -- edits light the border. It takes text of any length. Given onEdit, the box is live, as W.InputRow's is.
+    function W.TextAreaRow(parent, lines, onEdit)
+        local c = NewRow(parent)
+        Tipped(c)
+        local box = CreateFrame("Frame", nil, c)
+        box.SetBorderColor = W.Outline(box, 7, C.inputRim, C.field)
+        local area = W.ScrollArea(box)
+        area:SetPoint("TOPLEFT", 11, -5)
+        area:SetPoint("BOTTOMRIGHT", -14, 5)
+        area:EnableMouseWheel(false)
+        local e = CreateFrame("EditBox", nil, area.child)
+        e:SetPoint("TOPLEFT")
+        e:SetPoint("TOPRIGHT")
+        e:SetMultiLine(true)
+        e:SetMaxLetters(0)
+        e:SetFontObject("ChatFontNormal")
+        e:SetAutoFocus(false)
+        local _, size = e:GetFont()
+        local line = math.floor((size or 14) + 2.5)
+        box:SetHeight((lines or 3) * line + 10)
+        -- Keeps the cursor in view as it moves or the text grows.
+        local function follow()
+            if not (e:HasFocus() and c.cursorY) then return end
+            local top, view, scroll = -c.cursorY, area:GetHeight(), area:GetVerticalScroll()
+            if top < scroll then area:ScrollTo(top)
+            elseif top + c.cursorH > scroll + view then area:ScrollTo(top + c.cursorH - view) end
+        end
+        e:SetScript("OnCursorChanged", function(_, _, y, _, h) c.cursorY, c.cursorH = y, h; follow() end)
+        e:SetScript("OnSizeChanged", function(_, _, height)
+            area:SetContentHeight(height)
+            -- The wheel scrolls the page around the box unless the box has text to scroll.
+            area:EnableMouseWheel(area:GetVerticalScrollRange() > 0.5)
+            follow()
+        end)
+        area:SetScript("OnMouseWheel", function(self, delta) self:ScrollTo(self:GetVerticalScroll() - delta * line * 2) end)
+        WireEdit(c, e, box.SetBorderColor, onEdit, true)
+        -- Clicking the box under the text puts the cursor at its end.
+        box:EnableMouse(true)
+        box:SetScript("OnMouseDown", function()
+            if c.off then return end
+            e:SetFocus()
+            e:SetCursorPosition(#e:GetText())
+        end)
+        function c:Layout(width)
+            -- The label alone on the first line, the box under it.
+            local _, head = PlaceText(self, width, 0, 22)
+            local tall = box:GetHeight()
+            box:ClearAllPoints()
+            box:SetPoint("TOPLEFT", 0, -ROW_PAD - head)
+            box:SetPoint("TOPRIGHT", -2, -ROW_PAD - head)
+            return ROW_PAD * 2 + head + tall + 4
+        end
+        return c
+    end
 end
 
 -- A filled button's text is set again a frame after it's made (see W.Button): one timer does it for every button made
@@ -1766,20 +2073,30 @@ local function Relabel()
 end
 
 -- A flat button; "primary" ones are filled with the accent color. In `colors` (W.C unless given, W.INGAME in windows
--- shown in play).
-function W.Button(parent, text, style, colors)
+-- shown in play). artPath: a W.PixelIcon before its text, in the text's color.
+local BUTTON_ICON = 14
+function W.Button(parent, text, style, colors, artPath)
     local C = colors or C
     local primary = style == "primary"
     local b = CreateFrame("Button", nil, parent)
-    b:SetHeight(26)
-    -- A pill; pointing at it lights its fill (the hover tint laid over it) and its rim.
-    local fill = primary and C.trackOn or C.pane
-    local lit = primary and C.primaryLit or C.buttonLit
-    b.SetBorderColor, b.SetFill = W.Outline(b, nil, primary and C.accent or C.line, fill)
-    local color = primary and C.onAccent or C.text
+    b:SetHeight(W.CONTROL_H)
+    -- Tactile button with crisp resting rim and luminance-aware primary ink.
+    local fill = primary and C.primaryFill or C.pane
+    local lit = primary and C.primaryFillLit or C.buttonLit
+    local restRim = primary and C.accent or C.btnRim or C.line
+    b.SetBorderColor, b.SetFill = W.Outline(b, 5, restRim, fill)
+    local color = primary and C.onPrimary or C.text
+    -- Where the text starts: past the icon, when there is one.
+    local left = 12
+    if artPath then
+        b.icon = W.PixelIcon(b, artPath, BUTTON_ICON, color)
+        b.icon:SetPoint("LEFT", 12, 0)
+        left = 12 + BUTTON_ICON + 6
+    end
     b.label = W.Text(b, "GameFontNormal", color, "CENTER")
-    b.label:SetPoint("LEFT", 12, 0)
+    b.label:SetPoint("LEFT", left, 0)
     b.label:SetPoint("RIGHT", -12, 0)
+    b.label:SetWordWrap(false)
     -- Dark text on the accent fill: without the font's shadow (or an outline another addon gives it), which would smear it.
     if primary then
         local file, size
@@ -1798,44 +2115,58 @@ function W.Button(parent, text, style, colors)
         end
     end
     b:SetMotionScriptsWhileDisabled(true)
+    -- The label and the icon take the same color.
+    local function ink(self, c)
+        W.Paint(self.label, c)
+        if self.icon then W.Paint(self.icon, c) end
+    end
     b:SetScript("OnEnter", function(self)
         if self:IsEnabled() then
             self.SetFill(lit); self.SetBorderColor(primary and C.bright or C.accent)
-            if not primary then W.Paint(self.label, C.bright) end
+            if not primary then ink(self, C.bright) end
         end
         W.ShowTooltip(self, self.tipTitle, self.tipText)
     end)
     b:SetScript("OnLeave", function(self)
-        self.SetFill(fill); self.SetBorderColor(primary and C.accent or C.line)
-        W.Paint(self.label, self:IsEnabled() and color or C.disabled)
+        self.SetFill(fill); self.SetBorderColor(restRim)
+        ink(self, self:IsEnabled() and color or C.disabled)
         W.HideTooltip(self)
     end)
-    b:SetScript("OnMouseDown", function(self) if self:IsEnabled() then self.label:SetPoint("LEFT", 13, -1) end end)
-    b:SetScript("OnMouseUp", function(self) self.label:SetPoint("LEFT", 12, 0) end)
+    b:SetScript("OnMouseDown", function(self) if self:IsEnabled() then self.label:SetPoint("LEFT", left + 1, -1) end end)
+    b:SetScript("OnMouseUp", function(self) self.label:SetPoint("LEFT", left, 0) end)
     function b:SetDisabled(disabled)
         self:SetEnabled(not disabled)
         self:SetAlpha(disabled and 0.6 or 1)
-        W.Paint(self.label, disabled and C.disabled or color)
+        ink(self, disabled and C.disabled or color)
     end
-    -- Fits the button to its text.
+    -- Fits the button to its text (and icon).
     -- Unbounded: the label is pinned to the button's sides, so its plain string width depends on the button's
     -- current width (and whether it's laid out yet).
     function b:Fit(least)
         local label = self.label
         local width = label.GetUnboundedStringWidth and label:GetUnboundedStringWidth() or label:GetStringWidth()
-        self:SetWidth(math.max(least or 90, math.floor(width + 30)))
+        self:SetWidth(math.max(least or 90, math.floor(width + 30 + left - 12)))
     end
     return b
 end
 
--- A titled panel that settings rows sit in; the settings window lays it out (LayoutCard in Panel.lua).
+-- A settings section container. When given a title, renders a crisp uppercase section header ABOVE a rounded dark
+-- body container (`card.body`) that owns pooled alternating band stripes and 1px vertical center dividers.
+-- Without a title (live preview dock, off-overlay, loose controls), wraps the frame directly as a clean matte card.
 function W.Card(parent, title)
     local card = CreateFrame("Frame", nil, parent)
-    card.box = W.Box(card, C.card, C.border)
     if title and title ~= "" then
-        card.title = W.Text(card, "GameFontNormal", C.title)
-        card.title:SetPoint("TOPLEFT", 14, -12)
-        card.title:SetText(title)
+        card.title = W.Text(card, "GameFontNormalSmall", C.header)
+        card.title:SetPoint("TOPLEFT", 2, -2)
+        card.title:SetText(string.upper(title))
+        local body = CreateFrame("Frame", nil, card)
+        body:SetPoint("TOPLEFT", 0, -22)
+        body:SetPoint("BOTTOMRIGHT", 0, 0)
+        card.body = body
+        card.box = W.Box(body, C.card, C.border)
+    else
+        card.body = card
+        card.box = W.Box(card, C.card, C.border)
     end
     return card
 end
@@ -2145,6 +2476,42 @@ function W.Slot(parent, texture, size)
     return slot
 end
 
+-- W.BagPreview(frame, items) -> v, built: a "Backpack" panel (v.bag) of items, six to a row, kept on the preview frame
+-- (frame.hstBag). items: { iconName } entries ("INV_Potion_51", without the path), {} for an empty slot; v.icons[i]
+-- is item i's icon. built is true the first time, for the caller to finish building v.
+function W.BagPreview(frame, items)
+    local v = frame.hstBag
+    if v then return v, false end
+    v = { icons = {} }
+    frame.hstBag = v
+    local bag = W.Panel(frame, 160, 68)
+    v.bag = bag
+    local title = W.Text(bag, "GameFontNormalSmall")
+    title:SetPoint("TOPLEFT", 8, -6)
+    title:SetText("Backpack")
+    for i, item in ipairs(items) do
+        local slot = W.Slot(bag, item[1] and "Interface\\Icons\\" .. item[1], 20)
+        slot:SetPoint("TOPLEFT", 13 + (i - 1) % 6 * 23, -20 - math.floor((i - 1) / 6) * 23)
+        v.icons[i] = slot.icon
+    end
+    return v, true
+end
+
+-- W.Speaker(parent, size): a speaker on a dark disc, size units square; badge.waves are its sound waves, to show
+-- while it plays.
+function W.Speaker(parent, size)
+    local badge = CreateFrame("Frame", nil, parent)
+    badge:SetSize(size, size)
+    local disc = W.Icon(badge, "Interface\\CHARACTERFRAME\\TempPortraitAlphaMask", size + 2, "BACKGROUND")
+    disc:SetPoint("CENTER")
+    disc:SetVertexColor(0, 0, 0, 0.85)
+    -- The speaker and its waves are drawn to line up in the same square (as is the game's crossed-out speaker).
+    W.Icon(badge, "Interface\\Common\\VoiceChat-Speaker", size, "ARTWORK"):SetPoint("CENTER")
+    badge.waves = W.Icon(badge, "Interface\\Common\\VoiceChat-On", size, "ARTWORK")
+    badge.waves:SetPoint("CENTER")
+    return badge
+end
+
 -- A red game button; SetLit(true) shows it being clicked for you.
 function W.GameButton(parent, text, width)
     local b = CreateFrame("Frame", nil, parent)
@@ -2215,7 +2582,6 @@ end
 -- Calling it again restarts from 0, so a preview replays each time it is shown. With previews' animation turned off,
 -- it's drawn once, at `still` (default: half way through), the moment that shows it best, and update gets true after
 -- t: what the game itself would move (a cooldown's sweep) stands still too.
-local animate = true
 function W.SetAnimate(on) animate = on end
 -- Every loop's frame runs this one step: where it is, how long it is and what it draws are kept on the frame.
 local function LoopStep(frame, delta)
@@ -2244,4 +2610,918 @@ end
 -- For a W.Loop step: 0 before a, rising to 1 by a + fade, falling back to 0 from b - fade to b.
 function W.Window(t, a, b, fade)
     return math.min(W.Ease(t, a, a + fade), 1 - W.Ease(t, b - fade, b))
+end
+
+---------------------------------------------------------------------------
+-- Standalone window chrome and theme-following controls
+---------------------------------------------------------------------------
+local HEAD_H, HEAD_BTN = 40, 36
+-- The round hover behind a title-bar button: smaller than the button, which keeps its larger target for clicks, so
+-- the hover hugs a 16-unit icon instead of swallowing it.
+local HEAD_DOT = 28
+local SCALE_MIN, SCALE_MAX, SCALE_STEP = 0.6, 1.5, 0.05
+local CLEAR_BG = { 0, 0, 0, 0 }
+local mainScaleListeners = {}
+
+local function ClampScale(s, lo, hi)
+    lo, hi = lo or SCALE_MIN, hi or SCALE_MAX
+    s = math.floor((tonumber(s) or 1) * 20 + 0.5) / 20
+    if s < lo then return lo end
+    if s > hi then return hi end
+    return s
+end
+
+function W.MainScale()
+    local win = ns.HST.db.global.window
+    return ClampScale(win and win.scale or 1)
+end
+
+function W.OnMainScale(fn)
+    mainScaleListeners[#mainScaleListeners + 1] = fn
+end
+
+function W.NotifyMainScale()
+    for i = 1, #mainScaleListeners do
+        mainScaleListeners[i]()
+    end
+end
+
+local function ScaleTextButton(parent, text, font)
+    local b = CreateFrame("Button", nil, parent)
+    b.label = W.Text(b, font or "GameFontNormal", C.header, "CENTER")
+    b.label:SetPoint("CENTER")
+    b.label:SetText(text)
+    b:SetSize(math.max(22, (b.label:GetStringWidth() or 8) + 14), 22)
+    b.SetHover = W.Round(b, nil, 0, "BACKGROUND")
+    b.SetHover(CLEAR_BG)
+    b:SetScript("OnEnter", function(self)
+        self.SetHover(C.hover)
+        W.Paint(self.label, C.bright)
+        W.ShowTooltip(self, self.tipTitle, self.tipText, "ANCHOR_BOTTOM")
+    end)
+    b:SetScript("OnLeave", function(self)
+        self.SetHover(CLEAR_BG)
+        W.Paint(self.label, C.header)
+        W.HideTooltip(self)
+    end)
+    return b
+end
+
+-- Exact titlebar "-  90%  +" scale stepper matching Settings/Panel.lua.
+-- opts: { get(), set(scale), reset(), isCustom(), min, max }
+function W.ScaleControl(parent, rightAnchor, opts)
+    local lo, hi = opts.min or SCALE_MIN, opts.max or SCALE_MAX
+    local larger = ScaleTextButton(parent, "+", "GameFontNormalLarge")
+    larger:SetPoint("RIGHT", rightAnchor, "LEFT", -8, 0)
+    local text = ScaleTextButton(parent, "100%", "GameFontNormalSmall")
+    text:SetWidth(44)
+    text:SetPoint("RIGHT", larger, "LEFT", -2, 0)
+    local smaller = ScaleTextButton(parent, "-", "GameFontNormalLarge")
+    smaller:SetPoint("RIGHT", text, "LEFT", -2, 0)
+
+    local buttons = { larger, text, smaller }
+    local ctrl = { left = smaller, text = text, larger = larger, smaller = smaller }
+    -- A window's own set() often refreshes this as well as the step that called it, so nothing is redrawn twice.
+    local shownPercent, shownTip
+    local function Refresh()
+        local percent = math.floor(ClampScale(opts.get(), lo, hi) * 100 + 0.5)
+        local custom = opts.isCustom and opts.isCustom()
+        local tip = opts.tip or (custom
+            and "Custom scale for this window. Click to follow the main window scale, or scroll to adjust."
+            or "Following main window scale. Click +/- or scroll to override for this window.")
+        if percent == shownPercent and tip == shownTip then return end
+        shownPercent, shownTip = percent, tip
+        text.label:SetText(percent .. "%")
+        for i = 1, 3 do
+            buttons[i].tipTitle, buttons[i].tipText = "Scale", tip
+        end
+    end
+    ctrl.Refresh = Refresh
+
+    local function Step(delta)
+        opts.set(ClampScale(opts.get() + delta * SCALE_STEP, lo, hi))
+        Refresh()
+    end
+    for i = 1, 3 do
+        buttons[i]:EnableMouseWheel(true)
+        buttons[i]:SetScript("OnMouseWheel", function(_, delta) Step(delta) end)
+    end
+    larger:SetScript("OnClick", function() Step(1) end)
+    smaller:SetScript("OnClick", function() Step(-1) end)
+    text:SetScript("OnClick", function()
+        if opts.reset then opts.reset() end
+        Refresh()
+    end)
+    Refresh()
+    return ctrl
+end
+
+local function MakeHeadFrame(parent, hoverColor)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(HEAD_BTN, HEAD_BTN)
+    b.hoverColor = hoverColor
+    b.hover = W.Dot(b, HEAD_DOT, hoverColor)
+    b.hover:SetDrawLayer("BACKGROUND")
+    b.hover:SetPoint("CENTER")
+    b.hover:Hide()
+    return b
+end
+
+local function PaintHeadBtn(b)
+    if b.hoverColor then W.Paint(b.hover, b.hoverColor) end
+    b.hover:SetShown(b.lit == true)
+    if b.icon then W.Paint(b.icon, b.lit and C.bright or C.header) end
+end
+
+function W.HeadButton(parent, artPath, tipTitle, iconSize)
+    local b = MakeHeadFrame(parent, C.hover)
+    b.icon = W.PixelIcon(b, artPath, iconSize or 16, C.header)
+    b.icon:SetPoint("CENTER")
+    b.tipTitle = tipTitle
+    b:SetScript("OnEnter", function(self)
+        self.lit = true
+        PaintHeadBtn(self)
+        if self.tipTitle then W.ShowTooltip(self, self.tipTitle, nil, "ANCHOR_BOTTOM") end
+    end)
+    b:SetScript("OnLeave", function(self)
+        self.lit = false
+        PaintHeadBtn(self)
+        W.HideTooltip(self)
+    end)
+    return b
+end
+
+function W.HeadClose(parent)
+    local b = MakeHeadFrame(parent, C.closeHover)
+    b.icon = W.CloseIcon(b, 12, C.header)
+    b:SetScript("OnEnter", function(self) self.lit = true; PaintHeadBtn(self) end)
+    b:SetScript("OnLeave", function(self) self.lit = false; PaintHeadBtn(self) end)
+    return b
+end
+
+---------------------------------------------------------------------------
+-- Window options: where a window keeps what's set now and then (its scale, lock, a switch to the game's own window),
+-- so its title bar holds only the logo, the title and a few icons. A chevron in the title bar unrolls a small panel.
+-- spec:
+--   tip: the button's tooltip text.
+--   actions: { { text =, onClick = fn, shown = fn } } buttons across the top; shown() false leaves one out.
+--   scale: { get, set(scale), reset, isCustom, min, max } a "-  90%  +" stepper, as the settings window's, and Auto
+--     while the window has a scale of its own.
+--   switches: { { text =, get = fn, set = fn(on) } } lines with a switch.
+--   resetPosition: fn, a button at the foot.
+-- Returns the button: button.menu is the panel, button:Sync() redraws it after a setting changed elsewhere.
+---------------------------------------------------------------------------
+local OPT_W, OPT_PAD, OPT_ROW, OPT_GAP = 236, 10, W.CONTROL_H, 6
+
+local function OptionsHairline(menu)
+    local line = W.Fill(menu, C.line, "ARTWORK")
+    W.Line(line)
+    return line
+end
+
+local function PlaceOption(menu, region, y, height)
+    region:ClearAllPoints()
+    region:SetPoint("TOPLEFT", OPT_PAD, y)
+    region:SetPoint("TOPRIGHT", -OPT_PAD, y)
+    if height then region:SetHeight(height) end
+    return y - (height or region:GetHeight())
+end
+
+-- Lays the panel out for what it shows now (an action can come and go) and returns its height. y is where the last
+-- part placed ends; each part keeps a gap from the one before it, and a hairline parts the groups.
+local function SyncOptions(b)
+    local menu, spec = b.menu, b.spec
+    local y, placed = -OPT_PAD, false
+    local function Next(region, gap)
+        if placed then y = y - gap end
+        placed = true
+        y = PlaceOption(menu, region, y, OPT_ROW)
+    end
+    for _, a in ipairs(menu.actions) do
+        local shown = not a.spec.shown or a.spec.shown() and true or false
+        a:SetShown(shown)
+        if shown then Next(a, OPT_GAP) end
+    end
+    local below = menu.scale or #menu.switches > 0
+    menu.topRule:SetShown(placed and below and true or false)
+    if placed and below then
+        PlaceOption(menu, menu.topRule, y - OPT_GAP)
+        y = y - OPT_GAP - 1
+    end
+    if menu.scale then
+        menu.scale.ctrl.Refresh()
+        menu.scale.auto:SetShown(spec.scale.isCustom and spec.scale.isCustom() and true or false)
+        Next(menu.scale, OPT_GAP)
+    end
+    for _, row in ipairs(menu.switches) do
+        row.switch:SetOn(row.spec.get())
+        Next(row, 2)
+    end
+    if menu.resetPos then
+        menu.footRule:SetShown(placed)
+        if placed then
+            PlaceOption(menu, menu.footRule, y - OPT_GAP)
+            y = y - OPT_GAP - 1
+        end
+        Next(menu.resetPos, OPT_GAP)
+    end
+    local height = -y + OPT_PAD
+    W.UnrollHeight(menu, height)
+    return height
+end
+
+local function OptionsSwitchRow(menu, s)
+    local row = CreateFrame("Button", nil, menu)
+    row.spec = s
+    row.label = W.Text(row, "GameFontHighlightSmall", C.text)
+    row.label:SetPoint("LEFT", 2, 0)
+    row.label:SetText(s.text)
+    row.switch = W.Switch(row)
+    row.switch:SetPoint("RIGHT")
+    row.switch.onClick = function(on)
+        row.switch:SetOn(on, true)
+        s.set(on)
+    end
+    row.switch.onEnter = function() W.Paint(row.label, C.bright) end
+    row.switch.onLeave = function() W.Paint(row.label, C.text) end
+    row:SetScript("OnClick", function() row.switch:Click() end)
+    row:SetScript("OnEnter", function() row.switch:SetLit(true); W.Paint(row.label, C.bright) end)
+    row:SetScript("OnLeave", function() row.switch:SetLit(false); W.Paint(row.label, C.text) end)
+    return row
+end
+
+local function OptionsScaleRow(menu, b, scale)
+    local row = CreateFrame("Frame", nil, menu)
+    local label = W.Text(row, "GameFontHighlightSmall", C.text)
+    label:SetPoint("LEFT", 2, 0)
+    label:SetText("Scale")
+    local edge = CreateFrame("Frame", nil, row)
+    edge:SetSize(1, 1)
+    edge:SetPoint("RIGHT", 8, 0)
+    local function Changed() SyncOptions(b) end
+    row.ctrl = W.ScaleControl(row, edge, {
+        min = scale.min, max = scale.max, get = scale.get, isCustom = scale.isCustom,
+        set = function(s) scale.set(s); Changed() end,
+        reset = function() if scale.reset then scale.reset() end; Changed() end,
+    })
+    row.auto = W.ActionButton(row, "Auto")
+    row.auto:SetHeight(22)
+    row.auto:Fit(44, 20)
+    row.auto:SetPoint("RIGHT", row.ctrl.left, "LEFT", -6, 0)
+    row.auto.tipTitle = "Follow the main scale"
+    row.auto.tipText = "This window takes the settings window's scale again."
+    row.auto:SetScript("OnClick", function()
+        if scale.reset then scale.reset() end
+        Changed()
+    end)
+    return row
+end
+
+local function PaintOptionsButton(b)
+    local open = b.menu:IsShown()
+    b.hover:SetShown(b.lit == true)
+    W.Paint(b.chev, (b.lit or open) and C.bright or C.header)
+    b.chev:Point(open and "UP" or "DOWN")
+end
+
+function W.WindowOptions(frame, head, rightAnchor, spec)
+    local b = MakeHeadFrame(head, C.hover)
+    b.spec = spec
+    b:SetPoint("RIGHT", rightAnchor, "LEFT", -2, 0)
+    b.chev = W.Chevron(b, 12, C.header)
+    b.chev:SetPoint("CENTER")
+
+    local menu = CreateFrame("Frame", nil, frame)
+    b.menu = menu
+    menu:Hide()
+    menu:SetFrameLevel(frame:GetFrameLevel() + 90)
+    menu:SetWidth(OPT_W)
+    menu:EnableMouse(true)
+    W.Box(menu, C.pane, C.line, { radius = 6 })
+    menu.actions, menu.switches = {}, {}
+    for _, a in ipairs(spec.actions or NONE) do
+        local btn = W.ActionButton(menu, a.text)
+        btn.spec = a
+        btn:SetScript("OnClick", function()
+            menu:Hide()
+            a.onClick()
+        end)
+        menu.actions[#menu.actions + 1] = btn
+    end
+    menu.topRule = OptionsHairline(menu)
+    if spec.scale then menu.scale = OptionsScaleRow(menu, b, spec.scale) end
+    for _, s in ipairs(spec.switches or NONE) do menu.switches[#menu.switches + 1] = OptionsSwitchRow(menu, s) end
+    if spec.resetPosition then
+        menu.footRule = OptionsHairline(menu)
+        menu.resetPos = W.ActionButton(menu, "Reset window position")
+        menu.resetPos:SetScript("OnClick", function()
+            menu:Hide()
+            spec.resetPosition()
+        end)
+    end
+
+    -- A click anywhere else closes it, as the dropdowns do.
+    menu:SetScript("OnEvent", function(self)
+        if not self:IsMouseOver() and not b:IsMouseOver() then self:Hide() end
+    end)
+    menu:SetScript("OnShow", function(self)
+        self:RegisterEvent("GLOBAL_MOUSE_DOWN")
+        PaintOptionsButton(b)
+    end)
+    menu:SetScript("OnHide", function(self)
+        W.CancelTween(self, "unroll", true)
+        self:UnregisterEvent("GLOBAL_MOUSE_DOWN")
+        -- Hidden with its window, it closes (and isn't open when the window opens again); hidden with the whole
+        -- interface (Alt+Z), the window is still shown and it comes back as it was.
+        if self:IsShown() and not frame:IsShown() then self:Hide() end
+        PaintOptionsButton(b)
+    end)
+
+    b:SetScript("OnEnter", function(self)
+        self.lit = true
+        PaintOptionsButton(self)
+        W.ShowTooltip(self, "Window options", spec.tip, "ANCHOR_BOTTOM")
+    end)
+    b:SetScript("OnLeave", function(self)
+        self.lit = false
+        PaintOptionsButton(self)
+        W.HideTooltip(self)
+    end)
+    b:SetScript("OnClick", function(self)
+        if menu:IsShown() then return menu:Hide() end
+        W.HideTooltip(self)
+        Play("IG_MAINMENU_OPTION_CHECKBOX_ON")
+        menu:ClearAllPoints()
+        menu:SetPoint("TOPRIGHT", self, "BOTTOMRIGHT", 2, -4)
+        menu:Show()
+        W.Unroll(menu, SyncOptions(self), 0.16)
+    end)
+    function b:Sync()
+        if self.menu:IsShown() then SyncOptions(self) end
+    end
+    PaintOptionsButton(b)
+    return b
+end
+
+---------------------------------------------------------------------------
+-- Standalone windows: title bar, moving and sizing.
+---------------------------------------------------------------------------
+do
+    local function HideHeadWindow(close) close.hstWindow:Hide() end
+    local function OpenHeadSettings(cog)
+        local open = cog.hstOpen
+        if type(open) == "function" then return open() end
+        ns.HST:OpenSettings(open)
+    end
+
+    -- W.WindowHead(f, title, o) -> head, close, cog: window f's title bar across its top, HEAD_H (40) tall: the titlebar
+    -- fill and a rule under it, the 20-unit logo at the left in the logo color (head.logo), the title beside it
+    -- (head.title; none when title is nil), the close button at the right, and before it, with o.cog, a Settings cog
+    -- (o.cog: the module key whose settings it opens, or a function run on a click). o.colors: the palette (W.C unless
+    -- given, such as the auction house's). o may be nil.
+    function W.WindowHead(f, title, o)
+        local colors = o and o.colors or C
+        local head = CreateFrame("Frame", nil, f)
+        head:SetHeight(HEAD_H)
+        W.Inside(head, f, "TOPLEFT", "TOPRIGHT")
+        W.Fill(head, colors.titlebar, "BACKGROUND", 1):SetAllPoints()
+        local rule = W.Fill(head, colors.border, "ARTWORK")
+        rule:SetPoint("BOTTOMLEFT")
+        rule:SetPoint("BOTTOMRIGHT")
+        W.Line(rule)
+        head.logo = W.PixelIcon(head, W.ART .. "Logo", 20, colors.logo)
+        head.logo:SetPoint("LEFT", 12, 0)
+        if title then
+            head.title = W.Text(head, "GameFontNormal", colors.title)
+            head.title:SetPoint("LEFT", head.logo, "RIGHT", 8, 0)
+            head.title:SetText(title)
+        end
+        local close = W.HeadClose(head)
+        close:SetPoint("RIGHT", -4, 0)
+        close.hstWindow = f
+        close:SetScript("OnClick", HideHeadWindow)
+        local cog
+        if o and o.cog then
+            cog = W.HeadButton(head, W.ART .. "Cog", "Settings")
+            cog:SetPoint("RIGHT", close, "LEFT", -2, 0)
+            cog.hstOpen = o.cog
+            cog:SetScript("OnClick", OpenHeadSettings)
+        end
+        return head, close, cog
+    end
+
+    -- Where a W.Movable window goes: where it was left, else o.home's place, else the middle of the screen.
+    local function PlaceMovable(f)
+        local o = f.hstMove
+        if o.place then return o.place(f) end
+        local p = o.profile()
+        f:ClearAllPoints()
+        if p.posX and p.posY then
+            local scale = f:GetEffectiveScale()
+            f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", p.posX / scale, p.posY / scale)
+        elseif o.home then
+            o.home(f)
+        else
+            f:SetPoint("CENTER", UIParent, "CENTER")
+        end
+    end
+
+    local function SaveMovable(f)
+        -- The saved position is this addon's, not the game's layout file.
+        f:SetUserPlaced(false)
+        local o = f.hstMove
+        if o.save then return o.save(f) end
+        local p, scale = o.profile(), f:GetEffectiveScale()
+        p.posX, p.posY = f:GetLeft() * scale, f:GetTop() * scale
+    end
+
+    local function MovableLocked(o)
+        if o.locked then return o.locked() end
+        return o.profile ~= nil and o.profile().locked == true
+    end
+
+    local function StartMove(bar)
+        local f = bar.hstMoves
+        if f.hstDragging or MovableLocked(f.hstMove) then return end
+        f.hstDragging = true
+        f:StartMoving()
+    end
+
+    local function StopMove(bar)
+        local f = bar.hstMoves
+        if not f.hstDragging then return end
+        f.hstDragging = false
+        f:StopMovingOrSizing()
+        SaveMovable(f)
+        PlaceMovable(f)
+    end
+
+    -- W.Movable(f, bar, o) -> Place: dragging bar (a title bar, a foot, or f itself) moves window f; call it again with
+    -- another bar (and no o) for more. o, with the first bar:
+    --   profile(): the table the position is saved in: posX, posY, the window's top left in screen units (so a new scale
+    --     leaves it there), and locked (true: it stays put).
+    --   locked(): whether it stays put now, in place of profile().locked.
+    --   home(f): places it while no position is saved (default: the middle of the screen).
+    --   save(f), place(f): save and place it another way, in place of profile()'s posX and posY.
+    -- Place() puts it where it was saved; a drag saves where it's left. f.hstDragging is true during one.
+    function W.Movable(f, bar, o)
+        if o then
+            f.hstMove = o
+            f:SetMovable(true)
+            f.hstPlace = function() PlaceMovable(f) end
+        end
+        bar.hstMoves = f
+        bar:EnableMouse(true)
+        bar:RegisterForDrag("LeftButton")
+        bar:SetScript("OnDragStart", StartMove)
+        bar:SetScript("OnDragStop", StopMove)
+        return f.hstPlace
+    end
+
+    local GRIP_DOTS = { { -4, 4 }, { -9, 4 }, { -4, 9 } }
+    local function PaintGrip(grip, color)
+        for i = 1, #GRIP_DOTS do W.Paint(grip.dots[i], color) end
+    end
+    local function GripEnter(grip)
+        PaintGrip(grip, grip.colors.bright)
+        if grip.o.tip then W.ShowTooltip(grip, grip.o.tip, nil, "ANCHOR_TOP") end
+    end
+    local function GripLeave(grip)
+        PaintGrip(grip, grip.colors.header)
+        W.HideTooltip(grip)
+    end
+    local function StartSize(grip)
+        local f, o = grip.hstWindow, grip.o
+        if f.hstSizing or (o.locked and o.locked()) then return end
+        f.hstSizing = true
+        f:StartSizing("BOTTOMRIGHT")
+    end
+    local function StopSize(grip)
+        local f, o = grip.hstWindow, grip.o
+        if not f.hstSizing then return end
+        f.hstSizing = false
+        f:StopMovingOrSizing()
+        f:SetUserPlaced(false)
+        local width = math.min(o.maxW, math.max(o.minW, math.floor(f:GetWidth() / 10 + 0.5) * 10))
+        local height = math.min(o.maxH, math.max(o.minH, math.floor(f:GetHeight() / 10 + 0.5) * 10))
+        if f.hstMove then SaveMovable(f) end
+        o.onSized(width, height)
+    end
+
+    -- W.ResizeGrip(f, o) -> grip: a corner at window f's bottom right that sizes it, between o.minW x o.minH and
+    -- o.maxW x o.maxH. On release the size, snapped to 10 units, goes to o.onSized(width, height), to save and apply; a
+    -- W.Movable window's position is saved first. o.locked(): no sizing while it's true. o.tip: its tooltip. o.colors:
+    -- the palette (W.C unless given).
+    function W.ResizeGrip(f, o)
+        f:SetResizable(true)
+        if f.SetResizeBounds then f:SetResizeBounds(o.minW, o.minH, o.maxW, o.maxH) end
+        local colors = o.colors or C
+        local grip = CreateFrame("Button", nil, f)
+        grip.hstWindow, grip.o, grip.colors, grip.dots = f, o, colors, {}
+        grip:SetSize(18, 18)
+        grip:SetPoint("BOTTOMRIGHT", -1, 1)
+        grip:SetFrameLevel(f:GetFrameLevel() + 30)
+        for i, at in ipairs(GRIP_DOTS) do
+            local dot = W.Fill(grip, colors.header, "OVERLAY")
+            dot:SetSize(2, 2)
+            dot:SetPoint("BOTTOMRIGHT", at[1], at[2])
+            grip.dots[i] = dot
+        end
+        grip:SetScript("OnEnter", GripEnter)
+        grip:SetScript("OnLeave", GripLeave)
+        grip:SetScript("OnMouseDown", StartSize)
+        grip:SetScript("OnMouseUp", StopSize)
+        grip:SetScript("OnHide", StopSize)
+        return grip
+    end
+
+    -- W.Frame windows keep their position (global.windowPos[name]: the center, in screen units) and their own scale
+    -- (global.windowScales[name], none while they follow the settings window's) account-wide, by their global name.
+    local function FrameStore(key)
+        local g = ns.HST.db.global
+        local t = g[key]
+        if not t then t = {}; g[key] = t end
+        return t
+    end
+    local function FrameOverride(f) return FrameStore("windowScales")[f.hstName] end
+    local function FrameScale(f) return ClampScale(FrameOverride(f) or W.MainScale()) end
+
+    local function SaveFramePos(f)
+        local cx, cy = f:GetCenter()
+        local s = f:GetScale() or 1
+        if cx and cy then FrameStore("windowPos")[f.hstName] = { x = cx * s, y = cy * s } end
+    end
+
+    local function PlaceFrame(f)
+        local pos = FrameStore("windowPos")[f.hstName]
+        if not (pos and pos.x and pos.y) then return end
+        local s = f:GetScale()
+        f:ClearAllPoints()
+        f:SetPoint("CENTER", UIParent, "BOTTOMLEFT", pos.x / s, pos.y / s)
+    end
+
+    -- Scales a W.Frame window about its center, and fits its icons to the new scale.
+    local function ScaleFrame(f, scale)
+        scale = ClampScale(scale)
+        local old = f:GetScale() or 1
+        local cx, cy = f:GetCenter()
+        f:SetScale(scale)
+        W.FitIconsIn(f)
+        if cx and cy then
+            f:ClearAllPoints()
+            f:SetPoint("CENTER", UIParent, "BOTTOMLEFT", cx * old / scale, cy * old / scale)
+        end
+    end
+
+    local function ShowFrame(f)
+        local want = FrameScale(f)
+        if math.abs((f:GetScale() or 1) - want) > 0.001 then ScaleFrame(f, want) end
+        f:Raise()
+    end
+
+    -- W.Frame(globalName, title, width, height, settingsModule): a standalone window, hidden until shown, that Escape
+    -- closes: W.WindowHead's title bar (with a cog for settingsModule's settings), dragged anywhere to move, and window
+    -- options for its scale and position. f.head, f.title, f.closeBtn; f.headRightAnchor is the leftmost title-bar button.
+    function W.Frame(globalName, titleText, width, height, settingsModule)
+        local f = CreateFrame("Frame", globalName, UIParent)
+        f.hstName = globalName
+        f:Hide()
+        table.insert(UISpecialFrames, globalName)
+        f:SetSize(width, height)
+        f:SetPoint("CENTER")
+        f:SetFrameStrata("HIGH")
+        f:SetToplevel(true)
+        f:SetClampedToScreen(true)
+        W.Movable(f, f, { save = SaveFramePos, place = PlaceFrame })
+        f:SetScript("OnShow", ShowFrame)
+        f:SetScript("OnMouseDown", f.Raise)
+        W.Fill(f, C.window):SetAllPoints()
+        W.Border(f, C.border)
+
+        local head, close, cog = W.WindowHead(f, titleText or "", { cog = settingsModule })
+        local options = W.WindowOptions(f, head, cog or close, {
+            tip = "Scale, or put the window back where it opens.",
+            scale = {
+                get = function() return FrameScale(f) end,
+                isCustom = function() return FrameOverride(f) ~= nil end,
+                set = function(s)
+                    FrameStore("windowScales")[globalName] = s
+                    ScaleFrame(f, s)
+                    SaveFramePos(f)
+                end,
+                reset = function()
+                    FrameStore("windowScales")[globalName] = nil
+                    ScaleFrame(f, W.MainScale())
+                    SaveFramePos(f)
+                end,
+            },
+            resetPosition = function()
+                FrameStore("windowPos")[globalName] = nil
+                f:ClearAllPoints()
+                f:SetPoint("CENTER")
+            end,
+        })
+
+        W.OnMainScale(function()
+            -- A hidden window takes the new scale when it is shown (OnShow). Doing it here would refit every icon in
+            -- the addon, for every window there is, on every step of the scale slider.
+            if FrameOverride(f) == nil and f:IsShown() then
+                ScaleFrame(f, W.MainScale())
+                options:Sync()
+            end
+        end)
+
+        f:SetScale(FrameScale(f))
+        PlaceFrame(f)
+
+        f.head = head
+        f.title = head.title
+        f.closeBtn = close
+        f.headRightAnchor = options
+        return f
+    end
+end
+
+-- W.ToggleFrame(f, onShow, force): shows window f, fading it in when it was away, and runs onShow(f); or, when it's
+-- already shown and force isn't true, hides it.
+function W.ToggleFrame(f, onShow, force)
+    local shown = f:IsShown()
+    if shown and force ~= true then return f:Hide() end
+    f:Show()
+    -- One already up would blink back to a third of its alpha.
+    if not shown then W.FadeIn(f, 0.14, 0.35) end
+    if onShow then onShow(f) end
+end
+
+-- Painted as W.Button and the auction house's K.Button are: a primary one filled with the accent at half strength in
+-- its ink (C.onPrimary: white, dark on a light accent), a secondary one a lifted pane with a rim that lights up.
+local function PaintActionButton(b)
+    local off = not b:IsEnabled()
+    local lit = b.lit and not off
+    local fill, rim, fg
+    if b.style == "primary" then
+        fill = off and C.pane or lit and C.primaryFillLit or C.primaryFill
+        rim  = off and C.border or lit and C.bright or C.accent
+        fg   = off and C.disabled or C.onPrimary
+    else
+        fill = lit and C.buttonLit or C.pane
+        rim  = off and C.border or lit and C.accent or C.btnRim
+        fg   = off and C.disabled or lit and C.bright or C.text
+    end
+    b.SetFill(fill)
+    b.SetRim(rim)
+    W.Paint(b.label, fg)
+    if b.icon then W.Paint(b.icon, fg) end
+end
+
+local function LayoutActionButton(b)
+    if not b.icon then return end
+    local bw = b:GetWidth() or 0
+    local isize = b.iconSize or 14
+    local maxText = bw > 0 and math.max(0, bw - isize - 24) or nil
+    b.label:SetWidth(0)
+    local tw = b.label:GetStringWidth() or 0
+    if maxText and tw > maxText then
+        tw = maxText
+        b.label:SetWidth(tw)
+    end
+    local gap = tw > 0 and 6 or 0
+    local total = isize + gap + tw
+    local startX = -math.floor(total / 2 + 0.5)
+    b.icon:ClearAllPoints()
+    b.icon:SetPoint("LEFT", b, "CENTER", startX, 0)
+    b.label:ClearAllPoints()
+    b.label:SetPoint("LEFT", b.icon, "RIGHT", gap, 0)
+end
+
+-- A button in a standalone window, shaped and painted as W.Button and K.Button are (W.CONTROL_H tall, 5-unit corners),
+-- with an optional W.PixelIcon before its text.
+function W.ActionButton(parent, text, style, artPath, iconSize)
+    local b = CreateFrame("Button", nil, parent)
+    b.style = style
+    b:SetHeight(W.CONTROL_H)
+    b.SetRim, b.SetFill = W.Outline(b, 5, C.btnRim, C.pane)
+    b.label = W.Text(b, "GameFontHighlightSmall", C.text, "CENTER")
+    b.label:SetWordWrap(false)
+    -- Ink on the accent fill goes without the font's shadow, which would smear dark text.
+    if style == "primary" then
+        b.label:SetShadowColor(0, 0, 0, 0)
+        b.label:SetShadowOffset(0, 0)
+    end
+    b.label:SetText(text or "")
+    if artPath then
+        b.iconSize = iconSize or 14
+        b.icon = W.PixelIcon(b, artPath, b.iconSize, C.text)
+        b:SetScript("OnSizeChanged", LayoutActionButton)
+        LayoutActionButton(b)
+    else
+        b.label:SetPoint("LEFT", 4, 0)
+        b.label:SetPoint("RIGHT", -4, 0)
+    end
+    b:SetMotionScriptsWhileDisabled(true)
+    b:RegisterForClicks("LeftButtonUp")
+    b:SetScript("OnEnter", function(self) self.lit = true; PaintActionButton(self) end)
+    b:SetScript("OnLeave", function(self) self.lit = false; PaintActionButton(self) end)
+    function b:SetDisabled(off)
+        self:SetEnabled(not off)
+        PaintActionButton(self)
+    end
+    function b:SetLabel(value)
+        self.label:SetText(value or "")
+        if self.fitLeast then self:Fit(self.fitLeast, self.fitPadding) end
+        LayoutActionButton(self)
+    end
+    -- As wide as its label (and icon) needs, at least `least`: a fixed width would cut a longer label short. It stays
+    -- fitted when its label changes.
+    function b:Fit(least, padding)
+        self.fitLeast, self.fitPadding = least or 60, padding
+        local label = self.label
+        local width = label.GetUnboundedStringWidth and label:GetUnboundedStringWidth() or label:GetStringWidth() or 0
+        if self.icon then width = width + self.iconSize + 6 end
+        self:SetWidth(math.max(self.fitLeast, math.ceil(width + (padding or 30))))
+        return self
+    end
+    PaintActionButton(b)
+    return b
+end
+
+-- Theme-aware HST checkbox using custom Art/Check icon and theme shape/accent.
+function W.Checkbox(parent, size)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(size or 16, size or 16)
+    b.box = W.Box(b, C.field, C.line, { radius = 4 })
+    b.mark = W.PixelIcon(b, W.ART .. "Check", 12, C.accent)
+    b.mark:SetPoint("CENTER")
+    b.mark:Hide()
+    b.checked = false
+    local function Paint()
+        b.mark:SetShown(b.checked)
+        b.box:SetFill(b.checked and C.accentWash or (b.lit and C.buttonLit or C.field))
+        b.box:SetRim((b.checked or b.lit) and C.accent or C.line)
+        W.Paint(b.mark, b.lit and C.bright or C.accent)
+    end
+    b:SetScript("OnEnter", function(self) self.lit = true; Paint() end)
+    b:SetScript("OnLeave", function(self) self.lit = false; Paint() end)
+    function b:SetChecked(on)
+        self.checked = on and true or false
+        Paint()
+    end
+    Paint()
+    return b
+end
+
+-- Theme-aware pill/square text input (matches SuperAuctionHouse/Kit.lua K.Input).
+function W.PillInput(parent, width, initial, onCommit, enterOnly)
+    local wrap = CreateFrame("Frame", nil, parent)
+    wrap:SetSize(width, W.CONTROL_H)
+    wrap.box = W.Box(wrap, C.field, C.inputRim, { radius = 5 })
+    local e = CreateFrame("EditBox", nil, wrap)
+    e:SetPoint("LEFT", 10, 0)
+    e:SetPoint("RIGHT", -10, 0)
+    e:SetHeight(20)
+    e:SetAutoFocus(false)
+    e:SetFontObject("GameFontHighlightSmall")
+    e:SetText(initial or "")
+    e.saved = initial or ""
+    e:SetScript("OnEditFocusGained", function() wrap.box:SetRim(C.accent) end)
+    -- Enter applies, Escape puts back what was there, as every other input in the settings window does. Clearing the
+    -- focus runs OnEditFocusLost straight away, so each key settles the text itself and the handler stands aside.
+    e:SetScript("OnEscapePressed", function(self)
+        self:SetText(self.saved or "")
+        self.settled = true
+        self:ClearFocus()
+    end)
+    e:SetScript("OnEnterPressed", function(self)
+        local text = self:GetText()
+        self.settled = true
+        self:ClearFocus()
+        if text ~= self.saved then
+            self.saved = text
+            if onCommit then onCommit(text) end
+        end
+    end)
+    e:SetScript("OnEditFocusLost", function(self)
+        wrap.box:SetRim(C.inputRim)
+        if self.settled then self.settled = nil; return end
+        -- Clicked away: an input that only applies on Enter keeps what's typed and waits (a button beside it reads the
+        -- box, and the click takes the focus before OnClick runs); the rest apply it.
+        if enterOnly then return end
+        local text = self:GetText()
+        if text == self.saved then return end
+        self.saved = text
+        if onCommit then onCommit(text) end
+    end)
+    wrap.edit = e
+    function wrap:HasFocus() return e:HasFocus() end
+    function wrap:SetText(v) e:SetText(v or ""); e.saved = v or "" end
+    function wrap:GetText() return e:GetText() end
+    return wrap
+end
+
+---------------------------------------------------------------------------
+-- Rolling numbers and row arrivals for every window, on the shared tween driver above. A number that changes in
+-- front of the player counts its way to the new value; one that isn't shown yet, a window's first paint and anyone
+-- with animations turned off ("Animate previews") get the value at once. Nothing here makes garbage of its own: the
+-- format is a plain function given a value and one argument, both kept on the region.
+---------------------------------------------------------------------------
+do
+    -- A roll writes at most 15 times a second (the eye reads no more of a changing number), then its last value.
+    local ROLL_TIME, ROLL_GAP, floor = 0.45, 1 / 15, math.floor
+
+    -- Writes value as the region's format says: a money widget (W.MoneyText) is given the amount (it skips what it
+    -- shows already), anything else text, unless that text is what it shows.
+    local function RollPaint(region, value)
+        local format = region.hstRollFormat
+        if region.SetMoney then
+            region:SetMoney(format and format(value, region.hstRollArg) or value)
+            return
+        end
+        local text = format and format(value, region.hstRollArg) or tostring(value)
+        if text == region.hstRollText then return end
+        region.hstRollText = text
+        region:SetText(text)
+    end
+
+    -- Only whole numbers are written, each once, and no more often than ROLL_GAP apart until the last.
+    local function RollStep(region, value, progress)
+        local last = progress >= 1
+        if not last and tweenClock - region.hstRollAt < ROLL_GAP then return end
+        local n = last and region.hstRollTo or floor(value + 0.5)
+        if n == region.hstRollShown then return end
+        region.hstRollShown, region.hstRollAt = n, tweenClock
+        RollPaint(region, n)
+    end
+
+    -- Shows the whole number `to` in region (a FontString, or a W.MoneyText for money), written by format(value, arg)
+    -- (default: as it is), rolling there from what it shows. instant: true writes it at once, as for a window just
+    -- opened; false says the caller knows the region is on screen, so it isn't asked; nil asks it.
+    -- A region is written again only when its value, format, argument or the money style changed: call W.RollReset
+    -- when something else writes it.
+    function W.Roll(region, to, format, arg, instant)
+        local restyled = region.hstRollFormat ~= format or region.hstRollArg ~= arg
+            or region.hstRollLetters ~= moneyLetters
+        -- Already there, or on its way: most calls are a window repainting what it shows.
+        if not (restyled or instant) and region.hstRollTo == to then return end
+        region.hstRollFormat, region.hstRollArg, region.hstRollLetters = format, arg, moneyLetters
+        local shown = region.hstRollShown
+        if instant or shown == nil or not animate or (instant == nil and not region:IsVisible()) then
+            W.CancelTween(region, "roll", false)
+            region.hstRollShown, region.hstRollTo = to, to
+            return RollPaint(region, to)
+        end
+        if region.hstRollTo == to then
+            -- Restyled: one on its way writes the new style from its next step.
+            if shown == to then RollPaint(region, to) end
+            return
+        end
+        region.hstRollTo = to
+        region.hstRollAt = 0 -- its first step that changes the number writes it
+        W.Tween(region, "roll", shown, to, ROLL_TIME, RollStep)
+    end
+
+    -- Forgets what the region shows (something else wrote it): its next W.Roll writes its value at once.
+    function W.RollReset(region)
+        if region.hstRollShown == nil then return end
+        W.CancelTween(region, "roll", false)
+        region.hstRollShown, region.hstRollTo, region.hstRollText = nil, nil, nil
+    end
+
+    -- Whether the region is still on its way to the value it was last given (what's on it now isn't that).
+    function W.Rolling(region) return region.hstRollShown ~= region.hstRollTo end
+
+    -- A tween's value starts below 0 for a delay, so the region stays clear until then: far enough below that the eased
+    -- value crosses 0 just as the delay ends.
+    local function ArriveStep(region, value) region:SetAlpha(value > 0 and value * region.hstArriveAlpha or 0) end
+
+    -- A row (or any region) that has just appeared fades in after `delay` seconds (default none), so rows arriving
+    -- together can come one after another, up to `alpha` (default full: a dimmed row arrives dimmed). Hidden, or with
+    -- animations off, it's simply shown at that opacity.
+    function W.Arrive(region, delay, time, alpha)
+        alpha = alpha or 1
+        region.hstArriveAlpha = alpha
+        if not (animate and region:IsVisible()) then
+            W.CancelTween(region, "fade", false)
+            return region:SetAlpha(alpha)
+        end
+        time, delay = time or 0.2, delay or 0
+        local wait = 1 - delay / (time + delay)
+        local crossed = 1 - wait * wait * wait
+        region:SetAlpha(0)
+        W.Tween(region, "fade", -crossed / (1 - crossed), 1, time + delay, ArriveStep)
+    end
+
+    -- Whether windows animate: the settings window's "Animate previews".
+    function W.Animates() return animate end
+end
+
+-- W.ListRow(parent, index, height): a list's row at `index`, top-down in `parent` at full width. A row keeps its place,
+-- so its stripe (every odd row, as the settings window's rows are striped) is made with it and never painted again.
+function W.ListRow(parent, index, height)
+    local row = CreateFrame("Frame", nil, parent)
+    local y = -(index - 1) * height
+    row:SetHeight(height)
+    row:SetPoint("TOPLEFT", 0, y)
+    row:SetPoint("TOPRIGHT", 0, y)
+    if index % 2 == 1 then W.Fill(row, W.C.rowOdd, "BACKGROUND", 1):SetAllPoints() end
+    return row
 end

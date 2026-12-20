@@ -49,10 +49,8 @@ function M.info.preview(frame)
         v.arrow:SetPoint("LEFT", field, "RIGHT", 1, 0)
         v.menu = W.Panel(v.mail, 84, 58)
         v.menu:SetPoint("TOPLEFT", field, "TOPRIGHT", 24, 2)
-        local colors = RAID_CLASS_COLORS or {}
         for i, alt in ipairs(ALTS) do
-            local c = colors[alt[2]] or { r = 1, g = 1, b = 1 }
-            local name = W.Text(v.menu, "GameFontHighlightSmall", { c.r, c.g, c.b })
+            local name = W.Text(v.menu, "GameFontHighlightSmall", { ns.ClassColor(alt[2]) })
             name:SetPoint("TOPLEFT", 7, -6 - (i - 1) * 16)
             name:SetText(alt[1])
             local level = W.Text(v.menu, "GameFontDisableSmall", nil, "RIGHT")
@@ -94,7 +92,7 @@ local function Selling()
 end
 
 ns.LazyOptions(M, function(self)
-    local function profile() return self.db.profile end
+    local profile, option = ns.OptionsFor(self)
     local function others()
         local values = {}
         for key in pairs(self.db.global.characters) do
@@ -104,28 +102,36 @@ ns.LazyOptions(M, function(self)
     end
     return { name = self.info.name, type = "group", args = {
         general = { type = "group", name = "General", order = 1, args = {
-            expiry = ns.Section("Expiring mail", 1, {
-                warnLogin = ns.Option(profile, "toggle", "warnLogin", "Warn when you log in", 1),
-                days = ns.Option(profile, "range", "days", "Warn within (days)", 2, { min = 1, max = 30, step = 1,
+            expiry = ns.Section("Expiring Mail", 1, {
+                warnLogin = option("toggle", "warnLogin", "Login Warning", 1,
+                    { desc = "Warns you at login when any of your characters has mail about to expire." }),
+                days = option("range", "days", "Warn Within (days)", 2, { min = 1, max = 30, step = 1,
                     desc = "Mail stays in a mailbox for up to 30 days; cash on delivery mail for 3." }),
-                check = { type = "execute", name = "Check now", order = 3, func = function() self:Warn(true) end },
+                check = { type = "execute", name = "Check Now", order = 3, func = function() self:Warn(true) end },
                 note = { type = "description", order = 4,
                     name = "A character's mail is known once you've opened its mailbox, and updated each time you do." },
             }),
-            recipients = ns.Section("Character list", 2, {
-                altButton = ns.Option(profile, "toggle", "altButton", "Button beside the To: field", 1, nil,
+            recipients = ns.Section("Character List", 2, {
+                altButton = ns.Option(profile, "toggle", "altButton", "Recipient Dropdown", 1,
+                    { desc = "Adds a character picker button beside the mail To: field." },
                     function() self:UpdateButton() end),
-                recent = ns.Option(profile, "toggle", "recent", "Include people you mailed recently", 2,
+                recent = option("toggle", "recent", "Recent Recipients", 2,
                     { desc = "Also lists the last " .. self.RECENT .. " other players you sent mail to.",
                       disabled = function() return not profile().altButton end }),
-                groups = ns.Option(profile, "toggle", "groups", "Include your Selling groups", 3,
-                    { desc = "Needs Super Auction House on.",
+                groups = option("toggle", "groups", "Selling Groups", 3,
+                    { desc = "Includes your Selling groups in the recipient list. Needs Super Auction House on.",
                       disabled = function() return not profile().altButton or not Selling() end }),
-                forget = { type = "select", name = "Forget a character", order = 4,
+                forget = { type = "select", name = "Remove Character", order = 4,
                     desc = "Removes a deleted or renamed character from the list and the warnings. Logging in on it adds it again.",
                     values = others, disabled = function() return next(others()) == nil end,
-                    confirm = function(_, key) return "Forget " .. key .. "?" end,
-                    get = function() return nil end, set = function(_, key) self.db.global.characters[key] = nil end },
+                    confirm = function(_, key) return "Remove " .. key .. "?" end,
+                    get = function() return nil end, set = function(_, key)
+                        local entry = self.db.global.characters[key]
+                        self.db.global.characters[key] = nil
+                        if entry and ns.AltDashboard and ns.AltDashboard.db then
+                            ns.AltDashboard:ForgetNamed(entry.name, entry.realm)
+                        end
+                    end },
             }),
         } },
     } }
@@ -151,7 +157,39 @@ function M:Me()
     local me = characters[key] or {}
     characters[key] = me
     local _, class = UnitClass("player")
-    me.name, me.realm, me.faction, me.class, me.level = ns.PlayerName() or UnitName("player"), GetRealmName(), UnitFactionGroup("player"), class, UnitLevel("player")
+    me.name, me.faction = ns.PlayerName() or UnitName("player"), UnitFactionGroup("player")
+    me.class, me.level = class, UnitLevel("player")
+    -- The game answers with an empty name until it knows the realm (right after login, on a loading screen). That
+    -- is no name at all: what it already had is better than a store nothing looks in again.
+    local realm = GetRealmName()
+    if type(realm) == "string" and realm ~= "" then
+        me.realm = realm
+        -- A session that ran before the game could name the realm saved its recipients under no realm at all:
+        -- they are this realm's and this faction's, and come back under the name it has now.
+        local recent = self.db.global.recent
+        local nameless = recent["|" .. (me.faction or "")]
+        local scope = realm .. "|" .. (me.faction or "")
+        -- Every realm wrote to that one nameless store, so it is only this realm's when no character of yours is
+        -- saved on another: otherwise its recipients belong to whichever realm you played then, and are left
+        -- alone rather than handed to the first character who logs in.
+        local elsewhere
+        for _, character in pairs(characters) do
+            local theirs = character.realm
+            if type(theirs) == "string" and theirs ~= "" and theirs ~= realm then elsewhere = true; break end
+        end
+        if nameless and not elsewhere then
+            local list = recent[scope] or {}
+            for _, name in ipairs(nameless) do
+                local seen
+                for _, had in ipairs(list) do
+                    if ns.NameKey(had) == ns.NameKey(name) then seen = true; break end
+                end
+                if not seen then list[#list + 1] = name end
+            end
+            while #list > self.RECENT do table.remove(list) end
+            recent[scope], recent["|" .. (me.faction or "")] = list, nil
+        end
+    end
     return me, key
 end
 
@@ -169,7 +207,12 @@ function M:Alts()
     return list
 end
 
-local function Scope(me) return me.realm .. "|" .. (me.faction or "") end
+-- Where the recipients you've mailed are kept: per realm and faction. Nil while the game can't name the realm.
+local function Scope(me)
+    local realm = me and me.realm
+    if type(realm) ~= "string" or realm == "" then return nil end
+    return realm .. "|" .. (me.faction or "")
+end
 
 -- Remembers a recipient you mailed (not one of your characters), most recent first.
 function M:AddRecent(name)
@@ -181,6 +224,7 @@ function M:AddRecent(name)
     local key = ns.NameKey(name)
     for _, alt in ipairs(self:Alts()) do if ns.NameKey(alt.name) == key then return end end
     local scope = Scope(me)
+    if not scope then return end
     local list = self.db.global.recent[scope] or {}
     for i = #list, 1, -1 do if ns.NameKey(list[i]) == key then table.remove(list, i) end end
     table.insert(list, 1, name)
@@ -189,8 +233,8 @@ function M:AddRecent(name)
 end
 
 function M:Recent()
-    local me = self:Me()
-    return me and self.db.global.recent[Scope(me)] or {}
+    local scope = Scope(self:Me())
+    return scope and self.db.global.recent[scope] or {}
 end
 
 ---------------------------------------------------------------------------
@@ -248,7 +292,11 @@ end
 -- `always` also says when there's nothing to report.
 function M:Warn(always)
     local me = self:Me()
-    local function who(c) return c.name .. ((me and c.realm ~= me.realm) and "-" .. c.realm or "") end
+    -- The realm is only named where it differs from this character's, and only when it is known at all.
+    local function who(c)
+        local other = c.realm and c.realm ~= "" and me and c.realm ~= me.realm and c.realm
+        return c.name .. (other and ("-" .. other) or "")
+    end
     local said = false
     for _, entry in ipairs(self:Expiring()) do
         HST:Print(string.format("%s has %s with items or gold expiring in %s.", who(entry.character),
@@ -278,9 +326,8 @@ end
 -- Character list beside the To: field
 ---------------------------------------------------------------------------
 local function Colored(character)
-    local color = RAID_CLASS_COLORS and RAID_CLASS_COLORS[character.class or ""]
-    if not color then return character.name end
-    return ns.ColorCode(color) .. character.name .. "|r"
+    if not character.class then return character.name end
+    return ns.ClassCode(character.class) .. character.name .. "|r"
 end
 
 -- Puts a name in the To: field and moves on to the subject.

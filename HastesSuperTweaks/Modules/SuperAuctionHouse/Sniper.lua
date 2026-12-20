@@ -13,11 +13,23 @@ local S = ns.SuperAuctionHouse
 local Sn = {}
 S.Sniper = Sn
 
-local W = ns.Widgets
 local K = S.Kit
 local T = S.Terms
 local Sh = S.Shopping
 local lower = string.lower
+local floor = math.floor
+
+-- An entry's sale rate, remembered on the entry: a column asks for it for its text, its color and twice for every
+-- comparison while sorting, and the rows are drawn again on every scroll.
+local function SaleRate(e)
+    local rate = e.saleRate
+    if rate == nil then
+        local key = S.ItemPage.KeyOf(e) or (e.itemKey and e.itemKey.itemID)
+        rate = (key and S.Compat.TSMSaleRate(key)) or false
+        e.saleRate = rate
+    end
+    return rate or nil
+end
 
 S.defaults.profile.sniperSource = "lists"
 S.defaults.profile.sniperSound = true
@@ -137,7 +149,6 @@ local function Paint(status)
     if not f then return end
     local live = Live()
     Sn.startButton:SetText(running and "Stop" or "Start")
-    if running then Sn.startButton:SetStyle(nil) else Sn.startButton:SetStyle("primary") end
     Sn.startButton:SetDisabled(not live)
     local has = #order > 0
     Sn.buyButton:SetKey(S.db.profile.keyBuy)
@@ -230,8 +241,8 @@ local function Take(r)
     end
     taken = #results
     if changed then Show() end
-    if fresh and S.db.profile.sniperSound and SOUNDKIT and SOUNDKIT.RAID_WARNING then
-        PlaySound(SOUNDKIT.RAID_WARNING, "Master")
+    if fresh and S.db.profile.sniperSound then
+        ns.RaidWarningSound()
     end
 end
 
@@ -255,6 +266,13 @@ local function Ended(status)
     Paint(status)
 end
 
+-- The radar is done with the browse list and nothing else has taken it: a scan waiting for it goes now. Not when
+-- another search replaced the radar's, or when the game's own window took the results: those hold the list already.
+local function EndedFree(status)
+    Ended(status)
+    S.Scan.SearchFreed()
+end
+
 local function Again(mine)
     if mine ~= pause or not waiting then return end
     waiting = false
@@ -276,8 +294,8 @@ Pass = function()
     wipe(labels)
     local terms = Targets(source, labels)
     count = #terms
-    if count == 0 then return Ended() end
-    if not Live() then return Ended() end
+    if count == 0 then return EndedFree() end
+    if not Live() then return EndedFree() end
     -- A pass cut short (you bought something) goes on with the items it hadn't reached.
     start = start % count
     if start > 0 then
@@ -285,7 +303,7 @@ Pass = function()
         for i = 1, count do turned[i] = terms[(i + start - 1) % count + 1] end
         terms = turned
     end
-    if S.Scan.HoldsBrowse() then S.Scan.Stop() end
+    if S.Scan.HoldsBrowse() then S.Scan.Yield() end
     taken = 0
     Sn.progress:SetProgress(0.03)
     run = S.Search.Start(terms, {
@@ -341,7 +359,7 @@ end
 function Sn.Stop()
     if not running then return end
     Halt()
-    Ended()
+    EndedFree()
 end
 
 function Sn.IsRunning() return running end
@@ -353,7 +371,7 @@ function Sn.IsRunning() return running end
 local function Resume()
     if not holding then return end
     holding = false
-    if running and Sn.frame:IsVisible() and Live() then Pass() else Ended() end
+    if running and Sn.frame:IsVisible() and Live() then Pass() else EndedFree() end
 end
 
 local function Open(deal, byKey)
@@ -407,30 +425,33 @@ local function Build()
     f:SetAllPoints()
     f:SetFrameLevel(main:GetFrameLevel() + 10)
     f:EnableMouse(true)
-    W.Fill(f, P.window, "BACKGROUND", -1):SetAllPoints()
+    K.Surface(f, P.canvas, "BACKGROUND", -1)
     Sn.frame = f
-    local go = K.Button(f, "Start", "primary")
-    go:SetWidth(96)
+    local go = K.Button(f, "Start")
+    go:Fit(96)
     go:SetPoint("TOPLEFT")
     go:SetScript("OnClick", function()
         if running then Sn.Stop() else Sn.Start() end
     end)
     Sn.startButton = go
     local buy = K.Button(f, "Buy Next", "primary")
+    buy:SetHeight(30)
     buy:SetPoint("TOPRIGHT")
     buy.tipText = "Opens the newest deal. Press it again to buy."
     buy:SetScript("OnClick", function() Sh.BuyNext() end)
     Sn.buyButton = buy
-    Sn.status = K.Text(f, "GameFontHighlightSmall", P.muted)
+    Sn.status = K.Text(f, "note", P.muted)
     Sn.status:SetPoint("LEFT", go, "RIGHT", 12, 0)
     Sn.status:SetPoint("RIGHT", buy, "LEFT", -12, 0)
+    local sep = K.Hairline(f)
+    sep:SetPoint("TOPLEFT", 0, -38)
+    sep:SetPoint("TOPRIGHT", 0, -38)
     Sn.progress = K.Progress(f)
-    Sn.progress:SetPoint("TOPLEFT", 0, -28)
-    Sn.progress:SetPoint("TOPRIGHT", 0, -28)
+    Sn.progress:SetPoint("TOPLEFT", 0, -37)
+    Sn.progress:SetPoint("TOPRIGHT", 0, -37)
     local body = CreateFrame("Frame", nil, f)
-    body:SetPoint("TOPLEFT", 0, -34)
+    body:SetPoint("TOPLEFT", 0, -46)
     body:SetPoint("BOTTOMRIGHT")
-    K.Box(body, P.card, P.border)
     local function IsNew(e) return time() - e.found < FRESH end
     Sn.deals = K.Table(body, {
         id = "sniper", rowHeight = 26, empty = "",
@@ -446,8 +467,22 @@ local function Build()
                   local share = e.most > 0 and (e.most - e.price) / e.most or 0
                   return share >= 0.005 and (math.floor(share * 100 + 0.5) .. "%") or ""
               end },
-            { key = "available", title = "Available", width = 74, justify = "RIGHT",
+            { key = "available", title = "Avail", width = 74, justify = "RIGHT",
               text = function(e) return e.available and FormatLargeNumber(e.available) or "" end },
+            { key = "saleRate", title = "Sale Rate", width = 76, justify = "RIGHT",
+              hide = function() return not S.Compat.TSMEnabled() end,
+              sort = function(e) return SaleRate(e) or -1 end,
+              text = function(e)
+                  local rate = SaleRate(e)
+                  if not (rate and rate > 0) then return "" end
+                  local pct = floor(rate * 100 + 0.5)
+                  return pct >= 1 and (pct .. "%") or "<1%"
+              end,
+              color = function(e)
+                  local rate = SaleRate(e)
+                  if not rate then return P.muted end
+                  return rate >= 0.25 and K.GAIN or rate >= 0.08 and P.text or P.warning
+              end },
             { key = "from", title = "From", fill = 0.5, text = function(e) return e.from or "" end,
               color = function() return P.muted end },
             -- When it was found, lit while it's new.
@@ -461,8 +496,7 @@ local function Build()
         end,
         onEnter = function(e, row) K.ItemTip(row, e.link, e.itemKey, true) end,
     })
-    Sn.deals:SetPoint("TOPLEFT", 6, -4)
-    Sn.deals:SetPoint("BOTTOMRIGHT", -2, 4)
+    Sn.deals:SetAllPoints()
     Sn.deals:SortBy("found", true)
     -- Leaving the tab or the window stops it.
     f:SetScript("OnHide", function() Sn.Stop() end)
@@ -540,6 +574,6 @@ S.WhenOff(function()
 end)
 
 S.Extend(function(args, option)
-    args.shopping.args.shopping.args.sniperSound = option("toggle", "sniperSound", "Play a sound for a Sniper deal", 9,
-        { desc = "The raid warning sound." })
+    args.shopping.args.shopping.args.sniperSound = option("toggle", "sniperSound", "Sniper Deal Sound", 9,
+        { desc = "Plays the raid warning sound when Sniper finds a deal." })
 end)

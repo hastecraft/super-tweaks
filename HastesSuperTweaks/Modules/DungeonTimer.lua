@@ -14,6 +14,7 @@
 local ADDON, ns = ...
 local HST = ns.HST
 local IsSecret = ns.IsSecret
+local Widgets = ns.Widgets
 local floor, max, min, abs = math.floor, math.max, math.min, math.abs
 
 local D = HST:NewFeature("DungeonTimer", {
@@ -42,9 +43,8 @@ local ALIGN_NAMES = { LEFT = "Left", CENTER = "Center", RIGHT = "Right" }
 local ALIGN_ORDER = { "LEFT", "CENTER", "RIGHT" }
 
 ns.LazyOptions(D, function(m)
-    local function profile() return m.db.profile end
     local function apply() m:Apply() end
-    local function option(kind, key, name, order, extra) return ns.Option(profile, kind, key, name, order, extra, apply) end
+    local profile, option = ns.OptionsFor(m, apply)
     local function noBar() return not m.db.profile.showBar end
     local function noBorder() return not m.db.profile.showBar or m.db.profile.border == 0 end
     return { name = m.info.name, type = "group", args = {
@@ -52,21 +52,23 @@ ns.LazyOptions(D, function(m)
             where = ns.Section("Where", 1, {
                 dungeons = option("toggle", "dungeons", "Dungeons", 1),
                 raids = option("toggle", "raids", "Raids", 2),
-                onlyGroup = option("toggle", "onlyGroup", "Only in a group", 3),
+                onlyGroup = option("toggle", "onlyGroup", "Group Only", 3,
+                    { desc = "Only tracks runs while you are in a party or raid." }),
             }),
             timer = ns.Section("Timer", 2, {
                 showBosses = option("toggle", "showBosses", "Bosses killed", 2,
                     { desc = "Shows while the timer doesn't know the instance's bosses." }),
                 showDeaths = option("toggle", "showDeaths", "Deaths", 3),
                 showGold = option("toggle", "showGold", "Gold looted", 4),
-                showVendor = option("toggle", "showVendor", "Vendor value of loot", 5),
-                showAuction = option("toggle", "showAuction", "Auction value of loot", 6,
+                showVendor = option("toggle", "showVendor", "Loot Vendor Value", 5),
+                showAuction = option("toggle", "showAuction", "Loot Auction Value", 6,
                     { desc = "Needs Super Auction House on.", disabled = ns.AuctionPricesOff }),
-                hideQuests = option("toggle", "hideQuests", "Hide the quest tracker during a run", 7,
+                hideQuests = option("toggle", "hideQuests", "Hide Quest Tracker", 7,
                     { desc = "Hides the quest tracker from when you enter until the final boss dies, so it doesn't "
                         .. "cover the timer." }),
-                targetBosses = option("toggle", "targetBosses", "Click a boss to target it", 8,
-                    { desc = "The list can't change during combat, so a boss killed then moves it after the fight." }),
+                targetBosses = option("toggle", "targetBosses", "Click Boss to Target", 8,
+                    { desc = "Click a boss in the list to target it. The list can't change during combat, so a boss "
+                        .. "killed then moves after the fight." }),
             }),
             bar = ns.Section("Bar", 3, {
                 showBar = option("toggle", "showBar", "Progress bar", 1),
@@ -86,12 +88,13 @@ ns.LazyOptions(D, function(m)
                 width = option("range", "width", "Width", 3, { min = 140, max = 500, step = 1 }),
                 height = option("range", "height", "Height", 4, { min = 0, max = 800, step = 10,
                     desc = "0: tall enough for every boss. When it's shorter, bosses already killed make room first." }),
-                align = option("select", "align", "Align the name and clock", 5, { values = ALIGN_NAMES, sorting = ALIGN_ORDER }),
-                reset = { type = "execute", name = "Reset position", order = 6, func = function()
+                align = option("select", "align", "Header Alignment", 5,
+                    { values = ALIGN_NAMES, sorting = ALIGN_ORDER, desc = "Alignment of the instance name and clock." }),
+                reset = ns.ResetPositionOption(6, function()
                     local p = m.db.profile
                     p.x, p.y = nil, nil
                     apply()
-                end },
+                end),
             }),
         } },
     } }
@@ -149,15 +152,7 @@ local WINGS = {
 }
 local pending = {} -- [itemID] = count looted of an item the game hasn't loaded yet, waiting for its price
 
-local function Number(value)
-    if IsSecret(value) or type(value) ~= "number" then return nil end
-    return value
-end
-
-local function Text(value)
-    if IsSecret(value) or type(value) ~= "string" or value == "" then return nil end
-    return value
-end
+local Number, Text = ns.Number, ns.Text
 
 -- Reads a map's bosses from the game's table: self.bosses { { name, key }, ... } in order, self.byID
 -- { [encounterID] = key }, self.byName { [name] = key } and self.names { [key] = name }.
@@ -216,11 +211,7 @@ function D:FindWing(entering)
 end
 
 -- "12:34", "1:02:03".
-local function Clock(seconds)
-    seconds = max(0, floor(seconds))
-    if seconds >= 3600 then return string.format("%d:%02d:%02d", floor(seconds / 3600), floor(seconds / 60) % 60, seconds % 60) end
-    return string.format("%d:%02d", floor(seconds / 60), seconds % 60)
-end
+local function Clock(seconds) return ns.Clock(max(0, floor(seconds))) end
 
 local GREEN, RED, GREY, LABEL = "|cff40e040", "|cffff4d4d", "|cff9d9d9d", "|cffffd100"
 
@@ -367,7 +358,8 @@ local function NewPanel(parent, name)
     return v
 end
 
--- A row of the panel, made the first time it's needed: a name on the left, its value on the right.
+-- A row of the panel, made the first time it's needed: a name on the left, its value on the right (nil: RollStat writes
+-- it).
 local function Row(v, index, y, left, right)
     local row = v.rows[index]
     if not row then
@@ -389,7 +381,14 @@ local function Row(v, index, y, left, right)
         row.right:Show()
     end
     Set(row.left, left)
-    Set(row.right, right)
+    if right then
+        -- It showed a rolling stat until now.
+        if row.stat then
+            row.stat = nil
+            Widgets.RollReset(row.right)
+        end
+        Set(row.right, right)
+    end
 end
 
 local function PaintClock(v, seconds, done)
@@ -418,6 +417,21 @@ end
 -- The next row, for a stat; returns the rows so far and where the next goes.
 local function Stat(v, n, y, label, text)
     Row(v, n + 1, y, label, text)
+    v.rows[n + 1].boss = nil
+    return n + 1, y - ROW
+end
+
+local function StatMoney(copper) return ns.Money(copper, 12) end
+
+-- The next row, for a stat that only grows through a run (gold, loot's worth, deaths): it counts up to each new value.
+-- key names the stat, so a row that showed another one, or a lower value (a new run), writes it at once.
+local function RollStat(v, n, y, label, key, value, money)
+    Row(v, n + 1, y, label, nil)
+    local row = v.rows[n + 1]
+    row.boss = nil
+    row.right.hstText = nil -- written here: Set writes it again when it next shows other text
+    Widgets.Roll(row.right, value, money and StatMoney or nil, nil, row.stat ~= key or value < row.statValue)
+    row.stat, row.statValue = key, value
     return n + 1, y - ROW
 end
 
@@ -431,6 +445,8 @@ local function StyleBar(bar)
     bar.edges:SetColor(color[1], color[2], color[3], color[4])
     bar.edges:SetShown(look.border > 0)
 end
+
+local function FillBar(bar, value) bar:SetValue(value) end
 
 -- The progress bar: killed of count bosses, gold once the run is done. Made the first time it shows.
 local function PaintBar(v, y, killed, count, done)
@@ -462,10 +478,17 @@ local function PaintBar(v, y, killed, count, done)
         bar.killed, bar.count = killed, count
         bar.text:SetText(killed .. "/" .. count)
     end
+    -- The fill sweeps to a boss's kill (a texture growing, not text moving); it's set at once the first time.
     local value = done and 1 or killed / count
     if bar.value ~= value then
+        local from = bar.value
         bar.value = value
-        bar:SetValue(value)
+        if from and Widgets.Animates() and bar:IsVisible() then
+            Widgets.Tween(bar, "fill", from, value, 0.4, FillBar)
+        else
+            Widgets.CancelTween(bar, "fill", false)
+            bar:SetValue(value)
+        end
     end
     local color = done and GOLD or BAR_FILL
     if bar.color ~= color then
@@ -546,7 +569,13 @@ local function Paint(v, p, name, list, run, bestTotal, open, seconds, killed, co
     v.skip, v.count, v.list = skip, n, list
     for i = 1, n do
         local boss = list[skip + i]
+        -- A boss's split fades in on its row as it dies.
+        local row = v.rows[i]
+        local split = row and row.boss == boss.key and row.right.hstText ~= boss.right
         Row(v, i, y, boss.left, boss.right)
+        row = v.rows[i]
+        row.boss = boss.key
+        if split then Widgets.Arrive(row.right) end
         y = y - ROW
     end
     if n > 0 then y = y - GAP end
@@ -557,14 +586,15 @@ local function Paint(v, p, name, list, run, bestTotal, open, seconds, killed, co
     elseif bestTotal then
         n, y = Stat(v, n, y, BEST, StatText(v, "best", bestTotal, "time"))
     end
-    if p.showDeaths then n, y = Stat(v, n, y, DEATHS, StatText(v, "deaths", run.deaths)) end
-    if p.showGold then n, y = Stat(v, n, y, GOLD_LOOTED, StatText(v, "gold", run.gold, "money")) end
-    if p.showVendor then n, y = Stat(v, n, y, VENDOR, StatText(v, "vendor", run.vendor, "money")) end
+    if p.showDeaths then n, y = RollStat(v, n, y, DEATHS, "deaths", run.deaths) end
+    if p.showGold then n, y = RollStat(v, n, y, GOLD_LOOTED, "gold", run.gold, true) end
+    if p.showVendor then n, y = RollStat(v, n, y, VENDOR, "vendor", run.vendor, true) end
     if p.showAuction and not ns.AuctionPricesOff() then
-        n, y = Stat(v, n, y, AUCTION, StatText(v, "av", run.av or 0, "money"))
+        n, y = RollStat(v, n, y, AUCTION, "av", run.av or 0, true)
     end
     for i = n + 1, #v.rows do
         local row = v.rows[i]
+        row.boss = nil
         if row.shown then
             row.shown = false
             row.left:Hide()
@@ -699,7 +729,7 @@ function D:SyncTargets()
     local resized = t.width ~= p.width or t.look ~= look.version
     t.look = look.version
     if resized or t.x ~= p.x or t.y ~= p.y or t.scale ~= p.scale then
-        t.x, t.y, t.width = p.x, p.y, p.width
+        t.x, t.y, t.width, t.scale = p.x, p.y, p.width, p.scale
         PlaceFrame(t, p)
         t:SetWidth(p.width)
     end
@@ -1140,9 +1170,7 @@ end
 
 -- What a vendor pays for an item, or nil while the game hasn't loaded the item.
 local function VendorPrice(id)
-    local info = C_Item and C_Item.GetItemInfo or GetItemInfo
-    if not info then return 0 end
-    local name, _, _, _, _, _, _, _, _, _, price = info(id)
+    local name, _, _, _, _, _, _, _, _, _, price = C_Item.GetItemInfo(id)
     if name == nil then return nil end
     return Number(price) or 0
 end

@@ -21,40 +21,38 @@ local DIRECTION_ORDER = { "GAME", "ON", "OFF" }
 ns.Configure(B, {
     move = true, x = false, y = false, scale = 1, freeSlots = true, sortButton = true, sortRight = "GAME", insertLeft = "GAME",
 }, function(m)
-    local function profile() return m.db.profile end
     local function apply() m:Apply() end
-    local function option(kind, key, name, order, extra) return ns.Option(profile, kind, key, name, order, extra, apply) end
+    local _, option = ns.OptionsFor(m, apply)
     -- Classic Era has no combined bags, Clean Up or fill directions: only the free-slot count applies there.
     local function noCombined() return not ContainerFrameCombinedBags end
     local function noSort() return not C_Container.SetSortBagsRightToLeft end
     return { name = m.info.name, type = "group", args = {
         general = { type = "group", name = "General", order = 1, args = {
-            window = ns.Section("Combined bags", 1, {
-                move = option("toggle", "move", "Drag to move", 1,
+            window = ns.Section("Combined Bags", 1, {
+                move = option("toggle", "move", "Drag to Move", 1,
                     { desc = "Drag the combined bags by their title or any empty spot; they open where you left them." }),
                 scale = option("range", "scale", "Scale", 2, { min = 0.5, max = 1.5, step = 0.05, isPercent = true,
                     desc = "At 100% the game sizes them, shrinking them to fit a small screen." }),
-                sortButton = option("toggle", "sortButton", "Clean Up button if missing", 3,
+                sortButton = option("toggle", "sortButton", "Show Clean Up Button", 3,
                     { desc = "Puts a Clean Up Bags button on the combined bags when the game doesn't show its own, as "
                         .. "with a gamepad. /hst sort cleans up your bags too." }),
-                reset = { type = "execute", name = "Reset position", order = 4, desc = "Puts the bags back where the game opens them.",
+                reset = { type = "execute", name = "Reset Position", order = 4, desc = "Puts the bags back where the game opens them.",
                     func = function() local p = m.db.profile; p.x, p.y = false, false; m:Apply() end },
                 note = { type = "description", order = 5, name = "Turn on Use Combined Inventory Bags in the game's "
                     .. "options to use the combined bags." },
             }, { disabled = noCombined }),
-            slots = ns.Section("Free slots", 2, {
-                freeSlots = option("toggle", "freeSlots", "Count only usable slots", 1,
+            slots = ns.Section("Free Slots", 2, {
+                freeSlots = option("toggle", "freeSlots", "Usable Slots Only", 1,
                     { desc = "The number on the backpack button leaves out quivers, ammo pouches, soul bags and "
                         .. "profession bags; pointing at it lists their free slots." }),
             }),
-            order = ns.Section("Clean Up and new items", 3, {
+            order = ns.Section("Sort & Fill Order", 3, {
                 help = { type = "description", order = 0, name = "WoW Forever's options don't have these. They're set "
                     .. "again every time you log in." },
-                sortRight = option("select", "sortRight", "Sort bags right to left", 1, { values = DIRECTIONS,
+                sortRight = option("select", "sortRight", "Sort right to left", 1, { values = DIRECTIONS,
                     sorting = DIRECTION_ORDER, desc = "Clean Up fills your bags from the other end." }),
-                insertLeft = option("select", "insertLeft", "Insert items left to right", 2, { values = DIRECTIONS,
-                    sorting = DIRECTION_ORDER, desc = "New items go into your leftmost bag first instead of your "
-                        .. "backpack." }),
+                insertLeft = option("select", "insertLeft", "Insert left to right", 2, { values = DIRECTIONS,
+                    sorting = DIRECTION_ORDER, desc = "New items go into your leftmost bag before your backpack." }),
             }, { disabled = noSort }),
         } },
     } }
@@ -162,7 +160,7 @@ function B:UpdateSortButton()
         b:SetSize(28, 26)
         b:SetPoint("TOPRIGHT", f, "TOPRIGHT", -9, -34)
         -- The game's own Clean Up art, or a broom where the client lacks it.
-        if C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo("bags-button-autosort-up") then
+        if ns.HasAtlas("bags-button-autosort-up") then
             b:SetNormalAtlas("bags-button-autosort-up")
             b:SetPushedAtlas("bags-button-autosort-down")
         else
@@ -198,12 +196,12 @@ end
 -- Free slots any item fits in, and a list of the special bags' free slots ({ name, free }).
 function B.FreeSlots(withSpecial)
     local free, special = 0, withSpecial and {} or nil
-    for bag = 0, NUM_BAG_SLOTS or 4 do
+    for bag = 0, NUM_BAG_SLOTS do
         local count, family = C_Container.GetContainerNumFreeSlots(bag)
         if (family or 0) == 0 then
             free = free + (count or 0)
         elseif special and C_Container.GetContainerNumSlots(bag) > 0 then
-            local name = C_Container.GetBagName and C_Container.GetBagName(bag)
+            local name = C_Container.GetBagName(bag)
             special[#special + 1] = { name or "Bag " .. bag, count or 0 }
         end
     end

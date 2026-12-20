@@ -17,6 +17,10 @@ __pycache__/
 /reports/
 /research_notes/
 
+# The licensed Nucleo icons' source drawings (tools/make_art.py renders them into Art/): kept locally, as the license
+# covers the rendered art in the addon, not passing the drawings on.
+/tools/nucleo_icons.py
+
 # Vendored Windows build of lupa, kept locally; others install it with pip (see README.md).
 /tools/mockgame/pydeps/
 

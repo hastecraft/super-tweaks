@@ -125,9 +125,9 @@ state.roster[100] = { name = 'Thrall-TestRealm', rank = 'Officer', note = 'Main 
 state.quests = {}
 for i = 1, 20 do state.quests[i] = { questID = 700 + i, title = 'Quest ' .. i, reward = 500 + 10 * i } end
 Enable({ 'FastLoot', 'LootWindow', 'ConsumableMacros', 'SpellRanks' }, true)
--- On in its own section only: it answers the target and mouseover events other sections send to every frame.
-Enable({ 'FactionTracker' }, false)
 if HST:GetModule('EnemyAlerter', true) then Enable({ 'EnemyAlerter' }, false) end -- not in older copies
+-- A returning account: the setup wizard, which opens over the screen at an account's first login, stays closed.
+HST.db.global.introduced = true
 Dispatch('PLAYER_ENTERING_WORLD', true, false)
 AdvanceTime(10)
 local X, T, K = mod('XPTracker'), mod('Tooltip'), mod('KillsToLevel')
@@ -684,22 +684,6 @@ Section('Gear Upgrades', function()
     U.Stats('item:1') -- nothing
 end)
 
-Section('Windfury Sound', function()
-    if not HST:GetModule('WindfurySound', true) then return end -- a copy of the addon from before this tweak
-    Enable({ 'WindfurySound' }, true)
-    -- A 2.6-second weapon: swings come round in time, and one in five has an extra attack right after it.
-    Measure('Windfury Sound: a main-hand swing', 300, function()
-        AdvanceTime(2.6); Send('WindfurySound', 'PLAYER_SWING', 2.6, 0)
-    end)
-    Measure('Windfury Sound: an off-hand swing', 300, function()
-        AdvanceTime(1.3); Send('WindfurySound', 'PLAYER_SWING', 2.6, 1)
-    end)
-    Measure('Windfury Sound: a swing and an extra attack (sound)', 100, function()
-        AdvanceTime(2.6); Send('WindfurySound', 'PLAYER_SWING', 2.6, 0)
-        AdvanceTime(0.1); Send('WindfurySound', 'PLAYER_SWING', 2.6, 0)
-    end)
-end)
-
 Section('Quest Progress Sounds', function()
     if not HST:GetModule('QuestSounds', true) then return end -- a copy of the addon from before this tweak
     UIErrorsFrame = UIErrorsFrame or CreateFrame('MessageFrame', 'UIErrorsFrame', UIParent)
@@ -762,9 +746,10 @@ Section('Loot', function()
     end
     Measure('Auto loot a corpse: 4 items, listed', 50, function() loot(4, true) end)
     loot(4, true)
-    local window = L.window
-    for _ = 1, 5 do Script(window, 'OnUpdate', 0.02) end
-    Measure('Loot list shown, in place: one frame', 300, function() Script(window, 'OnUpdate', FRAME) end)
+    -- The list's motion runs on the shared tween driver (the window has no OnUpdate of its own): a rendered frame runs
+    -- whatever is moving.
+    for _ = 1, 5 do RenderFrame(0.02) end
+    Measure('Loot list shown, in place: one frame', 300, function() RenderFrame(FRAME) end)
     L.db.profile.ownedCount = true; L:Refresh()
     Measure('Loot owned counts: unchanged bag event', 300, function() Send('LootWindow', 'BAG_UPDATE_DELAYED') end)
     L.db.profile.ownedCount = false
@@ -1076,15 +1061,11 @@ end)
 Section('Interface', function()
     Measure('Quest Item Sparkle: loading screen check', 300, function() Send('QuestSparkle', 'PLAYER_ENTERING_WORLD', false, false) end)
     Measure('Hide Ghost Effect: loading screen check', 300, function() Send('HideGhostEffect', 'PLAYER_ENTERING_WORLD', false, false) end)
-    Measure('Hide Issue Reporter: game moves the button back', 300, function() PTR_IssueReporter:SetParent(UIParent) end)
     local button = HastesSuperTweaksMinimapButton
     Measure('Minimap button: hover tooltip', 100, function() Script(button, 'OnEnter'); Script(button, 'OnLeave') end)
     Script(button, 'OnDragStart')
     Measure('Minimap button: dragged, one frame', 300, function() Script(button, 'OnUpdate', FRAME) end)
     Script(button, 'OnDragStop')
-    Measure('Mute Mount Sounds: turned on, then off', 20, function()
-        HST:SetFeatureEnabled('MuteMountSounds', true); HST:SetFeatureEnabled('MuteMountSounds', false)
-    end)
 end)
 
 Section('Quest Marks & Rare Alerts', function()
@@ -1128,40 +1109,6 @@ Section('Quest Marks & Rare Alerts', function()
     N.questSource = 'game'
     for i = 1, 8 do gone('nameplate' .. i); PLATES['nameplate' .. i], UNITS['nameplate' .. i] = nil, nil end
     C_NamePlate.GetNamePlates = listPlates
-end)
-
--- Faction Tracker out in the world: nameplates showing, the mouseover, and a zone change.
-Section('Faction Tracker', function()
-    local P = mod('FactionTracker')
-    Enable({ 'FactionTracker' }, true)
-    local guid = 'Player-4372-00ABCDEF'
-    UNITS.nameplate1 = { guid = 'Creature-0-4372-0-12-40-00002A1', player = false }
-    UNITS.nameplate2 = { guid = guid, player = true, class = 'ROGUE' }
-    local function show(unit) Send('FactionTracker', 'NAME_PLATE_UNIT_ADDED', unit) end
-    show('nameplate2')
-    local zone = P.zone
-    Measure('Faction Tracker: nameplate of a mob', 300, function() show('nameplate1') end)
-    Measure('Faction Tracker: nameplate of a player counted today', 300, function() show('nameplate2') end)
-    -- Forgotten before each run, so each raises the count and the text on screen is set again.
-    Measure('Faction Tracker: nameplate of a new player', 300, function()
-        zone.seen[guid] = nil
-        show('nameplate2')
-    end)
-    Measure('Faction Tracker: mouseover of a player counted today', 300, function()
-        Send('FactionTracker', 'UPDATE_MOUSEOVER_UNIT')
-    end)
-    -- A mob whose target is a player: the player counts as seen.
-    UNITS.nameplate3 = { guid = 'Creature-0-4372-0-12-40-00002A2', player = false }
-    UNITS.nameplate3target = UNITS.nameplate2
-    Measure('Faction Tracker: nameplate of a mob fighting a player counted today', 300, function() show('nameplate3') end)
-    Measure('Faction Tracker: a mob turned to a player counted today', 300, function()
-        Send('FactionTracker', 'UNIT_TARGET', 'nameplate3')
-    end)
-    UNITS.nameplate3, UNITS.nameplate3target = nil, nil
-    Measure('Faction Tracker: a new area of the same zone', 100, function() Send('FactionTracker', 'ZONE_CHANGED_NEW_AREA') end)
-    P:Reset()
-    Enable({ 'FactionTracker' }, false)
-    UNITS.nameplate1, UNITS.nameplate2 = nil, nil
 end)
 
 -- Enemy Alerter out in the world: nameplates showing and going, spell casts, an enemy turning to you, and its tick.
@@ -1233,12 +1180,111 @@ Section('Aura Sounds', function()
         Send('AuraSounds', 'PLAYER_REGEN_ENABLED'); AdvanceTime(0.1)
     end)
     HST:SetFeatureEnabled('AuraSounds', false)
+    -- Extra attacks: a 2.6-second weapon, swings come round in time, and one in five has an extra attack right after it.
+    local auraSounds = mod('AuraSounds')
+    auraSounds.db.profile.extraAttack = true
+    Enable({ 'AuraSounds' }, true)
+    Measure('Windfury Sound: a main-hand swing', 300, function()
+        AdvanceTime(2.6); Send('AuraSounds', 'PLAYER_SWING', 2.6, 0)
+    end)
+    Measure('Windfury Sound: an off-hand swing', 300, function()
+        AdvanceTime(1.3); Send('AuraSounds', 'PLAYER_SWING', 2.6, 1)
+    end)
+    Measure('Windfury Sound: a swing and an extra attack (sound)', 100, function()
+        AdvanceTime(2.6); Send('AuraSounds', 'PLAYER_SWING', 2.6, 0)
+        AdvanceTime(0.1); Send('AuraSounds', 'PLAYER_SWING', 2.6, 0)
+    end)
+    Enable({ 'AuraSounds' }, false)
+    auraSounds.db.profile.extraAttack = false
+end)
+
+-- Mute Custom Sounds mutes and unmutes as it's turned on and off: its mount and transport sounds.
+Section('Mute Custom Sounds', function()
+    local muteCustom = mod('MuteCustomSounds')
+    muteCustom.db.profile.mounts = true
+    Measure('Mute Mount Sounds: turned on, then off', 20, function()
+        HST:SetFeatureEnabled('MuteCustomSounds', true); HST:SetFeatureEnabled('MuteCustomSounds', false)
+    end)
+    muteCustom.db.profile.mounts = false
+end)
+
+-- Death Recap records every hit and heal on you (UNIT_COMBAT, on a frame of its own) and looks at every combat text
+-- event. Not in older copies of the addon.
+Section('Death Recap', function()
+    if not HST:GetModule('DeathRecap', true) then return end
+    Only({ 'DeathRecap' })
+    -- Warmed past the ring's 48 slots, which are made as they're first needed.
+    Measure('Death Recap: a hit taken', 300, function() Dispatch('UNIT_COMBAT', 'player', 'WOUND', '', 120, 1) end, 48)
+    Measure('Death Recap: a crit heal taken', 300, function() Dispatch('UNIT_COMBAT', 'player', 'HEAL', 'CRITICAL', 250, 2) end)
+    Measure('Death Recap: a miss (not recorded)', 300, function() Dispatch('UNIT_COMBAT', 'player', 'DODGE', '', 0, 1) end)
+    Measure('Death Recap: a combat text event', 300, function() Send('DeathRecap', 'COMBAT_TEXT_UPDATE', 'DAMAGE') end)
+    COMBAT_TEXT_INFO[1], COMBAT_TEXT_INFO[2] = 'Thrall', 500
+    Measure('Death Recap: a combat text crit heal', 300, function() Send('DeathRecap', 'COMBAT_TEXT_UPDATE', 'HEAL_CRIT') end)
+    COMBAT_TEXT_INFO[1], COMBAT_TEXT_INFO[2] = nil, nil
+    Only()
+end)
+
+-- Better Cursor follows the cursor every frame while a ring shows, and reads the global cooldown on every cooldown
+-- update. Not in older copies of the addon.
+Section('Better Cursor', function()
+    if not HST:GetModule('BetterCursor', true) then return end
+    Only({ 'BetterCursor' })
+    local readCooldown, cursor, x = C_Spell.GetSpellCooldown, GetCursorPosition, 0
+    local gcd = { startTime = 0, duration = 0 }
+    C_Spell.GetSpellCooldown = function() return gcd end
+    Measure('Better Cursor: a cooldown update, no GCD', 300, function() Dispatch('SPELL_UPDATE_COOLDOWN') end)
+    Measure('Better Cursor: a GCD starts, then ends', 300, function()
+        gcd.startTime, gcd.duration = state.time, 1.5; Dispatch('SPELL_UPDATE_COOLDOWN')
+        gcd.startTime, gcd.duration = 0, 0; Dispatch('SPELL_UPDATE_COOLDOWN')
+    end)
+    gcd.startTime, gcd.duration = state.time, 1.5; Dispatch('SPELL_UPDATE_COOLDOWN')
+    Measure('Better Cursor: a cooldown update during the GCD', 300, function() Dispatch('SPELL_UPDATE_COOLDOWN') end)
+    Measure('Better Cursor: a frame with the GCD ring, cursor still', 300, function() RenderFrame(FRAME) end)
+    GetCursorPosition = function() x = x + 1; return x, 300 end
+    Measure('Better Cursor: a frame with the GCD ring, cursor moving', 300, function() RenderFrame(FRAME) end)
+    C_Spell.GetSpellCooldown, GetCursorPosition = readCooldown, cursor
+    Only()
+end)
+
+-- Flight Timer: losing control is also every stun and fear, so the check for a taxi runs all through a fight; the bar
+-- redraws while flying. Not in older copies of the addon.
+Section('Flight Timer', function()
+    if not HST:GetModule('FlightTimer', true) then return end
+    Only({ 'FlightTimer' })
+    Measure('Flight Timer: stunned (not flying), then the taxi check', 300, function()
+        Send('FlightTimer', 'PLAYER_CONTROL_LOST'); AdvanceTime(0.2)
+        Send('FlightTimer', 'PLAYER_CONTROL_GAINED')
+    end)
+    local onTaxi = UnitOnTaxi
+    UnitOnTaxi = function() return true end
+    Send('FlightTimer', 'PLAYER_CONTROL_LOST'); AdvanceTime(0.2)
+    Measure('Flight Timer: a frame while flying', 300, function() RenderFrame(FRAME) end)
+    Measure('Flight Timer: one second of flight (64 fps)', 50, function() Seconds(1) end)
+    UnitOnTaxi = onTaxi
+    Send('FlightTimer', 'PLAYER_CONTROL_GAINED')
+    Only()
+end)
+
+-- Alt Dashboard notes your money and XP as they change. Not in older copies of the addon.
+Section('Alt Dashboard', function()
+    if not HST:GetModule('AltDashboard', true) then return end
+    Only({ 'AltDashboard' })
+    state.money = state.money or 50000
+    Measure('Alt Dashboard: money changes', 300, function()
+        state.money = state.money + 50; Send('AltDashboard', 'PLAYER_MONEY')
+    end)
+    Measure('Alt Dashboard: XP gain', 300, function()
+        state.xp = state.xp + 10; Send('AltDashboard', 'PLAYER_XP_UPDATE', 'player')
+    end)
+    Only()
 end)
 '''
 
-# Every tweak at once, from a cold login: what a player with everything turned on pays for the frequent events.
+# Every tweak at once, from a cold login: what a player with everything turned on pays for the frequent events. The
+# account has logged in before (introduced), so the setup wizard an account's first login opens stays closed: it is
+# measured by itself, with the settings window.
 EVERYTHING = r'''
-HastesSuperTweaksDB = { global = { modules = {} } }
+HastesSuperTweaksDB = { global = { modules = {}, introduced = true } }
 for name in HST:IterateModules() do HastesSuperTweaksDB.global.modules[name] = true end
 state.level, state.cap, state.xp, state.rested = 30, 10000, 2500, 300
 state.inGuild, MY_GUILD = true, true
@@ -1735,6 +1781,20 @@ Section('Startup and settings (one cold run, then warmed navigation)', function(
         Dispatch('PLAYER_REGEN_DISABLED'); Dispatch('PLAYER_REGEN_ENABLED')
     end)
     HST.settingsPanel.frame:Hide()
+    -- The setup wizard (not in older copies): built when it first opens, then a step forward and back with their
+    -- slides. A second of frames with it open, at rest, and the same second with it closed again: the difference is
+    -- its ambient loop, and closed it adds nothing to what the tweaks that are on do by themselves.
+    if HST.ShowWelcome then
+        Measure('Settings: setup wizard first open (0.5 s)', 1, function() HST:ShowWelcome(); Seconds(0.5) end, 0)
+        local wizard = HastesSuperTweaksWelcome
+        Measure('Settings: setup wizard, a step forward and back (0.5 s each)', 20, function()
+            wizard.next:Click(); Seconds(0.5); wizard.back:Click(); Seconds(0.5)
+        end)
+        Seconds(6)
+        Measure('Settings: setup wizard open, one second of frames', 30, function() Seconds(1) end)
+        wizard:Hide()
+        Measure('Settings: setup wizard closed, one second of frames', 30, function() Seconds(1) end)
+    end
 end)
 '''
 
@@ -1831,20 +1891,25 @@ end)
 '''
 
 COUNTDOWN = r'''
-Only({ 'BattlegroundCountdown' })
-local C = HST:GetModule('BattlegroundCountdown')
-Send('BattlegroundCountdown', 'START_TIMER', 0, 90, 120)
-Section('Better Battleground Countdown', function()
+-- Battleground Alerts with only its countdown bar on.
+local A = HST:GetModule('BattlegroundAlerts')
+local p = A.db.profile
+p.invite, p.gates, p.result, p.countdown = false, false, false, true
+Only({ 'BattlegroundAlerts' })
+A:Apply()
+local C = A.Countdown
+Send('BattlegroundAlerts', 'START_TIMER', 0, 90, 120)
+Section('Battleground Alerts: countdown bar', function()
     Measure('Countdown bar: redraw', 300, function()
         state.time = state.time + FRAME
         Script(C.frame, 'OnUpdate', FRAME)
     end)
     Measure('Countdown bar: start and stop', 100, function()
-        Send('BattlegroundCountdown', 'START_TIMER', 2, 10, 10)
-        Send('BattlegroundCountdown', 'CANCEL_PLAYER_COUNTDOWN')
+        Send('BattlegroundAlerts', 'START_TIMER', 2, 10, 10)
+        Send('BattlegroundAlerts', 'CANCEL_PLAYER_COUNTDOWN')
     end)
     Measure('Countdown idle: one second of frames (64 fps)', 100, function()
-        Send('BattlegroundCountdown', 'STOP_TIMER_OF_TYPE', 0); Seconds(1)
+        Send('BattlegroundAlerts', 'STOP_TIMER_OF_TYPE', 0); Seconds(1)
     end)
 end)
 '''
@@ -2091,10 +2156,10 @@ if S.Alts then
         end)
         Measure("Bag change, other characters' items saved", 300, function() Send('SuperAuctionHouse', 'BAG_UPDATE_DELAYED') end)
         -- One bag of 16 stacks.
-        C_Container = C_Container or {
-            GetContainerNumSlots = function(bag) return bag == 0 and 16 or 0 end,
-            GetContainerItemInfo = function(_, slot) return { itemID = 2400 + slot, stackCount = 5 } end,
-        }
+        C_Container = C_Container or {}
+        C_Container.GetContainerNumSlots = C_Container.GetContainerNumSlots or function(bag) return bag == 0 and 16 or 0 end
+        C_Container.GetContainerItemInfo = C_Container.GetContainerItemInfo
+            or function(_, slot) return { itemID = 2400 + slot, stackCount = 5 } end
         Measure("Logout: this character's bags counted", 50, function() Send('SuperAuctionHouse', 'PLAYER_LOGOUT') end)
         S.db.profile.tipAlts = false
         S:Apply()
@@ -2106,10 +2171,11 @@ end
 if S.Queue then
     Section('Super Auction House: crafting queue', function()
         Only({ 'SuperAuctionHouse' })
-        local key = S.Recipes.CharacterKey()
         local saved = { name = 'Alchemy' }
         for i = 1, 60 do saved[2330 + i] = (118 + i) .. '*1:2447*1,765*2=Potion ' .. i end
-        S.db.global.recipes[key] = { [171] = saved }
+        local recipes = S.Recipes.Store('recipes', true)
+        wipe(recipes)
+        recipes[171] = saved
         S.Recipes.Changed()
         for i = 1, 5 do S.Queue.Set(2330 + i, 20) end
         local skills, window, permissive = C_TradeSkillUI, ProfessionsFrame, PERMISSIVE_FRAMES
@@ -2131,7 +2197,7 @@ if S.Queue then
         Dispatch('TRADE_SKILL_CLOSE')
         Measure('Bag change, recipes queued, professions window closed', 300, function() Dispatch('BAG_UPDATE_DELAYED') end)
         for i = 1, 5 do S.Queue.Set(2330 + i, 0) end
-        S.db.global.recipes[key] = nil
+        wipe(recipes)
         S.Recipes.Changed()
         C_TradeSkillUI, ProfessionsFrame, PERMISSIVE_FRAMES = skills, window, permissive
     end)
@@ -2176,6 +2242,31 @@ if S.Net and S.Net.Listings then
         S.Net.Stop()
     end)
 end
+
+-- What a scan costs to save: a batch of prices written as a frame allows (P.Record then its flush), first for items
+-- the realm has never seen and then for the same ones again, which is what a second scan the same day does.
+Section('Super Auction House: saving a scan', function()
+    Only({ 'SuperAuctionHouse' })
+    S.Prices.Activate()
+    local BATCH = 200
+    local function WriteBatch(from)
+        for i = 0, BATCH - 1 do
+            S.Prices.Record(from + i, 1000 + i, 5, 1200 + i)
+        end
+        -- The writes take a moment of each frame until the queue is empty.
+        for _ = 1, 20 do RunTimers() end
+    end
+    local at = 900000
+    Measure('Scan write: ' .. BATCH .. ' prices the realm has never seen', 5, function()
+        at = at + BATCH
+        WriteBatch(at)
+    end)
+    local same = at + BATCH
+    WriteBatch(same)
+    Measure('Scan write: ' .. BATCH .. ' prices seen again the same day', 20, function()
+        WriteBatch(same)
+    end)
+end)
 
 -- History reads auction mail as the inbox changes: a mailbox of sale letters over a long history.
 Section('Super Auction House: auction mail', function()
@@ -2285,6 +2376,9 @@ Section('Group Finder (100 listings, 50 players on Who)', function()
         G.Find.Search()
         Dispatch('LFG_LIST_SEARCH_RESULTS_RECEIVED')
     end)
+    -- The rows the search brought fade in over the next frames: done before the next scenario, which measures one
+    -- update rather than what's left of the search.
+    Seconds(1)
     Measure('One listing updated, then a frame', 300, function()
         Dispatch('LFG_LIST_SEARCH_RESULT_UPDATED', 5)
         RenderFrame(FRAME)

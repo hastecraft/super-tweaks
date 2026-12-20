@@ -15,7 +15,7 @@ local floor, max, min = math.floor, math.max, math.min
 local Date, Duration, Commas, Rate = I.Date, I.Duration, I.Commas, I.Rate
 
 local WIDTH, HEIGHT = 980, 600
-local HEAD, FOOT, BAND, BAR, PAD = 42, 34, 96, 30, 12
+local FOOT, BAND, BAR, PAD = 34, 96, 30, 12
 local LOCKOUT_W, DETAIL_W = 330, 340
 local PIP, PIP_GAP, PIP_MAX = 10, 6, 20
 local LINE = 18
@@ -75,10 +75,9 @@ local function Count(n) return n > 0 and tostring(n) or "" end
 -- A row's gold: as coins where the table draws them, else as text. The column is narrow: from a hundred gold up, the
 -- copper goes.
 local function Rounded(copper) return copper >= 1000000 and floor(copper / 100 + 0.5) * 100 or copper end
+-- A column's money of nil is drawn as an empty cell, which is what a run with none should show.
 local function Gold(e) return e.g > 0 and Rounded(e.g) or nil end
-local function GoldText(e) return e.g > 0 and K.Money(Rounded(e.g), 11) or "" end
 local function Auction(e) return (e.av or 0) > 0 and Rounded(e.av) or nil end
-local function AuctionText(e) return (e.av or 0) > 0 and K.Money(Rounded(e.av), 11) or "" end
 local function AuctionHidden() return not Win.auction end
 local function XPHidden() return not Win.xp end
 local function KillsHidden() return not Win.kills end
@@ -92,60 +91,27 @@ local function FreesIn(r)
     return left > 0 and left or nil
 end
 
-local function ClassColor(class)
-    local c = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
-    return c and c.colorStr and ("|c" .. c.colorStr) or "|cffffffff"
-end
-
 local function CharacterName(key)
     return key and key:match("^(.-) %- ") or key or ""
 end
 
 ---------------------------------------------------------------------------
--- Placing the window
+-- Placing the window: where it was dragged (Win.Place, from W.Movable in Build), else mid-screen.
 ---------------------------------------------------------------------------
-function Win.Place()
-    local p, f = I.db.profile, Win.frame
-    f:ClearAllPoints()
-    if p.posX and p.posY then
-        local scale = f:GetEffectiveScale()
-        f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", p.posX / scale, p.posY / scale)
-    else
-        f:SetPoint("CENTER", UIParent, "CENTER")
-    end
+local function Profile() return I.db.profile end
+
+local function EffectiveScale()
+    return ns.OwnWindowScale(I.db.profile) or W.MainScale()
 end
 
 local function FitToScreen()
-    local p, f = I.db.profile, Win.frame
-    f:SetScale(p.scale)
-    local width = min(WIDTH, (UIParent:GetWidth() or WIDTH) / p.scale - 30)
-    local height = min(HEIGHT, (UIParent:GetHeight() or HEIGHT) / p.scale - 60)
+    local f, scale = Win.frame, EffectiveScale()
+    f:SetScale(scale)
+    local width = min(WIDTH, (UIParent:GetWidth() or WIDTH) / scale - 30)
+    local height = min(HEIGHT, (UIParent:GetHeight() or HEIGHT) / scale - 60)
     f:SetSize(max(760, width), max(480, height))
     Win.Place()
-end
-
-local function StartDrag()
-    if Win.dragging then return end
-    Win.dragging = true
-    Win.frame:StartMoving()
-end
-
-local function StopDrag()
-    if not Win.dragging then return end
-    Win.dragging = false
-    local f = Win.frame
-    f:StopMovingOrSizing()
-    f:SetUserPlaced(false) -- the saved position is this tweak's, not the game's layout file
-    local p, scale = I.db.profile, f:GetEffectiveScale()
-    p.posX, p.posY = f:GetLeft() * scale, f:GetTop() * scale
-    Win.Place()
-end
-
-local function Draggable(bar)
-    bar:EnableMouse(true)
-    bar:RegisterForDrag("LeftButton")
-    bar:SetScript("OnDragStart", StartDrag)
-    bar:SetScript("OnDragStop", StopDrag)
+    if Win.options then Win.options:Sync() end
 end
 
 ---------------------------------------------------------------------------
@@ -317,7 +283,16 @@ local function TileMoney(copper)
     return copper
 end
 
+-- The tiles that count: their numbers roll to new totals (a kill, a filter changed). Time inside and XP an hour are
+-- written as they are: they move with the clock.
+local ROLLED = { runs = true, xp = true, kills = true, deaths = true, gold = true, auction = true }
+local function XPText(xp) return xp > 0 and ns.ShortNumber(xp) or "0" end
+local function GoldText(copper) copper = TileMoney(copper); return copper > 0 and K.Money(copper, "exact") or "0" end
+
 local function PaintTotals()
+    -- Just opened, the totals are written as they are; after that the window is up whenever they're painted.
+    local instant = Win.rollInstant or false
+    Win.rollInstant = nil
     local runs, seconds, xp, gold, auction, kills, deaths = 0, 0, 0, 0, 0, 0, 0
     for i = 1, #list do
         local run = list[i]
@@ -327,13 +302,14 @@ local function PaintTotals()
     local rate = Rate(xp, seconds)
     -- From 10 hours up, whole hours: the minutes don't fit the tile.
     local inside = seconds >= 36000 and (floor(seconds / 3600) .. "h") or runs > 0 and Duration(seconds) or "0m"
-    totals.runs, totals.time, totals.xp = tostring(runs), inside, xp > 0 and ns.ShortNumber(xp) or "0"
-    totals.rate, totals.gold, totals.auction = rate and rate > 0 and ns.ShortNumber(rate) or "--", TileMoney(gold), TileMoney(auction)
-    totals.kills, totals.deaths = tostring(kills), tostring(deaths)
+    -- Numbers for the tiles that roll, text for the others.
+    totals.runs, totals.time, totals.xp, totals.rate = runs, inside, xp, rate and rate > 0 and ns.ShortNumber(rate) or "--"
+    totals.gold, totals.auction, totals.kills, totals.deaths = gold, auction, kills, deaths
     for _, tile in ipairs(Win.tiles) do
         local key = tile.key
-        if tile.money then tile.money:SetMoney(totals[key])
-        elseif key == "gold" or key == "auction" then SetText(tile.value, totals[key] > 0 and K.Money(totals[key], 13) or "0")
+        if tile.money then W.Roll(tile.money, totals[key], TileMoney, nil, instant)
+        elseif key == "gold" or key == "auction" then W.Roll(tile.value, totals[key], GoldText, nil, instant)
+        elseif ROLLED[key] then W.Roll(tile.value, totals[key], key == "xp" and XPText or nil, nil, instant)
         else SetText(tile.value, totals[key]) end
     end
 end
@@ -463,8 +439,8 @@ local RUN_COLUMNS = {
     { key = "d", title = "Time", width = 68, justify = "RIGHT", text = function(r) return Duration(Seconds(r)) end, sort = Seconds },
     { key = "xp", title = "XP", width = 66, justify = "RIGHT", hide = XPHidden, text = function(r) return ShortXP(r.xp) end, sort = function(r) return r.xp end },
     { key = "rate", title = "XP an hour", width = 78, justify = "RIGHT", hide = XPHidden, text = ShortRate, sort = function(r) return Rate(r.xp, Seconds(r)) or 0 end },
-    { key = "g", title = "Gold", width = 100, justify = "RIGHT", money = Gold, text = GoldText, sort = function(r) return r.g end },
-    { key = "av", title = "Auction value", width = 96, justify = "RIGHT", hide = AuctionHidden, money = Auction, text = AuctionText,
+    { key = "g", title = "Gold", width = 100, justify = "RIGHT", money = Gold, sort = function(r) return r.g end },
+    { key = "av", title = "Auction value", width = 96, justify = "RIGHT", hide = AuctionHidden, money = Auction,
         sort = function(r) return r.av or 0 end },
     { key = "k", title = "Kills", width = 50, justify = "RIGHT", hide = KillsHidden, text = function(r) return Count(r.k) end, sort = function(r) return r.k end },
     { key = "dt", title = "Deaths", width = 58, justify = "RIGHT", text = function(r) return Count(r.dt) end, sort = function(r) return r.dt end },
@@ -491,8 +467,8 @@ local INSTANCE_COLUMNS = {
     { key = "xp", title = "XP", width = 72, justify = "RIGHT", hide = XPHidden, text = function(e) return ShortXP(e.xp) end, sort = function(e) return e.xp end },
     { key = "rate", title = "XP an hour", width = 82, justify = "RIGHT", hide = XPHidden, text = function(e) local r = Rate(e.xp, e.d); return r and r > 0 and ns.ShortNumber(r) or "" end,
         sort = function(e) return Rate(e.xp, e.d) or 0 end },
-    { key = "g", title = "Gold", width = 100, justify = "RIGHT", money = Gold, text = GoldText, sort = function(e) return e.g end },
-    { key = "av", title = "Auction value", width = 96, justify = "RIGHT", hide = AuctionHidden, money = Auction, text = AuctionText,
+    { key = "g", title = "Gold", width = 100, justify = "RIGHT", money = Gold, sort = function(e) return e.g end },
+    { key = "av", title = "Auction value", width = 96, justify = "RIGHT", hide = AuctionHidden, money = Auction,
         sort = function(e) return e.av or 0 end },
     { key = "k", title = "Kills", width = 56, justify = "RIGHT", hide = KillsHidden, text = function(e) return Count(e.k) end, sort = function(e) return e.k end },
     { key = "dt", title = "Deaths", width = 60, justify = "RIGHT", text = function(e) return Count(e.dt) end, sort = function(e) return e.dt end },
@@ -574,7 +550,7 @@ local function Put(pane, left, right, header, icon, item, money)
     line.left:SetPoint("RIGHT", coins and line.money or line.right, "LEFT", -6, 0)
     line.left:SetText(left or "")
     W.Paint(line.left, header and P.header or P.text)
-    line.right:SetText(coins and "" or right or (money ~= nil and K.Money(money, 11)) or "")
+    line.right:SetText(coins and "" or right or (money ~= nil and K.Money(money, "exact")) or "")
     line:Show()
 end
 
@@ -626,10 +602,8 @@ local function BuildDetail()
     Win.detail = pane
 end
 
-local GetInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
 local function ItemInfo(id)
-    if not GetInfo then return nil end
-    local name, _, quality, _, _, _, _, _, _, icon = GetInfo(id)
+    local name, _, quality, _, _, _, _, _, _, icon = C_Item.GetItemInfo(id)
     return name, quality, icon
 end
 
@@ -671,7 +645,7 @@ local function PaintDetail()
         end
         Put(pane, "Group", I.Plural(#run.grp + 1, "player", "players")
             .. (known > 1 and (", level " .. floor(sum / known + 0.5) .. " on average") or ""), true)
-        for _, member in ipairs(run.grp) do Put(pane, ClassColor(member.c) .. member.n .. "|r") end
+        for _, member in ipairs(run.grp) do Put(pane, ns.ClassCode(member.c) .. member.n .. "|r") end
     end
     if run.items and #run.items > 0 then
         Put(pane, "Loot", nil, true)
@@ -680,7 +654,7 @@ local function PaintDetail()
             local name, quality, icon = ItemInfo(item[1])
             if not name then
                 missing = true
-                if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(item[1]) end
+                C_Item.RequestLoadItemDataByID(item[1])
             end
             if not quality or quality >= minQuality then
                 Put(pane, (quality and K.QualityCode(quality) or "|cffffffff") .. (name or ("Item " .. item[1])) .. "|r",
@@ -831,7 +805,7 @@ local function Build()
     Win.frame = f
     f:Hide()
     f:SetFrameStrata("HIGH")
-    f:SetMovable(true)
+    f:SetToplevel(true)
     f:SetClampedToScreen(true)
     f:EnableMouse(true)
     f:EnableMouseWheel(true)
@@ -840,34 +814,45 @@ local function Build()
     W.Border(f, P.border)
     table.insert(UISpecialFrames, "HSTInstanceTracker")
 
-    local head = CreateFrame("Frame", nil, f)
-    W.Inside(head, f, "TOPLEFT", "TOPRIGHT")
-    head:SetHeight(HEAD)
-    Draggable(head)
-    W.Fill(head, P.titlebar, "BACKGROUND", 1):SetAllPoints()
-    local rule = W.Fill(head, P.border, "ARTWORK")
-    rule:SetPoint("BOTTOMLEFT")
-    rule:SetPoint("BOTTOMRIGHT")
-    W.Line(rule)
-    local logo = W.PixelIcon(head, W.ART .. "Logo", 18, P.logo)
-    logo:SetPoint("LEFT", 14, 0)
-    local title = K.Text(head, "GameFontNormal", P.title)
-    title:SetPoint("LEFT", logo, "RIGHT", 8, 0)
-    title:SetText("Instance Tracker")
+    local head, _, settings = W.WindowHead(f, "Instance Tracker", { cog = "InstanceTracker", colors = P })
+    Win.Place = W.Movable(f, head, { profile = Profile })
     Win.live = K.Text(head, "GameFontHighlight", P.accent)
-    Win.live:SetPoint("LEFT", title, "RIGHT", 14, 0)
-    local close = K.HeadClose(head)
-    close:SetPoint("RIGHT", -4, 0)
-    close:SetScript("OnClick", function() f:Hide() end)
-    local settings = K.HeadButton(head, { W.ART .. "Cog" })
-    settings.tipTitle = "Settings"
-    settings:SetPoint("RIGHT", close, "LEFT", -2, 0)
-    settings:SetScript("OnClick", function() HST:OpenSettings("InstanceTracker") end)
+    Win.live:SetPoint("LEFT", head.title, "RIGHT", 14, 0)
+    -- Its scale sits in the window's options, as in every window, so the title bar keeps to the title and icons.
+    Win.options = W.WindowOptions(f, head, settings, {
+        tip = "Scale, or put the window back where it opens.",
+        scale = {
+            min = 0.6, max = 1.5,
+            get = EffectiveScale,
+            set = function(scale)
+                local p = I.db.profile
+                p.scale = scale
+                p.scaleOverride = true
+                Win.Apply()
+                HST:RefreshSettings()
+            end,
+            reset = function()
+                local p = I.db.profile
+                p.scaleOverride = false
+                Win.Apply()
+                HST:RefreshSettings()
+            end,
+            isCustom = function() return I.db.profile.scaleOverride == true end,
+        },
+        resetPosition = function()
+            local p = I.db.profile
+            p.posX, p.posY = nil, nil
+            Win.Place()
+        end,
+    })
+    W.OnMainScale(function()
+        if Win.frame and not I.db.profile.scaleOverride then Win.Apply() end
+    end)
 
     local foot = CreateFrame("Frame", nil, f)
     W.Inside(foot, f, "BOTTOMLEFT", "BOTTOMRIGHT")
     foot:SetHeight(FOOT)
-    Draggable(foot)
+    W.Movable(f, foot)
     W.Fill(foot, P.titlebar, "BACKGROUND", 1):SetAllPoints()
     local footRule = W.Fill(foot, P.border, "ARTWORK")
     footRule:SetPoint("TOPLEFT")
@@ -952,11 +937,17 @@ local function Build()
         if event == "GET_ITEM_INFO_RECEIVED" and Win.selected then PaintDetail() end
     end)
     f:SetScript("OnShow", function()
-        Win.ticker = C_Timer.NewTicker(1, Tick)
+        -- Shown again after the UI was hidden (Alt+Z, a cinematic), where OnHide leaves everything running.
+        if not Win.ticker then Win.ticker = C_Timer.NewTicker(1, Tick) end
+        Win.rollInstant = true
         Win.Refresh()
     end)
     f:SetScript("OnHide", function()
-        StopDrag()
+        -- Closed while being dragged: it stays where it was let go.
+        if f.hstDragging then head:GetScript("OnDragStop")(head) end
+        -- Hiding the whole UI (Alt+Z, a cinematic) fires this with the window still shown: a "Delete run?" waiting
+        -- for an answer should still be waiting when the UI comes back.
+        if f:IsShown() then return end
         if Win.ticker then Win.ticker:Cancel(); Win.ticker = nil end
         f:UnregisterEvent("GET_ITEM_INFO_RECEIVED")
         if Win.confirm then Win.confirm.veil:Hide(); Win.confirm.onYes = nil end
@@ -970,6 +961,7 @@ function Win.Toggle()
     if Win.frame:IsShown() then return Win.frame:Hide() end
     FitToScreen()
     Win.frame:Show()
+    W.FadeIn(Win.frame, 0.14, 0.35)
 end
 
 function Win.Close()

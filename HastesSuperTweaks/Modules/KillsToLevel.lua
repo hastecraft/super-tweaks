@@ -122,8 +122,8 @@ local RESTED = Pattern((COMBATLOG_XPGAIN_EXHAUSTION1 or "%s dies, you gain %d ex
 -- The size of the group you're in (0 when solo), as part of what a kill's XP depends on: group kills share XP and add
 -- a group bonus.
 local function GroupSize()
-    if not (IsInGroup and IsInGroup()) then return 0 end
-    return GetNumGroupMembers and GetNumGroupMembers() or 1
+    if not IsInGroup() then return 0 end
+    return GetNumGroupMembers()
 end
 
 -- A recorded kill's key: your level, the mob's and your group's size, as one number (tooltips look kills up on every
@@ -185,13 +185,18 @@ function K:OnTooltip(tip, data, unit)
     if IsSecret(canAttack) or not canAttack then return end
     local dead = UnitIsDead(unit)
     if IsSecret(dead) or dead then return end
-    local controlled = UnitPlayerControlled and UnitPlayerControlled(unit)
+    local controlled = UnitPlayerControlled(unit)
     if not IsSecret(controlled) and controlled then return end
     local xp = self:KillXP(unit)
     -- No XP (gray mobs, critters): K.Kills would answer nil, so your XP isn't read.
     if xp <= 0 then return end
     local kills = K.Kills(xp, UnitXPMax("player") - (UnitXP("player") or 0), GetXPExhaustion() or 0)
-    if kills then tip:AddDoubleLine(LABEL, "~" .. kills, 0.7, 0.7, 0.7, 1, 1, 1) end
+    if not kills then return end
+    -- Every unit tooltip redraw comes through here, and the same count gives the same text.
+    if kills ~= self.shownKills then
+        self.shownKills, self.shownText = kills, "~" .. kills
+    end
+    tip:AddDoubleLine(LABEL, self.shownText, 0.7, 0.7, 0.7, 1, 1, 1)
 end
 
 function K:OnInitialize()

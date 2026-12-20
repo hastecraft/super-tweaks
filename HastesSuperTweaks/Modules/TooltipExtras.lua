@@ -4,7 +4,7 @@
 -- SPDX-License-Identifier: MPL-2.0
 local ADDON, ns = ...
 local T = ns.Tooltip
-local IsSecret, Hex = ns.IsSecret, ns.ColorCode
+local IsSecret = ns.IsSecret
 
 -- Off unless chosen, except the target line.
 for key, value in pairs({ anchor = "DEFAULT", targetLine = true, ids = false }) do T.defaults.profile[key] = value end
@@ -61,8 +61,7 @@ local function TargetText(unit)
         local isPlayer = UnitIsPlayer(target)
         if not IsSecret(isPlayer) and isPlayer then
             local _, class = UnitClass(target)
-            local color = not IsSecret(class) and class and RAID_CLASS_COLORS[class]
-            if color then text = Hex(color) .. name .. "|r" end
+            if not IsSecret(class) and class and RAID_CLASS_COLORS[class] then text = ns.ClassCode(class) .. name .. "|r" end
         end
     end
     made.guid, made.text = guid, text
@@ -156,11 +155,10 @@ end
 local Build = T.BuildOptions
 function T:BuildOptions()
     local options = Build(self)
-    local function profile() return T.db.profile end
-    local function option(kind, key, name, order, extra) return ns.Option(profile, kind, key, name, order, extra) end
+    local profile, option = ns.OptionsFor(T)
     options.args.extras = { type = "group", name = "Extras", order = 6, args = {
         place = ns.Section("Position", 1, {
-            anchor = option("select", "anchor", "Show tooltips", 1, {
+            anchor = option("select", "anchor", "Tooltip Anchor", 1, {
                 values = { DEFAULT = "Where the game puts them", CURSOR = "At the mouse", WORLD = "At the mouse, in the game world only" },
                 sorting = { "DEFAULT", "CURSOR", "WORLD" },
                 desc = "At the mouse, tooltips follow your cursor. In the game world only keeps unit frames' and buttons' "
@@ -169,7 +167,8 @@ function T:BuildOptions()
         lines = ns.Section("Extra lines", 2, {
             targetLine = option("toggle", "targetLine", "Target line", 1, {
                 desc = "Adds who a player or mob is targeting, players in their class color. When it's you, it says You in red." }),
-            ids = ns.Option(profile, "toggle", "ids", "Item, spell and NPC IDs", 2, nil,
+            ids = ns.Option(profile, "toggle", "ids", "Show IDs", 2,
+                { desc = "Adds item, spell, and NPC IDs to tooltips." },
                 function() if hooked and T.db.profile.ids then HookIds() end end),
         }),
     } }
@@ -206,7 +205,7 @@ end
 ---------------------------------------------------------------------------
 T.defaults.profile.itemCounts, T.defaults.profile.itemCountsNone = false, false
 
-local ItemCount = C_Item and C_Item.GetItemCount or GetItemCount
+local ItemCount = C_Item.GetItemCount
 -- Only WoW Forever's C_Bank has functions, and an account bank to count; Classic Era counts bags and the bank.
 local ACCOUNT_BANK = C_Bank ~= nil and C_Bank.CanViewBank ~= nil
 local COUNT_LABEL = "You have"
@@ -260,10 +259,11 @@ function T:BuildOptions()
     local options = BuildWithoutCounts(self)
     local function profile() return T.db.profile end
     options.args.extras.args.counts = ns.Section("Item counts", 3, {
-        itemCounts = ns.Option(profile, "toggle", "itemCounts", "Show how many you have", 1, {
+        itemCounts = ns.Option(profile, "toggle", "itemCounts", "Item Counts", 1, {
             desc = "Adds to item tooltips how many you have, and where: in your "
                 .. (ACCOUNT_BANK and "bags, bank and account bank." or "bags and bank.") }, HookCounts),
-        itemCountsNone = ns.Option(profile, "toggle", "itemCountsNone", "Also when you have none", 2, {
+        itemCountsNone = ns.Option(profile, "toggle", "itemCountsNone", "Show Zero Counts", 2, {
+            desc = "Shows the count line even when you have 0 of the item.",
             disabled = function() return not T.db.profile.itemCounts end }),
     })
     return options
