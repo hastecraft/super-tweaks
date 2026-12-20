@@ -552,11 +552,7 @@ local function Style(v, p)
     v.fontSize, v.rowHeight = p.fontSize, floor(p.fontSize + GAP + 0.5)
     v:SetWidth(floor(PAD * 2 + nameWidth + 16 + valueWidth + 0.5))
     v.layout = nil
-    -- Restyled (or shown again), every number is written as it is on the next paint rather than rolled.
-    for _, row in ipairs(v.rows) do
-        row.shown = nil
-        Widgets.RollReset(row.value)
-    end
+    for _, row in ipairs(v.rows) do row.shown = nil end
     v.moneyStyle = nil
 end
 
@@ -614,10 +610,6 @@ local function Paint(v, p, d)
         if paused then v.clock:SetTextColor(0.62, 0.62, 0.62) else v.clock:SetTextColor(0.25, 0.88, 0.25) end
     end
     local mask = 0
-    -- Gold an hour falls a little every second as the clock runs: that's written as it is, and it rolls only when
-    -- gold came in.
-    local earned = v.total ~= d.total
-    v.total = d.total
     for _, row in ipairs(v.rows) do
         local key = row.key
         if p[row.setting] and (key ~= "instances" or d.hour) and (not row.quality or d[key] > 0) then
@@ -636,11 +628,11 @@ local function Paint(v, p, d)
                 end
             else
                 local number = d[key]
+                -- Written at once, not rolled: loot comes in every few seconds while farming, and a roll each
+                -- time would run a frame handler for most of every second the panel shows.
                 if row.number ~= number then
                     row.number = number
-                    -- Money rows at the panel's font size, for each amount they roll through.
-                    Widgets.Roll(row.value, number, MONEY_ROWS[key] and ns.Money or nil, v.fontSize,
-                        key == "rate" and not earned)
+                    Set(row.value, MONEY_ROWS[key] and ns.Money(number, v.fontSize) or tostring(number))
                 end
             end
         end
