@@ -244,7 +244,8 @@ local function LayoutTiles()
             shares = shares + (TILE_SHARES[tile.key] or 1)
         end
     end
-    local share = max(40, floor((Win.band:GetWidth() - LOCKOUT_W - PAD * 3 - 6 * (shown - 1)) / shares))
+    -- Every share is a unit wide with a gap after it, the gaps inside a money tile included.
+    local share = max(40, floor((Win.band:GetWidth() - LOCKOUT_W - PAD * 3 - 6 * (shares - 1)) / shares))
     local previous
     for _, tile in ipairs(Win.tiles) do
         local show = TileShown(tile)
