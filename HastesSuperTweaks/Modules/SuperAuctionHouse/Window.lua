@@ -722,6 +722,7 @@ local function Build()
     local foot = CreateFrame("Frame", nil, f)
     W.Inside(foot, f, "BOTTOMLEFT", "BOTTOMRIGHT")
     foot:SetHeight(FOOT)
+    Win.foot = foot -- K.Toast's note sits in it
     W.Movable(f, foot)
     K.Surface(foot, P.chrome, "BACKGROUND", 1)
     local footRule = K.Hairline(foot)

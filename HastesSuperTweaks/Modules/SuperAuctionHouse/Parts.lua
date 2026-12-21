@@ -1,4 +1,4 @@
--- More of the window's parts, shared by its tabs: a note that slides up over the window, the right-click menu every
+-- More of the window's parts, shared by its tabs: a note in the bar along the bottom, the right-click menu every
 -- item row has, what Escape closes before the window, cards for one figure, and what an empty screen shows.
 -- Nothing here runs until the window first opens.
 -- SPDX-License-Identifier: MPL-2.0
@@ -7,55 +7,87 @@ local S = ns.SuperAuctionHouse
 local K = S.Kit
 local W = ns.Widgets
 
-local floor, max = math.floor, math.max
+local floor, max, min = math.floor, math.max, math.min
 
 ---------------------------------------------------------------------------
--- A note over the bottom of the window that fades on its own: K.Toast(text, color). A new one takes the place of
--- the one showing. Nothing shows while the window is closed.
+-- A note in the bar along the bottom, where it covers nothing: K.Toast(text, color). It sits over the status line
+-- (hidden meanwhile) and fades on its own; color tints the dot before the text (the accent unless given), and the text
+-- stays bright. A new one takes the place of the one showing. The pointer over it holds it; a click puts it away.
+-- Nothing shows while the window is closed, and closing it clears it.
 ---------------------------------------------------------------------------
+local TOAST_IN, TOAST_HOLD, TOAST_OUT = 0.15, 5, 0.4
+local TOAST_H, TOAST_MIN_W, TOAST_DOT, TOAST_PAD = 24, 140, 8, 10
 local toast
-local TOAST_IN, TOAST_HOLD, TOAST_OUT = 0.15, 2.6, 0.5
 
-local function BuildToast(host)
+local function ToastDone(f)
+    f.fade:Stop()
+    f.linger:Stop()
+    f:Hide()
+    if S.Window.status then S.Window.status:SetAlpha(1) end
+end
+
+-- An alpha step in group: from, to, seconds, its order in the group, and a wait before it.
+local function Fade(group, from, to, duration, order, delay)
+    local a = group:CreateAnimation("Alpha")
+    a:SetFromAlpha(from)
+    a:SetToAlpha(to)
+    a:SetDuration(duration)
+    a:SetOrder(order)
+    if delay then a:SetStartDelay(delay) end
+end
+
+local function BuildToast(foot)
     local P = K.Palette()
-    local f = CreateFrame("Frame", nil, host)
-    f:SetFrameLevel(host:GetFrameLevel() + 80)
-    f:SetHeight(30)
-    f:SetPoint("BOTTOM", host, "BOTTOM", 0, 48)
-    f.box = K.Box(f, P.card, P.accent, K.PILL)
-    f.label = K.Text(f, "GameFontHighlight", P.bright, "CENTER")
-    f.label:SetPoint("CENTER")
+    local f = CreateFrame("Frame", nil, foot)
+    f:SetFrameLevel(foot:GetFrameLevel() + 10)
+    f:SetHeight(TOAST_H)
+    f:SetPoint("LEFT", 8, 0)
+    f:EnableMouse(true)
+    f.box = K.Box(f, P.overlay, P.btnRim, K.PILL)
+    f.dot = W.Dot(f, TOAST_DOT, P.accent)
+    f.dot:SetPoint("LEFT", TOAST_PAD, 0)
+    f.label = K.Text(f, "body", P.bright, "LEFT")
+    f.label:SetPoint("LEFT", f.dot, "RIGHT", 8, 0)
+    f.label:SetPoint("RIGHT", -TOAST_PAD - 2, 0)
     f.label:SetWordWrap(false)
+    -- fade: in, held, out. linger: held again and out, once the pointer has left it.
     f.fade = f:CreateAnimationGroup()
-    local appear = f.fade:CreateAnimation("Alpha")
-    appear:SetFromAlpha(0)
-    appear:SetToAlpha(1)
-    appear:SetDuration(TOAST_IN)
-    appear:SetOrder(1)
-    local leave = f.fade:CreateAnimation("Alpha")
-    leave:SetFromAlpha(1)
-    leave:SetToAlpha(0)
-    leave:SetDuration(TOAST_OUT)
-    leave:SetStartDelay(TOAST_HOLD)
-    leave:SetOrder(2)
-    f.fade:SetScript("OnFinished", function() f:Hide() end)
-    f:SetScript("OnHide", function(self) self.fade:Stop(); self:Hide() end)
+    Fade(f.fade, 0, 1, TOAST_IN, 1)
+    Fade(f.fade, 1, 0, TOAST_OUT, 2, TOAST_HOLD)
+    f.linger = f:CreateAnimationGroup()
+    Fade(f.linger, 1, 0, TOAST_OUT, 1, TOAST_HOLD)
+    local function done() ToastDone(f) end
+    f.fade:SetScript("OnFinished", done)
+    f.linger:SetScript("OnFinished", done)
+    f:SetScript("OnEnter", function(self)
+        self.fade:Stop()
+        self.linger:Stop()
+    end)
+    f:SetScript("OnLeave", function(self) if self:IsShown() then self.linger:Play() end end)
+    f:SetScript("OnMouseUp", done)
+    -- Closing the window clears it: it's about now, not about when the window opens again.
+    f:SetScript("OnHide", done)
     f:Hide()
     return f
 end
 
 function K.Toast(text, color)
-    local host = S.Window.frame
-    if not (host and host:IsShown()) or not text or text == "" then return end
-    if not toast then toast = BuildToast(host) end
+    local host, foot = S.Window.frame, S.Window.foot
+    if not (host and host:IsShown() and foot) or not text or text == "" then return end
     local P = K.Palette()
-    toast.label:SetText(text)
-    W.Paint(toast.label, color or P.bright)
-    local width = toast.label.GetUnboundedStringWidth and toast.label:GetUnboundedStringWidth() or toast.label:GetStringWidth()
-    toast:SetWidth(max(120, floor((width or 100) + 36)))
+    if not toast then toast = BuildToast(foot) end
+    local label = toast.label
+    label:SetText(text)
+    local width = label.GetUnboundedStringWidth and label:GetUnboundedStringWidth() or label:GetStringWidth()
+    -- As wide as the text, up to the status line's room; a longer one is cut short.
+    local room = max(TOAST_MIN_W, floor(S.Window.status:GetWidth() + 6))
+    toast:SetWidth(min(room, max(TOAST_MIN_W, floor((width or 100) + TOAST_PAD * 2 + TOAST_DOT + 10))))
+    W.Paint(toast.dot, color or P.accent)
+    toast.linger:Stop()
     toast.fade:Stop()
     toast:Show()
-    toast.fade:Play()
+    S.Window.status:SetAlpha(0)
+    if not toast:IsMouseOver() then toast.fade:Play() end
 end
 
 ---------------------------------------------------------------------------
