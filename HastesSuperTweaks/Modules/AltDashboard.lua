@@ -18,14 +18,15 @@ ns.AltDashboard = M
 local floor, min, max = math.floor, math.min, math.max
 local format = string.format
 
-local SORT_VALUES = { gold = "Gold", level = "Level", rested = "Rested %", name = "Name" }
-local SORT_ORDER = { "gold", "level", "rested", "name" }
+local SORT_VALUES = { gold = "Gold", level = "Level", rested = "Rested %", mail = "Mail", name = "Name" }
+local SORT_ORDER = { "gold", "level", "rested", "mail", "name" }
 
 ns.Configure(M, {
     mailWarnDays = 5,
     loginWarn = true,
     thisRealmOnly = true,
     sortBy = "gold",
+    sortAsc = false,
 }, function(m)
     local _, option = ns.OptionsFor(m, function() m:RefreshUI() end)
     return { name = m.info.name, type = "group", args = {
@@ -87,9 +88,22 @@ end
 ---------------------------------------------------------------------------
 -- Tracked Classic / WoW Forever long profession cooldowns
 ---------------------------------------------------------------------------
+-- Shared-CD Alchemy transmutes: check every known Classic/Forever transmute spell and stop at the first known one.
+local TRANSMUTE_SPELLS = {
+    17187, -- Transmute: Arcanite
+    11479, -- Transmute: Iron to Gold
+    11480, -- Transmute: Mithril to Truesilver
+    17559, -- Transmute: Air to Fire
+    17560, -- Transmute: Fire to Earth
+    17561, -- Transmute: Earth to Water
+    17562, -- Transmute: Water to Air
+    17563, -- Transmute: Undeath to Water
+    17564, -- Transmute: Water to Undeath
+    17565, -- Transmute: Life to Earth
+    17566, -- Transmute: Earth to Life
+}
 local PROF_SPELLS = {
-    { id = 17187, name = "Transmute" },        -- Transmute: Arcanite (shared transmute CD)
-    { id = 11479, name = "Transmute" },        -- Transmute: Iron to Gold
+    { id = 25146, name = "Transmute: Fire" },  -- Elemental Fire (10m CD, separate from 24h/48h transmutes)
     { id = 18560, name = "Mooncloth" },        -- Tailoring: Mooncloth
 }
 local PROF_ITEMS = {
@@ -193,6 +207,24 @@ function M:RecordBasics()
     return c
 end
 
+-- Looks up the matching MailHelper character record so Alt Dashboard and Mail share mail counts and expiry cleanly.
+local function MailEntryFor(c)
+    local mail = ns.MailHelper
+    local chars = mail and mail.db and mail.db.global and mail.db.global.characters
+    if not chars or not c.name then return nil end
+    for _, entry in pairs(chars) do
+        if entry.name == c.name and (not c.realm or not entry.realm or entry.realm == c.realm) then return entry end
+    end
+end
+
+local function CharMail(c)
+    local m = MailEntryFor(c)
+    if m and (m.mailUpdated or 0) >= (c.mailUpdated or 0) and m.mailCount ~= nil then
+        return m.mailCount, m.soonest
+    end
+    return c.mailCount or 0, c.mailExpiry
+end
+
 function M:RecordMail()
     local c = GetRecord()
     if not c or not (GetInboxNumItems and GetInboxHeaderInfo) then return end
@@ -207,6 +239,7 @@ function M:RecordMail()
     end
     local now = time()
     c.mailExpiry = soonest and (now + floor(soonest * 86400)) or nil
+    c.mailUpdated = now
     c.seenAt = now
 end
 
@@ -215,6 +248,22 @@ function M:RecordCooldowns()
     if not c then return end
     c.cds = c.cds or {}
     local now, uptime = time(), GetTime()
+
+    -- Shared-CD Alchemy transmutes: stop after the first known recipe.
+    for _, id in ipairs(TRANSMUTE_SPELLS) do
+        if C_SpellBook.IsSpellKnown(id) then
+            local start, dur, hidden = ns.SpellCooldown(id)
+            if not hidden then
+                if start and dur and dur > 60 then
+                    local rem = (start + dur) - uptime
+                    c.cds.Transmute = rem > 0 and (now + floor(rem)) or 0
+                else
+                    c.cds.Transmute = 0
+                end
+            end
+            break
+        end
+    end
 
     for _, sp in ipairs(PROF_SPELLS) do
         -- A recipe's spell isn't in the spellbook: the old IsSpellKnown (which only reads the book) never finds it.
@@ -309,19 +358,19 @@ end
 ---------------------------------------------------------------------------
 local win
 -- The window, the space around its table (under W.Frame's 40-unit title bar), and the table's title and row heights.
-local WIN_W, WIN_H, PAD, TOP = 700, 420, 12, 52
-local HEADER_H, ROW_H = 28, 28
+local WIN_W, WIN_H, PAD, TOP = 720, 444, 12, 52
+local HEADER_H, ROW_H, FOOT_H = 28, 28, W.CONTROL_H + 8
 -- What W.ScrollArea keeps at its right for its bar.
 local SCROLL_GUTTER = 9
 -- The table's columns, left to right: a row's cell and the title over it are laid from this one list, so they share
 -- their edges. The last column takes what's left, short of the row's delete button (ROW_TAIL).
 local CELL_PAD, CELL_GAP, ROW_TAIL = 10, 8, 30
 local COLUMNS = {
-    { key = "name", title = "Character", width = 128, color = "bright" },
+    { key = "name", title = "Character", width = 140, color = "bright", sort = "name" },
     { key = "zone", title = "Zone", width = 112, color = "muted" },
-    { key = "gold", title = "Gold", width = 92, color = "text", justify = "RIGHT" },
-    { key = "rest", title = "Rested", width = 60, color = "muted", justify = "RIGHT" },
-    { key = "mail", title = "Mail", width = 76, color = "muted", justify = "RIGHT" },
+    { key = "gold", title = "Gold", width = 94, color = "text", justify = "RIGHT", sort = "gold" },
+    { key = "rest", title = "Rested", width = 66, color = "muted", justify = "RIGHT", sort = "rested" },
+    { key = "mail", title = "Mail", width = 76, color = "muted", justify = "RIGHT", sort = "mail" },
     { key = "extra", title = "Lockouts / CDs", color = "muted", justify = "RIGHT" },
 }
 
@@ -380,13 +429,33 @@ local function CreateRow(parent, index)
         if c.zone then GameTooltip:AddLine("Zone: " .. c.zone, 0.8, 0.8, 0.8) end
         GameTooltip:AddLine("Gold: " .. ns.Money(c.money or 0), 1, 1, 1)
         if (c.level or 0) < MAX_LEVEL then
-            GameTooltip:AddLine(format("Rested XP: %.0f%% (%s)", ProjectedRestedPct(c, now), c.resting and "Resting" or "Not resting"), 0.4, 0.8, 1)
+            local xpPct = (c.xpMax and c.xpMax > 0) and floor((c.xp or 0) / c.xpMax * 100 + 0.5) or 0
+            GameTooltip:AddLine(format("XP: %d%%  ·  Rested: %.0f%% (%s)", xpPct, ProjectedRestedPct(c, now),
+                c.resting and "Resting" or "Not resting"), 0.4, 0.8, 1)
         end
-        if c.mailCount and c.mailCount > 0 then
-            local rem = c.mailExpiry and (c.mailExpiry - now) or nil
+        local mailCount, mailExpiry = CharMail(c)
+        if mailCount > 0 then
+            local rem = mailExpiry and (mailExpiry - now) or nil
             local when = rem and (rem <= 0 and " (the earliest has expired)"
                 or (" (earliest expires in " .. Duration(rem) .. ")")) or ""
-            GameTooltip:AddLine(format("Mail: %d%s", c.mailCount, when), 1, 0.8, 0.4)
+            GameTooltip:AddLine(format("Mail: %d%s", mailCount, when), 1, 0.8, 0.4)
+        end
+        if c.seenAt and now > c.seenAt then
+            GameTooltip:AddLine("Last seen: " .. Duration(now - c.seenAt) .. " ago", 0.65, 0.65, 0.65)
+        end
+        local sah = ns.SuperAuctionHouse
+        local sahAlts = sah and sah.db and sah.db.global and sah.db.global.alts
+        local sahChar = sahAlts and c.realm and sahAlts[c.realm] and sahAlts[c.realm][c.name]
+        if sahChar then
+            local function sum(t)
+                local n = 0
+                for _, v in pairs(t or {}) do n = n + (tonumber(v) or 0) end
+                return n
+            end
+            local bagsN, bankN, mailN = sum(sahChar.bags), sum(sahChar.bank), sum(sahChar.mail)
+            if bagsN + bankN + mailN > 0 then
+                GameTooltip:AddLine(format("Tracked items: %d bags · %d bank · %d mail", bagsN, bankN, mailN), 0.7, 0.85, 1)
+            end
         end
         local locks = ActiveLockouts(c, now)
         if #locks > 0 then
@@ -459,23 +528,42 @@ function M:RefreshUI()
             totalGold = totalGold + (c.money or 0)
         end
     end
-    local sortBy = p.sortBy or "gold"
+    local sortBy, sortAsc = p.sortBy or "gold", p.sortAsc == true
     table.sort(list, function(a, b)
+        local va, vb
         if sortBy == "level" then
-            if (a.level or 0) ~= (b.level or 0) then return (a.level or 0) > (b.level or 0) end
+            va, vb = a.level or 0, b.level or 0
         elseif sortBy == "rested" then
-            local ra, rb = ProjectedRestedPct(a, now), ProjectedRestedPct(b, now)
-            if ra ~= rb then return ra > rb end
+            va, vb = ProjectedRestedPct(a, now), ProjectedRestedPct(b, now)
+        elseif sortBy == "mail" then
+            va, vb = CharMail(a), CharMail(b)
         elseif sortBy == "name" then
-            return (a.name or "") < (b.name or "")
+            va, vb = a.name or "", b.name or ""
+            if va ~= vb then return sortAsc and (va > vb) or (va < vb) end
+            return false
         else
-            if (a.money or 0) ~= (b.money or 0) then return (a.money or 0) > (b.money or 0) end
+            va, vb = a.money or 0, b.money or 0
+        end
+        if va ~= vb then
+            if sortAsc then return va < vb else return va > vb end
         end
         return (a.name or "") < (b.name or "")
     end)
 
+    -- Update clickable column sort indicators.
+    if win.headerBtns then
+        for _, col in ipairs(COLUMNS) do
+            local lbl = win.header[col.key]
+            local active = col.sort and col.sort == sortBy
+            local arrow = active and (sortAsc and " ^" or " v") or ""
+            lbl:SetText(col.title:upper() .. arrow)
+            W.Paint(lbl, active and W.C.accent or W.C.muted)
+        end
+    end
+
     W.Roll(win.total, totalGold, TotalText, #list, instant)
     local warnSec = (p.mailWarnDays or 5) * 86400
+    local totalReadyCDs, totalWarnMail, totalLocks = 0, 0, 0
 
     for i, c in ipairs(list) do
         local row = win.rows[i]
@@ -503,22 +591,26 @@ function M:RefreshUI()
             end
         end
 
-        if (c.mailCount or 0) > 0 then
-            local rem = c.mailExpiry and (c.mailExpiry - now) or nil
+        local mailCount, mailExpiry = CharMail(c)
+        if mailCount > 0 then
+            local rem = mailExpiry and (mailExpiry - now) or nil
             if rem and rem <= warnSec then
-                row.mail:SetText(format("|cffff6644%d (%s)|r", c.mailCount, rem <= 0 and "EXP" or Duration(rem)))
+                totalWarnMail = totalWarnMail + 1
+                row.mail:SetText(format("|cffff6644%d (%s)|r", mailCount, rem <= 0 and "EXP" or Duration(rem)))
             else
-                row.mail:SetText(format("%d mail", c.mailCount))
+                row.mail:SetText(format("%d mail", mailCount))
             end
         else
             row.mail:SetText("")
         end
 
         local locks = ActiveLockouts(c, now)
+        totalLocks = totalLocks + #locks
         local readyCDs, waitCDs = 0, 0
         for _, readyAt in pairs(c.cds or {}) do
             if readyAt <= now then readyCDs = readyCDs + 1 else waitCDs = waitCDs + 1 end
         end
+        totalReadyCDs = totalReadyCDs + readyCDs
         local parts = {}
         if #locks > 0 then parts[#parts + 1] = format("%d raid%s", #locks, #locks == 1 and "" or "s") end
         if readyCDs > 0 then parts[#parts + 1] = format("|cff44ff66%d CD ready|r", readyCDs)
@@ -528,6 +620,30 @@ function M:RefreshUI()
     end
     for i = #list + 1, #win.rows do win.rows[i]:Hide() end
     win.scroll:SetContentHeight(max(1, #list * ROW_H))
+
+    if win.summary then
+        local bits = {}
+        if totalReadyCDs > 0 then bits[#bits + 1] = format("|cff44ff66%d CD%s ready|r", totalReadyCDs, totalReadyCDs == 1 and "" or "s") end
+        if totalWarnMail > 0 then bits[#bits + 1] = format("|cffff6644%d expiring mail|r", totalWarnMail) end
+        if totalLocks > 0 then bits[#bits + 1] = format("%d lockout%s", totalLocks, totalLocks == 1 and "" or "s") end
+        local it = ns.InstanceTracker
+        if it and it:IsEnabled() and it.Entries then
+            win.hourTimes = win.hourTimes or {}
+            local hour = it:Entries(3600, win.hourTimes)
+            local limit = it.db and it.db.profile and it.db.profile.limitHour or 5
+            if hour > 0 then
+                local frees = win.hourTimes[1] and (win.hourTimes[1] + 3600 - now) or nil
+                local freesText = frees and frees > 0 and (" (" .. Duration(frees) .. ")") or ""
+                local color = hour >= limit and "|cffff6644" or "|cffcccccc"
+                bits[#bits + 1] = format("%s%d/%d instances/hr%s|r", color, hour, limit, freesText)
+            end
+        end
+        win.summary:SetText(#bits > 0 and table.concat(bits, "  ·  ") or "No alerts or pending cooldowns")
+    end
+    if win.realmBtn then
+        win.realmBtn:SetLabel(p.thisRealmOnly and "This Realm" or "All Realms")
+        win.realmBtn:Fit(84, 24)
+    end
 end
 
 local function BuildWindow()
@@ -544,16 +660,39 @@ local function BuildWindow()
     -- over the scrolling rows.
     local panel = CreateFrame("Frame", nil, f)
     panel:SetPoint("TOPLEFT", PAD, -TOP)
-    panel:SetPoint("BOTTOMRIGHT", -PAD, PAD)
+    panel:SetPoint("BOTTOMRIGHT", -PAD, PAD + FOOT_H)
     W.Box(panel, W.C.card, W.C.border)
     f.scroll = W.ScrollArea(panel)
-    -- The titles sit over the rows, between the same edges.
+    -- The titles sit over the rows, between the same edges, with clickable sort buttons on sortable columns.
     local header = CreateFrame("Frame", nil, panel)
     header:SetHeight(HEADER_H)
     header:SetPoint("BOTTOMLEFT", f.scroll, "TOPLEFT", 0, 1)
     header:SetPoint("BOTTOMRIGHT", f.scroll, "TOPRIGHT", 0, 1)
     LayColumns(header, W.C.muted)
-    for _, column in ipairs(COLUMNS) do header[column.key]:SetText(column.title:upper()) end
+    f.header = header
+    f.headerBtns = {}
+    for _, column in ipairs(COLUMNS) do
+        local lbl = header[column.key]
+        lbl:SetText(column.title:upper())
+        if column.sort then
+            local btn = CreateFrame("Button", nil, header)
+            btn:SetAllPoints(lbl)
+            btn:SetScript("OnClick", function()
+                local p = M.db.profile
+                if p.sortBy == column.sort then
+                    p.sortAsc = not p.sortAsc
+                else
+                    p.sortBy, p.sortAsc = column.sort, false
+                end
+                M:RefreshUI()
+            end)
+            btn:SetScript("OnEnter", function() W.Paint(lbl, W.C.bright) end)
+            btn:SetScript("OnLeave", function()
+                W.Paint(lbl, M.db.profile.sortBy == column.sort and W.C.accent or W.C.muted)
+            end)
+            f.headerBtns[column.key] = btn
+        end
+    end
     local rule = W.Fill(panel, W.C.rowDivider, "ARTWORK")
     rule:SetPoint("TOPLEFT", 1, -(HEADER_H + 1))
     rule:SetPoint("TOPRIGHT", -1, -(HEADER_H + 1))
@@ -567,6 +706,23 @@ local function BuildWindow()
     end
     PlaceList()
     W.OnTheme(PlaceList)
+
+    -- Summary footer bar: alerts/cooldowns summary left, realm filter toggle right.
+    f.summary = W.Text(f, "GameFontHighlightSmall", W.C.muted)
+    f.summary:SetPoint("LEFT", f, "BOTTOMLEFT", PAD, PAD + W.CONTROL_H / 2)
+    f.summary:SetWordWrap(false)
+
+    local realmBtn = W.ActionButton(f, "This Realm")
+    realmBtn:SetHeight(W.CONTROL_H)
+    realmBtn:Fit(84, 24)
+    realmBtn:SetPoint("RIGHT", f, "BOTTOMRIGHT", -PAD, PAD + W.CONTROL_H / 2)
+    realmBtn:SetScript("OnClick", function()
+        M.db.profile.thisRealmOnly = not M.db.profile.thisRealmOnly
+        M:RefreshUI()
+        HST:RefreshSettings()
+    end)
+    f.realmBtn = realmBtn
+    f.summary:SetPoint("RIGHT", realmBtn, "LEFT", -12, 0)
 
     f.rows = {}
     win = f
