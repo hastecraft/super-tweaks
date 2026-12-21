@@ -63,6 +63,7 @@ ns.Configure(M, {
         } },
     } }
 end, function(m) if m:IsEnabled() then m:SyncPanel() end end)
+M.defaults.char = { history = {} }
 
 ---------------------------------------------------------------------------
 -- Settings preview
@@ -97,27 +98,32 @@ end
 -- Class survival cooldowns & emergency consumables checked at death
 ---------------------------------------------------------------------------
 local DEFENSIVES = {
-    WARRIOR = { { id = 871, name = "Shield Wall" }, { id = 12975, name = "Last Stand" }, { id = 20230, name = "Retaliation" } },
-    PALADIN = { { id = 642, name = "Divine Shield" }, { id = 1022, name = "Blessing of Protection" }, { id = 633, name = "Lay on Hands" } },
-    MAGE    = { { id = 11958, name = "Ice Block" }, { id = 1463, name = "Mana Shield" } },
-    ROGUE   = { { id = 1856, name = "Vanish" }, { id = 5277, name = "Evasion" } },
+    WARRIOR = { { id = 871, name = "Shield Wall" }, { id = 12975, name = "Last Stand" }, { id = 20230, name = "Retaliation" }, { id = 5246, name = "Intimidating Shout" } },
+    PALADIN = { { id = 642, name = "Divine Shield" }, { id = 498, name = "Divine Protection" }, { id = 1022, name = "Blessing of Protection" }, { id = 633, name = "Lay on Hands" } },
+    MAGE    = { { id = 11958, name = "Ice Block" }, { id = 11426, name = "Ice Barrier" }, { id = 12472, name = "Cold Snap" }, { id = 1463, name = "Mana Shield" } },
+    ROGUE   = { { id = 1856, name = "Vanish" }, { id = 5277, name = "Evasion" }, { id = 2094, name = "Blind" }, { id = 2983, name = "Sprint" } },
     HUNTER  = { { id = 5384, name = "Feign Death" }, { id = 19263, name = "Deterrence" } },
-    PRIEST  = { { id = 586, name = "Fade" }, { id = 19236, name = "Desperate Prayer" }, { id = 17, name = "Power Word: Shield" } },
+    PRIEST  = { { id = 586, name = "Fade" }, { id = 19236, name = "Desperate Prayer" }, { id = 17, name = "Power Word: Shield" }, { id = 8122, name = "Psychic Scream" } },
     DRUID   = { { id = 22812, name = "Barkskin" }, { id = 22842, name = "Frenzied Regeneration" }, { id = 17116, name = "Nature's Swiftness" } },
     SHAMAN  = { { id = 16188, name = "Nature's Swiftness" } },
-    WARLOCK = { { id = 6789, name = "Death Coil" } },
+    WARLOCK = { { id = 6789, name = "Death Coil" }, { id = 7812, name = "Sacrifice" } },
 }
 
 local EMERGENCY_ITEMS = {
     { id = 13446, name = "Major Healing Potion" },
     { id = 3928,  name = "Superior Healing Potion" },
     { id = 1710,  name = "Greater Healing Potion" },
+    { id = 929,   name = "Healing Potion" },
+    { id = 858,   name = "Lesser Healing Potion" },
     { id = 11951, name = "Whipper Root Tuber" },
-    { id = 5512,  name = "Healthstone" },
     { id = 19013, name = "Major Healthstone" },
     { id = 19012, name = "Major Healthstone" },
     { id = 9421,  name = "Major Healthstone" },
+    { id = 5510,  name = "Greater Healthstone" },
+    { id = 5509,  name = "Healthstone" },
+    { id = 5512,  name = "Healthstone" },
     { id = 13462, name = "Limited Invulnerability Potion" },
+    { id = 5634,  name = "Free Action Potion" },
 }
 
 local SCHOOL_NAMES = {
@@ -491,16 +497,57 @@ local function BuildRecap(deathTime)
 
     local ready, cdRestricted = CheckReadyDefensives()
 
+    -- Top damage sources breakdown (e.g. "Shadow Flame 68% · Melee 32%").
+    local breakdown
+    if totalDmg > 0 then
+        local list = {}
+        for sk, info in pairs(bySpell) do list[#list + 1] = { name = sk, dmg = info.dmg } end
+        table.sort(list, function(a, b) return a.dmg > b.dmg end)
+        local parts = {}
+        for i = 1, min(3, #list) do
+            parts[i] = format("%s %.0f%%", list[i].name, list[i].dmg / totalDmg * 100)
+        end
+        breakdown = table.concat(parts, "  ·  ")
+    end
+
+    -- Store killerIndex instead of a shared table reference so SavedVariables persists cleanly across /reload.
+    local killerIndex
+    for i, e in ipairs(events) do
+        if e == killer then killerIndex = i; break end
+    end
+
     return {
         at = date("%H:%M:%S"),
+        ts = time(),
         encounter = encounterName,
         headline = headline,
+        breakdown = breakdown,
         notes = notes,
         ready = ready,
         cdRestricted = cdRestricted,
         events = events,
-        killer = killer,
+        killerIndex = killerIndex,
     }
+end
+
+function M:LastHeadline()
+    local r = history[1]
+    if r and r.ts and (time() - r.ts) <= 10 then return r.headline end
+end
+
+function M:OpenAtTime(ts)
+    if not ts then return false end
+    local best, bestDiff
+    for i, r in ipairs(history) do
+        if r.ts then
+            local diff = math.abs(r.ts - ts)
+            if diff <= 15 and (not bestDiff or diff < bestDiff) then best, bestDiff = i, diff end
+        end
+    end
+    if not best then return false end
+    selectedIndex = best
+    self:ToggleWindow(true)
+    return true
 end
 
 function M:ShareRecap(channel, recap)
@@ -533,31 +580,99 @@ end
 local win
 -- The window, the space around its parts (under W.Frame's 40-unit title bar), the summary card and the timeline's
 -- rows, and the row of share buttons along the bottom.
-local WIN_W, WIN_H, PAD, TOP = 600, 440, 12, 52
-local CARD_H, ROW_H, BAR_H = 68, 24, W.CONTROL_H
+local WIN_W, WIN_H, PAD, TOP = 620, 456, 12, 52
+local CARD_H, ROW_H, BAR_H = 84, 24, W.CONTROL_H
 -- What W.ScrollArea keeps at its right for its bar.
 local SCROLL_GUTTER = 9
 -- The killing blow's row: red whatever the theme, as the numbers that say what a hit cost are.
 local KILL_BG = { 0.45, 0.08, 0.08, 0.35 }
+local FALLBACK_ICONS = {
+    dmg = "Interface\\Icons\\INV_Sword_04",
+    heal = "Interface\\Icons\\Spell_Holy_FlashHeal",
+    fade = "Interface\\Icons\\Spell_Holy_PowerWordShield",
+}
+
+local function EventIcon(e)
+    if e.spellID and C_Spell and C_Spell.GetSpellTexture then
+        local tex = C_Spell.GetSpellTexture(e.spellID)
+        if tex then return tex end
+    end
+    return FALLBACK_ICONS[e.kind] or FALLBACK_ICONS.dmg
+end
+
+local function RowEnter(self)
+    if self.hover then self.hover:Show() end
+    local e = self.eventData
+    if not e then return end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    if e.spellID and GameTooltip.SetSpellByID then
+        GameTooltip:SetSpellByID(e.spellID)
+        GameTooltip:AddLine(" ")
+    else
+        GameTooltip:SetText(e.spell or "Event", 1, 1, 1)
+    end
+    if e.source and e.source ~= "" then GameTooltip:AddDoubleLine("Source", e.source, 0.7, 0.7, 0.7, 1, 1, 1) end
+    if e.kind == "dmg" then
+        local sch = SchoolName(e.school)
+        GameTooltip:AddDoubleLine("Damage", format("-%s%s", FormatNum(e.amount), sch ~= "" and (" " .. sch) or ""),
+            0.7, 0.7, 0.7, 1, 0.35, 0.35)
+        if e.over and e.over > 0 then
+            GameTooltip:AddDoubleLine("Overkill", FormatNum(e.over), 0.7, 0.7, 0.7, 1, 0.25, 0.25)
+        end
+    elseif e.kind == "heal" then
+        GameTooltip:AddDoubleLine("Healing", "+" .. FormatNum(e.amount), 0.7, 0.7, 0.7, 0.3, 0.95, 0.45)
+    end
+    if e.flags then GameTooltip:AddDoubleLine("Flags", e.flags, 0.7, 0.7, 0.7, 1, 0.82, 0.35) end
+    if e.hp and e.hpMax and e.hpMax > 0 then
+        GameTooltip:AddDoubleLine("Health", format("%s / %s (%.0f%%)", FormatNum(e.hp), FormatNum(e.hpMax),
+            e.hp / e.hpMax * 100), 0.7, 0.7, 0.7, 1, 1, 1)
+    end
+    GameTooltip:Show()
+end
+
+local function RowLeave(self)
+    if self.hover then self.hover:Hide() end
+    if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+end
 
 local function CreateRow(parent, index)
     local row = W.ListRow(parent, index, ROW_H)
+    row.hover = W.Fill(row, W.C.rowHover, "BACKGROUND", 1)
+    row.hover:SetAllPoints()
+    row.hover:Hide()
+
     row.dt = W.Text(row, "GameFontHighlightSmall", W.C.muted, "RIGHT")
     row.dt:SetPoint("LEFT", 6, 0)
-    row.dt:SetWidth(42)
+    row.dt:SetWidth(40)
+
+    row.icon = row:CreateTexture(nil, "ARTWORK")
+    row.icon:SetSize(16, 16)
+    row.icon:SetPoint("LEFT", row.dt, "RIGHT", 6, 0)
+    row.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
 
     row.amt = W.Text(row, "GameFontHighlightSmall", W.C.bright, "RIGHT")
-    row.amt:SetPoint("LEFT", row.dt, "RIGHT", 6, 0)
-    row.amt:SetWidth(68)
+    row.amt:SetPoint("LEFT", row.icon, "RIGHT", 4, 0)
+    row.amt:SetWidth(66)
+
+    row.hpTrack = W.Fill(row, W.C.field, "BACKGROUND", 3)
+    row.hpTrack:SetSize(60, 14)
+    row.hpTrack:SetPoint("RIGHT", -6, 0)
+    row.hpFill = row:CreateTexture(nil, "ARTWORK")
+    row.hpFill:SetPoint("TOPLEFT", row.hpTrack, "TOPLEFT", 1, -1)
+    row.hpFill:SetPoint("BOTTOMLEFT", row.hpTrack, "BOTTOMLEFT", 1, 1)
+    row.hpFill:SetWidth(1)
+
+    row.hp = W.Text(row, "GameFontHighlightSmall", W.C.muted, "CENTER")
+    row.hp:SetAllPoints(row.hpTrack)
 
     row.desc = W.Text(row, "GameFontHighlightSmall", W.C.text)
     row.desc:SetPoint("LEFT", row.amt, "RIGHT", 8, 0)
-    row.desc:SetPoint("RIGHT", -68, 0)
+    row.desc:SetPoint("RIGHT", row.hpTrack, "LEFT", -8, 0)
     row.desc:SetWordWrap(false)
 
-    row.hp = W.Text(row, "GameFontHighlightSmall", W.C.muted, "RIGHT")
-    row.hp:SetPoint("RIGHT", -8, 0)
-    row.hp:SetWidth(56)
+    row:EnableMouse(true)
+    row:SetScript("OnEnter", RowEnter)
+    row:SetScript("OnLeave", RowLeave)
     return row
 end
 
@@ -613,20 +728,23 @@ end
 -- written again.
 local function WriteRows(rows, scroll, recap, arriving)
     local events = recap.events or {}
+    local killer = recap.killer or (recap.killerIndex and events[recap.killerIndex])
     for i, e in ipairs(events) do
         local row = rows[i]
         if not row then
             row = CreateRow(scroll.child, i)
             rows[i] = row
         end
+        row.eventData = e
         -- The killing blow's wash is made for the first row that needs one.
-        local isKill = (e == recap.killer)
+        local isKill = (e == killer)
         if isKill and not row.kill then
             row.kill = W.Fill(row, KILL_BG, "BACKGROUND", 2)
             row.kill:SetAllPoints()
         end
         if row.kill then row.kill:SetShown(isKill) end
         row.dt:SetText(format("%.1fs", e.dt or 0))
+        row.icon:SetTexture(EventIcon(e))
         if e.kind == "dmg" then
             row.amt:SetText("|cffff5555-" .. FormatNum(e.amount) .. "|r")
             local extra = e.flags and (" |cffffcc66[" .. e.flags .. "]|r") or ""
@@ -642,8 +760,24 @@ local function WriteRows(rows, scroll, recap, arriving)
         end
         -- Blank where the game hid your health: a row that says "0% HP" for every hit reads like you were dead
         -- the whole time.
-        local pct = e.hp and e.hpMax and e.hpMax > 0 and floor(e.hp / e.hpMax * 100 + 0.5) or nil
-        row.hp:SetText(isKill and "|cffff4444DEAD|r" or pct and format("%d%% HP", pct) or "")
+        local pct = e.hp and e.hpMax and e.hpMax > 0 and max(0, min(100, floor(e.hp / e.hpMax * 100 + 0.5))) or nil
+        if isKill then
+            row.hpTrack:Show()
+            row.hpFill:Hide()
+            row.hp:SetText("|cffff4444DEAD|r")
+        elseif pct then
+            row.hpTrack:Show()
+            row.hpFill:Show()
+            row.hpFill:SetWidth(max(1, floor(58 * pct / 100 + 0.5)))
+            if pct >= 60 then row.hpFill:SetColorTexture(0.20, 0.70, 0.30, 0.45)
+            elseif pct >= 30 then row.hpFill:SetColorTexture(0.90, 0.70, 0.15, 0.45)
+            else row.hpFill:SetColorTexture(0.90, 0.25, 0.20, 0.55) end
+            row.hp:SetText(format("%d%%", pct))
+        else
+            row.hpTrack:Hide()
+            row.hpFill:Hide()
+            row.hp:SetText("")
+        end
         row:Show()
         if arriving then W.Arrive(row, min(i - 1, 12) * 0.025) end
     end
@@ -662,7 +796,8 @@ function M:RefreshUI()
     win.older:SetDisabled(selectedIndex >= #history)
     win.newer:SetDisabled(selectedIndex <= 1)
     if not recap then
-        win.headline:SetText("No deaths recorded this session.")
+        win.headline:SetText("No deaths recorded yet.")
+        win.breakdown:SetText("")
         win.notes:SetText("")
         win.ready:SetText("")
         win.counter:SetText("")
@@ -672,6 +807,7 @@ function M:RefreshUI()
     local enc = recap.encounter and ("  ·  " .. recap.encounter) or ""
     win.counter:SetText(format("%d of %d%s  ·  %s", selectedIndex, #history, enc, recap.at or ""))
     win.headline:SetText("|cffff5555" .. recap.headline .. "|r")
+    win.breakdown:SetText(recap.breakdown and ("|cffaaaaaaDamage sources:|r " .. recap.breakdown) or "")
     win.notes:SetText(table.concat(recap.notes, "   ·   "))
     win.ready:SetText(ReadyText(recap))
     local arriving = win.shownRecap ~= recap
@@ -712,18 +848,23 @@ local function BuildWindow()
     W.Box(card, W.C.card, W.C.border)
 
     f.headline = W.Text(card, "GameFontNormal", W.C.bright)
-    f.headline:SetPoint("TOPLEFT", 12, -10)
-    f.headline:SetPoint("TOPRIGHT", -12, -10)
+    f.headline:SetPoint("TOPLEFT", 12, -8)
+    f.headline:SetPoint("TOPRIGHT", -12, -8)
     f.headline:SetWordWrap(false)
 
+    f.breakdown = W.Text(card, "GameFontHighlightSmall", W.C.muted)
+    f.breakdown:SetPoint("TOPLEFT", 12, -26)
+    f.breakdown:SetPoint("TOPRIGHT", -12, -26)
+    f.breakdown:SetWordWrap(false)
+
     f.notes = W.Text(card, "GameFontHighlightSmall", W.C.text)
-    f.notes:SetPoint("TOPLEFT", 12, -30)
-    f.notes:SetPoint("TOPRIGHT", -12, -30)
+    f.notes:SetPoint("TOPLEFT", 12, -44)
+    f.notes:SetPoint("TOPRIGHT", -12, -44)
     f.notes:SetWordWrap(false)
 
     f.ready = W.Text(card, "GameFontHighlightSmall", W.C.warning)
-    f.ready:SetPoint("TOPLEFT", 12, -48)
-    f.ready:SetPoint("TOPRIGHT", -12, -48)
+    f.ready:SetPoint("TOPLEFT", 12, -62)
+    f.ready:SetPoint("TOPRIGHT", -12, -62)
     f.ready:SetWordWrap(false)
 
     -- Event timeline: a card as the settings window's sections are, round-cornered in a round theme.
@@ -1627,6 +1768,12 @@ ns.Listen(M, { "COMBAT_TEXT_UPDATE", "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGH
 end)
 
 function M:OnListen()
+    -- Persist death history per character across /reload.
+    if self.db and self.db.char then
+        self.db.char.history = self.db.char.history or {}
+        history = self.db.char.history
+        if selectedIndex > #history then selectedIndex = 1 end
+    end
     SetUnitCombat(true)
     inEncounter = (IsEncounterInProgress and IsEncounterInProgress()) or false
     self:SyncPanel()
