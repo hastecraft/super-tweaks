@@ -191,7 +191,7 @@ local function PaintBar()
     if view.splitOverBar ~= overBar then
         view.splitOverBar = overBar
         view.split:ClearAllPoints()
-        view.split:SetPoint("TOPRIGHT", -16, -40)
+        view.split:SetPoint("TOPRIGHT", -16, -48)
         if overBar then
             view.split:SetPoint("BOTTOMRIGHT", view.bar, "TOPRIGHT", 0, 12)
         else
@@ -281,7 +281,7 @@ local function Build(frame)
     -- The materials, to the right of the queue.
     local split = CreateFrame("Frame", nil, frame)
     view.split = split
-    split:SetPoint("TOPRIGHT", -16, -40)
+    split:SetPoint("TOPRIGHT", -16, -48)
     split:SetPoint("BOTTOMRIGHT", -16, 16)
     split:SetWidth(380)
     K.Box(split, P.raised, P.clear, { radius = 6 })
@@ -333,7 +333,7 @@ local function Build(frame)
         end,
         onEnter = function(e, row) K.ItemTip(row, "item:" .. e.itemID) end,
     })
-    view.table:SetPoint("TOPLEFT", 16, -40)
+    view.table:SetPoint("TOPLEFT", 16, -48)
     view.table:SetPoint("BOTTOMRIGHT", split, "BOTTOMLEFT", -12, 0)
     view.table:SortBy("crafts", true)
 

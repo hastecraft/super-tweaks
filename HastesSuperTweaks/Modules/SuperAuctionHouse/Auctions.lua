@@ -26,6 +26,7 @@ S.defaults.profile.repostPercent = 0
 local CANCEL_WAIT = 30
 local EXPIRING = 2 * 3600 -- seconds left under which an auction counts as expiring
 local LONGEST = 48 * 3600 -- the longest an auction lasts: a full time bar
+local SOLD_WAIT = 3600 -- seconds a sold auction's gold takes to arrive in mail
 local RECHECK = 300 -- seconds a check's answer for an item stands, before the tab asks again as it opens
 local TICK = 60 -- seconds between redraws of the time left, while the list shows
 local NARROW = 990 -- a list narrower than this drops the Total column while "Could post at" shows
@@ -53,8 +54,16 @@ local grouped = true
 local scope
 -- A check to start once your auctions have been read this visit: true for the ones not checked lately, "all" for all.
 local wantCheck = false
-local tickToken = 0
+local tickToken, soldTickToken = 0, 0
 local mutedCode, mutedFor
+
+local function FormatSoldLeft(seconds)
+    if seconds <= 0 then return "In mail!" end
+    if seconds < 3660 then
+        return string.format("Sold · %d:%02d", floor(seconds / 60), seconds % 60)
+    end
+    return "Sold · " .. K.Time(seconds)
+end
 
 local function Status(text) S.Window.Status(text) end
 
@@ -155,7 +164,7 @@ local function ReadSaved()
                     row = row, character = character, auctionID = row.id, itemID = row.itemID,
                     keyString = character .. ":" .. tostring(row.key), name = row.name or "", link = row.link,
                     icon = S.Prices.IconOf(row.key), quality = row.quality, quantity = row.quantity or 1,
-                    buyout = row.buyout, bid = row.bid, sold = row.sold, ends = row.ends, hasBid = bidder ~= nil,
+                    buyout = row.buyout, bid = row.bid, total = row.total, sold = row.sold, ends = row.ends, hasBid = bidder ~= nil,
                     bidderName = type(bidder) == "string" and bidder or nil,
                 }
             end
@@ -192,7 +201,7 @@ function A.Fill()
     end
     for _, g in pairs(groups) do wipe(g.children) end
     wipe(shown)
-    local undercut, expiring, sold, bids, onSale, pending, low = 0, 0, 0, 0, 0, 0, 0
+    local undercut, expiring, sold, bids, onSale, pending, low, soldCounting = 0, 0, 0, 0, 0, 0, 0, false
     for i = 1, #list do
         local e = list[i]
         local left = (e.ends or now) - now
@@ -201,8 +210,8 @@ function A.Fill()
             e.labelName, e.labelQuality = e.name, e.quality
             e.label = K.QualityCode(e.quality) .. (e.name or "") .. "|r"
         end
-        e.total = (e.buyout or e.bid or 0) * e.quantity
-        e.timeText = e.sold and "Sold" or left <= 0 and "Ended" or K.Time(left)
+        e.total = (e.sold and e.row and e.row.total) or (e.buyout or e.bid or 0) * e.quantity
+        e.timeText = e.sold and FormatSoldLeft(left) or left <= 0 and "Ended" or K.Time(left)
         e.bidText = e.bidderName or e.hasBid and "Yes" or ""
         local place = e.row.place
         e.placeText = e.row.csVerdict and S.CancelScan.PositionText(e.row) or (place and Ordinal(place) or "")
@@ -222,6 +231,7 @@ function A.Fill()
                 local kids = Group(e.keyString).children
                 kids[#kids + 1] = e
             else
+                if e.sold and left > 0 then soldCounting = true end
                 shown[#shown + 1] = e
             end
         end
@@ -258,6 +268,7 @@ function A.Fill()
     A.onSaleField:SetMoney(onSale)
     A.pendingField:SetMoney(pending)
     A.UpdateNext()
+    A.SyncSoldTick(soldCounting)
 end
 
 -- The table's order: the top rows by the column, each open group's auctions under it in the same order. Rows that tie
@@ -602,22 +613,30 @@ local function DoCancel(e)
     end
 end
 
--- Cancel Next asks only when cancelling costs something; a click on a row always asks.
-local function AskCancel(e, always)
-    if e.sold or saved then return end
+-- Always confirms before cancelling so a stray Cancel Next press (Space) never cancels an auction by accident.
+local function AskCancel(e)
+    if e.sold or saved or K.DialogShown() then return end
     if not AH.CanCancelAuction(e.auctionID) then
         return Status("You can't cancel that auction.")
     end
     local cost = AH.GetCancelCost(e.auctionID)
     local costs = cost ~= nil and cost > 0
     if costs and cost > GetMoney() then return Status("Not enough money to cancel.") end
-    if always or costs then
-        K.Dialog({ title = "Cancel " .. (e.name or "") .. "?",
-            text = costs and ("It costs " .. K.Money(cost, "exact") .. ", and you lose the deposit.") or "You lose the deposit.",
-            confirm = "Cancel auction", cancel = "Keep it", onConfirm = function() DoCancel(e) end })
-    else
-        DoCancel(e)
+    local qty = e.quantity or 1
+    local price = e.buyout or e.bid
+    local detail = qty > 1 and (qty .. "×") or "1×"
+    if price and price > 0 then
+        detail = detail .. " at " .. K.Money(price) .. (qty > 1 and " each" or "")
     end
+    local warn = costs and ("It costs " .. K.Money(cost) .. ", and you lose the deposit.") or "You lose the deposit."
+    K.Dialog({
+        title = "Cancel " .. (e.name or "") .. "?",
+        text = detail .. ".\n" .. warn,
+        confirm = "Cancel auction",
+        cancel = "Keep it",
+        byHand = true,
+        onConfirm = function() DoCancel(e) end,
+    })
 end
 
 local function EndScope()
@@ -638,7 +657,7 @@ local function StartScope(e)
 end
 
 local function CancelNext()
-    if saved then return end
+    if saved or K.DialogShown() then return end
     local e = A.NextUndercut()
     if e then AskCancel(e) end
 end
@@ -702,7 +721,7 @@ local function RowMenu(e, row)
     local more
     if not saved and not first.sold then
         more = function(root)
-            if not e.group then root:CreateButton("Cancel auction", function() AskCancel(e, true) end) end
+            if not e.group then root:CreateButton("Cancel auction", function() AskCancel(e) end) end
             root:CreateButton("Cancel all of this item", function() StartScope(first) end)
         end
     end
@@ -757,6 +776,48 @@ local function Tick(token)
     C_Timer.After(TICK, function() Tick(token) end)
 end
 
+-- Live 1-second countdown refresh ONLY while the Auctions list is visible and at least one sold auction is waiting
+-- for its 1-hour mail delivery. Updates only sold rows' time text and redraws without rebuilding or re-sorting.
+local SoldTick
+function A.SyncSoldTick(needed)
+    if not needed or not (A.list and A.list:IsVisible()) then
+        if A.soldTickActive then
+            A.soldTickActive = nil
+            soldTickToken = soldTickToken + 1
+        end
+        return
+    end
+    if A.soldTickActive then return end
+    A.soldTickActive = true
+    soldTickToken = soldTickToken + 1
+    local token = soldTickToken
+    C_Timer.After(1, function() SoldTick(token) end)
+end
+
+SoldTick = function(token)
+    if token ~= soldTickToken or not (A.list and A.list:IsVisible()) then
+        A.soldTickActive = nil
+        return
+    end
+    local now = GetServerTime()
+    local anyLeft = false
+    for i = 1, #shown do
+        local e = shown[i]
+        if e.sold then
+            local left = (e.ends or now) - now
+            e.left = left
+            e.timeText = FormatSoldLeft(left)
+            if left > 0 then anyLeft = true end
+        end
+    end
+    A.table:Redraw()
+    if anyLeft then
+        C_Timer.After(1, function() SoldTick(token) end)
+    else
+        A.soldTickActive = nil
+    end
+end
+
 local function ShowList()
     saved = not S.Window.IsLive()
     PaintMode()
@@ -783,6 +844,8 @@ end
 -- The check stops with the list: its searches would hold up the other tabs' listings.
 local function HideList()
     tickToken = tickToken + 1
+    soldTickToken = soldTickToken + 1
+    A.soldTickActive = nil
     wantCheck, scope = false, nil
     UnbindKey()
     StopScan()
@@ -795,7 +858,7 @@ local function BuildList(frame)
     -- The first line, right of the pills that pick the view: actions only, so narrow windows never collide.
     A.nextButton = K.Button(frame, "Cancel Next", nil, "HSTSuperAHCancelNext")
     A.nextButton:Fit(96)
-    A.nextButton:SetPoint("TOPRIGHT", -16, -12)
+    A.nextButton:SetPoint("TOPRIGHT", -16, -8)
     A.nextButton:SetScript("OnClick", CancelNext)
     A.scanButton = K.Button(frame, "Check for undercuts")
     A.scanButton:Fit(130)
@@ -810,7 +873,7 @@ local function BuildList(frame)
         pill = key
         A.Fill()
     end)
-    A.pills:SetPoint("TOPLEFT", 16, -48)
+    A.pills:SetPoint("TOPLEFT", 16, -57)
     A.pills:Choose(pill)
     A.search = K.Input(frame, { placeholder = "Filter by name", width = 140, clear = true, onChange = function(text)
         filter = strtrim(text)
@@ -829,19 +892,19 @@ local function BuildList(frame)
     A.stopButton:Hide()
     A.note = K.Text(frame, "note", P.muted, "RIGHT")
     A.note:SetPoint("LEFT", A.stopButton, "RIGHT", 8, 0)
-    A.note:SetPoint("RIGHT", frame, "TOPRIGHT", -16, -62)
+    A.note:SetPoint("RIGHT", frame, "TOPRIGHT", -16, -71)
     A.note:SetWordWrap(false)
     -- Slim KPI summary strip on its own row so On sale / Sold never collide with view pills or buttons.
     A.onSaleField = K.Field(frame, "On sale", 180)
-    A.onSaleField:SetPoint("TOPLEFT", 16, -86)
+    A.onSaleField:SetPoint("TOPLEFT", 16, -95)
     A.pendingField = K.Field(frame, "Sold", 160)
     A.pendingField:SetPoint("LEFT", A.onSaleField, "RIGHT", 24, 0)
     local kpiRule = K.Hairline(frame)
-    kpiRule:SetPoint("TOPLEFT", 16, -112)
-    kpiRule:SetPoint("TOPRIGHT", -16, -112)
+    kpiRule:SetPoint("TOPLEFT", 16, -121)
+    kpiRule:SetPoint("TOPRIGHT", -16, -121)
     A.progress = K.Progress(frame)
-    A.progress:SetPoint("TOPLEFT", 16, -112)
-    A.progress:SetPoint("TOPRIGHT", -16, -112)
+    A.progress:SetPoint("TOPLEFT", 16, -121)
+    A.progress:SetPoint("TOPRIGHT", -16, -121)
     A.table = K.Table(frame, {
         id = "auctions", rowHeight = 26, empty = EMPTY.all,
         columns = {
@@ -858,14 +921,22 @@ local function BuildList(frame)
               color = function(e) return e.hasBid and K.GAIN or P.muted end },
             { key = "bidder", title = "Bidder", width = 88, sort = function(e) return e.bidText end,
               text = function(e) return e.bidText end },
-            -- The bar is how much of the longest auction's time is left.
-            { key = "seconds", title = "Time left", width = 70, justify = "RIGHT", sort = function(e) return e.left end,
+            -- Active auctions: bar is how much of the longest auction's time is left.
+            -- Sold auctions: live 1-hour mail countdown with a green bar filling up as delivery approaches.
+            { key = "seconds", title = "Time left", width = 94, justify = "RIGHT", sort = function(e) return e.left end,
               text = function(e) return e.timeText end,
+              color = function(e) return e.sold and K.GAIN or nil end,
               bar = function(e)
-                  if e.sold or e.left <= 0 then return nil end
+                  if e.sold then
+                      return e.left <= 0 and 1 or min(1, max(0, 1 - e.left / SOLD_WAIT))
+                  end
+                  if e.left <= 0 then return nil end
                   return min(1, e.left / LONGEST)
               end,
-              barColor = function(e) return e.left < EXPIRING and P.warning or P.accent end },
+              barColor = function(e)
+                  if e.sold then return K.GAIN end
+                  return e.left < EXPIRING and P.warning or P.accent
+              end },
             -- The lowest price another seller asks, marked where it undercuts the auction.
             { key = "lowest", title = "Lowest other", width = 104, justify = "RIGHT", sort = function(e) return e.row.lowest end,
               money = function(e) return e.row.lowest end,
@@ -894,7 +965,7 @@ local function BuildList(frame)
             end
             if e.link and IsModifiedClick() and HandleModifiedItemClick(e.link) then return end
             if button == "RightButton" then return RowMenu(e, row) end
-            AskCancel(e, true)
+            AskCancel(e)
         end,
         onEnter = function(e, row)
             local link = e.link
@@ -903,7 +974,7 @@ local function BuildList(frame)
             if link or e.itemKey then K.ItemTip(row, link, e.itemKey, true) end
         end,
     })
-    A.table:SetPoint("TOPLEFT", 16, -116)
+    A.table:SetPoint("TOPLEFT", 16, -125)
     A.table:SetPoint("BOTTOMRIGHT", -16, 16)
     A.table.Sort = SortRows
     baseFillRow = A.table.FillRow

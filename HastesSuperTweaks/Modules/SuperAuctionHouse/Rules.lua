@@ -42,7 +42,7 @@ R.PRESETS = {
         normal = "first(fmv, usual)",
         max = "first(fmv, usual) * 200%",
         below = "min", alone = "normal", duration = 1,
-        lifoMatch = true, gearCut = 0.01, skipBait = true,
+        lifoMatch = true, gearCut = 0.01, skipBait = false,
     },
     fair = {
         key = "fair", name = "Fair", tag = "Balanced · 24h",
@@ -436,8 +436,11 @@ function R.Evaluate(item, rows, final, same, presetKey, deposit)
         suggested = ownLowest
         reason = "Matching your top listing"
     elseif book and book.shelf then
-        local basePrice = (raw.skipBait ~= false) and book.shelf or book.lowest
-        if raw.skipBait ~= false and book.baitQty > 0 then
+        -- Only jump to the depth shelf when real bait listings (>20% under the shelf) exist; on a normal sloped book
+        -- with no bait, match/undercut the actual lowest listing instead of landing behind 5% of total supply.
+        local useShelf = (raw.skipBait ~= false) and (book.baitQty or 0) > 0
+        local basePrice = useShelf and book.shelf or book.lowest
+        if useShelf then
             baitSkipped = book.baitQty
         end
         -- Ignore short/below-min listings if custom rule asks

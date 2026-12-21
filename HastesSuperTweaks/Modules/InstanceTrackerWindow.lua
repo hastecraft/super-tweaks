@@ -101,6 +101,8 @@ end
 -- Placing the window: where it was dragged (Win.Place, from W.Movable in Build), else mid-screen.
 ---------------------------------------------------------------------------
 local function Profile() return I.db.profile end
+-- The tables' hidden columns and the widths the player dragged them to, by table (see K.Table).
+local function Columns() return I.db.profile.columns end
 
 local function EffectiveScale()
     return ns.OwnWindowScale(I.db.profile) or W.MainScale()
@@ -928,7 +930,8 @@ local function Build()
     BuildBar(bar)
 
     Win.tables = {}
-    Win.tables.runs = K.Table(body, { rowHeight = 24, columns = RUN_COLUMNS, empty = "No runs here yet.",
+    Win.tables.runs = K.Table(body, { id = "runs", columnStore = Columns, rowHeight = 24, columns = RUN_COLUMNS,
+        empty = "No runs here yet.",
         isSelected = function(run) return run == Win.selected end,
         onClick = function(run, button)
             if button == "RightButton" then
@@ -950,7 +953,8 @@ local function Build()
         end,
         onLeave = function() end })
     Win.tables.runs:SortBy("t", true)
-    Win.tables.instances = K.Table(body, { rowHeight = 24, columns = INSTANCE_COLUMNS, empty = "No runs here yet.",
+    Win.tables.instances = K.Table(body, { id = "instances", columnStore = Columns, rowHeight = 24,
+        columns = INSTANCE_COLUMNS, empty = "No runs here yet.",
         onClick = function(entry)
             I.db.profile.view = "runs"
             Win.instance = entry.n

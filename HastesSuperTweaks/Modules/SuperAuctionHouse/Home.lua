@@ -21,9 +21,17 @@ local CARD_H = TOP + ROWS * ROW_H + 8
 local SMALL_CHANGE = 0.05
 
 -- The chips search by category, and a category is found by the game's own name for it, in the player's language.
--- A client without one of these simply has one chip fewer.
-local QUICK_CHIPS = { "AUCTION_CATEGORY_TRADE_GOODS", "AUCTION_CATEGORY_CONSUMABLES", "AUCTION_CATEGORY_RECIPES",
-    "AUCTION_CATEGORY_ARMOR", "AUCTION_CATEGORY_WEAPONS", "AUCTION_CATEGORY_CONTAINERS" }
+-- A client without one of these simply has one chip fewer. Each has an icon from the game's own art.
+local QUICK_CHIPS = {
+    { "AUCTION_CATEGORY_TRADE_GOODS", "Interface\\Icons\\INV_Fabric_Linen_01" },
+    { "AUCTION_CATEGORY_CONSUMABLES", "Interface\\Icons\\INV_Potion_51" },
+    { "AUCTION_CATEGORY_RECIPES", "Interface\\Icons\\INV_Scroll_03" },
+    { "AUCTION_CATEGORY_ARMOR", "Interface\\Icons\\INV_Chest_Plate06" },
+    { "AUCTION_CATEGORY_WEAPONS", "Interface\\Icons\\INV_Sword_04" },
+    { "AUCTION_CATEGORY_CONTAINERS", "Interface\\Icons\\INV_Misc_Bag_08" },
+}
+-- Where the cards start, under the chip row.
+local CARDS_Y = 44
 
 local OPP_PILLS = {
     { "down", "Biggest Drops" },
@@ -372,7 +380,7 @@ local function Layout()
     local each = floor((room - last) / 2)
     for i, card in ipairs(cards) do
         card:ClearAllPoints()
-        card:SetPoint("TOPLEFT", (i - 1) * (each + GAP), -36)
+        card:SetPoint("TOPLEFT", (i - 1) * (each + GAP), -CARDS_Y)
         card:SetWidth(i == 3 and last or each)
     end
 end
@@ -382,25 +390,25 @@ local function Build(parent)
     frame = CreateFrame("Frame", nil, parent)
     frame:SetAllPoints()
 
-    -- Row 1: the category chips.
+    -- Row 1: the category chips, as buttons with the category's icon, one control tall.
     local chipBar = CreateFrame("Frame", nil, frame)
     chipBar:SetPoint("TOPLEFT", 0, -4)
     chipBar:SetPoint("TOPRIGHT", 0, -4)
-    chipBar:SetHeight(24)
+    chipBar:SetHeight(K.CONTROL_H)
     local chipTitle = K.Text(chipBar, "micro", P.muted)
     chipTitle:SetPoint("LEFT")
     chipTitle:SetText("QUICK BROWSE")
-    local prev = chipTitle
-    for _, global in ipairs(QUICK_CHIPS) do
-        local name = _G[global]
+    local prev, gap = chipTitle, 14
+    for _, chip in ipairs(QUICK_CHIPS) do
+        local name = _G[chip[1]]
         if type(name) == "string" and name ~= "" then
             local term = ";" .. name
-            local b = K.Button(chipBar, name, "ghost")
-            b:SetHeight(24)
-            b:Fit(48, 16)
-            b:SetPoint("LEFT", prev, "RIGHT", 4, 0)
+            local b = K.Button(chipBar, "|T" .. chip[2] .. ":16:16:0:0:64:64:5:59:5:59|t  " .. name)
+            b:Fit(60, 26)
+            b:SetPoint("LEFT", prev, "RIGHT", gap, 0)
+            b.tipTitle = "Search " .. name
             b:SetScript("OnClick", function() S.Shopping.RunTerm(term) end)
-            prev = b
+            prev, gap = b, 6
         end
     end
 
@@ -413,7 +421,7 @@ local function Build(parent)
     end)
 
     -- A rule under the cards.
-    local splitY = -(36 + CARD_H + 16)
+    local splitY = -(CARDS_Y + CARD_H + 16)
     local split = K.Hairline(frame)
     split:SetPoint("TOPLEFT", 0, splitY)
     split:SetPoint("TOPRIGHT", 0, splitY)

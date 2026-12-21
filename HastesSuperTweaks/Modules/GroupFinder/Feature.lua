@@ -43,6 +43,8 @@ local defaults = {
     groupWhisper = "Hi, {level} {class} ({role}) here. Can I join for {activity}?",
     playerWhisper = "Hi, want to join our group for {activity}?",
     sendWhispers = false,
+    -- The lists' column widths the player dragged them to, by list (Window.lua List:SavedWidths).
+    columns = {},
 }
 
 ns.Configure(G, defaults, function(m) return m:BuildOptions() end, "Apply")

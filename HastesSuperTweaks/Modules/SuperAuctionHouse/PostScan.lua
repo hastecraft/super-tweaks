@@ -314,6 +314,7 @@ local function RefreshUI(keepScroll)
         end
     end
     if view.skipBtn then
+        view.skipBtn:SetKey(S.db.profile.keySkip)
         view.skipBtn:SetDisabled(inFlight ~= nil or nxt == nil)
     end
     if view.progress then
@@ -415,7 +416,8 @@ end
 local function Recheck(row)
     if not row or scanning or activeReq or inFlight then return false end
     rechecking = row
-    activeReq = N.Listings(row.itemKey, { sell = true }, function(entries, _, final, failed)
+    local known = row.commodityKnown and (row.commodity and true or false) or nil
+    activeReq = N.Listings(row.itemKey, known ~= nil and { commodity = known } or nil, function(entries, _, final, failed)
         if not final then return end
         activeReq, rechecking = nil, nil
         -- A re-check that found nothing says nothing: pricing the row as if the item were unlisted would drop it
@@ -478,11 +480,11 @@ ScanNext = function()
         C_Timer.After(0, ScanNext)
     end
 
-    -- Pass the commodity status on only once the game knows it, so the search starts at once without waiting for
-    -- KeyInfo; while it is unknown, Net asks the game itself rather than searching a material as an ordinary item.
+    -- Ask with the bag item's exact itemKey (the same query Auctions uses) rather than a level-0 sell search, which
+    -- can miss gear listings on WoW Forever.
     local known
     if item.commodityKnown then known = item.commodity and true or false end
-    req = N.Listings(item.itemKey, { sell = true, commodity = known }, function(entries, _, final, failed)
+    req = N.Listings(item.itemKey, known ~= nil and { commodity = known } or nil, function(entries, _, final, failed)
         if settled or not scanning or scanToken ~= myToken then return end
         spoke = GetTime()
         -- First page is sorted cheapest-first: enough to compute shelf, bait, floor, vendor, and DE immediately.
@@ -958,6 +960,7 @@ local function Build(parent)
 
     view.skipBtn = K.Button(bar, "Skip", nil, "HSTSuperAHBatchSkip")
     view.skipBtn:SetHeight(28)
+    view.skipBtn:SetKey(S.db.profile.keySkip)
     view.skipBtn:Fit(60)
     view.skipBtn:SetPoint("RIGHT", view.postBtn, "LEFT", -8, 0)
     view.skipBtn:SetScript("OnClick", PS.SkipNext)
@@ -1036,6 +1039,7 @@ local function Build(parent)
     view.table = K.Table(parent, {
         id = "postScan",
         accentRail = true,
+        rollAt = function(e) return e.scannedAt end,
         empty = "Click Post Scan to analyze every sellable item in your bags.",
         columns = {
             { key = "status", title = "Action", width = 84,
@@ -1049,22 +1053,31 @@ local function Build(parent)
                   return e._coloredName
               end,
               sort = function(e) return e.name end },
-            { key = "qty", title = "Qty", width = 46, justify = "RIGHT", field = "postQty" },
-            { key = "price", title = "Unit Price", width = 120, justify = "RIGHT", exact = true,
+            { key = "qty", title = "Qty", width = 46, justify = "RIGHT", roll = "int",
+              value = function(e) return e.action == "SCANNING" and 0 or e.postQty end,
+              sort = function(e) return e.postQty or 0 end },
+            { key = "price", title = "Unit Price", width = 120, justify = "RIGHT", roll = "money",
               money = function(e) return e.price end,
               sort = function(e) return e.price or 0 end,
               color = function(e) return IsReady(e) and P.bright or P.muted end },
-            { key = "total", title = "Net Total", width = 124, justify = "RIGHT", exact = true,
+            { key = "total", title = "Net Total", width = 124, justify = "RIGHT", roll = "money",
               money = function(e) return e.price and floor(e.price * e.postQty * AH_NET) or nil end,
               sort = function(e) return e.price and e.price * e.postQty or 0 end,
               color = function(e) return IsReady(e) and K.GAIN or P.muted end },
-            { key = "vsFmv", title = "vs usual", width = 66, justify = "RIGHT",
+            { key = "vsFmv", title = "vs usual", width = 66, justify = "RIGHT", roll = "percent",
+              percent = function(e)
+                  local m = e.metrics
+                  if not (m and m.valid and m.fmv and m.fmv > 0 and e.price) then return nil end
+                  return (e.price - m.fmv) / m.fmv
+              end,
               text = function(e)
                   local m = e.metrics
-                  if not (m and m.valid and m.fmv and m.fmv > 0 and e.price) then
-                      return m and m.n and m.n > 0 and "Few sales" or ""
-                  end
-                  return K.Percent((e.price - m.fmv) / m.fmv)
+                  return (m and m.n and m.n > 0) and "Few sales" or ""
+              end,
+              sort = function(e)
+                  local m = e.metrics
+                  if not (m and m.valid and m.fmv and m.fmv > 0 and e.price) then return -999 end
+                  return (e.price - m.fmv) / m.fmv
               end,
               color = function(e)
                   local m = e.metrics

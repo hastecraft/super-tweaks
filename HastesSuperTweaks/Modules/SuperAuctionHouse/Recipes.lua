@@ -373,8 +373,8 @@ function M.TopBar(frame, view)
     view.frame = frame
     local top = CreateFrame("Frame", nil, frame)
     view.top = top
-    top:SetPoint("TOPLEFT", 16, -4)
-    top:SetPoint("TOPRIGHT", -16, -4)
+    top:SetPoint("TOPLEFT", 16, -12)
+    top:SetPoint("TOPRIGHT", -16, -12)
     top:SetHeight(28)
     return top
 end
@@ -483,7 +483,7 @@ local function Build(frame)
         },
         onClick = RowClick, onEnter = RowTip,
     })
-    view.table:SetPoint("TOPLEFT", 16, -40)
+    view.table:SetPoint("TOPLEFT", 16, -48)
     view.table:SetPoint("BOTTOMRIGHT", -16, 16)
     view.table:SortBy("profit", true)
     view.empty = K.Empty(frame)

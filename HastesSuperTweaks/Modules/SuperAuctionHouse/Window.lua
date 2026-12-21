@@ -21,9 +21,9 @@ local N = S.Net
 local K = S.Kit
 local P
 
-local TAB_ORDER = { "desk", "shopping", "upgrades", "selling", "auctions", "crafting", "history", "prices" }
+local TAB_ORDER = { "desk", "shopping", "upgrades", "selling", "auctions", "crafting", "history" }
 local TAB_NAMES = { desk = "Desk", shopping = "Buy", upgrades = "Upgrades", selling = "Sell", auctions = "Auctions",
-    crafting = "Craft", history = "Ledger", prices = "Market" }
+    crafting = "Craft", history = "Ledger" }
 local HEAD = 40
 local FOOT = 32
 -- Subtle vertical dividers separating tab groups: Desk | Buy Sell Auctions Craft | Ledger Market
@@ -37,7 +37,7 @@ local SAVED_STATUS = "Saved prices from your last scan."
 
 local function Modules()
     return { desk = S.Desk, shopping = S.Shopping, upgrades = S.Upgrades, selling = S.Selling, auctions = S.Auctions,
-        crafting = S.CraftTab, history = S.History, prices = S.Scan }
+        crafting = S.CraftTab, history = S.History }
 end
 
 -- Whether a tab is on the bar: the Upgrades tab only with its setting on, and not hidden at the level cap.
@@ -98,7 +98,7 @@ end
 
 local function UpdateMoney()
     if Win.moneyText then
-        S.Anim.RollMoney(Win.moneyText, GetMoney(), S.Anim.COMPACT)
+        S.Anim.RollMoney(Win.moneyText, GetMoney())
         if LayoutHeader then LayoutHeader() end
     end
 end
@@ -614,14 +614,14 @@ local function Build()
     local palBtn = CreateFrame("Button", nil, head)
     palBtn:SetHeight(K.CONTROL_H)
     palBtn:SetWidth(180)
-    palBtn.box = K.Box(palBtn, P.well, P.clear, { radius = 5 })
+    palBtn.box = K.Box(palBtn, P.well, P.inputRim, { radius = 5 })
     local palIcon = W.PixelIcon(palBtn, W.ART .. "Search", 13, P.muted)
     palIcon:SetPoint("LEFT", 10, 0)
     local palSearch = K.Text(palBtn, "note", P.muted, "LEFT")
     palSearch:SetPoint("LEFT", palIcon, "RIGHT", 7, 0)
     palSearch:SetText("Search or run a command")
-    local palKey = K.Text(palBtn, "micro", P.muted, "RIGHT")
-    palKey:SetPoint("RIGHT", -10, 0)
+    local palKey = K.Keycap(palBtn, 18)
+    palKey:SetPoint("RIGHT", -6, 0)
     palBtn:SetScript("OnEnter", function(self)
         self.box:SetRim(P.accent)
         W.Paint(palIcon, P.bright)
@@ -631,7 +631,7 @@ local function Build()
             "Search any item, tab, list, group, or command.", "ANCHOR_BOTTOM")
     end)
     palBtn:SetScript("OnLeave", function(self)
-        self.box:SetRim(P.clear)
+        self.box:SetRim(P.inputRim)
         W.Paint(palIcon, P.muted)
         W.Paint(palSearch, P.muted)
         W.HideTooltip(self)
@@ -642,7 +642,7 @@ local function Build()
     local paletteKey
     SyncPaletteKey = function()
         paletteKey = K.KeyName(S.db.profile.keyPalette)
-        palKey:SetText(paletteKey or "")
+        palKey:SetKey(paletteKey)
         palKey:SetShown(paletteKey ~= nil and palSearch:IsShown())
     end
 
@@ -701,7 +701,7 @@ local function Build()
         if mode == "full" or mode == "short" then
             local full = mode == "full"
             palBtn:SetWidth(pw)
-            palBtn:SetPoint("LEFT", lastTab, "RIGHT", full and 14 or 12, 0)
+            palBtn:SetPoint("RIGHT", Win.liveDot, "LEFT", -12, 0)
             palIcon:ClearAllPoints()
             palIcon:SetPoint("LEFT", 10, 0)
             palSearch:SetText(full and "Search or run a command" or "Search...")
@@ -737,7 +737,27 @@ local function Build()
     K.ButtonAuto(Win.scanButton, AUTO_SCAN)
     Win.scanButton:Fit(58)
     Win.scanButton:SetPoint("RIGHT", -22, 0)
-    Win.scanButton:SetScript("OnClick", function()
+    Win.scanButton:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    Win.scanButton.tipTitle = "Market Scan"
+    Win.scanButton.tipText = "Left-click to run or stop a full scan. Right-click for Quick Scan and CSV export."
+    Win.scanButton:SetScript("OnClick", function(self, button)
+        if button == "RightButton" then
+            K.Menu(self, function(root)
+                root:CreateButton(S.Scan.IsRunning() and "Stop scan" or "Full market scan", function()
+                    if S.Scan.IsRunning() then S.Scan.Stop() else S.Scan.Start() end
+                end)
+                if Win.IsLive() and not S.Scan.IsRunning() and S.Scan.QuickKinds then
+                    root:CreateDivider()
+                    root:CreateTitle("Quick scan")
+                    for _, kind in ipairs(S.Scan.QuickKinds()) do
+                        root:CreateButton(kind[2], function() S.Scan.Quick(kind[1]) end)
+                    end
+                end
+                root:CreateDivider()
+                root:CreateButton("Export prices (CSV)", function() S.Scan.Export() end)
+            end)
+            return
+        end
         if S.Scan.IsRunning() then S.Scan.Stop() else S.Scan.Start() end
     end)
     Win.scanLine = K.Text(foot, "note", P.muted, "RIGHT")
@@ -777,6 +797,8 @@ local function Build()
         if self:IsShown() then return Win.ReleaseKeys() end
         -- Closed by its button or Escape.
         if Win.mode == "saved" then Win.mode = "closed" end
+        -- The tab shows again in full when the window does.
+        Win.settled = nil
         -- Closed while being dragged: it stays where it was let go.
         if self.hstDragging then head:GetScript("OnDragStop")(head) end
         local module = Modules()[Win.current]
@@ -787,7 +809,6 @@ local function Build()
         Win.BindKeys()
     end)
     f:SetScript("OnShow", function()
-        if K.SyncFonts then K.SyncFonts() end
         local module = not selecting and Modules()[Win.current]
         if module and module.OnShow then module.OnShow() end
         UpdateMoney()
@@ -803,25 +824,207 @@ local function Build()
     end)
 end
 
+---------------------------------------------------------------------------
+-- The tabs along the bottom of the game's frame. A skin can draw the game's own tabs flat: their art cleared, their
+-- label hidden and one of its own drawn over them. The tabs added after them (this one, and any other addon's) are
+-- drawn the same way then, the in-game dark block and that label's font and color, and joined to the row as the skin
+-- joins the game's, so the row reads as one.
+---------------------------------------------------------------------------
+local GAME_TABS = { "BuyTab", "SellTab", "AuctionsTab" }
+
+-- The FontString drawn over a skinned tab instead of its own label, on it or on a frame of its own.
+local function DrawnLabel(tab)
+    local native = tab:GetFontString()
+    for _, region in ipairs({ tab:GetRegions() }) do
+        if region ~= native and region:IsObjectType("FontString") and region:IsShown() and (region:GetText() or "") ~= "" then
+            return region
+        end
+    end
+    for _, child in ipairs({ tab:GetChildren() }) do
+        for _, region in ipairs({ child:GetRegions() }) do
+            if region:IsObjectType("FontString") and region:IsShown() and (region:GetText() or "") ~= "" then return region end
+        end
+    end
+end
+
+-- The label of an unselected skinned game tab (the dimmest one), or nil while the game's tabs aren't skinned.
+local function SkinnedLabel(game)
+    local auctions = game.AuctionsTab
+    local native = auctions and auctions:GetFontString()
+    if not native or select(4, native:GetTextColor()) > 0 and native:GetAlpha() > 0 then return nil end
+    local best, bestAlpha
+    for _, key in ipairs(GAME_TABS) do
+        local label = game[key] and DrawnLabel(game[key])
+        local alpha = label and select(4, label:GetTextColor())
+        if alpha and (not bestAlpha or alpha < bestAlpha) then best, bestAlpha = label, alpha end
+    end
+    return best
+end
+
+-- The label lit while pointed at, or while its tab is the one chosen (the game disables a chosen tab).
+local function FlatLabelColor(tab)
+    local look, label = tab.flatLook, tab.flatLabel
+    if not (look and label) then return end
+    local r, g, b, a = look:GetTextColor()
+    label:SetTextColor(r, g, b, (tab:IsMouseOver() or not tab:IsEnabled()) and 1 or a)
+end
+
+-- Every label the tab draws besides the flat one goes unseen: its own, and any other drawn over it. Its text color
+-- and shadow as well as its alpha, as the game writes them back when a tab is chosen.
+local function HideNativeText(tab)
+    for _, region in ipairs({ tab:GetRegions() }) do
+        if region ~= tab.flatLabel and region:IsObjectType("FontString") then
+            region:SetAlpha(0)
+            region:SetTextColor(0, 0, 0, 0)
+            region:SetShadowColor(0, 0, 0, 0)
+        end
+    end
+end
+
+local function SyncFlatText(tab)
+    -- The tab's text without its color codes: the flat label takes the row's color.
+    local text = (tab:GetText() or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    tab.flatLabel:SetText(text)
+end
+
+local function FlattenTab(tab, look, height)
+    if not tab.flatLabel then
+        for _, region in ipairs({ tab:GetRegions() }) do
+            if region:IsObjectType("Texture") and region ~= tab.Icon and region ~= tab.icon then region:SetTexture("") end
+        end
+        local lit = tab:GetHighlightTexture()
+        if lit then lit:SetTexture("") end
+        W.Fill(tab, W.INGAME.window, "BACKGROUND", -1):SetAllPoints()
+        -- A font from the start: text set before one errors.
+        local label = tab:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        label:SetPoint("CENTER")
+        tab.flatLabel = label
+        hooksecurefunc(tab, "SetText", SyncFlatText)
+        tab:HookScript("OnEnter", FlatLabelColor)
+        tab:HookScript("OnLeave", FlatLabelColor)
+        tab:HookScript("OnEnable", FlatLabelColor)
+        tab:HookScript("OnDisable", function(self)
+            HideNativeText(self)
+            FlatLabelColor(self)
+        end)
+    end
+    tab.flatLook = look
+    tab.flatLabel:SetFont(look:GetFont())
+    SyncFlatText(tab)
+    HideNativeText(tab)
+    FlatLabelColor(tab)
+    if height and tab:GetHeight() ~= height then tab:SetHeight(height) end
+end
+
+-- The buttons shown in the row under the frame (top at or below its bottom): its own children, and those of a frame
+-- of its own that holds another addon's tabs.
+local function AddRowButton(list, button, below)
+    if button:IsShown() and button:IsObjectType("Button") then
+        local top = button:GetTop()
+        if top and top <= below then list[#list + 1] = button end
+    end
+end
+local function RowButtons(game, below)
+    local list = {}
+    for _, child in ipairs({ game:GetChildren() }) do
+        if child:IsObjectType("Button") then
+            AddRowButton(list, child, below)
+        elseif child:IsShown() then
+            for _, inner in ipairs({ child:GetChildren() }) do AddRowButton(list, inner, below) end
+        end
+    end
+    return list
+end
+
+-- Whether a frame hangs off another: anchored to it, or to one that is, and so on. Placing that other one after it
+-- would leave neither with a place.
+local function HangsOff(frame, other)
+    for _ = 1, 12 do
+        local _, to = frame:GetPoint(1)
+        if not to then return false end
+        if to == other then return true end
+        frame = to
+    end
+    return false
+end
+
+-- A tab as the game's templates make one, with art for being the chosen one (LeftActive, or LeftDisabled on Era). Other
+-- buttons in the row are left alone.
+local function IsTab(button) return (button.LeftActive or button.LeftDisabled) ~= nil end
+
+-- Places this window's tab after the last one along the bottom; flattens the added tabs and joins them to the row while
+-- the game's are skinned. Run as the tab shows, and once more a frame later: a skin can draw the game's tabs after.
+local function PlaceBack()
+    local game, back = AuctionHouseFrame, Win.back
+    if not (game and back and back:IsShown()) then return end
+    local look = SkinnedLabel(game)
+    -- The tabs hang under the frame; one that's placed after this one stays after it.
+    local below = (game:GetBottom() or 0) + 4
+    local extra, last, lastRight = { back }, nil, nil
+    for _, child in ipairs(RowButtons(game, below)) do
+        if child ~= back and child ~= game.BuyTab and child ~= game.SellTab and child ~= game.AuctionsTab then
+            -- One without a label of its own to read isn't drawn over.
+            if look and IsTab(child) and child:GetFontString() then extra[#extra + 1] = child end
+            local right = child:GetRight()
+            if right and (not lastRight or right > lastRight) and not HangsOff(child, back) then
+                last, lastRight = child, right
+            end
+        end
+    end
+    if not look then
+        last = last or game.AuctionsTab
+        if not last then return end
+        back:ClearAllPoints()
+        back:SetPoint("LEFT", last, "RIGHT", -15, 0)
+        return
+    end
+    -- This window's first (another addon can place its tab after the game's last tab, which this one can be: placed
+    -- before it, the two would stand on each other), then the rest in the order they stand, each one screen pixel after
+    -- the one before, as the skin joins the game's.
+    table.sort(extra, function(a, b)
+        if a == b then return false end
+        if a == back or b == back then return a == back end
+        return (a:GetLeft() or 0) < (b:GetLeft() or 0)
+    end)
+    local _, screen = GetPhysicalScreenSize()
+    local gap = 768 / (screen and screen > 0 and screen or 768) / back:GetEffectiveScale()
+    local prev, height = game.AuctionsTab, game.AuctionsTab:GetHeight()
+    for _, tab in ipairs(extra) do
+        FlattenTab(tab, look, height)
+        tab:ClearAllPoints()
+        tab:SetPoint("LEFT", prev, "RIGHT", gap, 0)
+        prev = tab
+    end
+end
+
 -- What ties the window to the game's frame, the first time an auction house opens. That frame doesn't exist before then.
 local function HookGame()
     if Win.back then return end
     local game = AuctionHouseFrame
-    -- On the game's window: the way back. After the game's last tab along the bottom.
-    local back = K.Button(game, "Super Auction House", "primary")
-    back:Fit(140)
-    back:SetFrameLevel(game:GetFrameLevel() + 20)
-    local tabs = game.Tabs
-    if tabs and tabs[#tabs] then
-        back:SetPoint("LEFT", tabs[#tabs], "RIGHT", 8, 0)
-    else
-        back:SetPoint("TOPLEFT", game, "BOTTOMLEFT", 300, -2)
-    end
-    back:SetScript("OnClick", ShowOurs)
+    -- On the game's window: the way back, one of its own tabs along the bottom, after the last one there, the game's
+    -- or another addon's (which isn't always in the game's list of tabs).
+    local back = CreateFrame("Button", "HSTSuperAHGameTab", game, "AuctionHouseFrameTabTemplate")
+    back:SetText("Super Auction House")
+    PanelTemplates_DeselectTab(back)
+    back:HookScript("OnShow", function()
+        PlaceBack()
+        C_Timer.After(0, PlaceBack)
+    end)
+    back:SetScript("OnClick", function()
+        PlaySound(SOUNDKIT.IG_CHARACTER_INFO_TAB)
+        -- Picking a tab takes over from the game's window; the first time, none has been up yet.
+        Win.Select(Win.current or "desk")
+    end)
     back:Hide()
     Win.back = back
     -- The game sets its panes as its frame shows, which can come after this tweak's handler for the same event.
     game:HookScript("OnShow", function() if Win.mode == "liveOurs" then HideGameFrame() end end)
+    -- Something can write the game's frame's alpha after it's hidden: a fade as it opens, run by another addon, writes it
+    -- every frame until the fade ends, and the game shows panes again as it switches what it shows, which left the
+    -- frame showing faintly behind this window. While this window has the auction house, the frame stays at 0.
+    hooksecurefunc(game, "SetAlpha", function(self, alpha)
+        if alpha ~= 0 and Win.mode == "liveOurs" then self:SetAlpha(0) end
+    end)
     -- The auction house closed: the panes go back to shown for the next visit. With the frame hidden, that runs none
     -- of their handlers.
     game:HookScript("OnHide", function() if panesHidden then ShowGamePanes() end end)
@@ -845,6 +1048,11 @@ function Win.Select(key)
     if Win.mode == "closed" then return end
     if Win.mode == "saved" and LIVE_ONLY[key] then return Win.Status("This tab needs an auction house.") end
     local modules = Modules()
+    local module = modules[key]
+    -- Picking the tab already up in the open window does nothing (no blink or redundant reload). Opening the window
+    -- on it shows it in full: closing it unsettles the tab.
+    if Win.settled == key and Win.current == key and Win.mode ~= "liveGame" then return end
+    local switched = Win.current ~= nil and Win.current ~= key
     if Win.current and Win.current ~= key then
         local leaving = modules[Win.current]
         if leaving.frame then leaving.frame:Hide() end
@@ -855,14 +1063,13 @@ function Win.Select(key)
     end
     Win.current = key
     S.db.profile.lastTab = key
-    local module = modules[key]
     if not module.frame then
         module.frame = CreateFrame("Frame", nil, Win.body)
         module.frame:SetAllPoints()
         module.Build(module.frame)
     end
     module.frame:Show()
-    W.FadeIn(module.frame, 0.12, 0.5)
+    if switched then W.FadeIn(module.frame, 0.12, 0.5) end
     SyncTabBar(true)
     for _, b in pairs(Win.tabs) do PaintTab(b) end
     Win.Status(Win.mode == "saved" and SAVED_STATUS or "")
@@ -870,6 +1077,7 @@ function Win.Select(key)
     -- Some keys belong to one tab.
     Win.BindKeys()
     for _, fn in ipairs(onSelect) do fn(key) end
+    Win.settled = key
 end
 
 -- A page that takes a tab's place (the item page): the tab that's up is left as picking another would be, so its keys

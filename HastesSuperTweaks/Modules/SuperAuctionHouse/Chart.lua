@@ -13,9 +13,6 @@ local P
 -- Gains and losses, the same in every theme.
 K.GAIN, K.LOSS = { 0.40, 0.82, 0.48 }, { 0.95, 0.42, 0.40 }
 
--- Money for where there's little room (a chart's axis, a card): the size of the amount, without its sign.
-function K.ShortMoney(copper) return K.Money(abs(copper or 0), "hero") end
-
 -- A change as a percentage with its sign: "+12%", "-30%".
 function K.Percent(change)
     local percent = floor(abs(change) * 100 + 0.5)

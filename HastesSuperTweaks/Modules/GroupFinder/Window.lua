@@ -92,7 +92,8 @@ function Win.Link(parent, text, onClick)
 end
 
 ---------------------------------------------------------------------------
--- The list: rows of a fixed height under a header of sortable columns, drawing only the rows in view. spec: rowHeight,
+-- The list: rows of a fixed height under a header of sortable columns, drawing only the rows in view. spec: id (the
+-- list's widths the player dragged its columns to are saved under it), rowHeight,
 -- columns ({ key, title, width or fill, justify, noSort }), build(row, list) makes a row's parts once, paint(row,
 -- entry, list) fills them, and onClick(entry, button, row), onDoubleClick(entry, row), onEnter(entry, row), onLeave,
 -- dim(entry), empty (text with no rows), onSort(key, reverse) when a header is clicked, actions(row) when the
@@ -181,23 +182,46 @@ function List:AreaSize()
     return width, height
 end
 
+-- The widths the player dragged this list's columns to, by column key (see K.FitColumns).
+function List:SavedWidths(mode)
+    if not self.id then return nil end
+    local all = G.db.profile.columns
+    if mode == "drop" then
+        all[self.id] = nil
+        return nil
+    end
+    local saved = all[self.id]
+    if not saved and mode == "make" then
+        saved = {}
+        all[self.id] = saved
+    end
+    return saved
+end
+
+-- Column positions from the list's width, with the widths the player gave them (K.FitColumns).
 function List:Layout()
     local width = self:AreaSize()
     if width <= 1 then return end
-    local used, weight = 0, 0
-    for _, c in ipairs(self.columns) do
-        if c.fill then weight = weight + c.fill else used = used + c.width end
-    end
-    local x = 0
+    local saved, dragCol, dragW = self:SavedWidths(), self.dragCol, self.dragW
     for i, c in ipairs(self.columns) do
-        local w = c.fill and floor(max(0, width - used) * c.fill / max(weight, 0.001)) or c.width
+        -- A header's least: its title inside the label's insets, and the sort arrow beside it.
+        local need = 0
+        if c.title and c.title ~= "" then
+            need = ceil(K.TextWidth(self.headers[i].label)) + 12 + (c.noSort and 0 or 14)
+        end
+        c._min = K.ColumnMin(c, need)
+        c._want = (c == dragCol and dragW) or (saved and saved[c.key]) or nil
+    end
+    K.FitColumns(self, width)
+    for i, c in ipairs(self.columns) do
+        local x, w = c.x, c.w
         self.colX[c.key], self.colW[c.key] = x, w
         local h = self.headers[i]
         h:ClearAllPoints()
         h:SetPoint("TOPLEFT", self, "TOPLEFT", x, 0)
         h:SetSize(w, HEADER_H)
-        x = x + w
     end
+    if self.id then K.PlaceGrips(self, HEADER_H) end
     self.laidOut = width
     for _, row in ipairs(self.rows) do
         row.placedW = nil
@@ -331,7 +355,9 @@ function Win.List(parent, spec)
     local list = CreateFrame("Frame", nil, parent)
     for key, value in pairs(List) do list[key] = value end
     for key, value in pairs(spec) do list[key] = value end
-    list.entries, list.rows, list.headers, list.colX, list.colW = {}, {}, {}, {}, {}
+    list.entries, list.rows, list.headers, list.colX, list.colW, list.grips = {}, {}, {}, {}, {}, {}
+    -- Every column shows: the grips (K.PlaceGrips) read them as the columns shown.
+    list.visible = list.columns
     list.gen = 0
     local divider = W.Fill(list, P.divider, "ARTWORK")
     divider:SetPoint("TOPLEFT", 0, -HEADER_H)
@@ -595,7 +621,7 @@ end
 -- known yet when the window is first built, and a level can unlock one). holder:Choose(key) picks one.
 function Win.CategoryPills(parent, onSelect)
     local holder = CreateFrame("Frame", nil, parent)
-    holder:SetHeight(24)
+    holder:SetHeight(K.CONTROL_H)
     function holder:Update()
         local categories = G.Categories()
         local key = ""

@@ -280,16 +280,28 @@ end
 function K.Empty(parent)
     local P = K.Palette()
     local e = CreateFrame("Frame", nil, parent)
-    e:SetSize(380, 110)
+    e:SetSize(360, 110)
     e.title = K.Text(e, "GameFontNormal", P.text, "CENTER")
     e.title:SetPoint("TOP", 0, -6)
     e.text = K.Text(e, "GameFontHighlightSmall", P.muted, "CENTER")
     e.text:SetPoint("TOP", e.title, "BOTTOM", 0, -6)
-    e.text:SetWidth(360)
+    e.text:SetPoint("LEFT", 10, 0)
+    e.text:SetPoint("RIGHT", -10, 0)
+    e.text:SetWordWrap(true)
     e.text:SetSpacing(2)
     e.button = K.Button(e, "", "primary")
     e.button:SetPoint("TOP", e.text, "BOTTOM", 0, -12)
+    local function FitWidth()
+        local pw = parent and parent:GetWidth() or 0
+        local w = pw > 40 and math.min(360, math.max(180, math.floor(pw - 32))) or 340
+        if w ~= e.fitW then
+            e.fitW = w
+            e:SetWidth(w)
+        end
+    end
+    if parent and parent.HookScript then parent:HookScript("OnSizeChanged", FitWidth) end
     function e:Set(title, text, action, onClick)
+        FitWidth()
         self.title:SetText(title or "")
         self.text:SetText(text or "")
         self.button:SetShown(action ~= nil)
@@ -305,7 +317,10 @@ end
 ---------------------------------------------------------------------------
 -- A tab with more than one view: K.Views(frame, tab, own, top) puts pills along the top of the tab's frame, for the
 -- tab's own view (own: { key = , name = }) and every view added with S.AddView(tab, ...). Each view has a frame under
--- the pills (top: how far under the tab's top, 46 unless given), built the first time it shows.
+-- the pills (top: how far under the tab's top, 46 unless given), built the first time it shows. The pills sit centered
+-- up and down in a 45-unit bar with a rule under it, as the Sell tab's mode bar does; a view whose frame starts at the
+-- tab's top (top 0) keeps its own actions in that bar, right of the pills. Under the rule a view's first row starts
+-- 12 down, as the Sell tab's panes do.
 -- views:Frame(key) is a view's frame, views:Show(key) shows one, views.current is the one showing, views.pills the pills.
 ---------------------------------------------------------------------------
 function K.Views(frame, tab, own, top)
@@ -317,7 +332,11 @@ function K.Views(frame, tab, own, top)
         v.byKey[view.key] = view
     end
     v.pills = K.Pills(frame, items, function(key) v:Show(key) end)
-    v.pills:SetPoint("TOPLEFT", 16, -12)
+    local bar = (top and top > 0) and top - 1 or 45
+    v.pills:SetPoint("LEFT", frame, "TOPLEFT", 16, -math.floor(bar / 2))
+    local rule = K.Hairline(frame)
+    rule:SetPoint("TOPLEFT", 0, -bar)
+    rule:SetPoint("TOPRIGHT", 0, -bar)
     function v:Frame(key)
         local f = self.frames[key]
         if not f then

@@ -275,6 +275,28 @@ local function FillRange()
     page.days:SetEntries(points)
 end
 
+local syncingAlerts = false
+local function SyncWatchBar()
+    if not (page and page.watchBar and shown) then return end
+    local entry = S.Watch.Get(shown.key)
+    local on = entry ~= nil
+    page.watchBar:SetShown(on)
+    page.chartPanel:ClearAllPoints()
+    page.chartPanel:SetPoint("TOPLEFT", on and page.watchBar or page.cards, "BOTTOMLEFT", 0, -10)
+    page.chartPanel:SetPoint("BOTTOMRIGHT", page.bottomPanel, "TOPRIGHT", 0, 12)
+    if on then
+        syncingAlerts = true
+        page.alertBelow:SetValue(entry.below or 0)
+        page.alertAbove:SetValue(entry.above or 0)
+        syncingAlerts = false
+    end
+end
+
+local function SaveAlerts()
+    if syncingAlerts or not shown then return end
+    S.Watch.SetAlert(shown.key, page.alertBelow:GetValue(), page.alertAbove:GetValue())
+end
+
 local filledFrom -- the saved history the page was last filled from
 local function Fill()
     local Prices = S.Prices
@@ -292,6 +314,7 @@ local function Fill()
     page.search:SetDisabled(not named)
     page.add:SetDisabled(not named)
     page.watch:SetText(S.Watch.Has(key) and "Stop watching" or "Watch")
+    SyncWatchBar()
     FillCards(key)
 
     local records = S.History.ItemRecords(shown.itemID, named and name or nil)
@@ -330,6 +353,7 @@ local function ToggleWatch()
     S.Watch.Toggle(key, name ~= "" and name or nil)
     K.Toast(watched and "No longer watched" or "Watching " .. (name ~= "" and name or "this item"))
     page.watch:SetText(S.Watch.Has(key) and "Stop watching" or "Watch")
+    SyncWatchBar()
 end
 
 -- As the rows' right-click menu does it (Parts.lua).
@@ -408,15 +432,15 @@ end
 ---------------------------------------------------------------------------
 local function Card(parent, title, spark)
     local card = K.Card(parent, title, nil, 72)
-    -- The line under the figure, along the card's bottom.
+    -- The line under the figure, along the card's bottom (aligned to K.Card's 16px inset).
     card.note:ClearAllPoints()
-    card.note:SetPoint("BOTTOMLEFT", 12, 9)
-    card.note:SetPoint("BOTTOMRIGHT", -12, 9)
+    card.note:SetPoint("BOTTOMLEFT", 16, 10)
+    card.note:SetPoint("BOTTOMRIGHT", -16, 10)
     if spark then
         -- At the bottom right, where a long price doesn't reach.
         card:SetSpark(nil)
         card.spark:ClearAllPoints()
-        card.spark:SetPoint("BOTTOMRIGHT", -12, 10)
+        card.spark:SetPoint("BOTTOMRIGHT", -16, 10)
     end
     return card
 end
@@ -440,7 +464,7 @@ function I.PlaceCards(row, width)
 end
 
 -- A card's note stops before its line.
-local function FitNote(card, sparkWidth) card.note:SetPoint("BOTTOMRIGHT", -(sparkWidth + 18), 9) end
+local function FitNote(card, sparkWidth) card.note:SetPoint("BOTTOMRIGHT", -(sparkWidth + 22), 10) end
 
 local function Build()
     P = K.Palette()
@@ -464,12 +488,8 @@ local function Build()
     back:SetPoint("TOPLEFT", 16, -16)
     back:SetScript("OnClick", I.Close)
     page.back = back
-    local icon = CreateFrame("Frame", nil, page)
-    icon:SetSize(24, 24)
-    icon:SetPoint("LEFT", back, "RIGHT", 12, 0)
-    icon.texture = icon:CreateTexture(nil, "ARTWORK")
-    icon.texture:SetAllPoints()
-    icon.texture:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    local icon = K.Icon(page, K.CONTROL_H)
+    icon:SetPoint("LEFT", back, "RIGHT", 10, 0)
     icon:EnableMouse(true)
     icon:SetScript("OnEnter", function(self)
         local link = TipLink()
@@ -507,6 +527,7 @@ local function Build()
     cards:SetPoint("TOPLEFT", back, "BOTTOMLEFT", 0, -12)
     cards:SetPoint("RIGHT", -16, 0)
     cards:SetHeight(72)
+    page.cards = cards
     page.lowest = Card(cards, "Lowest", true)
     page.usual = Card(cards, "Usual")
     page.change = Card(cards, "Vs usual")
@@ -516,11 +537,42 @@ local function Build()
     cards.gap, cards.onSpark = CARD_GAP, FitNote
     cards:SetScript("OnSizeChanged", I.PlaceCards)
 
+    -- Watch alert targets, shown while this item is watched.
+    local watchBar = CreateFrame("Frame", nil, page)
+    watchBar:SetPoint("TOPLEFT", cards, "BOTTOMLEFT", 0, -8)
+    watchBar:SetPoint("TOPRIGHT", cards, "BOTTOMRIGHT", 0, -8)
+    watchBar:SetHeight(38)
+    K.Box(watchBar, P.raised, P.clear, { radius = 6 })
+    local alertLbl = K.Text(watchBar, "micro", P.muted)
+    alertLbl:SetPoint("LEFT", 12, 0)
+    alertLbl:SetText("WATCH ALERTS")
+    local underLbl = K.Text(watchBar, "note", P.muted)
+    underLbl:SetPoint("LEFT", alertLbl, "RIGHT", 16, 0)
+    underLbl:SetText("At or under")
+    page.alertBelow = K.MoneyInput(watchBar, SaveAlerts)
+    page.alertBelow:SetPoint("LEFT", underLbl, "RIGHT", 8, 0)
+    local overLbl = K.Text(watchBar, "note", P.muted)
+    overLbl:SetPoint("LEFT", page.alertBelow, "RIGHT", 16, 0)
+    overLbl:SetText("At or over")
+    page.alertAbove = K.MoneyInput(watchBar, SaveAlerts)
+    page.alertAbove:SetPoint("LEFT", overLbl, "RIGHT", 8, 0)
+    local clearAlerts = K.Button(watchBar, "Clear", "ghost")
+    clearAlerts:Fit(54, 16)
+    clearAlerts:SetPoint("RIGHT", -8, 0)
+    clearAlerts:SetScript("OnClick", function()
+        page.alertBelow:SetValue(0)
+        page.alertAbove:SetValue(0)
+        SaveAlerts()
+    end)
+    watchBar:Hide()
+    page.watchBar = watchBar
+
     -- Along the bottom: the days one by one, and beside them what you've done with the item.
     local bottom = CreateFrame("Frame", nil, page)
     bottom:SetPoint("BOTTOMLEFT", 16, 16)
     bottom:SetPoint("BOTTOMRIGHT", -16, 16)
     bottom:SetHeight(BOTTOM_HEIGHT)
+    page.bottomPanel = bottom
     local own = CreateFrame("Frame", nil, bottom)
     own:SetPoint("TOPRIGHT")
     own:SetPoint("BOTTOMRIGHT")
@@ -538,14 +590,14 @@ local function Build()
         S.Window.Select("history")
         S.History.Search(name)
     end)
-    page.own = K.Table(own, { rowHeight = 24, empty = NO_OWN, columns = OwnColumns() })
+    page.own = K.Table(own, { id = "itemOwn", rowHeight = 24, empty = NO_OWN, columns = OwnColumns() })
     page.own:SetPoint("TOPLEFT", 12, -32)
     page.own:SetPoint("BOTTOMRIGHT", -8, 8)
     local dayPanel = CreateFrame("Frame", nil, bottom)
     dayPanel:SetPoint("TOPLEFT")
     dayPanel:SetPoint("BOTTOMRIGHT", own, "BOTTOMLEFT", -12, 0)
     K.Box(dayPanel, P.raised, P.clear, { radius = 6 })
-    page.days = K.Table(dayPanel, { rowHeight = 24, empty = NO_PRICES, columns = DayColumns() })
+    page.days = K.Table(dayPanel, { id = "itemDays", rowHeight = 24, empty = NO_PRICES, columns = DayColumns() })
     page.days:SetPoint("TOPLEFT", 12, -8)
     page.days:SetPoint("BOTTOMRIGHT", -8, 8)
     page.days:SortBy("day", true)
@@ -556,6 +608,7 @@ local function Build()
     panel:SetPoint("TOPLEFT", cards, "BOTTOMLEFT", 0, -12)
     panel:SetPoint("BOTTOMRIGHT", bottom, "TOPRIGHT", 0, 12)
     K.Box(panel, P.raised, P.clear, { radius = 6 })
+    page.chartPanel = panel
     series = {
         { key = "available", kind = "bars", axis = "right", name = "Available", format = FormatLargeNumber,
           color = K.Faded(P.accent, 0.3) },

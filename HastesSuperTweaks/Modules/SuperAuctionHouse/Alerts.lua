@@ -49,7 +49,7 @@ end
 
 -- A sold auction in the game's list, read at an auction house: what it lists is exact.
 O.onSold = function(row)
-    Note(row, (row.buyout or row.bid or 0) * (row.quantity or 1))
+    Note(row, row.total or (row.buyout or row.bid or 0) * (row.quantity or 1))
 end
 
 -- The game says an auction sold. With the auction in the saved copy, what it came to is known: a material's price

@@ -91,7 +91,7 @@ local defaults = {
     undercutMode = "percent", undercutPercent = 0, undercutStatic = 0, duration = 2, saveDuration = false,
     matchMode = "nameLevel", gearMultiplier = 0, confirmLow = true, showBid = false, autoNext = true, reselect = true,
     postChat = true, bagSelect = "alt", missingFavourites = true, iconSize = 36, showBag = true, splitPanels = false,
-    collapsed = {}, historyLength = 10, keyPost = "SPACE", keySkip = "SHIFT-SPACE", keyPrev = "BACKSPACE",
+    collapsed = {}, historyLength = 10, keyPost = "SPACE", keySkip = "TAB", keyPrev = "BACKSPACE",
     cancelClick = true, buyClick = true,
     -- Shopping
     autoListSearch = true, missingTerms = false, confirmQuantity = false, defaultList = "", shoppingView = "lists",
@@ -250,6 +250,13 @@ do
         local saved = S.db and S.db.global
         if not saved then return end
         if global.modules.SuperAuctionHouse then
+            if type(_G.TSM_APPHELPER_LOAD_DATA) == "function" then
+                hooksecurefunc("TSM_APPHELPER_LOAD_DATA", function(tag, realmOrRegion, data)
+                    if S.Compat and S.Compat.CaptureAppData then
+                        S.Compat.CaptureAppData(tag, realmOrRegion, data)
+                    end
+                end)
+            end
             if db[TSM_SHOW_DEFAULT] ~= true and saved.tsmShowDefaultWas == nil then
                 -- false stands for "unset" too: TSM treats a missing value as its own window.
                 saved.tsmShowDefaultWas = db[TSM_SHOW_DEFAULT] or false
@@ -362,9 +369,9 @@ end
 ---------------------------------------------------------------------------
 -- Settings
 ---------------------------------------------------------------------------
-local OPEN_ON = { desk = "Desk (Morning Brief)", shopping = "Buy", selling = "Sell", auctions = "Auctions",
-    crafting = "Craft", history = "Ledger", prices = "Market", last = "The last tab you used", game = "The game's window" }
-local OPEN_ON_ORDER = { "desk", "shopping", "selling", "auctions", "crafting", "history", "prices", "last", "game" }
+local OPEN_ON = { desk = "Desk", shopping = "Buy", selling = "Sell", auctions = "Auctions",
+    crafting = "Craft", history = "Ledger", last = "The last tab you used", game = "The game's window" }
+local OPEN_ON_ORDER = { "desk", "shopping", "selling", "auctions", "crafting", "history", "last", "game" }
 local STACK = { always = "Always", shift = "While holding Shift", invert = "Unless holding Shift", off = "Never" }
 local STACK_ORDER = { "always", "shift", "invert", "off" }
 local UNDERCUT = { percent = "A percentage", static = "A set amount" }
@@ -452,6 +459,15 @@ function S:BuildOptions()
                     { min = 7, max = 90, step = 1, desc = "Number of days of price history to keep." }),
                 resetTimer = { type = "execute", name = "Allow scan now", order = 6,
                     func = function() self.Prices.ResetScanTimer() end },
+                exportPrices = { type = "execute", name = "Export prices (CSV)", order = 6.5,
+                    desc = "Copies this realm's saved auction prices as CSV text.",
+                    -- The export shows in the window: it opens first, on saved prices away from an auction house.
+                    func = function()
+                        local Win = self.Window
+                        if Win.mode == "closed" then Win.ToggleSaved()
+                        elseif Win.mode == "liveGame" and Win.back then Win.back:Click() end
+                        if Win.frame and Win.frame:IsShown() then self.Scan.Export() end
+                    end },
                 resetRealm = { type = "execute", name = "Clear realm prices", order = 7,
                     desc = "Deletes every saved auction price for this realm.",
                     confirm = true, confirmText = "Delete every saved price for this realm?",

@@ -40,9 +40,14 @@ P.Today = Today
 -- Auction houses are shared across connected realms; the first name in order stands for all of them.
 -- The game answers with an empty name until it knows the realm, which is no name at all: everything saved under
 -- one went to a store of its own, away from this realm's (see Adopt).
+-- WoW Forever's ruleset realms (ns.RealmName) are one auction house each and already stable: folding in the connected
+-- realms' names would trade the ruleset back for a shard's name.
+local RULESETS = { Normal = true, PvP = true, Roleplay = true, ["Roleplay PvP"] = true, Hardcore = true }
+
 local function RealmName()
     local name = ns.RealmName()
     if not name then return nil end
+    if RULESETS[name] and ns.RegionalNames() then return name end
     local connected = GetAutoCompleteRealms and GetAutoCompleteRealms()
     if connected and connected[1] then
         local first = name
@@ -273,34 +278,34 @@ local function OursToTake(g, name)
     return not named
 end
 
--- Whether anything at all was saved under the nameless realm.
-local function Nameless(g)
-    for _, key in ipairs({ "realms", "owned", "alts", "watch", "worth", "itemRules", "grades", "floors",
-        "keepOnSale", "lastPost", "ledger", "ledgerFrom", "ledgerMerged" }) do
+local STORE_KEYS = { "realms", "owned", "alts", "watch", "worth", "itemRules", "grades", "floors",
+    "keepOnSale", "lastPost", "ledger", "ledgerFrom", "ledgerMerged", "ledgerSoldFixed", "tsmLedger" }
+
+-- Whether anything at all was saved under a given realm key.
+local function HasStore(g, src)
+    for _, key in ipairs(STORE_KEYS) do
         local all = g[key]
-        if type(all) == "table" and all[""] ~= nil then return true end
+        if type(all) == "table" and all[src] ~= nil then return true end
     end
     return false
 end
 
-local function Adopt(name, here)
-    local g = S.db.global
-    if not (g and type(name) == "string" and name ~= "") then return end
-    if not Nameless(g) then return end
-    if not OursToTake(g, name) then return end
+-- Folds everything saved under `src` (either the nameless "" store or a legacy WoW Forever shard key like
+-- "CAMWOWUS2Realm6PvP") into `name` / `here`, clearing `src` once merged.
+local function AdoptKey(g, name, here, src)
+    if src == name then return end
     local realms = g.realms
-    local orphan = realms and realms[""]
-    -- A nameless store packed away by a later session is unpacked first. One this client can't read is kept
-    -- aside, as Activate keeps a realm it can't read, and everything else saved under the nameless realm is
-    -- still taken back below.
+    local orphan = realms and realms[src]
+    -- A store packed away by a later session is unpacked first. One this client can't read is kept aside, as
+    -- Activate keeps a realm it can't read, and everything else saved under it is still taken back below.
     if type(orphan) == "string" then
         local packed = orphan
         orphan = Unpack(packed)
         if not orphan then
             local unread = g.unreadRealms or {}
             g.unreadRealms = unread
-            unread[""] = unread[""] or packed
-            realms[""] = nil
+            unread[src] = unread[src] or packed
+            realms[src] = nil
         end
     end
     if type(orphan) == "table" and type(here) == "table" then
@@ -323,23 +328,19 @@ local function Adopt(name, here)
             if here.p[key] == nil then here.p[key] = price end
         end
         Fold(here.g, orphan.g or {})
-        -- How close the guesses have been, and how big the last look was: taken where this realm has none of its
-        -- own. Not when the game was last asked for a snapshot, nor when the trim last ran: those are about this
-        -- realm's session, and taking them would hold back a scan or a day's trim.
         for _, key in ipairs({ "acc", "lastScanSize" }) do
             if here[key] == nil and orphan[key] ~= nil then here[key] = orphan[key] end
         end
         here.lastScan = max(here.lastScan or 0, orphan.lastScan or 0)
-        realms[""] = nil
+        realms[src] = nil
     end
     -- Settings and rules: a key either side has is kept; this realm's wins where both have one. A record of
     -- settings is taken whole or not at all (DEEP), since a field it doesn't have means the player cleared it.
     local DEEP = { worth = 3, grades = 3 }
     for _, key in ipairs({ "watch", "worth", "itemRules", "grades", "floors", "keepOnSale", "lastPost" }) do
         local all = g[key]
-        local nameless = type(all) == "table" and all[""]
+        local nameless = type(all) == "table" and all[src]
         if type(nameless) == "table" then
-            -- "Like last time" is whichever post was last, whichever store it was saved in.
             if key == "lastPost" and type(all[name]) == "table" then
                 for item, post in pairs(nameless) do
                     local mine = all[name][item]
@@ -350,7 +351,6 @@ local function Adopt(name, here)
                 nameless = {}
             end
             if type(all[name]) == "table" then
-                -- The sell-through counters are counts of things that happened: they add up.
                 if key == "grades" and type(all[name].grid) == "table" and type(nameless.grid) == "table" then
                     AddGrades(all[name].grid, nameless.grid)
                     nameless.grid = nil
@@ -359,45 +359,93 @@ local function Adopt(name, here)
             else
                 all[name] = nameless
             end
-            all[""] = nil
+            all[src] = nil
         end
     end
     -- Snapshots, taken whole (see TakeNewer).
     for _, pair in ipairs({ { "owned", "t" }, { "alts", "t" } }) do
         local all, stamp = g[pair[1]], pair[2]
-        local nameless = type(all) == "table" and all[""]
+        local nameless = type(all) == "table" and all[src]
         if type(nameless) == "table" then
             if type(all[name]) == "table" then TakeNewer(all, name, nameless, stamp) else all[name] = nameless end
-            all[""] = nil
+            all[src] = nil
         end
     end
     -- Where the book starts (a reset): the later of the two, so letters the player cleared out don't come back.
     local from = g.ledgerFrom
-    if type(from) == "table" and from[""] ~= nil then
-        if type(from[name]) == "number" and type(from[""]) == "number" then
-            from[name] = max(from[name], from[""])
+    if type(from) == "table" and from[src] ~= nil then
+        if type(from[name]) == "number" and type(from[src]) == "number" then
+            from[name] = max(from[name], from[src])
         else
-            from[name] = from[name] or from[""]
+            from[name] = from[name] or from[src]
         end
-        from[""] = nil
+        from[src] = nil
     end
     local ledger = g.ledger
-    if type(ledger) == "table" and type(ledger[""]) == "table" then
+    if type(ledger) == "table" and type(ledger[src]) == "table" then
         local merged = type(g.ledgerMerged) == "table" and g.ledgerMerged
+        local fixed = type(g.ledgerSoldFixed) == "table" and g.ledgerSoldFixed
         if type(ledger[name]) == "table" then
-            FoldLedger(ledger[name], ledger[""])
-            -- FoldLedger already pairs rows across the two books as History's merge pass would, so the pass runs
-            -- again only when one of them never had it. Running it again for nothing would take buyerless rows
-            -- read after the last pass, real sales of their own, for duplicates and delete them.
-            if merged and merged[""] ~= merged[name] then merged[name] = nil end
+            FoldLedger(ledger[name], ledger[src])
+            if merged and merged[src] ~= merged[name] then merged[name] = nil end
+            -- The sold-totals repair runs again over the joined book when one side never had it; rows it already
+            -- repaired are marked, so none is repaired twice.
+            if fixed and fixed[src] ~= fixed[name] then fixed[name] = nil end
         else
-            ledger[name] = ledger[""]
-            -- The book taken whole has been through exactly what the nameless one had.
-            if merged then merged[name] = merged[""] end
+            ledger[name] = ledger[src]
+            if merged then merged[name] = merged[src] end
+            if fixed then fixed[name] = fixed[src] end
         end
-        ledger[""] = nil
+        ledger[src] = nil
     end
-    if type(g.ledgerMerged) == "table" then g.ledgerMerged[""] = nil end
+    if type(g.ledgerMerged) == "table" then g.ledgerMerged[src] = nil end
+    if type(g.ledgerSoldFixed) == "table" then g.ledgerSoldFixed[src] = nil end
+    -- How far TSM's accounting was read, by kind of row: the earlier of the two marks, so nothing either book is
+    -- missing is skipped (rows read twice are recognised and not added again).
+    local tsm = g.tsmLedger
+    if type(tsm) == "table" and type(tsm[src]) == "table" then
+        local mine = tsm[name]
+        if type(mine) == "table" then
+            for tag, mark in pairs(tsm[src]) do
+                local have = mine[tag]
+                if type(have) ~= "number" or (type(mark) == "number" and mark < have) then mine[tag] = mark end
+            end
+        else
+            tsm[name] = tsm[src]
+        end
+    end
+    if type(tsm) == "table" then tsm[src] = nil end
+end
+
+local function Adopt(name, here)
+    local g = S.db.global
+    if not (g and type(name) == "string" and name ~= "") then return end
+    -- On WoW Forever, earlier builds keyed by shard name ("CAMWOWUS2Realm6PvP"). Fold any matching shard store into
+    -- the stable ruleset key ("PvP") so existing prices and trade history carry over seamlessly.
+    if ns.RegionalNames() then
+        local suffix = name:gsub("%A", "")
+        local legacy, seen = {}, {}
+        for _, key in ipairs(STORE_KEYS) do
+            local all = g[key]
+            if type(all) == "table" then
+                for k in pairs(all) do
+                    if type(k) == "string" and k ~= name and not seen[k] then
+                        -- The ruleset is the whole tail after the shard's number ("...Realm6PvP"), so a "PvP"
+                        -- character doesn't take a Roleplay PvP shard's store ("...Realm6RoleplayPvP").
+                        local tail = match(k, "^CAMWOW.*%d(%D*)$") or match(k, "^CAMWOW(%D*)$")
+                        if tail and tail:gsub("%A", "") == suffix then
+                            seen[k] = true
+                            legacy[#legacy + 1] = k
+                        end
+                    end
+                end
+            end
+        end
+        for i = 1, #legacy do AdoptKey(g, name, here, legacy[i]) end
+    end
+    if HasStore(g, "") and OursToTake(g, name) then
+        AdoptKey(g, name, here, "")
+    end
 end
 
 -- This realm's tables. Cheap after the first call. Nil before the realm's name is known.
@@ -425,7 +473,7 @@ end
 
 -- Packs one realm you aren't on, each time the auction house opens, so a realm you've left stops costing load time.
 function P.PackOtherRealm()
-    if not (Encoding and Encoding.SerializeCBOR and Encoding.EncodeBase64) then return end
+    if not (realmName and Encoding and Encoding.SerializeCBOR and Encoding.EncodeBase64) then return end
     for name, stored in pairs(S.db.global.realms) do
         if name ~= realmName and type(stored) == "table" and not stored.staysUnpacked then
             local ok, packed = pcall(function() return Encoding.EncodeBase64(Encoding.SerializeCBOR(stored)) end)

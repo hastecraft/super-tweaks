@@ -9,7 +9,7 @@ S.Owned = O
 
 local N = S.Net
 local AH = C_AuctionHouse
-local max = math.max
+local floor, max = math.floor, math.max
 
 -- owned[realm][character] = { t = when its auctions were last read (server time), told = up to when the login line has
 -- counted the auctions that ran out, rows = { saved rows }, bids = { IDs of the auctions it has bid on }, bidsAt = when
@@ -59,6 +59,20 @@ local function Tidy(realm)
                     -- (Alerts.lua).
                     if row.id then S.Rules.ResolvePost(row.id, "unknown") end
                     table.remove(rows, i)
+                elseif row.sold and not row.total and (row.quantity or 1) > 1 then
+                    -- Saved before rows kept a total (every sold row with a price has one now): a sold row read from
+                    -- the game's list held the total gross in buyout instead of each. One the alerts marked sold
+                    -- after the last read (O.MarkSold: never a material, its ends set an hour from the sale) already
+                    -- held the price each, and only gets its total.
+                    local qty = row.quantity
+                    local raw = (row.buyout and row.buyout > 0 and row.buyout) or (row.bid and row.bid > 0 and row.bid)
+                    if raw and not row.material and ends - SOLD_WAIT > (record.t or 0) then
+                        row.total = raw * qty
+                    elseif raw then
+                        row.total = raw
+                        if row.buyout and row.buyout > 0 then row.buyout = floor(row.buyout / qty + 0.5) end
+                        if row.bid and row.bid > 0 then row.bid = floor(row.bid / qty + 0.5) end
+                    end
                 end
             end
         end
@@ -280,10 +294,23 @@ function O.Read()
                 row = { id = info.auctionID, itemID = itemKey.itemID, key = PriceKey(itemKey) }
                 S.Prices.LearnItemKey(itemKey)
             end
-            e.itemKey, e.itemID, e.link, e.quantity, e.sold = itemKey, itemKey.itemID, info.itemLink, info.quantity or 1, sold
+            local qty = info.quantity or 1
+            e.itemKey, e.itemID, e.link, e.quantity, e.sold = itemKey, itemKey.itemID, info.itemLink, qty, sold
             -- Without a bidder the bid is what the bidding starts at. No buyout is nil.
+            -- On a sold auction, the game gives the total gross amount in buyoutAmount (or bidAmount), not the price
+            -- each: keep the exact total on e.total/row.total and convert buyout/bid to price each.
             local bid, buyout = info.bidAmount, info.buyoutAmount
-            e.bid, e.buyout = bid ~= 0 and bid or nil, buyout ~= 0 and buyout or nil
+            bid = bid and bid ~= 0 and bid or nil
+            buyout = buyout and buyout ~= 0 and buyout or nil
+            local total
+            if sold then
+                total = buyout or bid
+                if qty > 1 then
+                    if buyout then buyout = floor(buyout / qty + 0.5) end
+                    if bid then bid = floor(bid / qty + 0.5) end
+                end
+            end
+            e.bid, e.buyout, e.total = bid, buyout, total
             ReadBidder(e, info.bidder)
             local keyInfo = AH.GetItemKeyInfo(itemKey)
             if keyInfo then
@@ -303,13 +330,13 @@ function O.Read()
             e.ends = seconds and now + seconds or row.ends or now + (sold and SOLD_WAIT or LONGEST)
             if e.name ~= "" then row.name = e.name end
             row.link = not e.isCommodity and e.link or nil
-            row.quantity, row.buyout, row.bid, row.ends = e.quantity, e.buyout, e.bid, e.ends
+            row.quantity, row.buyout, row.bid, row.total, row.ends = e.quantity, e.buyout, e.bid, e.total, e.ends
             row.sold, row.material, row.quality = sold or nil, e.isCommodity or nil, e.quality
             row.bidder = e.bidderName or e.hasBid or nil
             e.row = row
             rows[#rows + 1] = row
             entries[#entries + 1] = e
-            local worth = (e.buyout or e.bid or 0) * e.quantity
+            local worth = total or (e.buyout or e.bid or 0) * qty
             if sold then
                 pending = pending + worth
             else
@@ -544,6 +571,8 @@ function O.MarkSold(row, each)
     row.csVerdict, row.csReason, row.csTarget = nil, nil, nil
     row.csAheadMin, row.csAheadMax = nil, nil
     if each and each > 0 then row.buyout = each end
+    local gross = (row.buyout or row.bid or 0) * (row.quantity or 1)
+    row.total = gross > 0 and gross or nil
     -- What the last check found was about an auction on sale.
     row.undercut, row.checked, row.lowest, row.place, row.of, row.ahead, row.low = nil, nil, nil, nil, nil, nil, nil
     row.ends = GetServerTime() + SOLD_WAIT

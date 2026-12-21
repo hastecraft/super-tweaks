@@ -1348,6 +1348,7 @@ function F.Build(page)
     BuildToolbar(page)
     BuildRail(page)
     list = Win.List(page, {
+        id = "find",
         rowHeight = ROW_H,
         columns = {
             { key = "name", title = "Leader", fill = 1.5 },

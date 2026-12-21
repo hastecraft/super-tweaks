@@ -241,9 +241,9 @@ end
 local function Build(frame)
     view.frame = frame
     local top = CreateFrame("Frame", nil, frame)
-    top:SetPoint("TOPLEFT", 14, -2)
-    top:SetPoint("TOPRIGHT", -14, -2)
-    top:SetHeight(24)
+    top:SetPoint("TOPLEFT", 16, -12)
+    top:SetPoint("TOPRIGHT", -16, -12)
+    top:SetHeight(K.CONTROL_H)
     view.open = K.Button(top, "Disenchant these", "primary")
     view.open:Fit(130)
     view.open:SetPoint("LEFT")
@@ -280,8 +280,8 @@ local function Build(frame)
         end,
         onEnter = function(e, row) K.ItemTip(row, e.link) end,
     })
-    view.table:SetPoint("TOPLEFT", 12, -34)
-    view.table:SetPoint("BOTTOMRIGHT", -12, 10)
+    view.table:SetPoint("TOPLEFT", 16, -48)
+    view.table:SetPoint("BOTTOMRIGHT", -16, 16)
     view.table:SortBy("gain", true)
     S.Prices.Listen("destroy", function()
         if frame:IsVisible() and not De.IsOpen() then Refresh() end

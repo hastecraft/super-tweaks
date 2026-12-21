@@ -40,7 +40,7 @@ local function Keeping() return S.db.profile.keepHistory end
 local changes = 0
 local function Changed() changes = changes + 1 end
 
-local MergeTwice, Rename
+local MergeTwice, RepairSoldTotals, Rename
 
 local function Book()
     local realm = S.Prices.RealmName()
@@ -52,9 +52,11 @@ local function Book()
         ledger[realm] = book
     end
     MergeTwice(book, realm)
+    RepairSoldTotals(book, realm)
     Rename(book, realm)
     return book
 end
+H.Book = Book
 
 local function Refill()
     if H.frame and H.frame:IsVisible() then H.Fill() end
@@ -183,6 +185,89 @@ MergeTwice = function(book, realm)
     end
 end
 
+-- One-time repair for sold commodity records noted before Owned.lua divided the game's total buyoutAmount by quantity:
+-- 1) Fix a pre-fix NoteSold record (a ~= nil, m == nil, q > 1) whose gross (g + f) was multiplied by q twice. A sale
+--    noted the moment it sold was right, and looks the same, so it takes proof: the gross divides by q twice, and the
+--    item's lowest price saved for this realm is nearer the price each that gives (gross / q²) than the one it says
+--    (gross / q). Without a saved price it's left for its letter, which brings the exact figures. A repaired record
+--    is marked (r), so a book joined from another realm's key (Prices.lua) can run this again without repairing it twice.
+-- 2) Drop orphan pending (p == 1) records whose confirmed sale letter or import already landed within 48 hours.
+local SOLD_FIX_PASS = 1
+local soldFixedThisSession = {}
+RepairSoldTotals = function(book, realm)
+    if soldFixedThisSession[realm] then return end
+    soldFixedThisSession[realm] = true
+    local fixed = S.db.global.ledgerSoldFixed or {}
+    S.db.global.ledgerSoldFixed = fixed
+    if fixed[realm] == SOLD_FIX_PASS then return end
+    fixed[realm] = SOLD_FIX_PASS
+    -- This realm's saved prices, read as they are: nothing here may open them (Prices.Activate would join stores into
+    -- this very book).
+    local stored = S.db.global.realms and S.db.global.realms[realm]
+    local lowest = type(stored) == "table" and type(stored.p) == "table" and stored.p or nil
+    local confirmed = {}
+    for i = 1, #book do
+        local record = book[i]
+        if record.k == "sold" then
+            if record.a and not record.m and (record.q or 1) > 1 then
+                local q = record.q
+                local gross = (record.g or 0) + (record.f or 0)
+                local seen = lowest and record.i and tonumber(lowest[record.i])
+                if not record.r and seen and seen > 0 and gross >= q * q and gross % (q * q) == 0
+                    and seen * seen * q * q * q < gross * gross then
+                    local realGross = gross / q
+                    local cut = floor(realGross * CUT + 0.5)
+                    record.g = realGross - cut
+                    record.f = cut
+                    record.r = 1
+                    rowOf[record] = nil
+                    Changed()
+                end
+            elseif not record.p and record.n then
+                local key = record.n .. "|" .. FirstName(record.c)
+                local list = confirmed[key]
+                if not list then
+                    list = {}
+                    confirmed[key] = list
+                end
+                list[#list + 1] = record
+            end
+        end
+    end
+    local claimed = {}
+    for i = #book, 1, -1 do
+        local record = book[i]
+        if record.p and record.k == "sold" and record.a and not record.m and record.n then
+            local list = confirmed[record.n .. "|" .. FirstName(record.c)]
+            if list then
+                local rq, rg, rt = record.q or 1, record.g or 0, record.t or 0
+                local best
+                for j = 1, #list do
+                    local other = list[j]
+                    if not claimed[other] then
+                        local dt = (other.t or 0) - rt
+                        if dt >= -SAME_LETTER and dt <= 48 * 3600 then
+                            local oq, og = other.q or 1, other.g or 0
+                            local sameQty = oq == rq and abs(og - rg) <= max(2, floor(rg * 0.02))
+                            local mergedQty = oq > rq and abs(og * rq - rg * oq) <= max(2 * oq, floor(rg * oq * 0.02))
+                            if sameQty or mergedQty then
+                                best = other
+                                if sameQty then break end
+                            end
+                        end
+                    end
+                end
+                if best then
+                    claimed[best] = true
+                    rowOf[record] = nil
+                    table.remove(book, i)
+                    Changed()
+                end
+            end
+        end
+    end
+end
+
 -- Records saved before surnames were kept name your character by first name. Once a session they're given its whole
 -- name, unless another character of yours shares that first name: then they can't be told apart, and keep it.
 local renamedThisSession = {}
@@ -258,9 +343,14 @@ local function TakeWaiting(name, quantity, character, price, delivered)
         if record.p and record.n == name and FirstName(record.c) == first then
             local since = delivered - record.t
             local near = since > -SAME_LETTER and since < SALE_DELAY + 2 * SAME_LETTER
-            local same = record.q == quantity
-            if near or (same and record.g + (record.f or 0) == price) then
-                local rank = near and (same and 3 or 2) or 1
+            local rq = record.q or 1
+            local same = rq == quantity
+            local notedGross = (record.g or 0) + (record.f or 0)
+            local samePrice = same and notedGross == price
+            local partialMerged = quantity > rq and since > -SAME_LETTER and since < 48 * 3600
+                and abs(price * rq - notedGross * quantity) <= quantity
+            if near or samePrice or partialMerged then
+                local rank = near and (same and 4 or 3) or samePrice and 2 or 1
                 local gap = abs(since - SALE_DELAY)
                 if not best or rank > bestRank or (rank == bestRank and gap < bestGap) then
                     best, bestRank, bestGap = i, rank, gap
@@ -687,7 +777,7 @@ local function AuctionsValue()
     for i = 1, #rows do
         local row = rows[i]
         if not row.ends or row.ends > now then
-            local value = (row.buyout or row.bid or 0) * (row.quantity or 1)
+            local value = (row.sold and row.total) or (row.buyout or row.bid or 0) * (row.quantity or 1)
             total = total + (row.sold and value - floor(value * CUT + 0.5) or value)
         end
     end
@@ -985,12 +1075,12 @@ local function FitWorthNote()
     if width <= 0 then return end
     local note = card.note
     local needed = note.GetUnboundedStringWidth and note:GetUnboundedStringWidth() or note:GetStringWidth()
-    local beside = card.lined == true and needed <= width - 12 - (sparkWidth + 18)
+    local beside = card.lined == true and needed <= width - 16 - (sparkWidth + 22)
     card.spark:SetShown(beside)
-    local right = beside and -(sparkWidth + 18) or -12
+    local right = beside and -(sparkWidth + 22) or -16
     if card.noteRight ~= right then
         card.noteRight = right
-        note:SetPoint("BOTTOMRIGHT", right, 9)
+        note:SetPoint("BOTTOMRIGHT", right, 10)
     end
 end
 
@@ -1494,7 +1584,7 @@ end
 ---------------------------------------------------------------------------
 local TSM_SAME = 600 -- TSM groups a character's like rows within five minutes into one, dated by the first of them
 local TSM_BATCH = 100 -- rows read a frame
-local TSM_WAIT = 10 -- seconds after login before reading starts
+local TSM_WAIT = 2 -- seconds after login before reading starts
 local TSM_NAME_TRIES = 3 -- passes over rows whose item the game hadn't loaded yet
 local TSM_SOURCES = {
     { kind = "sold", csv = "csvSales", times = "saveTimeSales", tag = "sale", priced = true },
@@ -1507,7 +1597,7 @@ local PLAIN_ROW = "^([^,]*),(%d+),(%d+),([^,]*),([%d%.]+)$"
 
 -- The realm TSM keeps this character's accounting under: on WoW Forever that's the realm's rules ("PvP", "Normal"),
 -- not its name. Its own list of characters says, as "First Surname - Realm".
-local function TSMRealm(db, me)
+local function TSMRealm(db, me, realmName)
     local scopes = type(db._scopeKeys) == "table" and db._scopeKeys or nil
     local chars = scopes and scopes.char
     if type(chars) == "table" then
@@ -1516,6 +1606,7 @@ local function TSMRealm(db, me)
             if type(entry) == "string" and entry:sub(1, #prefix) == prefix then return entry:sub(#prefix + 1) end
         end
     end
+    if realmName and type(db["r@" .. realmName .. "@internalData@csvSales"]) == "string" then return realmName end
     local realms = scopes and scopes.realm
     if type(realms) == "table" and #realms == 1 then return realms[1] end
     return nil
@@ -1570,6 +1661,7 @@ local function TSMFinish(run, keepMarks)
         idByName = nil
         Changed()
         Refill()
+        if S.Desk and S.Desk.Refresh then S.Desk.Refresh() end
         ns.HST:Print("Ledger: " .. run.added .. K.Plural(run.added, " row", " rows") .. " added from TradeSkillMaster.")
     end
 end
@@ -1731,7 +1823,7 @@ local function TSMStep()
         tsmRun, tsmDone = nil, true
         return
     end
-    if not (S:IsEnabled() and Keeping() and S.Compat.TSMFirst()) then
+    if not (S:IsEnabled() and Keeping() and S.Compat.TSMEnabled()) then
         -- Turned off: what's read so far stays, and the mark stays, so the rest is read next time.
         return TSMFinish(run, false)
     end
@@ -1746,10 +1838,10 @@ local function TSMStep()
     if tsmRun then C_Timer.After(run.delay or 0, TSMStep) end
 end
 
--- Starts the import, unless it's run this session or can't: TSM mode off, the history not kept, no TSM data, or the
+-- Starts the import, unless it's run this session or can't: TSM prices off, the history not kept, no TSM data, or the
 -- game not knowing this character or realm yet (it's tried again later then).
 function H.ImportTSM()
-    if tsmDone or tsmRun or not (Keeping() and S.Compat.TSMFirst()) then return end
+    if tsmDone or tsmRun or not (Keeping() and S.Compat.TSMEnabled()) then return end
     local data = _G.TradeSkillMasterDB
     if type(data) ~= "table" then
         tsmDone = true
@@ -1758,7 +1850,7 @@ function H.ImportTSM()
     local me, realmName = Me(), S.Prices.RealmName()
     local book = realmName and me and Book()
     if not book then return C_Timer.After(TSM_WAIT, H.ImportTSM) end
-    local realm = TSMRealm(data, me)
+    local realm = TSMRealm(data, me, realmName)
     if not realm then
         tsmDone = true
         return
@@ -1784,17 +1876,17 @@ S.WhenOn(function() C_Timer.After(TSM_WAIT, H.ImportTSM) end)
 local function Card(parent, title, onEnter, spark)
     local card = K.Card(parent, title, nil, 72)
     card.name = title
-    -- The line under the figure, along the card's bottom.
+    -- The line under the figure, along the card's bottom (aligned to K.Card's 16px inset).
     card.note:ClearAllPoints()
-    card.note:SetPoint("BOTTOMLEFT", 12, 9)
-    card.note:SetPoint("BOTTOMRIGHT", -12, 9)
+    card.note:SetPoint("BOTTOMLEFT", 16, 10)
+    card.note:SetPoint("BOTTOMRIGHT", -16, 10)
     card.tag = K.Tag(card)
-    card.tag:SetPoint("TOPRIGHT", -10, -8)
+    card.tag:SetPoint("TOPRIGHT", -12, -10)
     if spark then
         -- At the bottom right, where a long figure doesn't reach.
         card:SetSpark(nil)
         card.spark:ClearAllPoints()
-        card.spark:SetPoint("BOTTOMRIGHT", -12, 10)
+        card.spark:SetPoint("BOTTOMRIGHT", -16, 10)
     end
     card:EnableMouse(true)
     card:SetScript("OnEnter", onEnter)

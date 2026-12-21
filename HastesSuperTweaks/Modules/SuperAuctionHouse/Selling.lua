@@ -2742,10 +2742,10 @@ function build.Sale(main)
     slotFrame:SetSize(44, 44)
     slotFrame:SetPoint("TOPLEFT", 16, -16)
     slotFrame:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    W.Fill(slotFrame, P.well, "BACKGROUND"):SetAllPoints()
-    W.Border(slotFrame, P.hairline, "OVERLAY")
+    K.Box(slotFrame, P.well, P.btnRim, { radius = 6 })
     Se.slot = slotFrame:CreateTexture(nil, "ARTWORK")
-    W.Inside(Se.slot, slotFrame)
+    Se.slot:SetPoint("TOPLEFT", 3, -3)
+    Se.slot:SetPoint("BOTTOMRIGHT", -3, 3)
     Se.slot:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     local function dropped()
         local location = C_Cursor.GetCursorItem()
@@ -2823,12 +2823,12 @@ function build.Panes(main, sale)
     local pane = CreateFrame("Frame", nil, body)
     pane:SetScript("OnSizeChanged", FitHistory)
     Se.historyPane, Se.days = pane, {}
-    Se.history = build.PricePane(pane, nil, S.Scan.HistoryColumns(), { empty = "No saved prices.",
+    Se.history = build.PricePane(pane, "sellingHistory", S.Scan.HistoryColumns(), { empty = "No saved prices.",
         onEnter = function() end, onLeave = function() end })
     Se.history:SetPoint("TOPLEFT")
     Se.history:SetPoint("BOTTOMRIGHT")
     -- A click on one of your posts prices this one the same.
-    Se.yours = build.PricePane(body, nil, build.YoursColumns(), { empty = "Nothing posted yet.",
+    Se.yours = build.PricePane(body, "sellingYours", build.YoursColumns(), { empty = "Nothing posted yet.",
         onClick = function(e) UsePrice(e.price) end, onEnter = function() end, onLeave = function() end })
 end
 
@@ -2951,11 +2951,13 @@ function Se.Build(frame)
     Se.modePills = K.Pills(frame, { { "batch", "Batch Post Scan" }, { "single", "Single Item" } }, function(mode)
         Se.SetSellMode(mode)
     end)
-    Se.modePills:SetPoint("TOPLEFT", 16, -12)
+    -- Centered up and down in the bar, between the window's head and the rule under the bar.
+    local MODE_BAR = 45
+    Se.modePills:SetPoint("LEFT", frame, "TOPLEFT", 16, -floor(MODE_BAR / 2))
 
     local modeSep = K.Hairline(frame)
-    modeSep:SetPoint("TOPLEFT", 0, -45)
-    modeSep:SetPoint("TOPRIGHT", 0, -45)
+    modeSep:SetPoint("TOPLEFT", 0, -MODE_BAR)
+    modeSep:SetPoint("TOPRIGHT", 0, -MODE_BAR)
 
     Se.batchPane = CreateFrame("Frame", nil, frame)
     Se.batchPane:SetPoint("TOPLEFT", 0, -46)

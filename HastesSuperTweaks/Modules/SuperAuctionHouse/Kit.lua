@@ -32,52 +32,19 @@ function K.Palette()
     return P
 end
 
--- Six text sizes, without a shadow, in the font the game's own text uses (which a font replacement can change).
-local FONT_SIZES = { hero = 26, kpi = 18, title = 15, body = 13, note = 11, micro = 10 }
-local fontCache = {}
-local activeFontPath
-
-local function PickFontPath()
-    if GameFontHighlight and GameFontHighlight.GetFont then
-        local path = GameFontHighlight:GetFont()
-        if type(path) == "string" and path ~= "" then return path end
-    end
-    return _G.STANDARD_TEXT_FONT or ns.FALLBACK_FONT or "Fonts\\FRIZQT__.TTF"
-end
-
-function K.SyncFonts()
-    local path = PickFontPath()
-    if path == activeFontPath then return end
-    activeFontPath = path
-    for role, f in pairs(fontCache) do
-        local size = FONT_SIZES[role]
-        if size and f.SetFont then
-            local ok = pcall(f.SetFont, f, path, size, "")
-            if not ok then pcall(f.SetFont, f, ns.FALLBACK_FONT or "Fonts\\FRIZQT__.TTF", size, "") end
-        end
-    end
-end
+-- Semantic font roles mapped to the game's own FontObjects so every label inherits the client's (or font replacement's)
+-- hinting, flags, and crisp rasterization at every UI scale.
+local ROLE_FONTS = {
+    hero = "GameFontNormalHuge",
+    kpi = "GameFontNormalLarge",
+    title = "GameFontNormalLarge",
+    body = "GameFontHighlight",
+    note = "GameFontHighlightSmall",
+    micro = "GameFontNormalSmall",
+}
 
 function K.Font(role)
-    local size = FONT_SIZES[role]
-    if not size then return role end
-    local path = PickFontPath()
-    if fontCache[role] then
-        if path ~= activeFontPath then K.SyncFonts() end
-        return fontCache[role]
-    end
-    activeFontPath = path
-    if CreateFont then
-        local f = CreateFont("HST_SAH_Font_" .. role)
-        local ok = pcall(f.SetFont, f, path, size, "")
-        if not ok then pcall(f.SetFont, f, ns.FALLBACK_FONT or "Fonts\\FRIZQT__.TTF", size, "") end
-        f:SetShadowOffset(0, 0)
-        fontCache[role] = f
-        return f
-    end
-    return role == "hero" and "GameFontNormalHuge" or role == "kpi" and "GameFontNormalLarge"
-        or role == "title" and "GameFontNormal" or role == "body" and "GameFontHighlight"
-        or "GameFontHighlightSmall"
+    return ROLE_FONTS[role] or role
 end
 
 -- Puts a role's font on a region. Its own color comes with it, so whatever the painter last put there is forgotten
@@ -89,21 +56,7 @@ end
 
 -- Accepts either a semantic role ("hero"|"kpi"|"title"|"body"|"note"|"micro") or a WoW FontObject name.
 function K.Text(parent, font, color, justify)
-    local isRole = type(font) == "string" and FONT_SIZES[font] ~= nil
-    local fs = W.Text(parent, isRole and "GameFontHighlight" or (font or "GameFontHighlightSmall"), color or P.text, justify)
-    if isRole then
-        local fo = K.Font(font)
-        if type(fo) == "table" and fs.SetFontObject then
-            -- A font object brings its own color with it, so the theme's colour goes on again afterwards: the
-            -- painter is told first, or it would remember a color the text no longer has and skip the paint.
-            K.UseFont(fs, font)
-            W.Paint(fs, color or P.text)
-        elseif fs.SetFont then
-            ns.SetFont(fs, PickFontPath(), FONT_SIZES[font], "")
-        end
-        if fs.SetShadowOffset then fs:SetShadowOffset(0, 0) end
-    end
-    return fs
+    return W.Text(parent, ROLE_FONTS[font] or font or "GameFontHighlightSmall", color or P.text, justify)
 end
 
 -- Pixel-snapped 1px hairline divider (horizontal by default, vertical when `vertical` is true).
@@ -149,6 +102,25 @@ K.PILL, K.TINT = { pill = true }, { radius = 6 }
 -- A flat box behind a frame, in the shape the theme gives it. Pass `rim = P.clear` for borderless quiet elevation.
 function K.Box(frame, fill, rim, shape)
     return W.Box(frame, fill, rim, shape)
+end
+
+-- A framed item icon matching the window's button geometry: rounded well with btnRim border and cleanly inset texture.
+function K.Icon(parent, size, radius)
+    size = size or K.CONTROL_H
+    local r = radius or (size >= K.CONTROL_H and 5 or 4)
+    local inset = size >= K.CONTROL_H and 3 or 2
+    local f = CreateFrame("Frame", nil, parent)
+    f:SetSize(size, size)
+    f.box = K.Box(f, P.well, P.btnRim, { radius = r })
+    local tex = f:CreateTexture(nil, "ARTWORK")
+    tex:SetPoint("TOPLEFT", inset, -inset)
+    tex:SetPoint("BOTTOMRIGHT", -inset, inset)
+    tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    f.texture = tex
+    function f:SetTexture(t) tex:SetTexture(t) end
+    function f:SetTexCoord(...) tex:SetTexCoord(...) end
+    function f:SetRim(c) f.box:SetRim(c or P.btnRim) end
+    return f
 end
 
 -- Money as text, in the money style the settings window sets ("Letter Money Format"): colored letters, in the colors
@@ -329,7 +301,8 @@ end
 
 -- A key as it's read: "SHIFT-SPACE" is "Shift+Space". Nil for no key.
 local KEY_WORDS = { SPACE = "Space", BACKSPACE = "Backspace", ESCAPE = "Esc", ENTER = "Enter", TAB = "Tab", DELETE = "Del",
-    CTRL = "Ctrl", SHIFT = "Shift", ALT = "Alt" }
+    CTRL = "Ctrl", SHIFT = "Shift", ALT = "Alt", LALT = "Alt", RALT = "Alt", LSHIFT = "Shift", RSHIFT = "Shift",
+    LCTRL = "Ctrl", RCTRL = "Ctrl" }
 function K.KeyName(key)
     if not key or key == "" then return nil end
     local text
@@ -340,10 +313,50 @@ function K.KeyName(key)
     return text
 end
 
-local function ButtonText(b)
-    local key = b.keyName
-    if not (key and b.style == "primary") then return b.text end
-    return format("%s  ·  %s", b.text, key)
+-- A key, drawn as a keycap: a small sunken key with its name.
+-- K.Keycap(parent, height) returns it; cap:SetKey(name) writes the name (as K.KeyName gives it) and fits the width.
+local KEYCAP_H, KEYCAP_PAD = 18, 6
+
+function K.Keycap(parent, height)
+    local cap = CreateFrame("Frame", nil, parent)
+    cap:SetHeight(height or KEYCAP_H)
+    cap.box = K.Box(cap, P.well, P.btnRim, { radius = 4 })
+    cap.text = K.Text(cap, "micro", P.text, "CENTER")
+    cap.text:SetPoint("CENTER")
+    cap.text:SetShadowOffset(0, 0)
+    function cap:SetKey(name)
+        if name == self.name then return end
+        self.name = name
+        self.text:SetText(name or "")
+        local h = self:GetHeight()
+        self:SetWidth(max(h, floor(self.text:GetStringWidth() + 12)))
+    end
+    return cap
+end
+
+-- A button's label and keycap sit side by side, centered together in the room left of an auto switch; without a
+-- keycap the label is centered alone. Placed again when the text, the key, the width or the press changes.
+local function PlaceContent(b)
+    local right = b.autoRight or 6
+    local dy = b.down and -1 or 0
+    local label, cap = b.label, b.cap
+    label:ClearAllPoints()
+    if not (cap and cap.on) then
+        b.labelRight = right
+        label:SetPoint("LEFT", 6, dy)
+        label:SetPoint("RIGHT", -right, dy)
+        return
+    end
+    local capW = cap:GetWidth()
+    b.labelRight = right + capW + KEYCAP_PAD
+    local room = b:GetWidth() - 6 - right
+    local textW = ceil(label.GetUnboundedStringWidth and label:GetUnboundedStringWidth() or label:GetStringWidth())
+    textW = max(0, min(textW, room - capW - KEYCAP_PAD))
+    local x = 6 + max(0, floor((room - textW - KEYCAP_PAD - capW) / 2))
+    label:SetPoint("LEFT", x, dy)
+    label:SetPoint("RIGHT", b, "LEFT", x + textW, dy)
+    cap:ClearAllPoints()
+    cap:SetPoint("LEFT", x + textW + KEYCAP_PAD, 0)
 end
 
 -- The height of every toolbar control (Button, Toggle, Input, MoneyInput, Select, Pills), so a row of them lines up.
@@ -367,11 +380,7 @@ function K.Button(parent, text, style, name)
     b:SetScript("OnEnter", function(self)
         self.lit = true
         PaintButton(self)
-        local tip = self.tipText
-        if self.keyName and self.style ~= "primary" then
-            tip = (tip and (tip .. "\n") or "") .. "Key: " .. self.keyName
-        end
-        if tip or self.tipTitle then W.ShowTooltip(self, self.tipTitle, tip) end
+        if self.tipText or self.tipTitle then W.ShowTooltip(self, self.tipTitle, self.tipText) end
     end)
     b:SetScript("OnLeave", function(self)
         self.lit = false
@@ -382,14 +391,12 @@ function K.Button(parent, text, style, name)
     b:SetScript("OnMouseDown", function(self)
         if not self:IsEnabled() then return end
         self.down = true
-        self.label:SetPoint("LEFT", 6, -1)
-        self.label:SetPoint("RIGHT", -(self.labelRight or 6), -1)
+        PlaceContent(self)
         PaintButton(self)
     end)
     b:SetScript("OnMouseUp", function(self)
         self.down = false
-        self.label:SetPoint("LEFT", 6, 0)
-        self.label:SetPoint("RIGHT", -(self.labelRight or 6), 0)
+        PlaceContent(self)
         PaintButton(self)
     end)
     function b:SetDisabled(off)
@@ -400,21 +407,31 @@ function K.Button(parent, text, style, name)
         value = value or ""
         if value == self.text then return end
         self.text = value
-        self.label:SetText(ButtonText(self))
-        if self.fitLeast then self:Fit(self.fitLeast, self.fitPadding) end
+        self.label:SetText(value)
+        if self.fitLeast then self:Fit(self.fitLeast, self.fitPadding) elseif self.cap and self.cap.on then PlaceContent(self) end
     end
     function b:SetKey(key)
         local keyName = K.KeyName(key)
         if keyName == self.keyName then return end
         self.keyName = keyName
-        self.label:SetText(ButtonText(self))
+        local cap = self.cap
+        if keyName and not cap then
+            cap = K.Keycap(self, min(KEYCAP_H, self:GetHeight() - 8))
+            self.cap = cap
+            -- A button sized by its anchors places its label and key again when its width changes.
+            self:HookScript("OnSizeChanged", PlaceContent)
+        end
+        if cap then
+            cap.on = keyName ~= nil
+            cap:SetShown(cap.on)
+            if keyName then cap:SetKey(keyName) end
+        end
+        PlaceContent(self)
         if self.fitLeast then self:Fit(self.fitLeast, self.fitPadding) end
     end
     function b:SetStyle(value)
         if value == self.style then return end
         self.style = value
-        -- A key shows on the label of a main action only.
-        if self.keyName then self.label:SetText(ButtonText(self)) end
         PaintButton(self)
     end
     -- As wide as its label needs, at least `least`; it stays fitted when its text or key changes, so no label is cut
@@ -424,6 +441,7 @@ function K.Button(parent, text, style, name)
         local width = self.label.GetUnboundedStringWidth and self.label:GetUnboundedStringWidth() or self.label:GetStringWidth()
         local extra = (self.labelRight or 6) - 6
         self:SetWidth(max(self.fitLeast + extra, floor(width + extra + (padding or (self.style == "ghost" and 20 or 30)))))
+        if self.cap and self.cap.on then PlaceContent(self) end
         return self
     end
     PaintButton(b)
@@ -495,8 +513,8 @@ function K.ButtonAuto(b, opts)
         PaintAuto(self)
     end
     b.auto = t
-    b.labelRight = h + AUTO_WIDER + 2
-    b.label:SetPoint("RIGHT", -b.labelRight, 0)
+    b.autoRight = h + AUTO_WIDER + 2
+    PlaceContent(b)
     t:Refresh()
     return t
 end
@@ -779,30 +797,33 @@ end
 -- A row of choices in a sunken well; the chosen one sits on a backdrop that glides to the next one picked.
 function K.Pills(parent, items, onSelect, height, equal)
     local h = height or K.CONTROL_H
-    local pad = 3
-    local gap = 2
+    local compact = h < K.CONTROL_H
+    local radius = compact and 4 or 5
+    local pad = 0
+    local gap = 0
     local f = CreateFrame("Frame", nil, parent)
     f:SetHeight(h)
-    f.box = K.Box(f, P.well, P.pillTrackRim, { radius = 5 })
-    -- The backdrop under the chosen pill: only it moves, the labels stay put.
+    f.box = K.Box(f, P.well, P.btnRim, { radius = radius })
+    -- The backdrop under the chosen pill: fills the exact container height flush with its border, matching sibling buttons.
     local slider = CreateFrame("Frame", nil, f)
     slider:SetHeight(h - pad * 2)
     slider:SetFrameLevel(f:GetFrameLevel() + 1)
-    slider.SetRim, slider.SetFill = W.Outline(slider, 4, P.pillActiveRim, P.pane)
+    slider.SetRim, slider.SetFill = W.Outline(slider, radius, P.pillActiveRim, P.pane)
     slider:Hide()
     slider._shown = false
     f.slider = slider
     f.buttons = {}
-    f.pad, f.gap, f.equal = pad, gap, equal and true or false
+    f.pad, f.gap, f.equal, f.compact = pad, gap, equal and true or false, compact
+    local fontRole = compact and "note" or "body"
     local previous
     for _, item in ipairs(items) do
         local b = CreateFrame("Button", nil, f)
         b.key = item[1]
         b:SetHeight(h - pad * 2)
         b:SetFrameLevel(f:GetFrameLevel() + 2)
-        b.SetRim, b.SetFill = W.Outline(b, 4, P.clear, P.clear)
+        b.SetRim, b.SetFill = W.Outline(b, radius, P.clear, P.clear)
         b._fill, b._rim, b._ink = P.clear, P.clear, P.muted
-        b.label = K.Text(b, "note", P.muted, "CENTER")
+        b.label = K.Text(b, fontRole, P.muted, "CENTER")
         b.label:SetPoint("LEFT", 6, 0)
         b.label:SetPoint("RIGHT", -6, 0)
         b.label:SetWordWrap(false)
@@ -840,9 +861,11 @@ function K.Pills(parent, items, onSelect, height, equal)
     function f:Refit()
         if self.equal then return end
         local total = self.pad * 2
+        local minW = self.compact and 44 or 56
+        local padX = self.compact and 20 or 26
         for i, b in ipairs(self.buttons) do
             local tw = b.label.GetUnboundedStringWidth and b.label:GetUnboundedStringWidth() or b.label:GetStringWidth() or 32
-            local w = max(52, floor(tw + 26))
+            local w = max(minW, floor(tw + padX))
             b:SetWidth(w)
             total = total + w + (i > 1 and self.gap or 0)
         end
@@ -918,8 +941,10 @@ function K.Field(parent, label, width)
 end
 
 ---------------------------------------------------------------------------
--- Tables. spec: id (remembers hidden columns), rowHeight, columns, onClick(entry, button, row), onEnter(entry, row),
--- onLeave(entry, row), isSelected(entry), dim(entry), empty (text with no rows).
+-- Tables. spec: id (remembers hidden columns and the widths the player dragged them to), columnStore (returns the
+-- saved table holding each id's columns: the auction house profile's columns by default), rowHeight, columns,
+-- onClick(entry, button, row), onEnter(entry, row), onLeave(entry, row), isSelected(entry), dim(entry), empty (text with
+-- no rows).
 -- A column: key, title, width or fill, justify, text(entry) or field, sort(entry) or field, icon(entry), color(entry).
 -- A money column has money(entry) instead of text: copper draws with coins (signed = true puts a + before gains, a -
 -- before losses), a string shows as text ("None"), nil shows nothing.
@@ -932,19 +957,258 @@ local HEADER_H = 28
 local ROW_H = 28
 local tables = setmetatable({}, { __mode = "k" })
 
+-- What a table remembers about its columns, by its id: a column's key set while it's hidden, and widths (widths by
+-- column key) the player dragged columns to.
+local function SAHColumns() return S.db.profile.columns end
+
 -- A column can also hide itself (column.hide()), such as the ones that only mean something at an auction house.
 local function Hidden(t, column)
     if column.hide and column.hide() then return true end
-    local stored = t.id and S.db.profile.columns[t.id]
+    local stored = t.id and t.columnStore()[t.id]
     return stored and stored[column.key]
 end
 
-local function VisibleColumns(t)
-    local visible = {}
-    for _, column in ipairs(t.columns) do
-        if not Hidden(t, column) then visible[#visible + 1] = column end
+-- A label's text's whole width, however narrow the label.
+local function TextWidth(label)
+    return label.GetUnboundedStringWidth and label:GetUnboundedStringWidth() or label:GetStringWidth() or 0
+end
+K.TextWidth = TextWidth
+
+---------------------------------------------------------------------------
+-- Column widths the player sets, for these tables and the group finder's lists: a grip on the line between two
+-- header cells drags a column wider or narrower, and a double click on it puts the column back.
+-- The owner (a table or list) keeps visible (its columns shown, left to right) and Layout(), which sets each visible
+-- column's _min (the least it takes: K.ColumnMin) and _want (a width the player gave it, or the one being dragged:
+-- owner.dragCol at owner.dragW), then lays them out with K.FitColumns and puts the grips on with K.PlaceGrips.
+-- owner:SavedWidths(mode) returns its saved widths by column key (nil for none): mode "make" makes them, "drop"
+-- forgets them all. owner:ColumnMenu(), when it has one, opens on a right click on a grip as on a header.
+-- A grip runs an OnUpdate only while it's held.
+---------------------------------------------------------------------------
+-- The least a column takes, the least each fill column keeps while the others grow, a grip's width, and the most
+-- seconds between a double click's clicks.
+local MIN_COL, FILL_MIN, GRIP_W, GRIP_DOUBLE = 40, 80, 8, 0.3
+
+-- The least a column takes: its header's text (need: the header's width with its padding and sort arrow) and
+-- MIN_COL. A fixed column its table made narrower keeps its own width as its least, and one without a title (an
+-- icon, buttons) keeps its width.
+function K.ColumnMin(column, need)
+    local least = max(MIN_COL, need or 0)
+    if column.fill then return least end
+    if not column.title or column.title == "" then return column.width end
+    return min(least, column.width)
+end
+
+-- Lays the owner's visible columns across width, setting each one's x and w. A width the player gave a column (_want)
+-- is kept, no less than its _min, and makes a fill column a fixed one: the fill columns left (_free) share what's
+-- over. With no fill column left that way, the given widths of fill columns are set aside so the columns still reach
+-- across. A table too narrow for them all takes the fill columns down to FILL_MIN, then the fixed ones toward their
+-- _min, each by its share of what it has over that. With fit, a fixed column without a given width grows toward its
+-- header's width (_fit) while the fill columns keep FILL_MIN.
+function K.FitColumns(owner, width, fit)
+    local visible = owner.visible
+    owner.fitWidth = width
+    local anyFree = false
+    for _, c in ipairs(visible) do
+        if c.fill and not c._want then anyFree = true; break end
     end
-    return visible
+    local weight, used, fillLeast = 0, 0, 0
+    for _, c in ipairs(visible) do
+        local free = c.fill and (not anyFree or not c._want) and true or false
+        c._free = free
+        if free then
+            weight = weight + c.fill
+            fillLeast = fillLeast + max(c._min, FILL_MIN)
+            c.w = 0
+        else
+            local w = c._want and max(c._min, c._want) or c.width
+            c.w = w
+            used = used + w
+        end
+    end
+    if fit and weight > 0 then
+        local budget = width - used - fillLeast
+        for _, c in ipairs(visible) do
+            if budget <= 0 then break end
+            if not c._free and not c._want and c._fit and c._fit > c.w then
+                local add = min(c._fit - c.w, budget)
+                c.w, used, budget = c.w + add, used + add, budget - add
+            end
+        end
+    end
+    local over = used + fillLeast - width
+    if over > 0 then
+        local spare = 0
+        for _, c in ipairs(visible) do
+            if not c._free and c.w > c._min then spare = spare + c.w - c._min end
+        end
+        if spare > 0 then
+            local share = min(1, over / spare)
+            for _, c in ipairs(visible) do
+                if not c._free and c.w > c._min then
+                    local cut = min(c.w - c._min, math.ceil((c.w - c._min) * share))
+                    c.w, used = c.w - cut, used - cut
+                end
+            end
+        end
+    end
+    local left, x = max(0, width - used), 0
+    for _, c in ipairs(visible) do
+        if c._free then c.w = floor(left * c.fill / weight) end
+        c.x = x
+        x = x + c.w
+    end
+end
+
+-- The column the grip after visible column i sizes, and 1 when it grows as the grip goes right or -1 when it shrinks:
+-- the column on the left, unless that one fills and the one on the right doesn't (so the line moves with the pointer
+-- and a fill column stays). nil when that column has no title to size it by.
+local function GripColumn(owner, i)
+    local leftCol, rightCol = owner.visible[i], owner.visible[i + 1]
+    if not rightCol then return nil end
+    local c, sign = leftCol, 1
+    if leftCol._free and not rightCol._free then c, sign = rightCol, -1 end
+    if not c.title or c.title == "" then return nil end
+    return c, sign
+end
+
+-- How narrow and how wide the grip can make c: from its _min to taking what the fill columns have over FILL_MIN and
+-- any room left at the right.
+local function GripBounds(owner, c)
+    local slack, total = 0, 0
+    for _, o in ipairs(owner.visible) do
+        total = total + o.w
+        if o._free and o ~= c then slack = slack + o.w - max(o._min, FILL_MIN) end
+    end
+    slack = slack + (owner.fitWidth or total) - total
+    return c._min, max(c._min, c.w + max(0, slack))
+end
+
+local function PaintGrip(grip)
+    local on = (grip.over or grip.held) and true or false
+    if grip.lineOn ~= on then
+        grip.lineOn = on
+        grip.line:SetShown(on)
+    end
+end
+
+local function GripX(grip)
+    return (GetCursorPosition()) / grip:GetEffectiveScale()
+end
+
+local function GripUpdate(grip)
+    local w = floor(grip.startW + (GripX(grip) - grip.startX) * grip.sign + 0.5)
+    if w < grip.least then w = grip.least elseif w > grip.most then w = grip.most end
+    if w == grip.lastW then return end
+    grip.lastW = w
+    local owner = grip.owner
+    owner.dragCol, owner.dragW = grip.col, w
+    owner:Layout()
+end
+
+-- Let go: a column that moved keeps its width.
+local function GripStop(grip)
+    if not grip.held then return end
+    grip.held = false
+    grip:SetScript("OnUpdate", nil)
+    local owner = grip.owner
+    if owner.dragCol then
+        owner:SavedWidths("make")[owner.dragCol.key] = owner.dragW
+        owner.dragCol, owner.dragW = nil, nil
+        grip.clickedAt = nil
+    end
+    PaintGrip(grip)
+end
+
+-- Puts column c back to the width its table gives it, or with no c every column.
+function K.ResetColumnWidths(owner, c)
+    local saved = owner:SavedWidths()
+    if not saved then return end
+    if c then
+        if saved[c.key] == nil then return end
+        saved[c.key] = nil
+        if next(saved) ~= nil then return owner:Layout() end
+    end
+    owner:SavedWidths("drop")
+    owner:Layout()
+end
+
+local function NewGrip(owner, i, height)
+    local grip = CreateFrame("Frame", nil, owner)
+    grip:SetSize(GRIP_W, height)
+    -- Over the header cells, so a press on the line never reaches a header's sort click.
+    grip:SetFrameLevel(owner:GetFrameLevel() + 3)
+    grip:EnableMouse(true)
+    grip.owner, grip.index = owner, i
+    grip.line = W.Line(W.Fill(grip, P.accent, "OVERLAY"), true)
+    grip.line:SetPoint("TOP")
+    grip.line:SetPoint("BOTTOM")
+    grip.line:Hide()
+    grip.lineOn, grip.on = false, true
+    grip:SetScript("OnEnter", function(self) self.over = true; PaintGrip(self) end)
+    grip:SetScript("OnLeave", function(self) self.over = false; PaintGrip(self) end)
+    grip:SetScript("OnMouseDown", function(self, button)
+        if button ~= "LeftButton" then return end
+        local c, sign = GripColumn(owner, self.index)
+        if not c then return end
+        local now = GetTime()
+        if self.clickedAt and now - self.clickedAt < GRIP_DOUBLE then
+            self.clickedAt = nil
+            K.ResetColumnWidths(owner, c)
+            return
+        end
+        self.clickedAt = now
+        self.col, self.sign, self.startW, self.lastW = c, sign, c.w, c.w
+        self.least, self.most = GripBounds(owner, c)
+        self.startX = GripX(self)
+        self.held = true
+        self:SetScript("OnUpdate", GripUpdate)
+        PaintGrip(self)
+    end)
+    grip:SetScript("OnMouseUp", function(self, button)
+        if button == "LeftButton" then
+            GripStop(self)
+        elseif button == "RightButton" and owner.ColumnMenu then
+            owner:ColumnMenu()
+        end
+    end)
+    grip:SetScript("OnHide", function(self)
+        self.over = false
+        GripStop(self)
+        PaintGrip(self)
+    end)
+    owner.grips[i] = grip
+    return grip
+end
+
+-- Puts a grip on the line after each visible column but the last, made the first time one's needed, and hides the
+-- grips of columns there's nothing to size by.
+function K.PlaceGrips(owner, height)
+    local grips, visible = owner.grips, owner.visible
+    local n = #visible
+    for i = 1, n - 1 do
+        local grip = grips[i] or NewGrip(owner, i, height)
+        local on = GripColumn(owner, i) ~= nil
+        if on then
+            local c = visible[i]
+            local x = c.x + c.w
+            if grip.placedX ~= x then
+                grip.placedX = x
+                grip:ClearAllPoints()
+                grip:SetPoint("TOP", owner, "TOPLEFT", x, 0)
+            end
+        end
+        if grip.on ~= on then
+            grip.on = on
+            grip:SetShown(on)
+        end
+    end
+    for i = max(1, n), #grips do
+        local grip = grips[i]
+        if grip.on then
+            grip.on = false
+            grip:Hide()
+        end
+    end
 end
 
 local function NewRow(t)
@@ -968,11 +1232,11 @@ local function NewRow(t)
         row.rail:SetWidth(2)
         row.rail:Hide()
     end
-    row.icon = row:CreateTexture(nil, "ARTWORK")
-    local iconSz = min(20, max(14, t.rowHeight - 8))
-    row.icon:SetSize(iconSz, iconSz)
-    row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-    row.icon:Hide()
+    if t.hasIcons then
+        local iconSz = min(22, max(18, t.rowHeight - 6))
+        row.icon = K.Icon(row, iconSz)
+        row.icon:Hide()
+    end
     row.cells = {}
     row:SetScript("OnEnter", function(self)
         self.over = true
@@ -1021,58 +1285,60 @@ function Table:PaintRow(row)
     end
 end
 
--- Column positions from the table's width, automatically expanding fixed columns to fit their header + sort chevron
--- whenever the table has room so column headers ("ON SALE", "AVAILABLE", etc.) never truncate unnecessarily.
+-- The widths the player dragged this table's columns to, by column key (see K.FitColumns).
+function Table:SavedWidths(mode)
+    if not self.id then return nil end
+    local all = self.columnStore()
+    local stored = all[self.id]
+    if mode == "drop" then
+        if stored then
+            stored.widths = nil
+            if next(stored) == nil then all[self.id] = nil end
+        end
+        return nil
+    end
+    if mode == "make" then
+        if not stored then stored = {}; all[self.id] = stored end
+        if not stored.widths then stored.widths = {} end
+    end
+    return stored and stored.widths
+end
+
+-- Column positions from the table's width (K.FitColumns): a fixed column grows to fit its header and sort chevron
+-- whenever the table has room, so headers ("ON SALE", "AVAILABLE", etc.) don't truncate when they needn't.
 function Table:Layout()
     local width = self.area:GetWidth() or 0
     if width <= 1 then return end
-    self.visible = VisibleColumns(self)
-    local visN = #self.visible
-    local visIdx = {}
-    for idx, vc in ipairs(self.visible) do visIdx[vc] = idx end
-    local headerOf
-    if not self.noHeader and self.headers then
-        headerOf = {}
-        for i, col in ipairs(self.columns) do headerOf[col] = self.headers[i] end
-    end
-    local baseUsed, weight = 0, 0
-    for _, c in ipairs(self.visible) do
-        if c.fill then weight = weight + c.fill else baseUsed = baseUsed + c.width end
-    end
-    -- Extra budget available for header-fit expansion without squeezing fill columns below 120px.
-    local extraBudget = weight > 0 and max(0, width - baseUsed - 120) or 0
-    local used = 0
-    for idx, c in ipairs(self.visible) do
-        if not c.fill then
-            local w = c.width
-            if headerOf and c.title and c.title ~= "" then
-                local h = headerOf[c]
-                local tw = h and h.label and (h.label.GetUnboundedStringWidth and h.label:GetUnboundedStringWidth() or h.label:GetStringWidth()) or 0
-                if tw > 0 then
-                    local padL = (idx == 1) and 12 or 8
-                    local padR = (idx == visN) and 12 or 8
-                    local need = floor(tw + padL + padR + (c.noSort and 4 or 18))
-                    if need > w and extraBudget > 0 then
-                        local add = min(need - w, extraBudget)
-                        w = w + add
-                        extraBudget = extraBudget - add
-                    end
-                end
-            end
-            c._effW = w
-            used = used + w
+    local visible = self.visible
+    if visible then wipe(visible) else visible = {}; self.visible = visible end
+    for _, c in ipairs(self.columns) do
+        c._vis = nil
+        if not Hidden(self, c) then
+            visible[#visible + 1] = c
+            c._vis = #visible
         end
     end
-    local x = 0
-    for _, c in ipairs(self.visible) do
-        c.x = x
-        c.w = c.fill and floor(max(0, width - used) * c.fill / max(weight, 0.001)) or c._effW
-        x = x + c.w
+    local visN = #visible
+    local headed = not self.noHeader
+    local headerOf, saved = self.headerOf, self:SavedWidths()
+    local dragCol, dragW = self.dragCol, self.dragW
+    for idx, c in ipairs(visible) do
+        local need = 0
+        if headed and c.title and c.title ~= "" then
+            local tw = TextWidth(headerOf[c].label)
+            if tw > 0 then
+                need = floor(tw + (idx == 1 and 12 or 8) + (idx == visN and 12 or 8) + (c.noSort and 4 or 18))
+            end
+        end
+        c._fit = need
+        c._min = K.ColumnMin(c, need)
+        c._want = (c == dragCol and dragW) or (saved and saved[c.key]) or nil
     end
+    K.FitColumns(self, width, headed)
     for i, column in ipairs(self.columns) do
         local h = self.headers[i]
-        local vIdx = visIdx[column]
-        local shown = not self.noHeader and vIdx ~= nil
+        local vIdx = column._vis
+        local shown = headed and vIdx ~= nil
         h:SetShown(shown)
         if shown then
             h.visIdx, h.visN = vIdx, visN
@@ -1082,6 +1348,7 @@ function Table:Layout()
             self:PositionHeader(h, column)
         end
     end
+    if headed and self.id then K.PlaceGrips(self, HEADER_H) end
     self:Render()
 end
 
@@ -1133,6 +1400,13 @@ function Table:SetLoading(on)
     self:PaintEmpty()
 end
 
+local ROW_ROLL_DUR = 0.48
+local function RollTick(t) t:Render() end
+local function RollDone(t)
+    t.rollUntil = nil
+    t:Render()
+end
+
 function Table:Render()
     local entries = self.entries
     local area = self.area
@@ -1150,9 +1424,12 @@ function Table:Render()
     local count = min(floor(height / rowH) + 2, #entries - first)
     while #self.rows < count do NewRow(self) end
     local width = area:GetWidth()
+    local rollNow = (self.rollAt and W.Animates()) and GetTime() or nil
+    local maxRollEnd
     for i, row in ipairs(self.rows) do
         local entry = entries[first + i]
         if i > count or entry == nil then
+            if row.popShown then row.popShown = false; row.popFill:Hide() end
             if row.entry ~= nil or row:IsShown() then row.entry = nil; row.over = false; row:Hide() end
         else
             row.entry = entry
@@ -1188,7 +1465,36 @@ function Table:Render()
                     row.depthFill:Hide()
                 end
             end
-            self:FillRow(row, entry)
+            local eased
+            if rollNow then
+                local at = self.rollAt(entry)
+                if at then
+                    local elapsed = rollNow - at
+                    if elapsed < ROW_ROLL_DUR then
+                        local u = max(0, elapsed / ROW_ROLL_DUR)
+                        local inv = 1 - u
+                        eased = 1 - inv * inv * inv
+                        local ends = at + ROW_ROLL_DUR
+                        if not maxRollEnd or ends > maxRollEnd then maxRollEnd = ends end
+                        if not row.popFill then
+                            row.popFill = W.Fill(row, P.accent, "BACKGROUND", 3)
+                            row.popFill:SetAllPoints()
+                        end
+                        row.popFill:SetAlpha(inv * 0.16)
+                        if not row.popShown then row.popShown = true; row.popFill:Show() end
+                    elseif row.popShown then
+                        row.popShown = false
+                        row.popFill:Hide()
+                    end
+                elseif row.popShown then
+                    row.popShown = false
+                    row.popFill:Hide()
+                end
+            elseif row.popShown then
+                row.popShown = false
+                row.popFill:Hide()
+            end
+            self:FillRow(row, entry, eased)
             self:PaintRow(row)
             local alpha = self.dim and self.dim(entry) and 0.45 or 1
             if row.shownAlpha ~= alpha then
@@ -1200,12 +1506,21 @@ function Table:Render()
     end
     self:PaintEmpty()
     self.rendering = false
+    if maxRollEnd and self:IsVisible() then
+        if not self.rollUntil or maxRollEnd > self.rollUntil then
+            self.rollUntil = maxRollEnd
+            W.Tween(self, "rowRoll", 0, 1, max(0.05, maxRollEnd - rollNow), RollTick, RollDone)
+        end
+    elseif self.rollUntil then
+        self.rollUntil = nil
+        W.CancelTween(self, "rowRoll", false)
+    end
 end
 
-function Table:FillRow(row, entry)
+function Table:FillRow(row, entry, eased)
     local rowIcon
     local visN = #self.visible
-    local iconSz = min(20, max(14, self.rowHeight - 8))
+    local iconSz = min(22, max(18, self.rowHeight - 6))
     for i, c in ipairs(self.visible) do
         local cell = row.cells[i]
         if not cell then
@@ -1251,6 +1566,9 @@ function Table:FillRow(row, entry)
         if c.money then
             local money = c.money(entry)
             if type(money) == "number" then
+                if eased and c.roll == "money" then
+                    money = floor(money * eased + (money < 0 and -0.5 or 0.5))
+                end
                 -- Scrolling redraws every row: the same copper gives the same string, so it's built once per cell.
                 local letters = ns.MoneyLetters()
                 if cell.moneyOf == money and cell.moneySigned == c.signed and cell.moneyLetters == letters then
@@ -1264,6 +1582,24 @@ function Table:FillRow(row, entry)
                 text = money or ""
                 cell.moneyOf = nil
             end
+        elseif c.percent then
+            local pct = c.percent(entry)
+            if type(pct) == "number" then
+                if eased and c.roll == "percent" then pct = pct * eased end
+                text = K.Percent(pct)
+            else
+                text = c.text and c.text(entry) or ""
+            end
+            cell.moneyOf = nil
+        elseif c.roll == "int" then
+            local v = c.value and c.value(entry) or entry[c.field or c.key]
+            if type(v) == "number" then
+                if eased then v = floor(v * eased + 0.5) end
+                text = tostring(v)
+            else
+                text = v or ""
+            end
+            cell.moneyOf = nil
         elseif c.text then
             text = c.text(entry)
             cell.moneyOf = nil
@@ -1335,14 +1671,16 @@ function Table:FillRow(row, entry)
         if row.sparks and row.sparks[i] then row.sparks[i]:Hide() end
         if row.bars and row.bars[i] then row.bars[i]:Hide() end
     end
-    if rowIcon then
-        if row.shownIcon ~= rowIcon then
-            row.shownIcon = rowIcon
-            row.icon:SetTexture(rowIcon)
+    if row.icon then
+        if rowIcon then
+            if row.shownIcon ~= rowIcon then
+                row.shownIcon = rowIcon
+                row.icon:SetTexture(rowIcon)
+            end
+            row.icon:Show()
+        else
+            row.icon:Hide()
         end
-        row.icon:Show()
-    else
-        row.icon:Hide()
     end
 end
 
@@ -1465,16 +1803,19 @@ function K.RedrawTables()
     for t in pairs(tables) do t:Redraw() end
 end
 
-local function ColumnMenu(t)
+-- The header's right-click menu: which columns show, and putting their widths back.
+function Table:ColumnMenu()
     if not MenuUtil then return end
+    local t = self
     MenuUtil.CreateContextMenu(t, function(_, root)
         for _, column in ipairs(t.columns) do
             if column.title and column.title ~= "" and not (column.hide and column.hide()) then
                 root:CreateCheckbox(column.title,
                     function() return not Hidden(t, column) end,
                     function()
-                        local stored = S.db.profile.columns[t.id] or {}
-                        S.db.profile.columns[t.id] = stored
+                        local all = t.columnStore()
+                        local stored = all[t.id] or {}
+                        all[t.id] = stored
                         local shown = 0
                         for _, c in ipairs(t.columns) do if not stored[c.key] then shown = shown + 1 end end
                         if not stored[column.key] and shown <= 1 then return end
@@ -1483,6 +1824,9 @@ local function ColumnMenu(t)
                     end)
             end
         end
+        if root.CreateDivider then root:CreateDivider() end
+        local reset = root:CreateButton("Reset column widths", function() K.ResetColumnWidths(t) end)
+        if not t:SavedWidths() and reset and reset.SetEnabled then reset:SetEnabled(false) end
     end)
 end
 
@@ -1490,12 +1834,16 @@ function K.Table(parent, spec)
     local t = CreateFrame("Frame", nil, parent)
     for key, value in pairs(Table) do t[key] = value end
     t.id, t.columns, t.onClick, t.onEnter, t.onLeave = spec.id, spec.columns, spec.onClick, spec.onEnter, spec.onLeave
+    t.columnStore = spec.columnStore or SAHColumns
     t.isSelected, t.dim, t.empty, t.group = spec.isSelected, spec.dim, spec.empty, spec.group
-    t.depthBar, t.depthColor, t.accentRail = spec.depthBar, spec.depthColor, spec.accentRail
+    t.depthBar, t.depthColor, t.accentRail, t.rollAt = spec.depthBar, spec.depthColor, spec.accentRail, spec.rollAt
     t.rowHeight = spec.rowHeight or ROW_H
     tables[t] = true
     t.noHeader = spec.noHeader
-    t.entries, t.rows, t.headers = {}, {}, {}
+    for i = 1, #t.columns do
+        if t.columns[i].icon then t.hasIcons = true; break end
+    end
+    t.entries, t.rows, t.headers, t.headerOf, t.grips = {}, {}, {}, {}, {}
     if not t.noHeader then
         -- The header's tint, and a line under it.
         local headBg = W.Fill(t, P.tableHead, "BACKGROUND", 0)
@@ -1544,7 +1892,7 @@ function K.Table(parent, spec)
         end)
         h:SetScript("OnClick", function(_, button)
             if button == "RightButton" then
-                if t.id then ColumnMenu(t) end
+                if t.id then t:ColumnMenu() end
                 return
             end
             if column.noSort then return end
@@ -1557,18 +1905,30 @@ function K.Table(parent, spec)
             t:Render()
         end)
         t.headers[i] = h
+        t.headerOf[column] = h
     end
     t:SetScript("OnSizeChanged", function(self) self:Layout() end)
     t:SetScript("OnShow", function(self) self:Layout() end)
+    t:SetScript("OnHide", function(self)
+        if self.rollUntil then
+            self.rollUntil = nil
+            W.CancelTween(self, "rowRoll", false)
+        end
+    end)
     return t
 end
 
 ---------------------------------------------------------------------------
--- The dialog: one at a time, over the whole window.
--- spec: title, text, confirm (button text), danger, onConfirm(dialog) inside the click, onCancel, input (placeholder or
--- true), inputText, inputNumeric, multiline (big text box), confirmDisabled, onInput(text, dialog), hideCancel, cancel text.
+-- The dialog: one at a time, over the whole window, which a shade dims behind it.
+-- spec: title, text, confirm (button text), onConfirm(dialog) inside the click, onCancel, input (placeholder or true),
+-- inputText, inputNumeric, multiline (big text box), confirmDisabled, onInput(text, dialog), hideCancel, cancel text,
+-- icon (a texture; an item link in the title brings its item's icon by itself), kind (a key can answer it: its button
+-- names the key), byHand (only a click answers it).
 ---------------------------------------------------------------------------
 local dialog
+-- Inside the card: its padding, the item icon, the gap from the head (icon, title, text) to what's under it, and from
+-- there to the buttons.
+local DIALOG_PAD, DIALOG_ICON, DIALOG_GAP, DIALOG_FOOT = 20, 40, 14, 20
 
 local function BuildDialog(parent)
     local veil = CreateFrame("Frame", nil, parent)
@@ -1577,32 +1937,34 @@ local function BuildDialog(parent)
     veil:EnableMouse(true)
     veil:EnableMouseWheel(true)
     veil:SetScript("OnMouseWheel", function() end)
-    W.Fill(veil, P.veil, "BACKGROUND"):SetAllPoints()
+    W.Fill(veil, P.shade, "BACKGROUND"):SetAllPoints()
     -- A click outside the card answers no, as Escape does.
     veil:SetScript("OnMouseDown", function() K.CloseDialog() end)
     local card = CreateFrame("Frame", nil, veil)
     card:SetWidth(420)
     card:SetPoint("CENTER")
     card:EnableMouse(true)
-    K.Box(card, P.window, P.line)
-    local title = K.Text(card, "GameFontNormal", P.title)
-    title:SetPoint("TOPLEFT", 16, -14)
-    title:SetPoint("TOPRIGHT", -16, -14)
-    local text = K.Text(card, "GameFontHighlight", P.text)
-    text:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -8)
-    text:SetPoint("TOPRIGHT", title, "BOTTOMRIGHT", 0, -8)
-    text:SetSpacing(2)
+    K.Box(card, P.overlay, P.btnRim, { radius = 8 })
+    local icon = K.Icon(card, DIALOG_ICON)
+    icon:SetPoint("TOPLEFT", DIALOG_PAD, -DIALOG_PAD)
+    icon:Hide()
+    local title = K.Text(card, "title", P.bright)
+    title:SetWordWrap(true)
+    local text = K.Text(card, "body", P.text)
+    text:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -6)
+    text:SetPoint("TOPRIGHT", title, "BOTTOMRIGHT", 0, -6)
+    text:SetSpacing(3)
     local input = K.Input(card, { onChange = function(value)
         if dialog.spec and dialog.spec.onInput then dialog.spec.onInput(value, dialog) end
     end, onEnter = function() if dialog.ok:IsEnabled() then dialog.ok:Click() end end })
-    input:SetPoint("LEFT", 16, 0)
-    input:SetPoint("RIGHT", -16, 0)
+    input:SetPoint("LEFT", DIALOG_PAD, 0)
+    input:SetPoint("RIGHT", -DIALOG_PAD, 0)
     -- A big text box for import and export.
     local box = CreateFrame("Frame", nil, card)
     box:SetHeight(220)
-    box:SetPoint("LEFT", 16, 0)
-    box:SetPoint("RIGHT", -16, 0)
-    K.Box(box, P.field, P.border)
+    box:SetPoint("LEFT", DIALOG_PAD, 0)
+    box:SetPoint("RIGHT", -DIALOG_PAD, 0)
+    K.Box(box, P.well, P.inputRim, { radius = 5 })
     local scroll = W.ScrollArea(box)
     scroll:SetPoint("TOPLEFT", 6, -6)
     scroll:SetPoint("BOTTOMRIGHT", -14, 6)
@@ -1615,13 +1977,14 @@ local function BuildDialog(parent)
     end)
     box:SetScript("OnMouseDown", function() multi:SetFocus() end)
     local ok = K.Button(card, "OK", "primary")
-    ok:SetPoint("BOTTOMRIGHT", -16, 14)
+    ok:SetPoint("BOTTOMRIGHT", -DIALOG_PAD, DIALOG_PAD)
     local no = K.Button(card, "Cancel")
-    no:SetPoint("RIGHT", ok, "LEFT", -6, 0)
+    no:SetPoint("RIGHT", ok, "LEFT", -8, 0)
+    no:SetKey("ESCAPE")
     local extra = K.Button(card, "")
-    extra:SetPoint("BOTTOMLEFT", 16, 14)
-    dialog = { veil = veil, card = card, title = title, text = text, input = input, box = box, multi = multi, ok = ok, no = no,
-        extra = extra, scroll = scroll }
+    extra:SetPoint("BOTTOMLEFT", DIALOG_PAD, DIALOG_PAD)
+    dialog = { veil = veil, card = card, icon = icon, title = title, text = text, input = input, box = box, multi = multi,
+        ok = ok, no = no, extra = extra, scroll = scroll }
     -- The action runs before the dialog closes: buying an item out from it was refused by the game when it ran after.
     -- An action that opens another dialog leaves that one up.
     ok:SetScript("OnClick", function()
@@ -1658,31 +2021,53 @@ function K.Dialog(spec)
     local old = d.spec
     if old and old.onCancel and not spec.replaces then old.onCancel() end
     d.spec = spec
+    -- The item the question is about, by its icon: the one given, or that of an item linked in the title.
+    local icon = spec.icon
+    local itemID = not icon and spec.title and tonumber(spec.title:match("|Hitem:(%d+)"))
+    if itemID then icon = C_Item.GetItemIconByID(itemID) end
+    d.icon:SetShown(icon ~= nil)
+    if icon then d.icon:SetTexture(icon) end
+    local left = icon and (DIALOG_PAD + DIALOG_ICON + 14) or DIALOG_PAD
+    -- The width first: the title and text wrap to it as they're measured.
+    d.card:SetWidth(spec.wide and 540 or 440)
+    d.multi:SetWidth(spec.wide and 470 or 370)
+    d.title:ClearAllPoints()
+    -- Beside an icon the title lines up with its middle when it's a single line with nothing under it.
+    d.title:SetPoint("TOPLEFT", left, -DIALOG_PAD)
+    d.title:SetPoint("RIGHT", -DIALOG_PAD, 0)
     d.title:SetText(spec.title or "")
+    local hasText = spec.text ~= nil and spec.text ~= ""
     d.text:SetText(spec.text or "")
-    d.text:SetShown(spec.text ~= nil and spec.text ~= "")
-    local anchor = spec.text and d.text or d.title
+    d.text:SetShown(hasText)
+    local head = (d.title:GetStringHeight() or 16) + (hasText and (6 + (d.text:GetStringHeight() or 14)) or 0)
+    if icon and head < DIALOG_ICON then
+        local drop = floor((DIALOG_ICON - head) / 2)
+        d.title:SetPoint("TOPLEFT", left, -DIALOG_PAD - drop)
+        head = DIALOG_ICON
+    end
+    -- What's under the head starts here, down from the card's top.
+    local under = DIALOG_PAD + head + DIALOG_GAP
     d.input:SetShown(spec.input and true or false)
     d.box:SetShown(spec.multiline and true or false)
     local body = 0
     if spec.input then
         d.input:ClearAllPoints()
-        d.input:SetPoint("TOP", anchor, "BOTTOM", 0, -12)
-        d.input:SetPoint("LEFT", d.card, "LEFT", 16, 0)
-        d.input:SetPoint("RIGHT", d.card, "RIGHT", -16, 0)
+        d.input:SetPoint("TOPLEFT", DIALOG_PAD, -under)
+        d.input:SetPoint("TOPRIGHT", -DIALOG_PAD, -under)
         d.input.edit:SetNumeric(spec.inputNumeric and true or false)
         d.input:SetText(spec.inputText or "")
-        body = 36
+        body = d.input:GetHeight() + DIALOG_GAP
     end
     if spec.multiline then
         d.box:ClearAllPoints()
-        d.box:SetPoint("TOP", anchor, "BOTTOM", 0, -12)
-        d.box:SetPoint("LEFT", d.card, "LEFT", 16, 0)
-        d.box:SetPoint("RIGHT", d.card, "RIGHT", -16, 0)
+        d.box:SetPoint("TOPLEFT", DIALOG_PAD, -under)
+        d.box:SetPoint("TOPRIGHT", -DIALOG_PAD, -under)
         d.multi:SetText(spec.inputText or "")
-        body = 232
+        body = d.box:GetHeight() + DIALOG_GAP
     end
     d.ok:SetText(spec.confirm or "OK")
+    -- A key answers it (Buy Next's, for a purchase): the button names it.
+    d.ok:SetKey(spec.kind == "buy" and not spec.byHand and S.db.profile.keyBuy or nil)
     d.ok:Fit(80)
     d.ok:SetDisabled(spec.confirmDisabled and true or false)
     d.no:SetText(spec.cancel or "Cancel")
@@ -1690,12 +2075,8 @@ function K.Dialog(spec)
     d.no:SetShown(not spec.hideCancel)
     d.extra:SetShown(spec.extra ~= nil)
     if spec.extra then d.extra:SetText(spec.extra); d.extra:Fit(70) end
-    d.card:SetWidth(spec.wide and 520 or 420)
-    d.multi:SetWidth(spec.wide and 470 or 370)
     d.veil:Show()
-    local textHeight = (spec.text and spec.text ~= "") and (d.text:GetStringHeight() or 14) + 8 or 0
-    local cardH = 14 + (d.title:GetStringHeight() or 14) + textHeight + body + 58
-    d.card:SetHeight(cardH)
+    d.card:SetHeight(DIALOG_PAD + head + DIALOG_FOOT + body + d.ok:GetHeight() + DIALOG_PAD)
     W.FadeIn(d.card, 0.14, 0.35)
     if spec.input then d.input.edit:SetFocus() end
     if spec.multiline and spec.focus then d.multi:SetFocus(); d.multi:HighlightText() end
@@ -1938,9 +2319,7 @@ function K.Rail(parent, spec)
         row.chev = W.Chevron(row, 10, P.muted)
         row.chev:SetPoint("LEFT", 14, RAIL_SECTION_Y)
         row.chev:Hide()
-        row.icon = row:CreateTexture(nil, "ARTWORK")
-        row.icon:SetSize(20, 20)
-        row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        row.icon = K.Icon(row, 22)
         row.icon:Hide()
         row.label = K.Text(row, "body", P.text, "LEFT")
         row.label:SetWordWrap(false)

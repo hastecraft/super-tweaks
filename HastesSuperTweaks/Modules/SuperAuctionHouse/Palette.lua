@@ -50,6 +50,12 @@ local function Commands()
           end },
         { kind = "action", badge = "CMD", title = "Full Market Scan", sub = "Update this realm's prices",
           tags = "scan market prices replicate full", run = function() S.Scan.Start() end },
+        { kind = "action", badge = "CMD", title = "Quick Scan (Lists, Bags, Auctions & Watchlist)",
+          sub = "Scan only items you care about",
+          tags = "quick scan prices lists bags auctions watchlist", run = function() S.Scan.Quick("all") end },
+        { kind = "action", badge = "CMD", title = "Export Saved Prices (CSV)",
+          sub = "Copy this realm's saved prices as CSV",
+          tags = "export csv market prices database", run = function() S.Scan.Export() end },
         { kind = "action", badge = "CMD", title = "Deal Radar (Sniper)", sub = "Watch for items under your target price",
           tags = "sniper radar deals snipe buy", run = function()
               S.Window.Select("shopping")
@@ -68,8 +74,6 @@ local function Commands()
             "craft crafting recipes queue disenchant", "crafting"),
         Tab("Ledger · Sales & Flips", "What you sold and bought, flip profit, and how close prices came",
             "ledger history flips accounting gold profit", "history"),
-        Tab("Market · Prices & Watchlist", "Scans, every saved price, and your watchlist",
-            "market prices scan explorer watchlist", "prices"),
         { kind = "action", badge = "CMD", title = "Super Auction House Settings", sub = "Presets, keys, tooltips and rules",
           tags = "settings options config preferences", run = function() ns.HST:OpenSettings("SuperAuctionHouse") end },
     }
@@ -296,9 +300,7 @@ local function Build()
         row.badge:SetWidth(44)
         row.badge:SetPoint("LEFT", 12, 0)
 
-        row.icon = row:CreateTexture(nil, "ARTWORK")
-        row.icon:SetSize(20, 20)
-        row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        row.icon = K.Icon(row, 22)
         row.icon:SetPoint("LEFT", row.badge, "RIGHT", 8, 0)
         row.icon:Hide()
 
