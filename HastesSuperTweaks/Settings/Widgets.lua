@@ -2934,7 +2934,7 @@ function W.WindowOptions(frame, head, rightAnchor, spec)
     menu:SetFrameLevel(frame:GetFrameLevel() + 90)
     menu:SetWidth(OPT_W)
     menu:EnableMouse(true)
-    W.Box(menu, C.pane, C.line, { radius = 6 })
+    W.Box(menu, C.window, C.btnRim, { radius = 6 })
     menu.actions, menu.switches = {}, {}
     for _, a in ipairs(spec.actions or NONE) do
         local btn = W.ActionButton(menu, a.text)
@@ -3115,23 +3115,25 @@ do
         return f.hstPlace
     end
 
-    local GRIP_DOTS = { { -4, 4 }, { -9, 4 }, { -4, 9 } }
-    local function PaintGrip(grip, color)
-        for i = 1, #GRIP_DOTS do W.Paint(grip.dots[i], color) end
+    local function PaintGrip(grip)
+        local colors = grip.colors
+        W.Paint(grip.icon, grip.hstWindow.hstSizing and colors.accent or grip:IsMouseOver() and colors.bright or colors.header)
     end
     local function GripEnter(grip)
-        PaintGrip(grip, grip.colors.bright)
+        PaintGrip(grip)
         if grip.o.tip then W.ShowTooltip(grip, grip.o.tip, nil, "ANCHOR_TOP") end
     end
     local function GripLeave(grip)
-        PaintGrip(grip, grip.colors.header)
+        PaintGrip(grip)
         W.HideTooltip(grip)
     end
-    local function StartSize(grip)
+    local function StartSize(grip, button)
+        if button and button ~= "LeftButton" then return end
         local f, o = grip.hstWindow, grip.o
         if f.hstSizing or (o.locked and o.locked()) then return end
         f.hstSizing = true
         f:StartSizing("BOTTOMRIGHT")
+        PaintGrip(grip)
     end
     local function StopSize(grip)
         local f, o = grip.hstWindow, grip.o
@@ -3139,6 +3141,7 @@ do
         f.hstSizing = false
         f:StopMovingOrSizing()
         f:SetUserPlaced(false)
+        PaintGrip(grip)
         local width = math.min(o.maxW, math.max(o.minW, math.floor(f:GetWidth() / 10 + 0.5) * 10))
         local height = math.min(o.maxH, math.max(o.minH, math.floor(f:GetHeight() / 10 + 0.5) * 10))
         if f.hstMove then SaveMovable(f) end
@@ -3154,16 +3157,12 @@ do
         if f.SetResizeBounds then f:SetResizeBounds(o.minW, o.minH, o.maxW, o.maxH) end
         local colors = o.colors or C
         local grip = CreateFrame("Button", nil, f)
-        grip.hstWindow, grip.o, grip.colors, grip.dots = f, o, colors, {}
+        grip.hstWindow, grip.o, grip.colors = f, o, colors
         grip:SetSize(18, 18)
-        grip:SetPoint("BOTTOMRIGHT", -1, 1)
+        grip:SetPoint("BOTTOMRIGHT", -2, 2)
         grip:SetFrameLevel(f:GetFrameLevel() + 30)
-        for i, at in ipairs(GRIP_DOTS) do
-            local dot = W.Fill(grip, colors.header, "OVERLAY")
-            dot:SetSize(2, 2)
-            dot:SetPoint("BOTTOMRIGHT", at[1], at[2])
-            grip.dots[i] = dot
-        end
+        grip.icon = W.PixelIcon(grip, W.ART .. "Grip", 14, colors.header)
+        grip.icon:SetPoint("BOTTOMRIGHT", -3, 3)
         grip:SetScript("OnEnter", GripEnter)
         grip:SetScript("OnLeave", GripLeave)
         grip:SetScript("OnMouseDown", StartSize)

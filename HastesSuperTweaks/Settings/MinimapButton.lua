@@ -71,7 +71,7 @@ local function OpenLauncher(anchor)
         menu:SetFrameLevel(10)
         menu:SetClampedToScreen(true)
         menu:EnableMouse(true)
-        W.Box(menu, C.pane, C.border)
+        W.Box(menu, C.window, C.btnRim)
         menu.rows = {}
         menu.title = W.Text(menu, "GameFontNormalSmall", C.header, "LEFT")
         menu.title:SetPoint("TOPLEFT", 10, -8)

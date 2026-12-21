@@ -736,7 +736,7 @@ local function Build()
     Win.scanButton = K.Button(foot, "Scan")
     Win.scanButton:SetHeight(22)
     Win.scanButton:Fit(58)
-    Win.scanButton:SetPoint("RIGHT", -12, 0)
+    Win.scanButton:SetPoint("RIGHT", -22, 0)
     Win.scanButton:SetScript("OnClick", function()
         if S.Scan.IsRunning() then S.Scan.Stop() else S.Scan.Start() end
     end)
