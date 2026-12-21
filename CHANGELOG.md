@@ -2,6 +2,78 @@
 
 Generated from `HastesSuperTweaks/PatchNotes.lua` by `tools/changelog.py`; don't edit it by hand. The same notes show in game: click the version beside the settings window's title.
 
+## 7.0.0 (2026-12-21)
+
+### Super Auction House, Rebuilt
+
+Opens on the Desk: your gold, auctions, mail and 30-day profit, with deals and price moves across the market. Post Scan prices your whole bag by your rules and posts it one key press at a time.
+
+### Flight Timer
+
+Shows your flight with every stop on the way and a countdown to landing, even on a route you've never flown. One click gets you off at the next stop. It starts off.
+
+### Death Recap
+
+Shows what killed you, the hits and heals before it and the defensives you had ready. Its panel can replace the game's death dialog. It starts off.
+
+### Alt Dashboard
+
+Every character's gold, rested XP, profession cooldowns, expiring mail and raid lockouts in one window. Open it with /hst alts. It starts off.
+
+### New Features
+
+- UI & Bar Snapshots. Saves your action bars, keybinds and character macros by name, to load on another spec or character or share as text. Backs up your Edit Mode layouts too. It starts off.
+- Better Cursor. Keeps a pointer on screen while you turn the camera. Can add a glow or ring around your cursor, and rings that fill with your global cooldown and casts. It starts off.
+- Game Menu. Drag the Escape menu anywhere and scale it. It opens where you left it. It starts off.
+- Super Auction House: Cancel Scan. Checks your auctions against the live listings and your rules, and finds the ones worth cancelling to post again. Each press cancels one.
+- Super Auction House: Command Palette. Press Ctrl+K and type to open a tab, start a scan, find a shopping list or look up any item with a saved price.
+- Super Auction House: Upgrades Tab. Finds gear upgrades within a budget, scored with Gear Upgrades' stat weights, and buys them one click at a time. Off until you turn on "Upgrades tab".
+- Super Auction House: TSM Prices. With TradeSkillMaster installed, prices come from it first, and its sales and purchases are added to your Ledger. Turn off "TSM mode" to put your own prices first.
+- Resizable Columns. Drag the line between two column headers to size a column in Super Auction House, Group Finder and Instance Tracker. Double-click it to reset.
+- Setup Wizard. Pick a theme and a set of tweaks to start with. Open it any time with /hst welcome.
+- Share a Tweak. Every tweak's page has Export and Import, so you can share one tweak and leave the rest alone. Profile strings can carry which tweaks are on.
+- Edit Mode Nudging. Click one of this addon's frames in Edit Mode, then move it with the arrow keys, or 10 at a time with Shift.
+- Quick Windows. Right-click the minimap button for a menu of the windows you have on.
+
+### Changes
+
+- Many small tweaks are now part of bigger ones. They keep their settings, and what you had off stays off.
+- Aura Alerts: the new name for Aura Reminders, now with Aura Sounds and Windfury Sound.
+- Instance Tracker: now includes Dungeon Timer.
+- Battlegrounds: the new name for Battleground Alerts, now with Better Battleground Countdown and Auto Release in Battlegrounds.
+- Loot: the new name for Loot Window, now with Fast Loot and Movable Loot Rolls.
+- Auto-Sell: the new name for Sell Clutter Automatically, now with Sell Junk Automatically.
+- Quest & NPC Automation: the new name for Auto Accept & Turn In Quests, now with Skip NPC Chat.
+- Auto-Accept: Auto Accept Summons and Auto Accept Resurrection in one tweak.
+- Auto-Decline: the six Auto-Decline tweaks in one.
+- Mail: the new name for Mail Expiry & Alt List, now with Mail Gold Guard.
+- Chat Filters: the new name for Chat Spam Filter, now with Hide Warlock Pet Chatter.
+- Bags: the new name for Bag Tweaks, now with Auto-Equip Bags.
+- Game Settings: now includes Hide Ghost Effect and Quest Item Sparkle. Edit Mode backups moved to UI & Bar Snapshots, and console settings are no longer backed up.
+- Mute Custom Sounds: now includes Mute Mount Sounds.
+- XP Tracker: now includes Kills to Level, which works with the bar off.
+- The minimap button is no longer a tweak: show or hide it from the settings window's cog.
+- Removed Auto-Invite Customers, Faction Tracker, Hide Issue Reporter, Quest XP in Quest Log and Zone Levels on World Map.
+- Tweaks are in eight categories instead of ten, setting rows are more compact, and the patch notes have a new page.
+- Super Auction House: the tabs are now Desk, Buy, Sell, Auctions, Craft and Ledger.
+- Super Auction House: the Sell tab opens on Batch Post Scan. Choose Single Item under "Sell tab opens on".
+- Super Auction House: Skip is now Tab instead of Shift+Space, and buttons show the key that presses them.
+- Super Auction House: prices always show every coin, such as 19g 00s 00c.
+- Super Auction House: the leveling paths for Tailoring, Blacksmithing, Engineering and First Aid follow the latest guides.
+- Enemy Alerter: new alert sounds. It no longer alerts when an enemy goes into stealth.
+- Screenshot Level-Ups: starts off for new players. If you had it on, it stays on.
+
+### Bug Fixes
+
+- Group Finder: Enter in the Who box sends the search, and you can search during combat.
+- Super Auction House: saved prices and sales are no longer split up when WoW Forever moves you to another shard.
+- Super Auction House: a sold stack of materials could count for more than it sold for.
+- Super Auction House: with "Open on" set to the game's window, its button could open an empty window.
+- Super Auction House: the game's auction house could show faintly behind the window.
+- Super Auction House: its button on the game's window is now a tab that doesn't cover other addons' tabs.
+- Mail: alts could be missing from the alt list on WoW Forever.
+- Resizing the settings window is much smoother.
+
 ## 6.6.2 (2026-12-15)
 
 ### Bug Fixes
