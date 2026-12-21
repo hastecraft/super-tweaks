@@ -15,7 +15,9 @@ local floor, max, min = math.floor, math.max, math.min
 local Date, Duration, Commas, Rate = I.Date, I.Duration, I.Commas, I.Rate
 
 local WIDTH, HEIGHT = 980, 600
-local FOOT, BAND, BAR, PAD = 34, 96, 30, 12
+-- The band holds the lockout card and tiles PAD from its edges; the bar below it is one control tall, inset PAD like
+-- the band and the tables, with PAD under it before the table header. GAP spaces the bar's controls.
+local FOOT, BAND, BAR, PAD, GAP = 34, 96, K.CONTROL_H, 12, 8
 local LOCKOUT_W, DETAIL_W = 330, 340
 local PIP, PIP_GAP, PIP_MAX = 10, 6, 20
 local LINE = 18
@@ -352,23 +354,23 @@ local function BuildBar(bar)
         p.view = key
         Win.Refresh()
     end)
-    Win.views:SetPoint("LEFT", PAD, 0)
+    Win.views:SetPoint("LEFT", 0, 0)
     Win.scopes = K.Pills(bar, SCOPES, function(key)
         p.scope = key
         Win.instance = ""
         Win.instanceSelect:Refresh()
         Win.Refresh()
     end)
-    Win.scopes:SetPoint("LEFT", Win.views, "RIGHT", 8, 0)
+    Win.scopes:SetPoint("LEFT", Win.views, "RIGHT", GAP, 0)
     Win.periodSelect = K.Select(bar, function() return I.PERIODS, I.PERIOD_ORDER end, function() return p.period end,
         function(key) p.period = key; Win.Refresh() end)
     Win.periodSelect:SetWidth(140)
-    Win.periodSelect:SetPoint("LEFT", Win.scopes, "RIGHT", 8, 0)
+    Win.periodSelect:SetPoint("LEFT", Win.scopes, "RIGHT", GAP, 0)
     Win.instance = ""
     Win.instanceSelect = K.Select(bar, InstanceEntries, function() return Win.instance end,
         function(key) Win.instance = key; Win.Refresh() end)
     Win.instanceSelect:SetWidth(220)
-    Win.instanceSelect:SetPoint("LEFT", Win.periodSelect, "RIGHT", 8, 0)
+    Win.instanceSelect:SetPoint("LEFT", Win.periodSelect, "RIGHT", GAP, 0)
 end
 
 local function PaintBar()
@@ -715,7 +717,7 @@ end
 function Win.Layout()
     for _, t in pairs(Win.tables) do
         t:ClearAllPoints()
-        t:SetPoint("TOPLEFT", Win.body, "TOPLEFT", PAD, -(BAND + BAR))
+        t:SetPoint("TOPLEFT", Win.body, "TOPLEFT", PAD, -(BAND + BAR + PAD))
         t:SetPoint("BOTTOMRIGHT", Win.body, "BOTTOMRIGHT", -PAD, PAD)
     end
 end
@@ -919,8 +921,8 @@ local function Build()
     BuildTotals(band)
 
     local bar = CreateFrame("Frame", nil, body)
-    bar:SetPoint("TOPLEFT", 0, -BAND)
-    bar:SetPoint("TOPRIGHT", 0, -BAND)
+    bar:SetPoint("TOPLEFT", PAD, -BAND)
+    bar:SetPoint("TOPRIGHT", -PAD, -BAND)
     bar:SetHeight(BAR)
     BuildBar(bar)
 
