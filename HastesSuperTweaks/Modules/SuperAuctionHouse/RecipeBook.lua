@@ -181,7 +181,7 @@ function RB.PlanCostText(e)
     if not e.cost then
         local total = NeedsCost(Needs(e.steps, e.first, e.last, "buy"))
             + NeedsCost(Needs(e.steps, e.first, e.last, "vendor"))
-        e.cost = total > 0 and K.ShortMoney(total) or ""
+        e.cost = total > 0 and K.Money(total) or ""
     end
     return e.cost
 end
@@ -207,10 +207,23 @@ end
 function RB.CostText(e)
     if not e.cost then
         local cost = Cost(e.recipe)
-        e.cost = cost and K.ShortMoney(cost) or ""
+        e.cost = cost and K.Money(cost) or ""
     end
     return e.cost
 end
+
+-- Each profession's icon, by its skill line (RecipeData's profession IDs): the game's own spellbook icons.
+local PROFESSION_ICONS = {
+    [171] = "Interface\\Icons\\Trade_Alchemy",
+    [164] = "Interface\\Icons\\Trade_BlackSmithing",
+    [185] = "Interface\\Icons\\INV_Misc_Food_15",
+    [333] = "Interface\\Icons\\Trade_Engraving",
+    [202] = "Interface\\Icons\\Trade_Engineering",
+    [129] = "Interface\\Icons\\Spell_Holy_SealOfSacrifice",
+    [165] = "Interface\\Icons\\INV_Misc_ArmorKit_17",
+    [186] = "Interface\\Icons\\Trade_Mining",
+    [197] = "Interface\\Icons\\Trade_Tailoring",
+}
 
 -- The side panel's rows: professions, open ones with their categories, open categories with their recipes. While the
 -- filter has text, every recipe whose name holds it, under its profession.
@@ -232,7 +245,7 @@ function RB.Entries()
             end
         else
             entries[#entries + 1] = { kind = "book", key = profession.key, name = profession.name, depth = 0,
-                count = profession.count }
+                count = profession.count, icon = PROFESSION_ICONS[profession.id] }
             if open[profession.key] then
                 PlanEntries(entries, profession)
                 for _, category in ipairs(profession.categories) do
