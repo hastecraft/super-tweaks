@@ -163,17 +163,21 @@ function Win.FinishScanBar()
     track.goal, track.finishing, track.hold = 1, true, BAR_HOLD
 end
 
-local function PaintAutoScan()
-    local p = S.db.profile
-    if S.Compat.TSMFirst() then
-        Win.autoScan:SetStyle(nil)
-        Win.autoScan.tipText = "TSM mode is on: prices come from TSM, and the auction house isn't scanned when it opens."
-        return
-    end
-    Win.autoScan:SetStyle(p.autoScan and "primary" or nil)
-    Win.autoScan.tipText = "Scans when you open the auction house, if the last scan is over "
-        .. p.autoScanMinutes .. " minutes old."
-end
+-- The Scan button's auto-scan switch.
+local AUTO_SCAN = {
+    tipTitle = "Auto-scan",
+    get = function() return S.db.profile.autoScan end,
+    set = function(on)
+        S.db.profile.autoScan = on
+        HST:RefreshSettings()
+    end,
+    disabled = function() return S.Compat.TSMFirst() end,
+    tip = function(on, off)
+        if off then return "TSM mode is on: prices come from TSM, and the auction house isn't scanned when it opens." end
+        return (on and "On" or "Off") .. ": scans when you open the auction house, if the last scan is over "
+            .. S.db.profile.autoScanMinutes .. " minutes old. Click to turn it " .. (on and "off." or "on.")
+    end,
+}
 
 function Win.UpdateScanLine()
     if not Win.scanLine then return end
@@ -730,24 +734,14 @@ local function Build()
     footRule:SetPoint("TOPRIGHT")
     Win.scanButton = K.Button(foot, "Scan")
     Win.scanButton:SetHeight(22)
+    K.ButtonAuto(Win.scanButton, AUTO_SCAN)
     Win.scanButton:Fit(58)
     Win.scanButton:SetPoint("RIGHT", -22, 0)
     Win.scanButton:SetScript("OnClick", function()
         if S.Scan.IsRunning() then S.Scan.Stop() else S.Scan.Start() end
     end)
-    Win.autoScan = K.Button(foot, "Auto-scan", "ghost")
-    Win.autoScan:SetHeight(22)
-    Win.autoScan:Fit(68, 12)
-    Win.autoScan:SetPoint("RIGHT", Win.scanButton, "LEFT", -6, 0)
-    Win.autoScan:SetScript("OnClick", function()
-        local p = S.db.profile
-        p.autoScan = not p.autoScan
-        PaintAutoScan()
-        HST:RefreshSettings()
-    end)
-    PaintAutoScan()
     Win.scanLine = K.Text(foot, "note", P.muted, "RIGHT")
-    Win.scanLine:SetPoint("RIGHT", Win.autoScan, "LEFT", -12, 0)
+    Win.scanLine:SetPoint("RIGHT", Win.scanButton, "LEFT", -12, 0)
     Win.status = K.Text(foot, "note", P.muted, "LEFT")
     Win.status:SetPoint("LEFT", 14, 0)
     Win.status:SetPoint("RIGHT", Win.scanLine, "LEFT", -14, 0)
@@ -970,7 +964,7 @@ function Win.Apply()
     FitToScreen()
     W.FitIcons(Win.frame)
     if SyncOptionsMenu then SyncOptionsMenu() end
-    PaintAutoScan()
+    Win.scanButton.auto:Refresh()
     Win.BindKeys()
     if S.Selling.frame then S.Selling.Apply() end
     if S.Shopping.frame then S.Shopping.Apply() end

@@ -93,8 +93,20 @@ S.defaults.profile.skipBait = true
 S.defaults.profile.emptyPercent = 100
 S.defaults.profile.bidPercent = 0
 S.defaults.profile.sellView = "grid"
+S.defaults.profile.sellOpens = "batch"   -- what the Sell tab opens on: "batch" (Post Scan) or "single"
+S.defaults.profile.autoPostScan = false  -- a Post Scan starts by itself when the tab opens on it, once a visit
+
+local SELL_OPENS = { batch = "Batch Post Scan", single = "Single Item" }
+local SELL_OPENS_ORDER = { "batch", "single" }
 
 S.Extend(function(args, option, profile)
+    local flow = args.selling.args.flow.args
+    flow.sellOpens = option("select", "sellOpens", "Sell tab opens on", 0.1,
+        { values = SELL_OPENS, sorting = SELL_OPENS_ORDER,
+          desc = "What the Sell tab shows each time you open it: your bags as a batch, or one item at a time." })
+    flow.autoPostScan = option("toggle", "autoPostScan", "Auto Post Scan", 0.2,
+        { desc = "Scans your bags when the Sell tab opens on Batch Post Scan, once per auction house visit. Also the"
+            .. " switch inside the Post Scan button." })
     local price = args.selling.args.price.args
     price.skipBait = option("toggle", "skipBait", "Skip far-under listings", 3.5,
         { desc = "Ignore a small number of listings priced far below the rest of the market when undercutting." })
@@ -2974,6 +2986,9 @@ function Se.OnShow()
     -- Your history may have sales and expired auctions it didn't when the tab last showed.
     wipe(stats)
     done = 0
+    -- Each time the tab opens it starts on the mode the settings choose; SetSellMode shows that mode's pane.
+    local opens = S.db.profile.sellOpens == "single" and "single" or "batch"
+    if Se.sellMode ~= opens then return Se.SetSellMode(opens) end
     if Se.sellMode == "batch" then
         if Se.batchPane then S.PostScan.Show(Se.batchPane) end
     else

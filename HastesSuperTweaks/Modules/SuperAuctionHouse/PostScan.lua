@@ -38,6 +38,8 @@ local scanQueue = {}      -- items still waiting for their live order book
 local scanIdx = 0         -- current index in scanQueue
 local activeReq           -- active N.Listings request
 local scanning = false
+-- A Post Scan ran to its end at this auction house visit: showing the view again doesn't start another by itself.
+local scannedVisit = false
 local scanDoneCount = 0
 local scanToken = 0       -- increments on each Start/Stop to invalidate stale timers/callbacks
 local ITEM_TIMEOUT = 6    -- seconds before an unanswered item is given up on
@@ -435,6 +437,7 @@ ScanNext = function()
     scanIdx = scanIdx + 1
     if scanIdx > #scanQueue then
         scanning = false
+        scannedVisit = true
         activeReq = nil
         Status("Post Scan complete: " .. scanDoneCount .. " items analyzed.")
         RefreshUI(true)
@@ -960,7 +963,21 @@ local function Build(parent)
 
     view.scanBtn = K.Button(bar, "Post Scan", nil)
     view.scanBtn:SetHeight(28)
+    K.ButtonAuto(view.scanBtn, {
+        tipTitle = "Auto Post Scan",
+        get = function() return S.db.profile.autoPostScan end,
+        set = function(on)
+            S.db.profile.autoPostScan = on
+            ns.HST:RefreshSettings()
+            if on then PS.AutoStart() end
+        end,
+        tip = function(on)
+            return (on and "On" or "Off") .. ": scans your bags when the Sell tab opens on Batch Post Scan, once a visit."
+                .. " Click to turn it " .. (on and "off." or "on.")
+        end,
+    })
     view.scanBtn:Fit(96)
+    S.Window.OnApply(function() view.scanBtn.auto:Refresh() end)
     view.scanBtn:SetPoint("RIGHT", view.skipBtn, "LEFT", -8, 0)
     view.scanBtn:SetScript("OnClick", function()
         -- No preset named: whatever the profile says, which is what the pill shows (a profile switch changes both).
@@ -1107,13 +1124,23 @@ local function Build(parent)
     view.pills:Choose(filterAction)
 end
 
+-- "Auto Post Scan": the bags are scanned when the view shows at an auction house, unless a scan is running, a post
+-- is landing, or one already ran to its end this visit.
+function PS.AutoStart()
+    if not (S.db.profile.autoPostScan and view.frame and view.frame:IsVisible() and S.Window.IsLive()) then return end
+    if scanning or inFlight or scannedVisit then return end
+    PS.Start()
+end
+
 function PS.Show(parent)
     if not view.frame then Build(parent) end
     -- The Desk has a preset picker of its own: whatever it last set is what this tab scans and prices with.
     presetKey = S.db.profile.sellPreset or "fair"
     view.presets:Choose(presetKey)
+    view.scanBtn.auto:Refresh()
     RefreshUI(true)
     PS.BindKeys()
+    PS.AutoStart()
 end
 
 -- Put away: the scan stops, but a post already sent is still waiting for the game's answer. Dropping it here would
@@ -1125,6 +1152,7 @@ end
 
 function PS.OnClose()
     PS.Stop()
+    scannedVisit = false
     -- The prices were right when the auction house was open. Next visit is a new market, so nothing is ready until
     -- it has been scanned again. Emptied first, so settling a post below has no next row to look at again.
     wipe(rows)

@@ -381,13 +381,13 @@ function K.Button(parent, text, style, name)
         if not self:IsEnabled() then return end
         self.down = true
         self.label:SetPoint("LEFT", 6, -1)
-        self.label:SetPoint("RIGHT", -6, -1)
+        self.label:SetPoint("RIGHT", -(self.labelRight or 6), -1)
         PaintButton(self)
     end)
     b:SetScript("OnMouseUp", function(self)
         self.down = false
         self.label:SetPoint("LEFT", 6, 0)
-        self.label:SetPoint("RIGHT", -6, 0)
+        self.label:SetPoint("RIGHT", -(self.labelRight or 6), 0)
         PaintButton(self)
     end)
     function b:SetDisabled(off)
@@ -420,11 +420,83 @@ function K.Button(parent, text, style, name)
     function b:Fit(least, padding)
         self.fitLeast, self.fitPadding = least or 60, padding
         local width = self.label.GetUnboundedStringWidth and self.label:GetUnboundedStringWidth() or self.label:GetStringWidth()
-        self:SetWidth(max(self.fitLeast, floor(width + (padding or (self.style == "ghost" and 20 or 30)))))
+        local extra = (self.labelRight or 6) - 6
+        self:SetWidth(max(self.fitLeast + extra, floor(width + extra + (padding or (self.style == "ghost" and 20 or 30)))))
         return self
     end
     PaintButton(b)
     return b
+end
+
+-- A switch inside a button's right end, behind a hairline: the button runs something now, the switch has it run by
+-- itself (the auto scan, the auto Post Scan). It shows a bolt (Nucleo's duotone bolt-speed, Art/Competitive), in the
+-- accent on a wash while on.
+-- opts: get() and set(on) the setting; tipTitle and tip(on) for its tooltip; disabled() when it can't be turned on.
+-- Call b.auto:Refresh() when the setting changes elsewhere. Set the button's height before this, and Fit after.
+local AUTO_ART = W.ART .. "Competitive"
+
+local function PaintAuto(t)
+    local off = not t:IsEnabled()
+    local on = not off and t.opts.get() and true or false
+    t.wash:SetShown(on or (t.lit and not off))
+    t.wash:SetFill(on and P.wash or P.hoverRow)
+    W.Paint(t.icon, off and P.disabled or on and P.accent or t.lit and P.bright or P.muted)
+end
+
+local function AutoTip(t)
+    local opts = t.opts
+    local off = opts.disabled and opts.disabled()
+    W.ShowTooltip(t, opts.tipTitle, opts.tip(not off and opts.get() and true or false, off))
+end
+
+-- The switch's room: a little wider than the button is tall, with its wash the same distance from the divider and
+-- from the button's rim on every side.
+local AUTO_WIDER, AUTO_INSET, AUTO_INSET_SMALL = 6, 5, 4
+
+function K.ButtonAuto(b, opts)
+    local h = b:GetHeight()
+    local big = h >= K.CONTROL_H
+    local inset = big and AUTO_INSET or AUTO_INSET_SMALL
+    local t = CreateFrame("Button", nil, b)
+    t.opts = opts
+    t:SetPoint("TOPRIGHT")
+    t:SetPoint("BOTTOMRIGHT")
+    t:SetWidth(h + AUTO_WIDER)
+    t:RegisterForClicks("LeftButtonUp")
+    t:SetMotionScriptsWhileDisabled(true)
+    local well = CreateFrame("Frame", nil, t)
+    well:SetPoint("TOPLEFT", inset, -inset)
+    well:SetPoint("BOTTOMRIGHT", -inset, inset)
+    t.wash = W.Tint(well, P.wash, { radius = 4 })
+    t.icon = W.PixelIcon(t, AUTO_ART, big and 14 or 10, P.muted)
+    t.icon:SetPoint("CENTER", well, "CENTER")
+    local rule = K.Hairline(b, true, P.btnRim)
+    rule:SetPoint("TOP", t, "TOPLEFT", 0, -(inset + 1))
+    rule:SetPoint("BOTTOM", t, "BOTTOMLEFT", 0, inset + 1)
+    t:SetScript("OnEnter", function(self)
+        self.lit = true
+        PaintAuto(self)
+        AutoTip(self)
+    end)
+    t:SetScript("OnLeave", function(self)
+        self.lit = false
+        PaintAuto(self)
+        W.HideTooltip(self)
+    end)
+    t:SetScript("OnClick", function(self)
+        self.opts.set(not self.opts.get())
+        PaintAuto(self)
+        AutoTip(self)
+    end)
+    function t:Refresh()
+        self:SetEnabled(not (self.opts.disabled and self.opts.disabled()))
+        PaintAuto(self)
+    end
+    b.auto = t
+    b.labelRight = h + AUTO_WIDER + 2
+    b.label:SetPoint("RIGHT", -b.labelRight, 0)
+    t:Refresh()
+    return t
 end
 
 -- A button's label in another role's font. The font object brings its own colour, so the button is painted again
