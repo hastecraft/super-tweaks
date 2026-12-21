@@ -458,14 +458,14 @@ local function FitToScreen()
     if SyncOptionsMenu then SyncOptionsMenu() end
 end
 
--- The window's options (W.WindowOptions, as every window has): the game's auction house, scale, lock and compact rows.
+-- The window's options (W.WindowOptions, as every window has): the game's auction house, scale and lock.
 local function BuildOptions(f, head, rightAnchor)
     local function Changed()
         FitToScreen()
         HST:RefreshSettings()
     end
     local b = W.WindowOptions(f, head, rightAnchor, {
-        tip = "Scale, lock position, compact rows, or open the game's window.",
+        tip = "Scale, lock position, or open the game's window.",
         actions = {
             { text = "Open the game's window", onClick = function() ShowGame() end,
                 shown = function() return Win.mode == "liveOurs" end },
@@ -488,12 +488,6 @@ local function BuildOptions(f, head, rightAnchor)
             { text = "Lock position", get = function() return S.db.profile.locked == true end,
                 set = function(on)
                     S.db.profile.locked = on
-                    HST:RefreshSettings()
-                end },
-            { text = "Compact rows", get = function() return S.db.profile.compact == true end,
-                set = function(on)
-                    S.db.profile.compact = on
-                    K.ApplyDensity()
                     HST:RefreshSettings()
                 end },
         },
@@ -976,7 +970,6 @@ function Win.Apply()
     W.FitIcons(Win.frame)
     if SyncOptionsMenu then SyncOptionsMenu() end
     PaintAutoScan()
-    K.ApplyDensity()
     Win.BindKeys()
     if S.Selling.frame then S.Selling.Apply() end
     if S.Shopping.frame then S.Shopping.Apply() end

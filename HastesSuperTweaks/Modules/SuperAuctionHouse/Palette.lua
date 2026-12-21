@@ -70,12 +70,6 @@ local function Commands()
             "ledger history flips accounting gold profit", "history"),
         Tab("Market · Prices & Watchlist", "Scans, every saved price, and your watchlist",
             "market prices scan explorer watchlist", "prices"),
-        { kind = "action", badge = "CMD", title = "Toggle Compact Table Rows", sub = "Smaller rows in every table",
-          tags = "compact density rows layout", run = function()
-              S.db.profile.compact = not S.db.profile.compact
-              S:Apply()
-              K.Toast(S.db.profile.compact and "Compact rows on" or "Compact rows off")
-          end },
         { kind = "action", badge = "CMD", title = "Super Auction House Settings", sub = "Presets, keys, tooltips and rules",
           tags = "settings options config preferences", run = function() ns.HST:OpenSettings("SuperAuctionHouse") end },
     }

@@ -12,7 +12,7 @@ local S = HST:NewFeature("SuperAuctionHouse", {
     name = "Super Auction House", category = "loot", order = 8, command = "ah", enabledByDefault = false,
     summary = "Replaces the auction house window and puts prices on item tooltips.",
     examples = { "openOn", "tipAuction", "undercutPercent", "autoScan" },
-    essentials = { "openOn", "autoScan", "scanMode", "tipAuction", "tipVendor", "tipMean", "record", "compact" },
+    essentials = { "openOn", "autoScan", "scanMode", "tipAuction", "tipVendor", "tipMean", "record" },
     description = "Opens its own window at the auction house for buying, selling, sniping and crafting, with shopping "
         .. "lists and rules for groups of items. Scan the auction house to put prices on item tooltips anywhere "
         .. "in the game.",
@@ -78,7 +78,7 @@ S.QUANTITY_CLASSES = {
 local defaults = {
     -- Window
     -- scaleKnown: see ns.OwnWindowScale; a default so a shared profile string carries it.
-    openOn = "desk", width = 1080, height = 680, scale = 1, scaleOverride = false, scaleKnown = false, lastTab = "desk", locked = false, compact = false,
+    openOn = "desk", width = 1080, height = 680, scale = 1, scaleOverride = false, scaleKnown = false, lastTab = "desk", locked = false,
     keyNextTab = "CTRL-TAB", keyPrevTab = "CTRL-SHIFT-TAB", keyFind = "CTRL-F", keyPalette = "CTRL-K",
     -- Tooltips
     tipAuction = true, tipVendor = false, tipMean = false, tipMeanDays = 21, tipAge = false, tipDisenchant = false,
@@ -408,7 +408,6 @@ function S:BuildOptions()
                         apply()
                     end },
                 locked = option("toggle", "locked", "Lock position", 5),
-                compact = option("toggle", "compact", "Compact rows", 5.5),
                 reset = ns.ResetPositionOption(6, function() self.Window.ResetPosition() end),
             }),
             keys = ns.Section("Keys", 1.5, {

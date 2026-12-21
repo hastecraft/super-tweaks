@@ -870,13 +870,12 @@ end
 -- before losses), a string shows as text ("None"), nil shows nothing.
 -- A column can also draw: spark(entry) returns a list of values for a sparkline in place of text (sparkColor(entry)
 -- colors it), and bar(entry) a share from 0 to 1 for a thin bar under the cell's text (barColor(entry) colors it).
--- Without a rowHeight, rows follow the "Compact rows" setting. table:MoveCursor(delta) moves the keyboard's row.
+-- table:MoveCursor(delta) moves the keyboard's row.
 -- spec.group(entry) returns a number rows are kept together by, lowest first: sorting a column sorts inside each group.
 ---------------------------------------------------------------------------
 local HEADER_H = 28
-local ROW_H, ROW_COMPACT = 28, 24
--- Every table, and those whose rows follow the setting.
-local tables, sized = setmetatable({}, { __mode = "k" }), setmetatable({}, { __mode = "k" })
+local ROW_H = 28
+local tables = setmetatable({}, { __mode = "k" })
 
 -- A column can also hide itself (column.hide()), such as the ones that only mean something at an auction house.
 local function Hidden(t, column)
@@ -1408,29 +1407,9 @@ function Table:SetEmpty(text)
     self:PaintEmpty()
 end
 
--- Rows as tall as the "Compact rows" setting says, in every table that didn't choose a height.
-local function SetRowHeight(t, height)
-    if t.rowHeight == height then return end
-    t.rowHeight = height
-    for _, row in ipairs(t.rows) do
-        row:SetHeight(height)
-        -- The same size a row's icon is made at, or it overlaps the text by two pixels after a density change.
-        local iconSz = min(20, max(14, height - 8))
-        row.icon:SetSize(iconSz, iconSz)
-        row.placedY = nil
-    end
-    t.contentHeight = nil
-    t:Redraw()
-end
-
 -- Draws every table's rows again, such as after the money style changed.
 function K.RedrawTables()
     for t in pairs(tables) do t:Redraw() end
-end
-
-function K.ApplyDensity()
-    local height = S.db.profile.compact and ROW_COMPACT or ROW_H
-    for t in pairs(sized) do SetRowHeight(t, height) end
 end
 
 local function ColumnMenu(t)
@@ -1460,9 +1439,8 @@ function K.Table(parent, spec)
     t.id, t.columns, t.onClick, t.onEnter, t.onLeave = spec.id, spec.columns, spec.onClick, spec.onEnter, spec.onLeave
     t.isSelected, t.dim, t.empty, t.group = spec.isSelected, spec.dim, spec.empty, spec.group
     t.depthBar, t.depthColor, t.accentRail = spec.depthBar, spec.depthColor, spec.accentRail
-    t.rowHeight = spec.rowHeight or (S.db.profile.compact and ROW_COMPACT or ROW_H)
+    t.rowHeight = spec.rowHeight or ROW_H
     tables[t] = true
-    if not spec.rowHeight then sized[t] = true end
     t.noHeader = spec.noHeader
     t.entries, t.rows, t.headers = {}, {}, {}
     if not t.noHeader then
