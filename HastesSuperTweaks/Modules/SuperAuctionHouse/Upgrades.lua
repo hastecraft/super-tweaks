@@ -33,6 +33,7 @@ defaults.upgradesWeightMode = "auto"   -- "auto" (Leveling under the level cap, 
 defaults.upgradesBestArmor = true      -- fighters only see their highest wearable armor type
 defaults.upgradesAutoOpen = false      -- open the tab whenever the auction house opens
 defaults.upgradesAutoScan = false      -- start scanning as soon as the tab opens at the auction house
+defaults.upgradesHideAtCap = false     -- no tab on a character at the level cap
 
 -- AH Upgrades was its own tweak: its on/off and every profile's settings come here. Players who had it on with Super
 -- Auction House off keep the game's auction house window, tooltips and chat as they were.
@@ -57,7 +58,16 @@ ns.Retire("AuctionUpgrades", {
     end,
 })
 
-local function On() return S.db ~= nil and S:IsEnabled() and S.info.unavailable == nil and S.db.profile.upgrades end
+-- Set when this character levels to the cap, before UnitLevel may say so.
+local reachedCap = false
+
+-- Whether this character has the tab: the setting on, and not hidden for being at the level cap.
+function U.Shown()
+    local profile = S.db.profile
+    return profile.upgrades and not (profile.upgradesHideAtCap and (reachedCap or UnitLevel("player") >= CAP))
+end
+
+local function On() return S.db ~= nil and S:IsEnabled() and S.info.unavailable == nil and U.Shown() end
 U.On = On
 
 -- Whether a two-hander fills both hands now: it is taken off once for a main-hand/off-hand pair, not twice.
@@ -1610,6 +1620,12 @@ S.On("AUCTION_HOUSE_SHOW", function()
     end
 end)
 S.On("AUCTION_HOUSE_CLOSED", function() if ahOpen then Leave() end end)
+-- Reaching the cap with "Hide at max level" on takes the tab away now, not at the next reload.
+S.On("PLAYER_LEVEL_UP", function(_, level)
+    if reachedCap or IsSecret(level) or not level or level < CAP then return end
+    reachedCap = true
+    if S.db.profile.upgrades and S.db.profile.upgradesHideAtCap then S:Apply() end
+end)
 -- Turned on at an open auction house: the window opens there after this.
 S.WhenOn(function()
     if On() and AuctionHouseFrame and AuctionHouseFrame:IsShown() then Arrive() end
@@ -1691,6 +1707,9 @@ S.Extend(function(args, option, profile)
             upgradesAutoScan = option("toggle", "upgradesAutoScan", "Scan on open", 11,
                 { desc = "Starts a quick scan when the Upgrades tab opens at the auction house. Not in TSM mode.",
                   disabled = function() return off() or S.Compat.TSMFirst() end }),
+            upgradesHideAtCap = option("toggle", "upgradesHideAtCap", "Hide at max level", 12,
+                { desc = "Hides the Upgrades tab on characters at level " .. CAP .. ". Characters below it keep it.",
+                  disabled = off }),
         }),
     } }
 end)

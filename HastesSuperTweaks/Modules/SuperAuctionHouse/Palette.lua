@@ -96,7 +96,7 @@ local function BuildMatches(raw)
     if actionsOnly then q = ns.Trim(q:sub(2)) end
 
     -- 1. Actions & tabs
-    local upgradesOn = S.db.profile.upgrades
+    local upgradesOn = S.Upgrades.Shown()
     for _, cmd in ipairs(Commands()) do
         local sc = (upgradesOn or cmd ~= upgradesTab) and ScoreMatch(q, cmd.title, cmd.tags)
         if sc then

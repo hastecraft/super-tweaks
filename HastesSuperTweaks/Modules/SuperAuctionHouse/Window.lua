@@ -40,8 +40,8 @@ local function Modules()
         crafting = S.CraftTab, history = S.History, prices = S.Scan }
 end
 
--- Whether a tab is on the bar: the Upgrades tab only with its setting on.
-local function TabOn(key) return key ~= "upgrades" or S.db.profile.upgrades end
+-- Whether a tab is on the bar: the Upgrades tab only with its setting on, and not hidden at the level cap.
+local function TabOn(key) return key ~= "upgrades" or S.Upgrades.Shown() end
 
 -- A tab's module, by the tab's key.
 function Win.Module(key) return Modules()[key] end
