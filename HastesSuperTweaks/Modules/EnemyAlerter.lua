@@ -1,18 +1,8 @@
--- Enemy Alerter: a list of the enemy players near you, with a sound and a message when one shows up, when one on your
--- Kill on sight list does, and when one goes into stealth. An enemy is a player of the other faction whose nameplate
--- shows, whom you target or mouse over, or whom a unit in sight (a nameplate's, your target, someone in your group) targets. The game's
--- combat log is closed to addons on WoW Forever, so players who are near but in none of those places aren't seen.
+-- Enemy Alerter: a list of the enemy players near you, with a sound and a message when one shows up or is on your Kill
+-- on sight list. An enemy is a player of the other faction whose nameplate shows, whom you target or mouse over, or
+-- whom a unit in sight (a nameplate's, your target, someone in your group) targets.
 -- A player stays listed while their nameplate shows and for a number of seconds after they were last seen. A row dims
--- once the player is out of sight, turns red while they target you, and says "Stealth" after they hide. Clicking a row
--- targets the player: the rows' buttons are the game's secure buttons, which can only be changed out of combat, so
--- during a fight a row keeps its player (one who leaves is blanked, one who arrives goes below) and the list is put
--- in order again when the fight ends.
--- Players are kept per realm for all your characters, with your wins and losses against them: a win is your killing
--- blow (PARTY_KILL), a loss a death while exactly one listed enemy had you targeted.
--- Out in the world this costs the nameplate, target, mouseover and target-change events (for a nameplate: one game
--- call for a mob, two for a player of your faction, three for an enemy already listed), every spell cast seen while
--- stealth alerts are on (two table lookups for a unit that isn't a listed enemy), and a two-second tick while anyone
--- is listed. In instances, and in cities and inns when chosen, only the zone and resting events are listened to.
+-- once the player is out of sight and turns red while they target you. Clicking a row targets the player.
 -- SPDX-License-Identifier: MPL-2.0
 local ADDON, ns = ...
 local HST = ns.HST
@@ -22,18 +12,16 @@ local GetTime = GetTime
 
 local E = HST:NewFeature("EnemyAlerter", {
     name = "Enemy Alerter", category = "pvp", order = 4.5, command = "enemies", enabledByDefault = false,
-    summary = "Lists the enemy players near you and alerts you when one shows up.",
-    examples = { "sound", "kosSound", "stealth" },
-    description = "Lists the enemy players near you and alerts you when one shows up, goes into stealth or is on your "
-        .. "Kill on sight list. Click a row to target the player, or right-click it for more. Move it in Edit "
-        .. "Mode.",
+    summary = "Lists enemy players near you and alerts on nearby or Kill on Sight players.",
+    examples = { "sound", "kosSound", "crowd" },
+    description = "Lists enemy players seen on nameplates, target, mouseover or group targets, and alerts when one "
+        .. "shows up or is on your Kill on sight list. Click a row to target them, or right-click for KoS, notes and ignore.",
 })
 ns.EnemyAlerter = E
 
 local SOUND_DIR = [[Interface\AddOns\HastesSuperTweaks\Sounds\]]
 local CUSTOM_FILES = {
     ["Enemy: Radar Ping"] = SOUND_DIR .. "EnemyDetected.ogg",
-    ["Enemy: Stealth"] = SOUND_DIR .. "EnemyStealth.ogg",
     ["Enemy: Kill on Sight"] = SOUND_DIR .. "EnemyKOS.ogg",
     ["Enemy: Group"] = SOUND_DIR .. "EnemyCrowd.ogg",
 }
@@ -43,7 +31,6 @@ local SOUND_OPTS = { first = {
     { "none", "None" },
     { "Enemy: Radar Ping", "Enemy: Radar Ping" },
     { "Enemy: Kill on Sight", "Enemy: Kill on Sight" },
-    { "Enemy: Stealth", "Enemy: Stealth" },
     { "Enemy: Group", "Enemy: Group" },
     { "queue", "Battleground queue" },
     { "raidwarning", "Raid warning" },
@@ -53,9 +40,9 @@ local SOUND_OPTS = { first = {
 local function SoundChoices() return ns.SoundMenu(soundCache, SOUND_OPTS) end
 E.DEFAULT_X, E.DEFAULT_Y = -380, -60
 -- realm.players[key] = { n = name, c = class, l = level (-1: too high to tell), r = race, g = guild, t = last seen,
--- z = zone seen in, w = wins, d = losses, kos = true }, keyed by ns.NameKey. realm.ignore[key] = name.
+-- z = zone seen in, kos = true, note = string }, keyed by ns.NameKey. realm.ignore[key] = name.
 E.defaults = { profile = {
-    sound = "Enemy: Radar Ping", kosSound = "Enemy: Kill on Sight", stealth = true, stealthSound = "Enemy: Stealth",
+    sound = "Enemy: Radar Ping", kosSound = "Enemy: Kill on Sight",
     screen = true, chat = false, crowd = 0, crowdSound = "Enemy: Group",
     flagged = false, resting = true, keep = 60, days = 60,
     rows = 10, width = 170, x = E.DEFAULT_X, y = E.DEFAULT_Y, font = "Inter Semi Bold", fontSize = 12,
@@ -65,43 +52,21 @@ E.defaults = { profile = {
 function E:OnInitialize()
     self.db = HST.db:RegisterNamespace(self:GetName(), self.defaults)
     ns.OnProfile(self, "Apply")
-    -- slots[i]: the enemy on the list's row i (false: a row blanked during a fight). byKey[key]: a listed enemy.
-    -- guids[guid]: a player's key once read, false for an ignored one. plate[unit]: the listed enemy a nameplate shows.
-    -- gone[unit], goneAt[unit]: the enemy a nameplate last showed, and when it went.
-    self.slots, self.byKey, self.guids, self.plate, self.gone, self.goneAt = {}, {}, {}, {}, {}, {}
+    self.slots, self.byKey, self.guids, self.plate = {}, {}, {}, {}
 end
 
 local SIDES = { Alliance = true, Horde = true }
 local UNKNOWN = UNKNOWNOBJECT
 local RED = { 0.9, 0.28, 0.23 }
 local WATCHED = { "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "UPDATE_MOUSEOVER_UNIT", "PLAYER_TARGET_CHANGED",
-    "UNIT_TARGET", "PARTY_KILL", "PLAYER_DEAD" }
-local DIM_AFTER, STEALTH_SHOWN, GONE_WINDOW, AIMED_WINDOW = 5, 10, 1.5, 6
+    "UNIT_TARGET" }
+local DIM_AFTER = 5
 -- TARGET_OF[unit]: the token of a unit's target, for nameplates, your target and your group; false for the rest.
 local TARGET_OF = setmetatable({ target = "targettarget" }, { __index = function(t, unit)
     local token = (unit:find("^nameplate%d") or unit:find("^party%d") or unit:find("^raid%d")) and unit .. "target" or false
     t[unit] = token
     return token
 end })
-
--- Whether a spell hides its caster, by ID once asked. The names are the game's, so every rank and language matches.
-local STEALTH, stealthNames = {}, nil
-local function Hides(spellID)
-    local hides = STEALTH[spellID]
-    if hides ~= nil then return hides end
-    if not stealthNames then
-        stealthNames = {}
-        -- Stealth, Prowl, Vanish, Shadowmeld.
-        for _, id in ipairs({ 1784, 5215, 1856, 20580 }) do
-            local name = ns.SpellName(id)
-            if name then stealthNames[name] = true end
-        end
-    end
-    local name = ns.SpellName(spellID)
-    hides = name ~= nil and stealthNames[name] or false
-    STEALTH[spellID] = hides
-    return hides
-end
 
 -- "Name, 34 Rogue", with what's known of the player.
 local function Describe(rec)
@@ -172,7 +137,8 @@ function E:Changed()
     end
 end
 
--- Takes the enemy on row i off the list.
+-- Takes the enemy on row i off the list. During combat lockdown, secure target buttons can't be removed or shifted, so
+-- the row dims and stays valid until combat ends instead of leaving a phantom blank clickable slot.
 local function Drop(self, i)
     local slots = self.slots
     local entry = slots[i]
@@ -184,7 +150,9 @@ local function Drop(self, i)
         end
     end
     if InCombatLockdown() then
-        slots[i] = false
+        entry.leaving = true
+        entry.plates = 0
+        entry.onMe = false
         self.stale = true
     else
         table.remove(slots, i)
@@ -314,7 +282,6 @@ local function Aim(self, unit, entry)
     me = me and true or false
     if me == (entry.onMe or false) then return end
     entry.onMe = me
-    if not me then entry.aimed = GetTime() end
     self:Paint()
 end
 
@@ -326,44 +293,12 @@ function E:Tick()
     local dropped
     for i = #slots, 1, -1 do
         local entry = slots[i]
-        if entry and entry.plates == 0 and now - entry.seen > keep then
+        if entry and not entry.leaving and entry.plates == 0 and now - entry.seen > keep then
             Drop(self, i)
             dropped = true
         end
     end
     if dropped then self:Changed() else self:Paint() end
-end
-
----------------------------------------------------------------------------
--- Wins and losses
----------------------------------------------------------------------------
-function E:Killed(attacker, victim)
-    if IsSecret(attacker) or IsSecret(victim) or not victim then return end
-    local key = self.guids[victim]
-    local rec = key and self.db.realm.players[key]
-    if not rec then return end
-    if attacker ~= self.me then
-        local pet = UnitGUID("pet")
-        if IsSecret(pet) or not pet or attacker ~= pet then return end
-    end
-    rec.w = (rec.w or 0) + 1
-end
-
--- You died. With one listed enemy targeting you, or one who was a moment ago, the loss is theirs; with more, nobody's.
-function E:Died()
-    if UnitIsFeignDeath then
-        local feigning = UnitIsFeignDeath("player")
-        if IsSecret(feigning) or feigning then return end
-    end
-    local slots, now, killer = self.slots, GetTime(), nil
-    for i = 1, #slots do
-        local entry = slots[i]
-        if entry and (entry.onMe or entry.aimed and now - entry.aimed < AIMED_WINDOW) then
-            if killer then return end
-            killer = entry
-        end
-    end
-    if killer then killer.rec.d = (killer.rec.d or 0) + 1 end
 end
 
 ---------------------------------------------------------------------------
@@ -387,15 +322,6 @@ function E:SetNote(rec, text)
     text = ns.Trim(text or "")
     rec.note = text ~= "" and text or nil
     HST:RefreshSettings()
-end
-
--- "Wins: 3  Losses: 1" against everyone remembered.
-function E:Totals()
-    local wins, losses = 0, 0
-    for _, rec in pairs(self.db.realm.players) do
-        wins, losses = wins + (rec.w or 0), losses + (rec.d or 0)
-    end
-    return ("Wins: %d  Losses: %d"):format(wins, losses)
 end
 
 function E:SetIgnored(key, on, name)
@@ -571,11 +497,6 @@ function E:Arrive()
     local inside = IsInInstance()
     local resting = restful and (self.inTown or InSafeZone(self.zoneName)) or false
     local watch = on and self.faction and not (IsSecret(inside) or inside or resting) or false
-    local casts = watch and p.stealth or false
-    if events and casts ~= (self.casts or false) then
-        self.casts = casts
-        if casts then events:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED") else events:UnregisterEvent("UNIT_SPELLCAST_SUCCEEDED") end
-    end
     if watch ~= (self.watching or false) then
         self.watching = watch
         if events then
@@ -589,46 +510,22 @@ function E:Arrive()
         else
             self:Clear()
             wipe(self.plate)
-            wipe(self.gone)
         end
     end
     self:Paint()
 end
 
-ns.Listen(E, { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_ENABLED" }, function(self, event, unit, second, spellID)
+ns.Listen(E, { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_ENABLED" }, function(self, event, unit)
     if event == "NAME_PLATE_UNIT_ADDED" then return self:Plate(unit) end
     if event == "NAME_PLATE_UNIT_REMOVED" then
         local entry = self.plate[unit]
         if not entry then return end
         local now = GetTime()
         self.plate[unit] = nil
-        self.gone[unit], self.goneAt[unit] = entry, now
         entry.plates = entry.plates - 1
         entry.seen = now
-        if entry.plates == 0 and entry.onMe then entry.onMe, entry.aimed = false, now end
+        if entry.plates == 0 and entry.onMe then entry.onMe = false end
         return
-    end
-    if event == "UNIT_SPELLCAST_SUCCEEDED" then
-        -- A rogue who hides loses their nameplate first: the cast then comes on a token that shows nobody, and is put
-        -- down to the enemy it showed a moment ago.
-        local entry = self.plate[unit]
-        if not entry then
-            if unit == "target" then
-                entry = See(self, unit)
-            else
-                entry = self.gone[unit]
-                if entry and (GetTime() - self.goneAt[unit] > GONE_WINDOW or self.byKey[entry.key] ~= entry) then entry = nil end
-            end
-            if not entry then return end
-        end
-        if IsSecret(spellID) or type(spellID) ~= "number" or not Hides(spellID) then return end
-        local now = GetTime()
-        -- The same cast comes once for each token the caster has.
-        if entry.stealth and now - entry.stealth < 1 then return end
-        entry.stealth = now
-        Play(self, self.db.profile.stealthSound)
-        Notice(self, entry.rec.n .. " went into stealth")
-        return self:Paint()
     end
     if event == "UNIT_TARGET" then
         local entry = self.plate[unit]
@@ -647,15 +544,13 @@ ns.Listen(E, { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_E
         for i = 1, #slots do
             local other = slots[i]
             if other and other ~= entry and other.onMe and other.plates == 0 then
-                other.onMe, other.aimed, repaint = false, GetTime(), true
+                other.onMe, repaint = false, true
             end
         end
         if repaint then self:Paint() end
         return
     end
     if event == "UPDATE_MOUSEOVER_UNIT" then return See(self, "mouseover") end
-    if event == "PARTY_KILL" then return self:Killed(unit, second) end
-    if event == "PLAYER_DEAD" then return self:Died() end
     if event == "PLAYER_REGEN_ENABLED" then
         if self.stale then self:Sync() end
         -- Turned off during a fight: this was the last thing waited for.
@@ -671,7 +566,6 @@ ns.Listen(E, { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_E
         -- Nameplates don't all say they went across a loading screen.
         local slots = self.slots
         wipe(self.plate)
-        wipe(self.gone)
         for i = 1, #slots do
             if slots[i] then slots[i].plates = 0 end
         end
@@ -683,15 +577,14 @@ ns.Listen(E, { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_E
 end)
 
 function E:OnListen()
-    local guid, faction = UnitGUID("player"), UnitFactionGroup("player")
-    self.me = not IsSecret(guid) and guid or nil
+    local faction = UnitFactionGroup("player")
     self.faction = not IsSecret(faction) and faction or nil
     self:Forget()
     self:Apply()
 end
 
 function E:OnUnlisten()
-    self.restful, self.subWatch, self.inTown, self.casts = false, false, false, false
+    self.restful, self.subWatch, self.inTown = false, false, false
     self:Apply()
     if self.ticker then self.ticker:Cancel(); self.ticker = nil end
     -- The rows' buttons can't be hidden in a fight: they are when it ends.
@@ -823,17 +716,12 @@ local function PaintRow(v, i, entry, now)
         row.name:SetTextColor(r, g, b)
         row.strip:SetColorTexture(r, g, b)
     end
-    -- What the right side says: the level, -1 for one too high to tell, -2 for a player who just hid.
-    local state = entry.stealth and now - entry.stealth < STEALTH_SHOWN and -2 or rec.l or -1
+    -- What the right side says: the level, or -1 for one too high to tell.
+    local state = rec.l or -1
     if row.state ~= state then
         row.state = state
-        if state == -2 then
-            row.level:SetText("Stealth")
-            row.level:SetTextColor(0.72, 0.52, 1)
-        else
-            row.level:SetText(state > 0 and state or "??")
-            row.level:SetTextColor(1, 1, 1)
-        end
+        row.level:SetText(state > 0 and state or "??")
+        row.level:SetTextColor(1, 1, 1)
     end
     local kos = rec.kos and true or false
     if row.kos ~= kos then
@@ -848,7 +736,7 @@ local function PaintRow(v, i, entry, now)
         row.onMe = onMe
         row.back:SetShown(onMe)
     end
-    local dim = entry.plates == 0 and now - entry.seen > DIM_AFTER
+    local dim = entry.leaving or (entry.plates == 0 and now - entry.seen > DIM_AFTER)
     if row.dim ~= dim then
         row.dim = dim
         row.frame:SetAlpha(dim and 0.45 or 1)
@@ -872,7 +760,7 @@ end
 -- Shown in Edit Mode with nobody around, and in the settings.
 local SAMPLE = {
     { rec = { n = "Grommash", c = "WARRIOR", l = 60, kos = true }, plates = 1, seen = 0, onMe = true },
-    { rec = { n = "Zulrokh", c = "ROGUE", l = 58 }, plates = 0, seen = math.huge, stealth = math.huge },
+    { rec = { n = "Zulrokh", c = "ROGUE", l = 58 }, plates = 1, seen = 0 },
     { rec = { n = "Sen'jira", c = "MAGE", l = -1 }, plates = 1, seen = 0 },
     { rec = { n = "Tharg", c = "SHAMAN", l = 54 }, plates = 0, seen = 0 },
 }
@@ -1004,7 +892,6 @@ local function RowEnter(button)
     if rec.g then GameTooltip:AddLine("<" .. rec.g .. ">", 1, 1, 1) end
     if rec.kos then GameTooltip:AddLine("Kill on sight", RED[1], RED[2], RED[3]) end
     if rec.note then GameTooltip:AddLine(rec.note, 1, 0.82, 0, true) end
-    if rec.w or rec.d then GameTooltip:AddLine(("Wins: %d  Losses: %d"):format(rec.w or 0, rec.d or 0)) end
     GameTooltip:Show()
 end
 
@@ -1035,7 +922,7 @@ function E:Sync()
     local n = 0
     for i = 1, #slots do
         local entry = slots[i]
-        if entry then
+        if entry and not entry.leaving then
             n = n + 1
             slots[n] = entry
         end
@@ -1181,13 +1068,9 @@ ns.LazyOptions(E, function(m)
                     { desc = "Sound played when an enemy player is detected." }),
                 kosSound = sound("kosSound", "KoS Sound", 2,
                     { desc = "Sound played for a Kill on Sight player." }),
-                stealth = option("toggle", "stealth", "Stealth Alert", 3,
-                    { desc = "Alerts when a nearby enemy enters stealth." }),
-                stealthSound = sound("stealthSound", "Stealth Sound", 4,
-                    { disabled = function() return not m.db.profile.stealth end }),
-                crowd = ns.Option(profile, "range", "crowd", "Crowd Threshold", 4.2,
+                crowd = ns.Option(profile, "range", "crowd", "Crowd Threshold", 3,
                     { min = 0, max = 15, step = 1, desc = "Warns when at least this many enemies are nearby. 0: never." }),
-                crowdSound = sound("crowdSound", "Crowd Sound", 4.4,
+                crowdSound = sound("crowdSound", "Crowd Sound", 4,
                     { desc = "Sound played for the nearby-enemies crowd warning.",
                         disabled = function() return m.db.profile.crowd == 0 end }),
                 screen = ns.Option(profile, "toggle", "screen", "Screen Alerts", 5,
@@ -1238,7 +1121,6 @@ ns.LazyOptions(E, function(m)
                 end),
             }),
             history = ns.Section("History", 6, {
-                totals = { type = "description", order = 0.5, fontSize = "medium", name = function() return m:Totals() end },
                 days = ns.Option(profile, "range", "days", "Expire After (days)", 1,
                     { min = 1, max = 365, step = 1,
                         desc = "Forgets seen players after this many days. Kill on sight players and players with a note are kept." },
