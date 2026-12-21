@@ -793,6 +793,7 @@ end
 -- Whether a post this view sent is still waiting for the game's answer (Selling.lua reads it, so a batch's posts
 -- aren't written to the history twice).
 function PS.IsPosting() return inFlight ~= nil end
+function PS.IsScanning() return scanning end
 
 function PS.SkipNext()
     if inFlight then return end
@@ -1140,7 +1141,8 @@ function PS.Show(parent)
     view.scanBtn.auto:Refresh()
     RefreshUI(true)
     PS.BindKeys()
-    PS.AutoStart()
+    -- A frame later: a bag click that opened the tab picks Single Item right after, and the batch then isn't showing.
+    C_Timer.After(0, PS.AutoStart)
 end
 
 -- Put away: the scan stops, but a post already sent is still waiting for the game's answer. Dropping it here would

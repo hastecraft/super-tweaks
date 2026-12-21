@@ -2927,7 +2927,8 @@ end
 function Se.OpenPostScan(autoStart)
     if not Se.frame then return end
     Se.SetSellMode("batch")
-    if autoStart and S.PostScan then S.PostScan.Start() end
+    -- Auto Post Scan may have started one as the tab showed.
+    if autoStart and S.PostScan and not S.PostScan.IsScanning() then S.PostScan.Start() end
 end
 
 function Se.ShowSingle(item)
@@ -2987,9 +2988,14 @@ function Se.OnShow()
     -- Your history may have sales and expired auctions it didn't when the tab last showed.
     wipe(stats)
     done = 0
-    -- Each time the tab opens it starts on the mode the settings choose; SetSellMode shows that mode's pane.
-    local opens = S.db.profile.sellOpens == "single" and "single" or "batch"
-    if Se.sellMode ~= opens then return Se.SetSellMode(opens) end
+    -- The first time the tab opens at an auction house visit, it starts on the mode the settings choose (SetSellMode
+    -- shows that mode's pane). Not after that: back from an item's page, or a bag click choosing an item, the tab is
+    -- left as it was.
+    if not Se.modeChosen then
+        Se.modeChosen = true
+        local opens = S.db.profile.sellOpens == "single" and "single" or "batch"
+        if Se.sellMode ~= opens then return Se.SetSellMode(opens) end
+    end
     if Se.sellMode == "batch" then
         if Se.batchPane then S.PostScan.Show(Se.batchPane) end
     else
@@ -3006,6 +3012,7 @@ function Se.OnHide()
 end
 
 function Se.OnClosed()
+    Se.modeChosen = nil
     local job = post
     post = nil
     if job then Unlock(job.item) end
