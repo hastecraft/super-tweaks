@@ -1,20 +1,18 @@
--- Sell Clutter Automatically: sells what a leveling character picks up but won't use, in the same sale as Sell Junk
--- Automatically (ns.VendorSale, in Automation.lua). Clutter is chosen by kind: cooking ingredients, monster parts and
--- crafting materials (kept while you know a profession that uses them), gear your class can't use, and food, potions
--- and white gear you've outleveled. Items your quests need, profession tools, valuable materials and anything on your
--- Never sell list are kept; anything on your Always sell list goes. The research behind the item lists and rules is in
--- the project's research_notes/Leveling clutter auto-sell.
+-- Auto-Sell (Sell Junk + Sell Clutter): sells grey junk and what a leveling character picks up but won't use, in one
+-- vendor visit (ns.VendorSale, in Automation.lua): greys first, then clutter so the Buyback tab holds the clutter.
 -- SPDX-License-Identifier: MPL-2.0
 local ADDON, ns = ...
 local HST = ns.HST
 local IsSecret, Money = ns.IsSecret, ns.Money
 
 local S = HST:NewFeature("SellClutter", {
-    name = "Sell Clutter Automatically", category = "loot", order = 5, enabledByDefault = false, command = "clutter",
-    summary = "Sells monster parts, outleveled food and other items you won't use.", examples = { "cooking", "gear", { "levels", "Outleveled by (levels)" }, { "cloth", "Sell cloth" }, "tooltip" },
-    description = "Sells leveling clutter at vendors: monster parts, gear your class can't use, outleveled food and "
-        .. "potions, and the materials you choose. Anything your professions or quests need is kept, and so are "
-        .. "valuable materials. Hold Shift to skip.",
+    name = "Auto-Sell", category = "loot", order = 4, enabledByDefault = false, command = "clutter",
+    summary = "Sells grey junk, monster parts, outleveled food and other clutter at vendors.",
+    examples = { "sellJunk", "sellClutter", "cooking", "gear", "tooltip" },
+    essentials = { "sellJunk", "skipJunkConfirm", "sellClutter", "cooking", "parts", "gear", "looks", "oldGear" },
+    description = "Sells grey junk and leveling clutter at vendors: monster parts, unusable gear, outleveled food and "
+        .. "potions, and the materials you choose. Quest items, equipment sets, profession needs, valuable materials "
+        .. "and uncollected looks stay. Hold Shift to skip.",
 })
 ns.SellClutter = S
 
@@ -639,6 +637,7 @@ local HIDDEN = "Clutter is kept while quests are under collapsed headers in your
     .. "be seen. Expand the headers to sell it."
 S.KEPT = "Kept %d %s worth %s at auction: %s"
 function S:SalePrice(info, bag, slot, ctx)
+    if not self.db.profile.sellClutter then return nil end
     if not info.quality or info.quality > 4 then return nil end
     local itemID, scan = info.itemID, ctx ~= nil
     ctx = ctx or self:Context()
@@ -808,6 +807,7 @@ function S:TooltipLine(tip, itemID, link)
     if IsSecret(itemID) or type(itemID) ~= "number" or not (self:IsEnabled() and self.db.profile.tooltip) then return end
     local c, text = self.KEEP_COLOR, "On your Never Sell list"
     if not self:Keeps(itemID) then
+        if not self.db.profile.sellClutter then return end
         if not self.db.profile.sell[itemID] and not self:Item(itemID) then return end
         local info, bag, slot = TooltipSlot(tip, itemID)
         local ctx, category, look
@@ -853,6 +853,7 @@ end
 -- Settings
 ---------------------------------------------------------------------------
 S.DEFAULTS = {
+    sellJunk = true, keepGreyGear = false, skipJunkConfirm = false, sellClutter = true,
     summary = true, itemized = true, buyback = false, tooltip = true, professions = "all", levels = 20,
     cooking = true, parts = true, reagents = true, drinks = true, clams = false, gear = true, lighter = true, boundGreens = true,
     anyGreens = false, oldGear = true, food = true, potions = true, cloth = false, leather = true, herbs = true,
@@ -870,7 +871,9 @@ ns.Configure(S, S.DEFAULTS, function(m)
     local function toggle(key, name, order, desc, extra)
         return option("toggle", key, name, order, ns.With({ desc = desc }, extra))
     end
-    local function gearOff() return not profile().gear end
+    local function junkOff() return not profile().sellJunk end
+    local function clutterOff() return not profile().sellClutter end
+    local function gearOff() return clutterOff() or not profile().gear end
     local auction, auctionGain = ns.VendorSale.AuctionOptions(profile, 4)
     local function items(list, name, order, desc)
         return { type = "items", name = name, order = order, desc = desc,
@@ -880,38 +883,49 @@ ns.Configure(S, S.DEFAULTS, function(m)
     end
     return { name = m.info.name, type = "group", args = {
         general = { type = "group", name = "General", order = 1, args = {
+            junk = ns.Section("Grey Junk", 0, {
+                sellJunk = toggle("sellJunk", "Sell Grey Junk", 1,
+                    "Sells grey items whenever you visit a vendor. Quest items and equipment sets stay. Hold Shift to skip."),
+                keepGreyGear = toggle("keepGreyGear", "Keep Grey Gear", 2,
+                    "Keeps grey weapons and armor instead of selling them.", { disabled = junkOff }),
+                skipJunkConfirm = toggle("skipJunkConfirm", "Skip Confirm Prompt", 3,
+                    "The vendor's own Sell All Junk button sells right away without asking, unless it would sell a grey item you keep.",
+                    { disabled = junkOff }),
+            }),
             leveling = ns.Section("Leveling Clutter", 1, {
+                sellClutter = toggle("sellClutter", "Sell Leveling Clutter", 0,
+                    "Also sells monster parts, unusable gear, outleveled food/potions and chosen crafting materials."),
                 cooking = toggle("cooking", "Cooking Ingredients", 1,
-                    "Meat, eggs and raw fish. Cooks keep them, and anglers keep their fish."),
+                    "Meat, eggs and raw fish. Cooks keep them, and anglers keep their fish.", { disabled = clutterOff }),
                 parts = toggle("parts", "Monster Parts", 2,
-                    "Claws, fangs, venom sacs, feathers and odd scales. Kept if a profession of yours uses them."),
+                    "Claws, fangs, venom sacs, feathers and odd scales. Kept if a profession of yours uses them.", { disabled = clutterOff }),
                 reagents = toggle("reagents", "Other Class Reagents", 3,
-                    "Spell reagents your class doesn't use, such as Light Feathers on a Warrior."),
+                    "Spell reagents your class doesn't use, such as Light Feathers on a Warrior.", { disabled = clutterOff }),
                 drinks = toggle("drinks", "Drinks (No Mana)", 4,
                     "Water, milk and juice on a Warrior or Rogue. Drinks that give a buff, or that a profession of yours "
-                        .. "uses, stay."),
+                        .. "uses, stay.", { disabled = clutterOff }),
                 clams = toggle("clams", "Unopened Clams", 5,
-                    "Opening a clam gives meat and about a 1 in 20 chance at a pearl, so it's worth leaving this off."),
+                    "Opening a clam gives meat and about a 1 in 20 chance at a pearl, so it's worth leaving this off.", { disabled = clutterOff }),
                 professions = option("select", "professions", "Keep Materials", 6, {
-                    values = S.KEEP_CHOICES, sorting = S.KEEP_ORDER,
+                    values = S.KEEP_CHOICES, sorting = S.KEEP_ORDER, disabled = clutterOff,
                     desc = "Keeps materials your professions use, such as cloth for Tailoring or First Aid. Crafting and "
                         .. "gathering only leaves out Cooking, First Aid and Fishing." }),
             }),
             guides = ns.Section("RestedXP Guides", 2, {
                 rxp = toggle("rxp", "Keep Guide Items", 1,
                     "Keeps items RestedXP's guides will hand in for a quest later. Needs RestedXP Guides.",
-                    { disabled = function() return not RestedXP() end }),
+                    { disabled = function() return clutterOff() or not RestedXP() end }),
                 rxpDone = toggle("rxpDone", "Sell After Step Done", 2,
                     "Sells guide items once their quest is turned in or you've moved past that part of the guide. The guide "
                         .. "you're on always keeps its items.",
-                    { disabled = function() return not (RestedXP() and profile().rxp) end }),
+                    { disabled = function() return clutterOff() or not (RestedXP() and profile().rxp) end }),
             }),
             gear = ns.Section("Gear", 3, {
                 gear = toggle("gear", "Unusable Gear", 1,
                     "Grey and white gear your class can never use, such as plate on a Mage. Warriors and Paladins keep "
-                        .. "plate before level 40, and Hunters and Shamans keep mail."),
+                        .. "plate before level 40, and Hunters and Shamans keep mail.", { disabled = clutterOff }),
                 lighter = toggle("lighter", "Unused Cloth", 2,
-                    "Grey and white cloth armor on a Warrior, Rogue or Hunter. Cloaks, shirts and tabards are kept."),
+                    "Grey and white cloth armor on a Warrior, Rogue or Hunter. Cloaks, shirts and tabards are kept.", { disabled = clutterOff }),
                 boundGreens = toggle("boundGreens", "Soulbound Greens", 3,
                     "Also sell unusable green gear once it's soulbound and can't be traded anymore. Enchanters keep it to disenchant.",
                     { disabled = gearOff }),
@@ -919,21 +933,21 @@ ns.Configure(S, S.DEFAULTS, function(m)
                     "Also sell unusable green gear that isn't bound and could still go to the auction house or an alt.",
                     { disabled = gearOff }),
                 looks = option("select", "looks", "Keep Uncollected", 5, {
-                    values = S.LOOK_CHOICES, sorting = S.LOOK_ORDER, hidden = not ns.Appearances:Available(),
+                    values = S.LOOK_CHOICES, sorting = S.LOOK_ORDER, hidden = not ns.Appearances:Available(), disabled = clutterOff,
                     desc = "Keeps gear whose look you haven't collected yet, such as green gear you haven't worn. For "
                         .. "any character also keeps looks only another of your characters can learn, such as plate on "
-                        .. "a Mage. Appearance Collector marks them. Sell Junk's greys still sell." }),
+                        .. "a Mage. Appearance Collector marks them. Grey junk still sells." }),
             }),
             outleveled = ns.Section("Outleveled", 4, {
                 oldGear = toggle("oldGear", "White Gear", 1,
-                    "Fishing poles stay."),
+                    "Fishing poles stay.", { disabled = clutterOff }),
                 food = toggle("food", "Food & Drink", 2,
-                    "Food that gives a buff stays."),
+                    "Food that gives a buff stays.", { disabled = clutterOff }),
                 potions = toggle("potions", "Potions & Scrolls", 3,
                     "Healing, mana and rejuvenation potions, stat scrolls and early stat elixirs. Utility potions, other "
-                        .. "elixirs and flasks stay."),
+                        .. "elixirs and flasks stay.", { disabled = clutterOff }),
                 levels = option("range", "levels", "Levels Below", 4, { min = 10, max = 40, step = 1,
-                    disabled = function() local p = profile(); return not (p.oldGear or p.food or p.potions) end,
+                    disabled = function() local p = profile(); return clutterOff() or not (p.oldGear or p.food or p.potions) end,
                     desc = "How far below your level an item's requirement must be to count as outleveled. At 20, the "
                         .. "best vendor food and potions are never sold at 60." }),
             }),
@@ -942,23 +956,22 @@ ns.Configure(S, S.DEFAULTS, function(m)
                     .. "pearls, enchanting and raid materials are never sold. On Forever, a Waylaid Crate in your bags "
                     .. "keeps the materials it takes." },
                 cloth = toggle("cloth", "Cloth", 1, "Linen through runecloth, and their bolts. Off by default, since "
-                    .. "cloth often sells better at the auction house."),
+                    .. "cloth often sells better at the auction house.", { disabled = clutterOff }),
                 leather = toggle("leather", "Leather & Hides", 2,
-                    "Leather, hides, scales, and scraps. Skinners and leatherworkers keep them."),
+                    "Leather, hides, scales, and scraps. Skinners and leatherworkers keep them.", { disabled = clutterOff }),
                 herbs = toggle("herbs", "Herbs", 3, "Common herbs. Herbalists and alchemists keep them (on Forever, cooks "
-                    .. "and First Aid too)."),
-                metal = toggle("metal", "Ore, Bars & Stone", 4, "Miners, blacksmiths and engineers keep them."),
-                devices = toggle("devices", "Engineering Parts", 5, "Bolts, tubes, casings and the like. Engineers keep them."),
+                    .. "and First Aid too).", { disabled = clutterOff }),
+                metal = toggle("metal", "Ore, Bars & Stone", 4, "Miners, blacksmiths and engineers keep them.", { disabled = clutterOff }),
+                devices = toggle("devices", "Engineering Parts", 5, "Bolts, tubes, casings and the like. Engineers keep them.", { disabled = clutterOff }),
                 recipes = toggle("recipes", "Unusable Recipes", 6,
-                    "White and green recipes for professions you don't have. Off by default, since green ones often sell well at the auction house."),
+                    "White and green recipes for professions you don't have. Off by default, since green ones often sell well at the auction house.", { disabled = clutterOff }),
             }),
             selling = ns.Section("Selling", 6, {
                 summary = toggle("summary", "Chat Summary", 1, "Prints how many items were sold and for how much."),
                 itemized = toggle("itemized", "List Sold Items", 2,
                     "Prints each item sold, so you can buy back mistakes."),
                 buyback = toggle("buyback", "Buyback Limit (12)", 3,
-                    "Keeps each visit within the Buyback tab's 12 slots, so every sale can be undone. The rest sells "
-                        .. "next time. Sell Junk's greys don't count."),
+                    "Keeps each visit's clutter within the Buyback tab's 12 slots, so every sale can be undone. Grey junk doesn't count."),
                 auction = auction,
                 auctionGain = auctionGain,
                 tooltip = toggle("tooltip", "Item Tooltips", 6, "Item tooltips say when an item will be sold at your next vendor visit."),
@@ -969,7 +982,7 @@ ns.Configure(S, S.DEFAULTS, function(m)
         } },
         lists = { type = "group", name = "Your Lists", order = 2, args = {
             lists = ns.Section("Never / Always Sell", 1, {
-                help = { type = "description", order = 1, name = "Never sell items are always kept, by Sell Junk too. "
+                help = { type = "description", order = 1, name = "Never sell items are always kept, for grey junk too. "
                     .. "Always sell items go at every vendor visit unless a quest needs them, they're in an equipment set "
                     .. "or on your Restock list. Drop an item on a list to add it, or right-click it to remove it. "
                     .. "/hst keep and /hst sell work too." },
@@ -1033,5 +1046,104 @@ function S.info.preview(frame)
     end, finish + 1)
 end
 
+---------------------------------------------------------------------------
+-- Grey Junk sub-seller: registered BEFORE SellClutter so greys sell first and clutter stays in the Buyback tab.
+---------------------------------------------------------------------------
+local IsEquippable = C_Item.IsEquippableItem
+local Junk = { host = S, KEPT = "Kept %d junk %s worth %s at auction: %s" }
+S.Junk = Junk
+function Junk:IsEnabled() return S:IsEnabled() and S.db.profile.sellJunk end
+function Junk:PrepareSale()
+    self.db = S.db
+    self.freshFacts, self.saleWaiting = true, nil
+    return true
+end
+function Junk:SalePrice(info)
+    local itemID = info.itemID
+    if info.quality ~= 0 or S.db.profile.keepGreyGear and IsEquippable(itemID) then return nil end
+    local name, _, _, _, _, _, _, _, _, _, price = ItemInfo(itemID)
+    if not name or (price or 0) <= 0 then return nil end
+    self.db = S.db
+    if not info.isBound and ns.VendorSale:WorthMoreAtAuction(self, itemID, info.stackCount or 1, price) then return nil end
+    local ctx
+    if self.freshFacts and not S.db.profile.sellClutter then
+        ctx = select(2, S:PrepareSale())
+    else
+        ctx = S:Context()
+    end
+    self.freshFacts = nil
+    if not ctx.complete then
+        self.saleWaiting = true
+        return nil
+    end
+    if ctx.hidden then
+        ns.VendorSale:TellOnce(ns.VendorSale.HIDDEN)
+        return nil
+    end
+    if ctx.sets[itemID] or S:QuestNeeds(itemID, name, ctx) then return nil end
+    return price
+end
+function Junk:Sold(sold)
+    if not S.db.profile.summary then return end
+    local total = 0
+    for _, sale in ipairs(sold) do total = total + sale.total end
+    HST:Print(string.format("Sold %d junk %s for %s.", #sold, #sold == 1 and "item" or "items", Money(total)))
+end
+
+local function IsJunkConfirmation(dialog)
+    local data = dialog.which == "GENERIC_CONFIRMATION" and dialog.data
+    return type(data) == "table" and (data.callback == MerchantFrame_OnSellAllJunkButtonConfirmed
+        or (SELL_ALL_JUNK_ITEMS_POPUP ~= nil and data.text == SELL_ALL_JUNK_ITEMS_POPUP))
+end
+local function KeepsJunk()
+    local Sale = ns.VendorSale
+    for bag = 0, Sale.LastBag() do
+        if not Sale.Excluded(bag) then
+            for slot = 1, C_Container.GetContainerNumSlots(bag) do
+                local info = C_Container.GetContainerItemInfo(bag, slot)
+                if info and info.quality == 0 and not info.hasNoValue and not Sale:Price(Junk, info, bag, slot) then return true end
+            end
+        end
+    end
+    return false
+end
+
+ns.VendorSale:AddSeller(Junk)
 ns.VendorSale:Listen(S)
-function S:OnListen() self:InvalidateProtection(); HookTooltips() end
+function S:OnListen()
+    self:InvalidateProtection()
+    HookTooltips()
+    if self.sellAllHooked or not (MerchantFrame_OnSellAllJunkButtonClicked and StaticPopup_ForEachShownDialog
+        and C_MerchantFrame and C_MerchantFrame.SellAllJunkItems) then return end
+    self.sellAllHooked = true
+    hooksecurefunc("MerchantFrame_OnSellAllJunkButtonClicked", function()
+        if not (S:IsEnabled() and S.db.profile.sellJunk and S.db.profile.skipJunkConfirm) then return end
+        local shown
+        StaticPopup_ForEachShownDialog(function(dialog) if IsJunkConfirmation(dialog) then shown = dialog end end)
+        if not shown or KeepsJunk() then return end
+        StaticPopup_Hide("GENERIC_CONFIRMATION", shown.data)
+        C_MerchantFrame.SellAllJunkItems()
+    end)
+end
+
+-- Sell Junk Automatically, folded in.
+ns.Retire("SellJunk", {
+    into = "SellClutter", enabledByDefault = false,
+    defaults = { summary = true, keepGear = false, skipConfirm = false, auction = false, auctionGain = 10 },
+    adopt = function(read, write, wasOn, _, hostWasOn)
+        if wasOn then
+            write.sellJunk = true
+            if read("keepGear") then write.keepGreyGear = true end
+            if read("skipConfirm") then write.skipJunkConfirm = true end
+            if not hostWasOn then
+                write.sellClutter = false
+                if not read("summary") then write.summary = false end
+                if read("auction") then write.auction = true end
+                local gain = read("auctionGain")
+                if gain ~= 10 then write.auctionGain = gain end
+            end
+        elseif hostWasOn then
+            write.sellJunk = false
+        end
+    end,
+})

@@ -1,17 +1,16 @@
--- Bar Snapshot: save and restore action bars, keybinds, and character macros per class/spec/alt, with compact
--- export/import strings for sharing across accounts or clients.
--- Zero runtime cost: does nothing until you open /hst bars or run a command.
+-- UI & Bar Snapshots: save and restore action bars, keybinds, and character macros per class/spec/alt, with compact
+-- export/import strings for sharing across accounts or clients, plus automatic Edit Mode layout backups.
 -- SPDX-License-Identifier: MPL-2.0
 local ADDON, ns = ...
 local HST = ns.HST
 local W = ns.Widgets
 
 local M = HST:NewFeature("BarSnapshot", {
-    name = "Bar Snapshot", category = "interface", order = 10, command = "bars", enabledByDefault = false,
-    summary = "Saves your action bars, keybinds and macros to load on any character.",
-    examples = { "restoreBars", "restoreBinds", "restoreMacros", "clearEmpty" },
-    description = "Saves your action bars, keybinds and character macros as named profiles. Load one on another spec "
-        .. "or character, or copy it as text to share.",
+    name = "UI & Bar Snapshots", category = "interface", order = 10, command = "bars", enabledByDefault = false,
+    summary = "Saves action bars, keybinds, macros and Edit Mode layouts.",
+    examples = { "restoreBars", "restoreBinds", "restoreMacros", "backupAtLogin" },
+    description = "Saves your action bars, keybinds and character macros as named profiles to load on any spec or "
+        .. "character or share as text, and backs up your Edit Mode layouts to restore after a crash or gamepad switch.",
 })
 ns.BarSnapshot = M
 
@@ -20,15 +19,67 @@ local MAX_SLOTS = 120
 local MAX_ACCOUNT_MACROS = 120
 local MAX_CHAR_MACROS = 18
 
+local function OwnLayouts(info)
+    return type(info) == "table" and type(info.layouts) == "table" and #info.layouts or 0
+end
+
+local function GetEditModeBackup(m)
+    local backup = m.db.char.editModeBackup
+    if not backup then
+        -- Carry over any Edit Mode backup saved earlier by Game Settings.
+        local gs = ns.GameSettings
+        local old = gs and gs.db and gs.db.char and gs.db.char.backup
+        if old and old.layouts then
+            m.db.char.editModeBackup = old
+            gs.db.char.backup = nil
+            backup = old
+        end
+    end
+    return backup
+end
+
+function M:BackupEditMode(quiet)
+    if not (C_EditMode and C_EditMode.GetLayouts) then
+        if not quiet then HST:Print("This client doesn't support Edit Mode layout backups.") end
+        return
+    end
+    local info = C_EditMode.GetLayouts()
+    local count = OwnLayouts(info)
+    if count == 0 then
+        if not quiet then HST:Print("You have no Edit Mode layouts of your own to back up; the last backup is kept.") end
+        return
+    end
+    self.db.char.editModeBackup = { at = time(), layouts = info }
+    if not quiet then HST:Print(format("Backed up %d Edit Mode %s.", count, count == 1 and "layout" or "layouts")) end
+end
+
+function M:RestoreEditMode()
+    local backup = GetEditModeBackup(self)
+    if not backup then return HST:Print("There's no Edit Mode backup to restore.") end
+    if InCombatLockdown() then return HST:Print("Can't restore during combat. Try again after the fight.") end
+    if not (C_EditMode and C_EditMode.SaveLayouts) then return HST:Print("This client doesn't support Edit Mode layout restore.") end
+    C_EditMode.SaveLayouts(backup.layouts)
+    ReloadUI()
+end
+
+function M:EditModeBackupText()
+    local backup = GetEditModeBackup(self)
+    if not backup then return "No backup yet on this character." end
+    local count = OwnLayouts(backup.layouts)
+    return format("Last backup: %s, %d %s.", date("%Y-%m-%d %H:%M", backup.at), count, count == 1 and "layout" or "layouts")
+end
+
 ns.Configure(M, {
     restoreBars = true,
     restoreBinds = true,
     restoreMacros = true,
     clearEmpty = false,
+    backupAtLogin = true,
 }, function(m)
-    local _, option = ns.OptionsFor(m)
+    local profile, option = ns.OptionsFor(m)
+    local function noEditMode() return not (C_EditMode and C_EditMode.GetLayouts) end
     return { name = m.info.name, type = "group", args = {
-        general = { type = "group", name = "General", order = 1, args = {
+        general = { type = "group", name = "Bars & Keybinds", order = 1, args = {
             restore = ns.Section("What to restore", 1, {
                 restoreBars = option("toggle", "restoreBars", "Restore Action Bars", 1),
                 restoreBinds = option("toggle", "restoreBinds", "Restore Keybinds", 2),
@@ -41,9 +92,26 @@ ns.Configure(M, {
                     func = function() m:ToggleWindow(true) end },
             }),
         } },
+        editMode = { type = "group", name = "Edit Mode Backup", order = 2, args = {
+            backup = ns.Section("Edit Mode backup", 1, {
+                help = { type = "description", order = 0, name = function() return "Saves your Edit Mode layouts on "
+                    .. "this character, to restore if the game loses them (after a crash, or switching between gamepad "
+                    .. "and keyboard). " .. m:EditModeBackupText() end },
+                backupAtLogin = ns.Option(profile, "toggle", "backupAtLogin", "Backup on Login", 1,
+                    { desc = "Backs up your Edit Mode layouts at every login, only while you have layouts of your own "
+                        .. "so losing them never replaces a good backup.", disabled = noEditMode }),
+                now = { type = "execute", name = "Back up now", order = 2, disabled = noEditMode,
+                    func = function() m:BackupEditMode() end },
+                restore = { type = "execute", name = "Restore", order = 3, confirm = true,
+                    confirmText = "Restore your Edit Mode layouts from the backup? Your interface reloads to load them.",
+                    disabled = function() return noEditMode() or not GetEditModeBackup(m) end,
+                    func = function() m:RestoreEditMode() end },
+            }),
+        } },
     } }
 end)
 M.defaults.global = { snapshots = {} }
+M.defaults.char = {}
 
 ---------------------------------------------------------------------------
 -- Settings preview
@@ -585,6 +653,12 @@ end
 
 HST.commands.bars = function(rest) M:OnCommand(rest) end
 
-function M:OnDisable()
+ns.Listen(M, { "PLAYER_ENTERING_WORLD" }, function(self, _, initial)
+    if initial and self.db.profile.backupAtLogin and C_EditMode and C_EditMode.GetLayouts then
+        C_Timer.After(5, function() if self:IsEnabled() and self.db.profile.backupAtLogin then self:BackupEditMode(true) end end)
+    end
+end)
+
+function M:OnUnlisten()
     if win then win:Hide() end
 end

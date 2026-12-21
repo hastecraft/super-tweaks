@@ -14,6 +14,7 @@ local G = HST:NewFeature("GearShift", {
     name = "Gear Shift", category = "gear", order = 2, enabledByDefault = false,
     summary = "Swap gear from a bar, rotate trinkets, and change gear when you mount.",
     examples = { "size", "menus" },
+    essentials = { "size", "spacing", "vertical", "menus", "queueMarks", "mouseover", "setButton" },
     description = "A bar of the gear slots you pick. Hover a slot to put on another item from your bags, or give it a "
         .. "queue that puts on the next ready item when yours goes on cooldown. Move it in Edit Mode.",
 })

@@ -1,16 +1,17 @@
--- Bag Tweaks: the combined bags where and as big as you want them, the free-slot count on the backpack button counting
--- only slots any item can go in, the game's Clean Up and fill directions set again at every login, and a Clean Up
--- button on the combined bags whenever the game's own isn't there.
+-- Bags: the combined bags where and as big as you want them, the free-slot count on the backpack button counting
+-- only slots any item can go in, the game's Clean Up and fill directions set again at every login, a Clean Up button
+-- on the combined bags whenever the game's own isn't there, and optional auto-equipping of larger bags as they arrive.
 -- SPDX-License-Identifier: MPL-2.0
 local ADDON, ns = ...
 local HST = ns.HST
 
 local B = HST:NewFeature("BagTweaks", {
-    name = "Bag Tweaks", category = "gear", order = 5, command = "bags", enabledByDefault = false,
-    summary = "Lets you move the combined bags and counts only usable free slots.",
-    examples = { "move", "scale", "freeSlots", "sortRight", "insertLeft" },
-    description = "Lets you drag and size the combined bags, counts only the slots any item fits in on the backpack "
-        .. "button, and adds a Clean Up button when the game's own is missing.",
+    name = "Bags", category = "gear", order = 4, command = "bags", enabledByDefault = false,
+    summary = "Move and size combined bags, count usable slots, and auto-equip bigger bags.",
+    examples = { "move", "scale", "freeSlots", "autoEquip", "sortRight" },
+    description = "Lets you drag and size the combined bags, counts only usable free slots on the backpack button, "
+        .. "adds a Clean Up button when missing, keeps your sort and fill directions, and optionally equips new bags "
+        .. "that replace your smallest one.",
 })
 ns.BagTweaks = B
 
@@ -20,12 +21,14 @@ local DIRECTION_ORDER = { "GAME", "ON", "OFF" }
 
 ns.Configure(B, {
     move = true, x = false, y = false, scale = 1, freeSlots = true, sortButton = true, sortRight = "GAME", insertLeft = "GAME",
+    autoEquip = false, autoEquipBoe = false, autoEquipAnnounce = true,
 }, function(m)
     local function apply() m:Apply() end
     local _, option = ns.OptionsFor(m, apply)
-    -- Classic Era has no combined bags, Clean Up or fill directions: only the free-slot count applies there.
+    -- Classic Era has no combined bags, Clean Up or fill directions: only the free-slot count and auto-equip apply there.
     local function noCombined() return not ContainerFrameCombinedBags end
     local function noSort() return not C_Container.SetSortBagsRightToLeft end
+    local function noAutoEquip() return not m.db.profile.autoEquip end
     return { name = m.info.name, type = "group", args = {
         general = { type = "group", name = "General", order = 1, args = {
             window = ns.Section("Combined Bags", 1, {
@@ -46,7 +49,17 @@ ns.Configure(B, {
                     { desc = "The number on the backpack button leaves out quivers, ammo pouches, soul bags and "
                         .. "profession bags; pointing at it lists their free slots." }),
             }),
-            order = ns.Section("Sort & Fill Order", 3, {
+            autoEquip = ns.Section("Auto-Equip Bags", 3, {
+                autoEquip = option("toggle", "autoEquip", "Auto-Equip Bigger Bags", 1,
+                    { desc = "Puts new bags in an empty bag slot, or swaps out your smallest bag if the new one has "
+                        .. "more slots and moves its contents over." }),
+                autoEquipBoe = option("toggle", "autoEquipBoe", "Include BoE Bags", 2,
+                    { desc = "Also equips bind-on-equip bags that aren't bound yet, after the game asks you to confirm.",
+                      disabled = noAutoEquip }),
+                autoEquipAnnounce = option("toggle", "autoEquipAnnounce", "Chat Summary", 3,
+                    { desc = "Print in chat when a new bag is equipped.", disabled = noAutoEquip }),
+            }),
+            order = ns.Section("Sort & Fill Order", 4, {
                 help = { type = "description", order = 0, name = "WoW Forever's options don't have these. They're set "
                     .. "again every time you log in." },
                 sortRight = option("select", "sortRight", "Sort right to left", 1, { values = DIRECTIONS,
@@ -251,6 +264,224 @@ local function RecountBackpack()
 end
 
 ---------------------------------------------------------------------------
+-- Auto-Equip Bags: puts new plain bags in an empty bag slot, or swaps out your smallest bag if the new one has more
+-- slots. Listens to BAG_UPDATE_DELAYED only while autoEquip is turned on.
+---------------------------------------------------------------------------
+local CONTAINER = Enum and Enum.ItemClass and Enum.ItemClass.Container or 1
+local PLAIN_BAG = Enum and Enum.ItemContainerSubclass and Enum.ItemContainerSubclass.Bag or 0
+local BIND_ON_EQUIP = 2
+local function NumBagSlots() return NUM_BAG_SLOTS or 4 end
+local inventorySlots = {}
+local function InventorySlot(bag)
+    local slot = inventorySlots[bag]
+    if not slot then
+        slot = C_Container.ContainerIDToInventoryID(bag)
+        inventorySlots[bag] = slot
+    end
+    return slot
+end
+local function EquippedBag(bag) return GetInventoryItemID("player", InventorySlot(bag)) end
+local ItemInfo = C_Item.GetItemInfo
+local ItemInfoInstant = C_Item.GetItemInfoInstant
+
+B.plain, B.sizes = {}, {}
+function B:IsPlainBag(itemID)
+    local plain = self.plain[itemID]
+    if plain == nil then
+        local _, _, _, _, _, classID, subclassID = ItemInfoInstant(itemID)
+        plain = classID == CONTAINER and subclassID == PLAIN_BAG
+        self.plain[itemID] = plain
+    end
+    return plain
+end
+
+local function SlotsPattern()
+    local format = (CONTAINER_SLOTS or "%d Slot %s"):gsub("%%%d%$", "%%")
+    format = format:gsub("[%(%)%.%+%-%*%?%[%]%^%$]", "%%%0")
+    return "^" .. format:gsub("%%d", "(%%d+)"):gsub("%%s", ".-") .. "$"
+end
+local slotsPattern
+function B:BagSize(itemID)
+    local size = self.sizes[itemID]
+    if size then return size end
+    slotsPattern = slotsPattern or SlotsPattern()
+    for _, line in ipairs(ns.ItemTooltipLines(itemID) or {}) do
+        size = tonumber(line:match(slotsPattern))
+        if size then
+            self.sizes[itemID] = size
+            return size
+        end
+    end
+end
+
+local loose = {}
+function B:CountBags()
+    local all = self.spare or {}
+    wipe(all); wipe(loose)
+    for bag = 0, NumBagSlots() do
+        local slots = C_Container.GetContainerNumSlots(bag)
+        if bag > 0 then
+            local id = EquippedBag(bag)
+            if id and slots == 0 then return nil end
+            if id and self:IsPlainBag(id) then all[id] = (all[id] or 0) + 1 end
+        elseif slots == 0 then return nil
+        end
+        for slot = 1, slots do
+            local id = C_Container.GetContainerItemID(bag, slot)
+            if id and self:IsPlainBag(id) then
+                all[id] = (all[id] or 0) + 1
+                loose[id] = (loose[id] or 0) + 1
+            end
+        end
+    end
+    return all, loose
+end
+
+function B:BagAllowed(id, info)
+    if info.isBound then return true, false end
+    local name, _, _, _, _, _, _, _, _, _, _, _, _, bindType = ItemInfo(id)
+    if not name then return nil end
+    local binds = bindType == BIND_ON_EQUIP
+    return not binds or self.db.profile.autoEquipBoe, binds
+end
+
+function B:BestBag()
+    local best, possible = nil, {}
+    for bag = 0, NumBagSlots() do
+        for slot = 1, C_Container.GetContainerNumSlots(bag) do
+            local id = C_Container.GetContainerItemID(bag, slot)
+            if id and self.pending[id] then
+                local info = C_Container.GetContainerItemInfo(bag, slot)
+                local allowed, binds
+                if info and not info.isLocked then allowed, binds = self:BagAllowed(id, info) end
+                if allowed ~= false then possible[id] = true end
+                local size = allowed and (self:BagSize(id) or 0)
+                if size and (not best or size > best.size) then
+                    best = { bag = bag, slot = slot, id = id, size = size, binds = binds, link = info.hyperlink }
+                end
+            end
+        end
+    end
+    for id in pairs(self.pending) do
+        if not possible[id] then self.pending[id] = nil end
+    end
+    return best
+end
+
+function B:TargetBag(new)
+    local target, old, fewest
+    for bag = 1, NumBagSlots() do
+        local id = EquippedBag(bag)
+        if not id then return bag end
+        local slots = C_Container.GetContainerNumSlots(bag)
+        if self:IsPlainBag(id) and slots < new.size
+            and (not fewest or slots < fewest or (slots == fewest and target == new.bag)) then
+            target, old, fewest = bag, id, slots
+        end
+    end
+    return target, old, fewest
+end
+
+local function FreeBagSlot(except)
+    for bag = 0, NumBagSlots() do
+        if bag ~= except then
+            local free, family = C_Container.GetContainerNumFreeSlots(bag)
+            if (free or 0) > 0 and family == 0 then
+                for slot = 1, C_Container.GetContainerNumSlots(bag) do
+                    if not C_Container.GetContainerItemID(bag, slot) then return bag, slot end
+                end
+            end
+        end
+    end
+end
+
+B.REPORT_FOR = 30
+function B:ReportBag()
+    local done = self.done
+    if EquippedBag(done.bag) ~= done.id then
+        if GetTime() - done.at > self.REPORT_FOR then self.done = nil end
+        return
+    end
+    self.done = nil
+    if not self.db.profile.autoEquipAnnounce then return end
+    local size = C_Container.GetContainerNumSlots(done.bag)
+    if done.old then
+        HST:Print(string.format("Replaced %s (%d slots) with %s (%d slots).", done.old, done.oldSize, done.link, size))
+    else
+        HST:Print(string.format("Equipped %s (%d slots).", done.link, size))
+    end
+end
+
+function B:EquipBag()
+    if InCombatLockdown() then self.blocked = true; return self.events:RegisterEvent("PLAYER_REGEN_ENABLED") end
+    if GetCursorInfo() then self.blocked = true; return self.events:RegisterEvent("CURSOR_CHANGED") end
+    self.events:UnregisterEvent("CURSOR_CHANGED")
+    local new = self:BestBag()
+    if not new then return end
+    local target, old, oldSize = self:TargetBag(new)
+    if not target then self.pending[new.id] = nil; return end
+    if target == new.bag then
+        local bag, slot = FreeBagSlot(target)
+        if self.moved == new.id or not bag then self.pending[new.id] = nil; return end
+        self.moved = new.id
+        C_Container.PickupContainerItem(new.bag, new.slot)
+        C_Container.PickupContainerItem(bag, slot)
+        return
+    end
+    self.moved = nil
+    self.pending[new.id] = self.pending[new.id] > 1 and self.pending[new.id] - 1 or nil
+    C_Container.PickupContainerItem(new.bag, new.slot)
+    PutItemInBag(InventorySlot(target))
+    if not new.binds and GetCursorInfo() then ClearCursor() end
+    self.done = { at = GetTime(), bag = target, id = new.id, link = new.link,
+        old = old and (select(2, ItemInfo(old)) or "your old bag"), oldSize = oldSize }
+end
+
+function B:UpdateAutoBags()
+    local all, found = self:CountBags()
+    if not all then return end
+    local seen = self.seen
+    self.seen, self.spare = all, seen
+    if not seen then return end
+    local pending = self.pending
+    for id, count in pairs(all) do
+        local gained = count - (seen[id] or 0)
+        if gained > 0 then pending[id] = (pending[id] or 0) + gained end
+    end
+    for id, count in pairs(pending) do
+        if count > (found[id] or 0) then pending[id] = found[id] end
+    end
+    if self.done then self:ReportBag() end
+    if next(pending) then self:EquipBag()
+    elseif self.blocked then
+        self.blocked = nil
+        self.events:UnregisterEvent("CURSOR_CHANGED")
+        self.events:UnregisterEvent("PLAYER_REGEN_ENABLED")
+    end
+end
+
+function B:SyncAutoBags()
+    if not self.events then return end
+    local want = self:IsEnabled() and self.db.profile.autoEquip
+    if want then
+        if not self.autoEquipping then
+            self.autoEquipping = true
+            self.generation, self.cursorQueued = (self.generation or 0) + 1, nil
+            self.seen, self.spare, self.pending, self.done, self.moved, self.blocked = nil, nil, {}, nil, nil, nil
+            self.events:RegisterEvent("BAG_UPDATE_DELAYED")
+            self:UpdateAutoBags()
+        end
+    elseif self.autoEquipping then
+        self.autoEquipping = nil
+        self.generation, self.cursorQueued = (self.generation or 0) + 1, nil
+        self.pending = {}
+        self.events:UnregisterEvent("BAG_UPDATE_DELAYED")
+        self.events:UnregisterEvent("CURSOR_CHANGED")
+        self.events:UnregisterEvent("PLAYER_REGEN_ENABLED")
+    end
+end
+
+---------------------------------------------------------------------------
 -- Clean Up and new items, set at every login and whenever chosen.
 ---------------------------------------------------------------------------
 function B:SetDirections()
@@ -265,6 +496,7 @@ function B:Apply()
     self:HookBackpack()
     self:SetDirections()
     self:UpdateSortButton()
+    self:SyncAutoBags()
     -- Placed the game's way again first, so a reset position or scale takes effect at once.
     if UpdateContainerFrameAnchors and Combined() and Combined():IsShown() then UpdateContainerFrameAnchors() end
     if self.db.profile.freeSlots then self:UpdateFreeSlots() else RecountBackpack() end
@@ -272,12 +504,42 @@ end
 
 -- Only the first entering the world after login matters; later ones are loading screens.
 ns.Listen(B, { "PLAYER_ENTERING_WORLD" }, function(self, event, initial)
-    self.events:UnregisterEvent("PLAYER_ENTERING_WORLD")
-    if initial then self:SetDirections() end
+    if event == "PLAYER_ENTERING_WORLD" then
+        self.events:UnregisterEvent("PLAYER_ENTERING_WORLD")
+        if initial then self:SetDirections() end
+    elseif event == "CURSOR_CHANGED" then
+        if self.cursorQueued then return end
+        self.cursorQueued = true
+        local generation = self.generation
+        C_Timer.After(0, function()
+            if self.generation ~= generation or not (self:IsEnabled() and self.db.profile.autoEquip) then return end
+            self.cursorQueued = nil
+            self:UpdateAutoBags()
+        end)
+    elseif event == "PLAYER_REGEN_ENABLED" then
+        self.events:UnregisterEvent("PLAYER_REGEN_ENABLED")
+        if self.db.profile.autoEquip and self.pending and next(self.pending) then self:EquipBag() end
+    elseif event == "BAG_UPDATE_DELAYED" and self.db.profile.autoEquip then
+        self:UpdateAutoBags()
+    end
 end)
 function B:OnListen() self:Apply() end
 function B:OnUnlisten()
+    self:SyncAutoBags()
     self:UpdateSortButton()
     if UpdateContainerFrameAnchors and Combined() and Combined():IsShown() then UpdateContainerFrameAnchors() end
     RecountBackpack()
 end
+
+-- Auto-Equip Bags, folded in.
+ns.Retire("AutoBags", {
+    into = "BagTweaks", defaults = { boe = false, announce = true }, enabledByDefault = false,
+    adopt = function(read, write, wasOn, _, hostWasOn)
+        if wasOn then write.autoEquip = true end
+        if read("boe") then write.autoEquipBoe = true end
+        if not read("announce") then write.autoEquipAnnounce = false end
+        if wasOn and not hostWasOn then
+            write.move, write.freeSlots, write.sortButton = false, false, false
+        end
+    end,
+})

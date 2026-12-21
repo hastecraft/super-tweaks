@@ -17,88 +17,114 @@ local IsSecret = ns.IsSecret
 local Widgets = ns.Widgets
 local floor, max, min, abs = math.floor, math.max, math.min, math.abs
 
-local D = HST:NewFeature("DungeonTimer", {
-    name = "Dungeon Timer", category = "pvp", order = 1.5, enabledByDefault = false,
-    summary = "Times your dungeon runs, boss by boss, against your best.",
-    examples = { "showBar", "showDeaths", "showGold", "showVendor", "scale" },
-    description = "Shows a timer while you're in a dungeon or raid, with each boss's kill time against your best for "
-        .. "that boss, your deaths, and the gold and loot the run gave. Move it in Edit Mode.",
-})
+local I = ns.InstanceTracker
+local D = { info = { name = "Dungeon Timer" } }
 ns.DungeonTimer = D
+I.Timer = D
 
-D.defaults = { profile = {
+local OLD_DEFAULTS = {
     dungeons = true, raids = false, onlyGroup = false, hideQuests = false,
     showBar = true, showBosses = false, showDeaths = false, showGold = true, showVendor = true, showAuction = false,
     targetBosses = true, texture = ns.GLOBAL_TEXTURE, border = 1, borderColor = { 0, 0, 0, 1 },
     font = "Inter Semi Bold", outline = "OUTLINE",
     locked = true, scale = 1, width = 220, height = 0, align = "RIGHT", x = nil, y = nil,
-}, char = {}, global = { best = {} } }
+}
+local TIMER_DEFAULTS = { enabled = false }
+for k, v in pairs(OLD_DEFAULTS) do TIMER_DEFAULTS[k] = type(v) == "table" and { unpack(v) } or v end
+I.defaults.profile.timer = TIMER_DEFAULTS
 
-function D:OnInitialize()
-    self.db = HST.db:RegisterNamespace(self:GetName(), self.defaults)
-    ns.OnProfile(self, "Apply")
+-- Proxy D.db onto InstanceTracker's AceDB namespace so profile strings and saved data live in one place.
+D.db = setmetatable({}, {
+    __index = function(_, k)
+        if k == "profile" then return I.db.profile.timer
+        elseif k == "char" then return I.db.char
+        elseif k == "global" then return I.db.global end
+    end,
+})
+
+function D:GetName() return "InstanceTracker" end
+function D:IsEnabled() return I:IsEnabled() and I.db ~= nil and I.db.profile.timer.enabled == true end
+
+-- One-time carry-over of saved boss best times from the old standalone DungeonTimer namespace.
+function D:AdoptSaved()
+    local old = HST.db.sv and HST.db.sv.namespaces and HST.db.sv.namespaces.DungeonTimer
+    local oldBest = old and old.global and old.global.best
+    if type(oldBest) ~= "table" or next(I.db.global.best) ~= nil then return end
+    for map, data in pairs(oldBest) do
+        if type(data) == "table" then
+            local copy = {}
+            for k, v in pairs(data) do copy[k] = v end
+            I.db.global.best[map] = copy
+        end
+    end
 end
 
 local ALIGN_NAMES = { LEFT = "Left", CENTER = "Center", RIGHT = "Right" }
 local ALIGN_ORDER = { "LEFT", "CENTER", "RIGHT" }
 
-ns.LazyOptions(D, function(m)
-    local function apply() m:Apply() end
-    local profile, option = ns.OptionsFor(m, apply)
-    local function noBar() return not m.db.profile.showBar end
-    local function noBorder() return not m.db.profile.showBar or m.db.profile.border == 0 end
-    return { name = m.info.name, type = "group", args = {
-        general = { type = "group", name = "General", order = 1, args = {
-            where = ns.Section("Where", 1, {
-                dungeons = option("toggle", "dungeons", "Dungeons", 1),
-                raids = option("toggle", "raids", "Raids", 2),
-                onlyGroup = option("toggle", "onlyGroup", "Group Only", 3,
-                    { desc = "Only tracks runs while you are in a party or raid." }),
-            }),
-            timer = ns.Section("Timer", 2, {
-                showBosses = option("toggle", "showBosses", "Bosses killed", 2,
-                    { desc = "Shows while the timer doesn't know the instance's bosses." }),
-                showDeaths = option("toggle", "showDeaths", "Deaths", 3),
-                showGold = option("toggle", "showGold", "Gold looted", 4),
-                showVendor = option("toggle", "showVendor", "Loot Vendor Value", 5),
-                showAuction = option("toggle", "showAuction", "Loot Auction Value", 6,
-                    { desc = "Needs Super Auction House on.", disabled = ns.AuctionPricesOff }),
-                hideQuests = option("toggle", "hideQuests", "Hide Quest Tracker", 7,
-                    { desc = "Hides the quest tracker from when you enter until the final boss dies, so it doesn't "
-                        .. "cover the timer." }),
-                targetBosses = option("toggle", "targetBosses", "Click Boss to Target", 8,
-                    { desc = "Click a boss in the list to target it. The list can't change during combat, so a boss "
-                        .. "killed then moves after the fight." }),
-            }),
-            bar = ns.Section("Bar", 3, {
-                showBar = option("toggle", "showBar", "Progress bar", 1),
-                texture = ns.MediaOption(profile, "statusbar", "texture", "Texture", 2, { disabled = noBar }, apply),
-                border = option("range", "border", "Border", 3, { min = 0, max = 4, step = 1, disabled = noBar }),
-                borderColor = option("color", "borderColor", "Border color", 4, { disabled = noBorder }),
-            }),
-            text = ns.Section("Text", 4, {
-                font = ns.MediaOption(profile, "font", "font", "Font", 1, nil, apply),
-                outline = option("select", "outline", "Outline", 2,
-                    ns.With({ desc = ns.OutlineDesc() }, ns.OutlineChoices("Drop shadow"))),
-            }),
-            position = ns.Section("Position", 5, {
-                locked = option("toggle", "locked", "Lock position", 1,
-                    { desc = "While unlocked, the timer shows outside instances too and can be dragged." }),
-                scale = option("range", "scale", "Scale", 2, { min = 0.6, max = 2, step = 0.05 }),
-                width = option("range", "width", "Width", 3, { min = 140, max = 500, step = 1 }),
-                height = option("range", "height", "Height", 4, { min = 0, max = 800, step = 10,
-                    desc = "0: tall enough for every boss. When it's shorter, bosses already killed make room first." }),
-                align = option("select", "align", "Header Alignment", 5,
-                    { values = ALIGN_NAMES, sorting = ALIGN_ORDER, desc = "Alignment of the instance name and clock." }),
-                reset = ns.ResetPositionOption(6, function()
-                    local p = m.db.profile
-                    p.x, p.y = nil, nil
-                    apply()
-                end),
-            }),
-        } },
+function D:BuildOptionsGroup()
+    local function apply() D:SyncEnabled(); D:Apply() end
+    local function profile() return D.db.profile end
+    local function option(kind, key, name, order, extra)
+        return ns.Option(profile, kind, key, name, order, extra, apply)
+    end
+    local function off() return not D.db.profile.enabled end
+    local function noBar() return off() or not D.db.profile.showBar end
+    local function noBorder() return noBar() or D.db.profile.border == 0 end
+    return { type = "group", name = "Dungeon Timer", order = 2, args = {
+        enable = ns.Section("Live Boss Timer", 0, {
+            enabled = option("toggle", "enabled", "Show Dungeon Timer", 1,
+                { desc = "Shows a live timer HUD inside dungeons and raids comparing each boss kill time against your best." }),
+        }),
+        where = ns.Section("Where", 1, {
+            dungeons = option("toggle", "dungeons", "Dungeons", 1, { disabled = off }),
+            raids = option("toggle", "raids", "Raids", 2, { disabled = off }),
+            onlyGroup = option("toggle", "onlyGroup", "Group Only", 3,
+                { desc = "Only tracks runs while you are in a party or raid.", disabled = off }),
+        }),
+        timer = ns.Section("Timer", 2, {
+            showBosses = option("toggle", "showBosses", "Bosses killed", 2,
+                { desc = "Shows while the timer doesn't know the instance's bosses.", disabled = off }),
+            showDeaths = option("toggle", "showDeaths", "Deaths", 3, { disabled = off }),
+            showGold = option("toggle", "showGold", "Gold looted", 4, { disabled = off }),
+            showVendor = option("toggle", "showVendor", "Loot Vendor Value", 5, { disabled = off }),
+            showAuction = option("toggle", "showAuction", "Loot Auction Value", 6,
+                { desc = "Needs Super Auction House on.", disabled = function() return off() or ns.AuctionPricesOff() end }),
+            hideQuests = option("toggle", "hideQuests", "Hide Quest Tracker", 7,
+                { desc = "Hides the quest tracker from when you enter until the final boss dies, so it doesn't "
+                    .. "cover the timer.", disabled = off }),
+            targetBosses = option("toggle", "targetBosses", "Click Boss to Target", 8,
+                { desc = "Click a boss in the list to target it. The list can't change during combat, so a boss "
+                    .. "killed then moves after the fight.", disabled = off }),
+        }),
+        bar = ns.Section("Bar", 3, {
+            showBar = option("toggle", "showBar", "Progress bar", 1, { disabled = off }),
+            texture = ns.MediaOption(profile, "statusbar", "texture", "Texture", 2, { disabled = noBar }, apply),
+            border = option("range", "border", "Border", 3, { min = 0, max = 4, step = 1, disabled = noBar }),
+            borderColor = option("color", "borderColor", "Border color", 4, { disabled = noBorder }),
+        }),
+        text = ns.Section("Text", 4, {
+            font = ns.MediaOption(profile, "font", "font", "Font", 1, { disabled = off }, apply),
+            outline = option("select", "outline", "Outline", 2,
+                ns.With({ desc = ns.OutlineDesc(), disabled = off }, ns.OutlineChoices("Drop shadow"))),
+        }),
+        position = ns.Section("Position", 5, {
+            locked = option("toggle", "locked", "Lock position", 1,
+                { desc = "While unlocked, the timer shows outside instances too and can be dragged.", disabled = off }),
+            scale = option("range", "scale", "Scale", 2, { min = 0.6, max = 2, step = 0.05, disabled = off }),
+            width = option("range", "width", "Width", 3, { min = 140, max = 500, step = 1, disabled = off }),
+            height = option("range", "height", "Height", 4, { min = 0, max = 800, step = 10, disabled = off,
+                desc = "0: tall enough for every boss. When it's shorter, bosses already killed make room first." }),
+            align = option("select", "align", "Header Alignment", 5,
+                { values = ALIGN_NAMES, sorting = ALIGN_ORDER, desc = "Alignment of the instance name and clock.", disabled = off }),
+            reset = ns.ResetPositionOption(6, function()
+                local p = D.db.profile
+                p.x, p.y = nil, nil
+                apply()
+            end, nil, { disabled = off }),
+        }),
     } }
-end)
+end
 
 ---------------------------------------------------------------------------
 -- Saved data
@@ -1216,7 +1242,8 @@ function D:Loot(message)
     self.dirty = true
 end
 
-ns.Listen(D, { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA" }, function(self, event, a, b, _, _, success)
+local function OnTimerEvent(_, event, a, b, _, _, success)
+    local self = D
     if event == "PLAYER_ENTERING_WORLD" then
         self.reloading = b and true or false
         self:CheckZone()
@@ -1264,7 +1291,25 @@ ns.Listen(D, { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA" }, function(self
         run.deaths = run.deaths + 1
         self.dirty = true
     end
-end)
+end
+
+function D:SyncEnabled()
+    local want = self:IsEnabled()
+    if want == (self.active == true) then return end
+    self.active = want
+    if want then
+        if not self.events then
+            self.events = CreateFrame("Frame")
+            self.events:SetScript("OnEvent", OnTimerEvent)
+        end
+        pcall(self.events.RegisterEvent, self.events, "PLAYER_ENTERING_WORLD")
+        pcall(self.events.RegisterEvent, self.events, "ZONE_CHANGED_NEW_AREA")
+        self:OnListen()
+    else
+        if self.events then self.events:UnregisterAllEvents() end
+        self:OnUnlisten()
+    end
+end
 
 function D:OnListen()
     if not self.onTick then
@@ -1285,13 +1330,13 @@ end
 function D:OnUnlisten()
     self:Leave(true)
     self:Update()
-    self:UpdateEditMode(false)
+    if self.UpdateEditMode then self:UpdateEditMode(false) end
 end
 
 -- Settings changed, or the profile did.
 function D:Apply()
-    Style(self.db.profile)
     if not self:IsEnabled() then return end
+    Style(self.db.profile)
     if self.live then self:RegisterRun() end
     -- Dungeons, Raids and "Only in a group" may start or end a run, or stop waiting for a group.
     if HST.worldEntry then self:CheckZone() end
@@ -1335,19 +1380,16 @@ end
 
 function D:ApplyEditMode() self:Update() end
 
----------------------------------------------------------------------------
--- Settings preview: a run of the Deadmines three bosses in, its clock running.
----------------------------------------------------------------------------
-function D.info.preview(frame)
-    local W = ns.Widgets
-    local v = frame.hstDungeonTimer
-    if not v then
-        v = NewPanel(frame)
-        frame.hstDungeonTimer = v
-        v:SetPoint("CENTER")
-    end
-    local height = Paint(v, D.db.profile, SAMPLE_NAME, SampleList(), SAMPLE_RUN, SAMPLE_BEST.total, false, SAMPLE_SECONDS,
-        3, #SAMPLE_LIST)
-    v:SetScale(min(1, (W.PREVIEW_HEIGHT - 8) / height, (W.PREVIEW_WIDTH - 8) / v.width))
-    W.Loop(frame, 60, function(t) PaintClock(v, SAMPLE_SECONDS + floor(t), false) end, 0)
-end
+-- Dungeon Timer, folded into Instance Tracker.
+ns.Retire("DungeonTimer", {
+    into = "InstanceTracker", defaults = OLD_DEFAULTS, enabledByDefault = false,
+    adopt = function(read, write, wasOn)
+        local t = write.timer or {}
+        if wasOn then t.enabled = true end
+        for k, def in pairs(OLD_DEFAULTS) do
+            local v = read(k)
+            if v ~= def then t[k] = type(v) == "table" and { unpack(v) } or v end
+        end
+        if next(t) ~= nil then write.timer = t end
+    end,
+})

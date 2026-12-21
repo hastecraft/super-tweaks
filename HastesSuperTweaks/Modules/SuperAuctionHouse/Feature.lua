@@ -12,6 +12,7 @@ local S = HST:NewFeature("SuperAuctionHouse", {
     name = "Super Auction House", category = "loot", order = 8, command = "ah", enabledByDefault = false,
     summary = "Replaces the auction house window and puts prices on item tooltips.",
     examples = { "openOn", "tipAuction", "undercutPercent", "autoScan" },
+    essentials = { "openOn", "autoScan", "scanMode", "tipAuction", "tipVendor", "tipMean", "record", "compact" },
     description = "Opens its own window at the auction house for buying, selling, sniping and crafting, with shopping "
         .. "lists and rules for groups of items. Scan the auction house to put prices on item tooltips anywhere "
         .. "in the game.",

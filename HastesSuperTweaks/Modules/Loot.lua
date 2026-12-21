@@ -1,5 +1,5 @@
--- Fast Loot and Loot Window: take all the loot at once, and a compact loot window in this addon's
--- style that lists what you picked up while auto looting. The Loot Window tweak also moves the group loot rolls.
+-- Loot: Fast Loot (take all loot at once), a compact loot window in this addon's style that lists what you picked up
+-- while auto looting, and movable group loot rolls.
 -- SPDX-License-Identifier: MPL-2.0
 local ADDON, ns = ...
 local HST = ns.HST
@@ -8,7 +8,7 @@ local Configure, Money = ns.Configure, ns.Money
 local Widgets = ns.Widgets
 local GetCount = C_Item.GetItemCount
 
--- When the auto loot toggle key was last released, watched while a loot module is on.
+-- When the auto loot toggle key was last released, watched while a loot handler is on.
 local lastToggleRelease = -math.huge
 local modifiers, watchers = CreateFrame("Frame"), {}
 modifiers:SetScript("OnEvent", function(_, _, key, down)
@@ -16,8 +16,8 @@ modifiers:SetScript("OnEvent", function(_, _, key, down)
     local toggle = GetModifiedClick and GetModifiedClick("AUTOLOOTTOGGLE") or "SHIFT"
     if toggle ~= "NONE" and key:find(toggle, 1, true) then lastToggleRelease = GetTime() end
 end)
-local function WatchModifiers(module, on)
-    watchers[module] = on or nil
+local function WatchModifiers(owner, on)
+    watchers[owner] = on or nil
     if next(watchers) then modifiers:RegisterEvent("MODIFIER_STATE_CHANGED") else modifiers:UnregisterAllEvents() end
 end
 
@@ -42,92 +42,7 @@ local function MasterLooter()
     return not ns.IsSecret(slot) and slot ~= nil and slot == raidID
 end
 
----------------------------------------------------------------------------
--- Fast Loot
----------------------------------------------------------------------------
-local F = HST:NewFeature("FastLoot", {
-    name = "Fast Loot", category = "loot", order = 3, enabledByDefault = false,
-    summary = "Takes all the loot at once when you auto loot.", examples = { "autoLoot", { "speed", "Looting speed" }, { "soloBind", "Take BoP items when solo" } },
-    description = "Takes all the loot at once whenever the game auto loots. "
-        .. "Hold the auto loot key (Shift by default) to look first.",
-})
-ns.FastLoot = F
-Configure(F, { soloBind = false, rollBind = false, speed = "MODERATE" }, function(m)
-    return ns.OnePage(m.info.name, "settings", "Settings", {
-        autoLoot = { type = "toggle", name = "Auto Loot", order = 1,
-            desc = "The game's own setting. Fast Loot works while it's on, or while you hold the auto loot key.",
-            get = function() return GetCVarBool("autoLootDefault") end,
-            set = function(_, value) SetCVar("autoLootDefault", value and "1" or "0") end },
-        speed = ns.Option(function() return m.db.profile end, "select", "speed", "Speed", 2, {
-            values = { MODERATE = "Moderate", MAXIMUM = "Maximum" }, sorting = { "MODERATE", "MAXIMUM" },
-            desc = "Moderate waits a frame so addons that track gathering see the loot first. Maximum is instant, but "
-                .. "those addons can miss it." }),
-        soloBind = ns.Option(function() return m.db.profile end, "toggle", "soloBind", "Auto-Take Solo BoP", 3,
-            { desc = "Skips the bind-on-pickup confirmation while you're not in a group." }),
-        rollBind = ns.Option(function() return m.db.profile end, "toggle", "rollBind", "Skip Roll BoP Prompt", 4,
-            { desc = "Skips the bind-on-pickup confirmation dialog when rolling on loot." }),
-    })
-end)
-
--- The auto loot key's name, or nil when none is set.
-local KEY_NAMES = { SHIFT = "Shift", CTRL = "Ctrl", ALT = "Alt" }
-local function AutoLootKey()
-    return KEY_NAMES[GetModifiedClick and GetModifiedClick("AUTOLOOTTOGGLE") or "SHIFT"]
-end
-
--- Settings preview: a corpse's loot all taken at once, listed as the Loot Window would list it, and under it a line
--- when Auto Loot is off.
-local FAST_MONEY = { amount = 152 }
-function F.info.preview(frame)
-    local L, W = ns.LootWindow, ns.Widgets
-    local f, caption = frame.hstWindow, frame.hstCaption
-    if not f then
-        f = L:BuildWindow(frame)
-        frame.hstWindow = f
-        caption = W.Caption(frame, "")
-        frame.hstCaption = caption
-    end
-    local look = L:Look({ hotkey = "" })
-    local list = L:SampleNotices(look)
-    local money = look.money and FAST_MONEY or nil
-    local empty = #list == 0 and not money
-    local text = empty and "Nothing at the Loot Window's lowest quality" or nil
-    if not GetCVarBool("autoLootDefault") then
-        local key = AutoLootKey()
-        local off = key and "Auto Loot is off: hold " .. key .. " as you loot" or "Auto Loot is off, with no auto loot key"
-        text = text and text .. "\n" .. off or off
-    end
-    caption:SetText(text or "")
-    caption:SetShown(text ~= nil)
-    f:SetShown(not empty)
-    if empty then
-        frame:SetScript("OnUpdate", nil)
-        return W.Column(frame, { caption })
-    end
-    L:Layout(f, list, false, look, money)
-    -- Most of its size, smaller to fit above the caption.
-    local room = W.PREVIEW_HEIGHT - (text and caption:GetStringHeight() + 6 or 0) - 8
-    f:SetScale(math.min(0.8, room / f:GetHeight(), (W.PREVIEW_WIDTH - 8) / f:GetWidth()))
-    L:FitLines(f)
-    L:SnapEdges(f, look)
-    W.Column(frame, text and { f, 6, caption } or { f })
-    -- The list opens and every item lands in it at once, a beat apart (newest at the edge it grows toward), the money
-    -- last.
-    local count, up = #list, look.growUp
-    W.Loop(frame, 4, function(t)
-        f:SetAlpha(W.Window(t, 0.1, 3.8, 0.2))
-        for i = 1, count do
-            local at = 0.3 + (up and count + 1 - i or i) * 0.1
-            f.rows[i]:SetAlpha(W.Ease(t, at, at + 0.15))
-        end
-        local at = 0.3 + (count + 1) * 0.1
-        f.footer:SetAlpha(W.Ease(t, at, at + 0.15))
-    end)
-end
-
--- Errors that mean loot can't be taken now, by the game's message ID: bags (or a bag) full, a unique item you
--- already carry, an item still being rolled for, loot that can't be taken yet or is gone. Other errors (a spell
--- out of range, say) have nothing to do with looting. Returns the error's ID, or false.
+-- Errors that mean loot can't be taken now, by the game's message ID.
 local LOOT_ERRORS = { ERR_INV_FULL = true, ERR_BAG_FULL = true, ERR_ITEM_MAX_COUNT = true, ERR_LOOT_ROLL_PENDING = true,
     ERR_LOOT_CANT_LOOT_THAT_NOW = true, ERR_LOOT_GONE = true, ERR_ITEM_LOCKED = true }
 local function IsLootError(errorType, message)
@@ -140,23 +55,34 @@ local function IsLootError(errorType, message)
     return false
 end
 
--- A Fast Loot session runs from auto loot opening until it closes: the slots tried (session[slot]), and whether an
--- error stopped it.
--- Closing the loot or turning the module off ends it, and nothing started for it (a retry waiting on its timer)
--- acts after that; looting that opens later starts afresh.
+---------------------------------------------------------------------------
+-- Loot (Loot Window + Fast Loot + Movable Loot Rolls)
+---------------------------------------------------------------------------
+local L = HST:NewFeature("LootWindow", {
+    name = "Loot", category = "loot", order = 1, command = "loot", enabledByDefault = false,
+    summary = "Fast auto-looting, a compact loot window, auto-loot list and movable rolls.",
+    examples = { "fastLoot", "window", "notify", "underMouse", "rolls" },
+    essentials = { "fastLoot", "fastSpeed", "soloBind", "rollBind", "window", "underMouse", "notify", "rolls" },
+    description = "Takes all loot at once when auto looting, replaces the loot window with a compact list (with a "
+        .. "Take All key and auto-loot feed), and lets you move and scale group loot rolls in Edit Mode.",
+})
+ns.LootWindow = L
+
+-- Fast Loot sub-handler: runs only while Loot is enabled and p.fastLoot is on.
+local F = {}
+L.Fast = F
+
+function F:IsActive() return L:IsEnabled() and L.db.profile.fastLoot end
+
 function F:EndSession()
     if self.retry then self.retry:Cancel() end
     self.session, self.retry = nil, nil
-    self.events:UnregisterEvent("UI_ERROR_MESSAGE")
+    if self.events then self.events:UnregisterEvent("UI_ERROR_MESSAGE") end
 end
 
--- Loots every slot once; a slot whose contents change (area loot, a roll ending) is tried again. Items being rolled on
--- are left, and so, for the master looter, are items to hand out: the game's master loot menu only works from its own
--- loot window.
 function F:TakeAll(session)
-    if not session or session ~= self.session or session.stopped or not self:IsEnabled() then return end
-    local loot = ns.LootWindow
-    if loot and loot:WindowOn() and not loot.blizzard then loot:PrepareAutoLoot() end
+    if not session or session ~= self.session or session.stopped or not self:IsActive() then return end
+    if L:WindowOn() and not L.blizzard then L:PrepareAutoLoot() end
     local threshold = MasterLooter() and GetLootThreshold and GetLootThreshold()
     for slot = 1, GetNumLootItems() do
         if not session[slot] and LootSlotHasItem(slot) then
@@ -169,78 +95,74 @@ function F:TakeAll(session)
     end
 end
 
--- UI_ERROR_MESSAGE is added while a session lasts: in a fight errors arrive with every ability that isn't ready, and
--- they only matter while there is loot being taken.
-ns.Listen(F, { "LOOT_READY", "LOOT_OPENED", "LOOT_SLOT_CHANGED", "LOOT_CLOSED", "LOOT_BIND_CONFIRM", "CONFIRM_LOOT_ROLL",
-    "CONFIRM_DISENCHANT_ROLL" }, function(self, event, arg, message)
+local FAST_EVENTS = { "LOOT_READY", "LOOT_OPENED", "LOOT_SLOT_CHANGED", "LOOT_CLOSED", "LOOT_BIND_CONFIRM",
+    "CONFIRM_LOOT_ROLL", "CONFIRM_DISENCHANT_ROLL" }
+
+local function OnFastEvent(_, event, arg, message)
+    local p = L.db.profile
     if event == "LOOT_READY" or event == "LOOT_OPENED" then
         if IsAutoLoot(arg) then
-            local session = self.session
+            local session = F.session
             if not session then
                 session = {}
-                self.session = session
-                self.events:RegisterEvent("UI_ERROR_MESSAGE")
+                F.session = session
+                F.events:RegisterEvent("UI_ERROR_MESSAGE")
             end
-            -- Maximum takes it at once. Moderate waits for loot to open and then a frame, so every other addon's
-            -- LOOT_OPENED has read the slots before they empty.
-            if self.db.profile.speed ~= "MODERATE" then
-                self:TakeAll(session)
+            if p.fastSpeed ~= "MODERATE" then
+                F:TakeAll(session)
             elseif event == "LOOT_OPENED" then
-                self.takeSession = session
-                self.takeNext = self.takeNext or function()
-                    local waiting = self.takeSession
-                    self.takeSession = nil
-                    self:TakeAll(waiting)
+                F.takeSession = session
+                F.takeNext = F.takeNext or function()
+                    local waiting = F.takeSession
+                    F.takeSession = nil
+                    F:TakeAll(waiting)
                 end
-                C_Timer.After(0, self.takeNext)
+                C_Timer.After(0, F.takeNext)
             end
         end
     elseif event == "LOOT_SLOT_CHANGED" then
-        local session = self.session
+        local session = F.session
         if session and not session.stopped then
             session[arg] = nil
-            -- Changes come in bursts; try once they settle. Ending the session cancels the retry, so the session it
-            -- finds is this one.
-            if self.retry then self.retry:Cancel() end
-            self.retryTake = self.retryTake or function() self.retry = nil; self:TakeAll(self.session) end
-            self.retry = C_Timer.NewTimer(0.3, self.retryTake)
+            if F.retry then F.retry:Cancel() end
+            F.retryTake = F.retryTake or function() F.retry = nil; F:TakeAll(F.session) end
+            F.retry = C_Timer.NewTimer(0.3, F.retryTake)
         end
     elseif event == "LOOT_BIND_CONFIRM" then
-        -- Only for what Fast Loot is taking: binding an item you loot by hand (after an error stopped it, say) stays
-        -- your choice.
-        local session = self.session
-        if session and session[arg] and not session.stopped and self.db.profile.soloBind and not IsInGroup() then
+        local session = F.session
+        if session and session[arg] and not session.stopped and p.soloBind and not IsInGroup() then
             ConfirmLootSlot(arg)
-            -- The game shows its confirmation for this event too (for this slot); close it once it has.
             C_Timer.After(0, function() StaticPopup_Hide("LOOT_BIND", arg) end)
         end
     elseif event == "CONFIRM_LOOT_ROLL" or event == "CONFIRM_DISENCHANT_ROLL" then
-        -- You clicked Need, Greed or Disenchant on a bind-on-pickup item: confirm that roll (message is its type), and
-        -- close the game's confirmation for it once it shows.
-        if self.db.profile.rollBind then
+        if p.rollBind then
             ConfirmLootRoll(arg, message)
             C_Timer.After(0, function() StaticPopup_Hide("CONFIRM_LOOT_ROLL", arg) end)
         end
     elseif event == "UI_ERROR_MESSAGE" then
-        -- Bags full or an item that can't be taken: stop trying, so what's left stays in the loot window.
-        if self.session and IsLootError(arg, message) then self.session.stopped = true end
+        if F.session and IsLootError(arg, message) then F.session.stopped = true end
     elseif event == "LOOT_CLOSED" then
-        self:EndSession()
+        F:EndSession()
     end
-end)
-function F:OnListen() WatchModifiers(self, true) end
-function F:OnUnlisten() self:EndSession(); WatchModifiers(self, false) end
+end
 
----------------------------------------------------------------------------
--- Loot Window
----------------------------------------------------------------------------
-local L = HST:NewFeature("LootWindow", {
-    name = "Loot Window", category = "loot", order = 1, command = "loot", enabledByDefault = false,
-    summary = "A compact loot window, and a list of what you auto loot.", examples = { "underMouse", "notify", "vendorPrice", { "backgroundStyle", "Background style" }, "iconSize", { "rolls", "Movable loot rolls" } },
-    description = "Replaces the loot window with a compact one with a Take All button and hotkey. While you auto loot, "
-        .. "it lists what you picked up instead. Move it in Edit Mode, and the Need, Greed and Pass rolls too.",
-})
-ns.LootWindow = L
+function F:SetActive(on)
+    on = on and true or false
+    if on == (self.active == true) then return end
+    self.active = on
+    if on then
+        if not self.events then
+            self.events = CreateFrame("Frame")
+            self.events:SetScript("OnEvent", OnFastEvent)
+        end
+        for _, ev in ipairs(FAST_EVENTS) do pcall(self.events.RegisterEvent, self.events, ev) end
+        WatchModifiers(self, true)
+    else
+        self:EndSession()
+        if self.events then self.events:UnregisterAllEvents() end
+        WatchModifiers(self, false)
+    end
+end
 
 local QUALITIES = { [0] = "Poor", "Common", "Uncommon", "Rare", "Epic" }
 -- How the window looks; Reset appearance restores these.
@@ -258,6 +180,7 @@ local LOOK = {
     footerAlign = "LEFT", footerSize = 14, footerColor = { 1, 1, 1, 1 }, footerRule = false,
 }
 local defaults = {
+    fastLoot = true, fastSpeed = "MODERATE", soloBind = false, rollBind = false,
     window = true, rolls = false, rollX = false, rollY = false, rollScale = 1,
     underMouse = false, x = false, y = false, bottom = false, scale = 1, ownedCount = false, hotkey = "E",
     notify = true, hoverStay = true, combatClickThrough = true, fade = 5, maxRows = 8, minQuality = 0, combineJunk = true, money = true, growUp = true,
@@ -268,6 +191,7 @@ Configure(L, defaults, function(m)
     local function refresh() m:Refresh() end
     local profile, option = ns.OptionsFor(m, refresh)
     local function off(key) return function() return not m.db.profile[key] end end
+    local noFast = off("fastLoot")
     local noWindow = off("window")
     local function quiet() local p = m.db.profile; return not (p.window and p.notify) end
     local noRolls = off("rolls")
@@ -285,6 +209,24 @@ Configure(L, defaults, function(m)
     end
     return { name = m.info.name, type = "group", args = {
         general = { type = "group", name = "General", order = 1, args = {
+            fast = ns.Section("Fast Loot", 0, {
+                fastLoot = { type = "toggle", name = "Fast Loot", order = 1,
+                    desc = "Takes all the loot at once whenever the game auto loots. Hold the auto loot key (Shift by default) to look first.",
+                    get = function() return m.db.profile.fastLoot end,
+                    set = function(_, on) m.db.profile.fastLoot = on; m.Fast:SetActive(m:IsEnabled() and on) end },
+                autoLoot = { type = "toggle", name = "Game Auto Loot", order = 2, disabled = noFast,
+                    desc = "The game's own setting. Fast Loot works while it's on, or while you hold the auto loot key.",
+                    get = function() return GetCVarBool("autoLootDefault") end,
+                    set = function(_, value) SetCVar("autoLootDefault", value and "1" or "0") end },
+                fastSpeed = option("select", "fastSpeed", "Speed", 3, { disabled = noFast,
+                    values = { MODERATE = "Moderate", MAXIMUM = "Maximum" }, sorting = { "MODERATE", "MAXIMUM" },
+                    desc = "Moderate waits a frame so addons that track gathering see the loot first. Maximum is instant, "
+                        .. "but those addons can miss it." }),
+                soloBind = option("toggle", "soloBind", "Auto-Take Solo BoP", 4, { disabled = noFast,
+                    desc = "Skips the bind-on-pickup confirmation while you're not in a group." }),
+                rollBind = option("toggle", "rollBind", "Skip Roll BoP Prompt", 5, { disabled = noFast,
+                    desc = "Skips the bind-on-pickup confirmation dialog when rolling on loot." }),
+            }),
             window = ns.Section("Loot Window", 1, {
                 window = { type = "toggle", name = "Replace Loot Window", order = 0.5,
                     desc = "When off, the game's own loot window shows, and only the rolls below are moved.",
@@ -1770,14 +1712,17 @@ function L:SetWindow(on)
     if on then listen(self) else unlisten(self) end
 end
 function L:OnEnable()
+    self.Fast:SetActive(self.db.profile.fastLoot)
     self:SetWindow(self.db.profile.window)
     self.Rolls:Update()
 end
 function L:OnDisable()
+    self.Fast:SetActive(false)
     self:SetWindow(false)
     self.Rolls:Update()
 end
 function L:ProfileChanged()
+    self.Fast:SetActive(self:IsEnabled() and self.db.profile.fastLoot)
     self:SetWindow(self:IsEnabled() and self.db.profile.window)
     self:Refresh()
     self.Rolls:Update()
@@ -2113,7 +2058,23 @@ ns.Retire("LootRolls", {
         if wasOn then write.rolls = true end
         if read("x") then write.rollX, write.rollY = read("x"), read("y") end
         if read("scale") ~= 1 then write.rollScale = read("scale") end
-        if wasOn and not hostWasOn then write.window = false end
+        if wasOn and not hostWasOn then write.window = false; write.fastLoot = false end
+    end,
+})
+-- Fast Loot, folded in.
+ns.Retire("FastLoot", {
+    into = "LootWindow", enabledByDefault = false,
+    defaults = { soloBind = false, rollBind = false, speed = "MODERATE" },
+    adopt = function(read, write, wasOn, _, hostWasOn)
+        if wasOn then
+            write.fastLoot = true
+            if read("soloBind") then write.soloBind = true end
+            if read("rollBind") then write.rollBind = true end
+            if read("speed") ~= "MODERATE" then write.fastSpeed = read("speed") end
+            if not hostWasOn then write.window = false end
+        elseif hostWasOn then
+            write.fastLoot = false
+        end
     end,
 })
 -- /hst rolls opened Movable Loot Rolls' settings.

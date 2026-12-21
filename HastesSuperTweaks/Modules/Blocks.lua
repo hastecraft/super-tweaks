@@ -1,12 +1,12 @@
--- Auto-Decline: turns down Battle.net friend requests, and duels, guild charters, join requests, party invites and
--- shared quests from strangers.
--- Everyone is turned down unless you choose to let friends, guild members or community members through.
+-- Auto-Decline: turns down duels, party invites, join requests, guild charters, Battle.net friend requests and shared
+-- quests from strangers, all in one tweak. Everyone is turned down unless you choose to let friends, guild members or
+-- community members through.
 -- SPDX-License-Identifier: MPL-2.0
 local ADDON, ns = ...
 local HST = ns.HST
 local IsSecret, ChatLockdown = ns.IsSecret, ns.ChatLockdown
 
--- Who gets through, shared by every Auto-Decline module and kept in the profile. Nobody until you choose.
+-- Who gets through, kept in the main profile for compatibility with existing profiles and ns.IsTrusted.
 HST.defaults.profile = HST.defaults.profile or {}
 HST.defaults.profile.trustFriends = false
 HST.defaults.profile.trustGuild = false
@@ -199,102 +199,97 @@ function ns.IsTrusted(name, guid)
     return ns.IsFrom(name, guid, profile.trustFriends, profile.trustGuild, profile.trustCommunities)
 end
 
--- The "count as friends" settings each Auto-Decline module shows; they are shared by all of them.
-local function TrustOptions(name)
-    local _, option = ns.OptionsFor(HST)
-    return ns.OnePage(name, "trust", "Let Through", {
-        help = { type = "description", order = 0,
-            name = "Everyone is turned down unless you let them through here. These settings are shared by every Auto-Decline tweak." },
-        trustFriends = option("toggle", "trustFriends", "Friends", 1,
-            { desc = "Including Battle.net friends." }),
-        trustGuild = option("toggle", "trustGuild", "Guild Members", 2),
-        trustCommunities = option("toggle", "trustCommunities", "Community Members", 3),
-    })
-end
+---------------------------------------------------------------------------
+-- Auto-Decline
+---------------------------------------------------------------------------
+local D = HST:NewFeature("AutoDecline", {
+    name = "Auto-Decline", category = "social", order = 5, enabledByDefault = false, command = "decline",
+    summary = "Turns down duels, invites, charters, friend requests and shared quests.",
+    examples = { "duels", "partyInvites", "charters", "sharedQuests", { "trustFriends", "Let friends through" } },
+    description = "Turns down duels, party invites, group join requests, guild charters, Battle.net friend requests "
+        .. "and shared quests from strangers. You can let friends, guildmates or community members through.",
+    pagePreview = false,
+})
+ns.AutoDecline = D
 
--- Settings preview: the request's popup with Decline pressed for you, and the chat line you see instead.
-local function Declined(icon, text, printed, accept)
-    return function(frame)
-        local W = ns.Widgets
-        local v = frame.hstDeclined
-        if not v then
-            v = {}
-            frame.hstDeclined = v
-            v.popup = W.Popup(frame, { icon = icon, text = text, buttons = { accept or "Accept", "Decline" }, pick = 2 })
-            v.line = W.ChatLine(frame, printed)
-            W.Column(frame, { v.popup, 10, v.line })
-        end
-        -- The request shows, Decline is pressed for you, the popup closes and the chat line says so.
-        local decline = v.popup.buttons[2]
-        W.Loop(frame, 4.5, function(t)
-            local pressed = t >= 1.1
-            if pressed ~= v.pressed then
-                v.pressed = pressed
-                decline:SetLit(pressed)
-                v.popup.mark:SetShown(pressed)
-            end
-            v.popup:SetAlpha(W.Window(t, 0.1, 1.9, 0.3))
-            v.line:SetAlpha(W.Window(t, 1.7, 4.3, 0.3))
-        end, 1.4)
+-- Settings preview: a duel popup with Decline pressed for you, and the chat line you see instead.
+function D.info.preview(frame)
+    local W = ns.Widgets
+    local v = frame.hstDeclined
+    if not v then
+        v = {}
+        frame.hstDeclined = v
+        v.popup = W.Popup(frame, { icon = "Interface\\Icons\\Ability_DualWield",
+            text = "Gankalot has challenged you to a duel.", buttons = { "Accept", "Decline" }, pick = 2 })
+        v.line = W.ChatLine(frame, "Declined a duel from Gankalot.")
+        W.Column(frame, { v.popup, 10, v.line })
     end
+    local decline = v.popup.buttons[2]
+    W.Loop(frame, 4.5, function(t)
+        local pressed = t >= 1.1
+        if pressed ~= v.pressed then
+            v.pressed = pressed
+            decline:SetLit(pressed)
+            v.popup.mark:SetShown(pressed)
+        end
+        v.popup:SetAlpha(W.Window(t, 0.1, 1.9, 0.3))
+        v.line:SetAlpha(W.Window(t, 1.7, 4.3, 0.3))
+    end, 1.4)
 end
 
--- Creates an Auto-Decline module: handler(module, event, ...) runs for its events while it is on.
-local function Block(key, info, events, handler, trusts)
-    local module = HST:NewFeature(key, info)
-    ns[key] = module
-    if trusts ~= false then ns.LazyOptions(module, function() return TrustOptions(info.name) end) end
-    ns.Listen(module, events, handler)
-    return module
+ns.Configure(D, {
+    duels = false, partyInvites = false, joinRequests = false, charters = false, friendRequests = false,
+    sharedQuests = false,
+}, function(m)
+    local function apply() m:Apply() end
+    local _, option = ns.OptionsFor(m, apply)
+    local _, trustOption = ns.OptionsFor(HST)
+    return { name = m.info.name, type = "group", args = {
+        general = { type = "group", name = "General", order = 1, args = {
+            decline = ns.Section("Auto-Decline", 1, {
+                duels = option("toggle", "duels", "Duels", 1,
+                    { desc = "Turns down duel requests, including duels to the death on Hardcore realms." }),
+                partyInvites = option("toggle", "partyInvites", "Party Invites", 2,
+                    { desc = "Turns down group invites from strangers." }),
+                joinRequests = option("toggle", "joinRequests", "Join Requests", 3,
+                    { desc = "Turns down requests to join your group and suggestions to invite someone." }),
+                charters = option("toggle", "charters", "Guild Charters", 4,
+                    { desc = "Turns down requests to sign guild charters." }),
+                friendRequests = option("toggle", "friendRequests", "BNet Friend Requests", 5,
+                    { desc = "Turns down Battle.net friend requests and tells you who sent them." }),
+                sharedQuests = option("toggle", "sharedQuests", "Shared Quests", 6,
+                    { desc = "Turns down quests that group members share with you." }),
+            }),
+            trust = ns.Section("Let Through", 2, {
+                help = { type = "description", order = 0,
+                    name = "Everyone is turned down unless you let them through here (doesn't apply to Battle.net friend requests)." },
+                trustFriends = trustOption("toggle", "trustFriends", "Friends", 1,
+                    { desc = "Including Battle.net friends." }),
+                trustGuild = trustOption("toggle", "trustGuild", "Guild Members", 2),
+                trustCommunities = trustOption("toggle", "trustCommunities", "Community Members", 3),
+            }),
+        } },
+    } }
+end, "Apply")
+
+-- True when the open quest was shared by a group member who isn't trusted.
+function D:ShouldDeclineSharedQuest()
+    if not (self:IsEnabled() and self.db.profile.sharedQuests) then return false end
+    local ok, isPlayer = pcall(UnitIsPlayer, "questnpc")
+    if not ok or IsSecret(isPlayer) or not isPlayer then return false end
+    local name, realm = UnitName("questnpc")
+    if IsSecret(name) or not name then return false end
+    if not IsSecret(realm) and realm and realm ~= "" then name = name .. "-" .. realm end
+    return not ns.IsTrusted(name, UnitGUID("questnpc"))
 end
 
--- Duels, and on Hardcore realms duels to the death, which have their own request.
-Block("BlockDuels", {
-    name = "Auto-Decline Duels", category = "accept", order = 4, enabledByDefault = false,
-    summary = "Turns down duel requests.", examples = { { "trustFriends", "Let friends through" }, { "trustGuild", "Let guild members through" }, { "trustCommunities", "Let community members through" } },
-    description = "Turns down duel requests. You can let friends, guildmates or community members through.",
-    preview = Declined("Interface\\Icons\\Ability_DualWield", "Gankalot has challenged you to a duel.", "Declined a duel from Gankalot."),
-    pagePreview = false,
-}, { "DUEL_REQUESTED", "DUEL_TO_THE_DEATH_REQUESTED" }, function(_, event, name)
-    if ns.IsTrusted(name) then return end
-    CancelDuel()
-    StaticPopup_Hide(event)
-    HST:Print("Declined a " .. (event == "DUEL_REQUESTED" and "duel" or "duel to the death") .. " from " .. Who(name) .. ".")
-end)
+function D:BlocksSharedQuests()
+    return self:IsEnabled() and self.db.profile.sharedQuests
+end
 
-Block("BlockPartyInvites", {
-    name = "Auto-Decline Party Invites", category = "accept", order = 7, enabledByDefault = false,
-    summary = "Turns down group invites.", examples = { { "trustFriends", "Let friends through" }, { "trustGuild", "Let guild members through" }, { "trustCommunities", "Let community members through" } },
-    description = "Turns down group invites. You can let friends, guildmates or community members through.",
-    preview = Declined("Interface\\Icons\\Spell_Holy_PrayerOfFortitude", "Gankalot invites you to a group.", "Declined a group invite from Gankalot."),
-    pagePreview = false,
-}, { "PARTY_INVITE_REQUEST" }, function(_, _, name, _, _, _, _, _, arg7, arg8)
-    -- WoW Forever (since a build after 70862) adds a cross-shard flag before the inviter's GUID (now arg8); Classic Era sends it as arg7.
-    local guid = arg8
-    if not IsSecret(guid) and type(guid) ~= "string" then guid = arg7 end
-    if not IsSecret(guid) and type(guid) ~= "string" then guid = nil end
-    if ns.IsTrusted(name, guid) then return end
-    DeclineGroup()
-    -- Every popup the game may show for an invite: a plain one (cross-realm invites too), or one with roles to choose.
-    StaticPopup_Hide("PARTY_INVITE")
-    if LFGInvitePopup and StaticPopupSpecial_Hide then StaticPopupSpecial_Hide(LFGInvitePopup) end
-    HST:Print("Declined a group invite from " .. Who(name) .. ".")
-end)
-
--- Join requests wait in a queue, and the game only shows (and tells addons about) the first. The next one comes up
--- when the first is answered, with no event, so the queue is looked at again then too.
-local J = Block("BlockJoinRequests", {
-    name = "Auto-Decline Join Requests", category = "accept", order = 6, enabledByDefault = false,
-    summary = "Turns down requests to join your group.", examples = { { "trustFriends", "Let friends through" }, { "trustGuild", "Let guild members through" }, { "trustCommunities", "Let community members through" } },
-    description = "Turns down requests to join your group, and group members' suggestions to invite someone. You can let friends, guildmates or community members through.",
-    preview = Declined("Interface\\Icons\\Spell_Holy_SealOfProtection", "Gankalot is requesting to join your group.",
-        "Declined a request to group with Gankalot."),
-    pagePreview = false,
-}, { "GROUP_INVITE_CONFIRMATION" }, function(self) self:Check() end)
-
--- Declines the first waiting request when it's from a stranger. Hiding its popup brings up the next one, which the
--- hook below then checks. A request stays first until the game has taken the answer, so one is answered only once.
-function J:Check()
+-- Declines the first waiting join request when it's from a stranger.
+function D:CheckJoinRequest()
+    if not (self:IsEnabled() and self.db.profile.joinRequests) then return end
     local invite = GetNextPendingInviteConfirmation and GetNextPendingInviteConfirmation()
     if not invite or invite == self.answered then return end
     local _, name, guid = GetInviteConfirmationInfo(invite)
@@ -305,44 +300,11 @@ function J:Check()
     HST:Print("Declined a request to group with " .. Who(name) .. ".")
 end
 
-function J:OnListen()
-    self:Check()
-    -- Hooks can't be removed; this one checks the module state. It runs from the answered popup's OnHide, so the
-    -- check waits a frame rather than hide a popup from inside another's hiding.
-    if self.hooked or not UpdateInviteConfirmationDialogs then return end
-    self.hooked = true
-    hooksecurefunc("UpdateInviteConfirmationDialogs", function()
-        if self:IsEnabled() then C_Timer.After(0, function() if self:IsEnabled() then self:Check() end end) end
-    end)
-end
-
-Block("DeclineCharters", {
-    name = "Auto-Decline Guild Charters", category = "accept", order = 5, enabledByDefault = false,
-    summary = "Turns down requests to sign guild charters.", examples = { { "trustFriends", "Let friends through" }, { "trustGuild", "Let guild members through" }, { "trustCommunities", "Let community members through" } },
-    description = "Turns down guild charters people ask you to sign. You can let friends, guildmates or community members through.",
-    preview = Declined("Interface\\Icons\\INV_Misc_Note_01", "Gankalot asks you to sign a charter for <Gank Squad>.",
-        "Declined a guild charter from Gankalot.", "Sign"),
-    pagePreview = false,
-}, { "PETITION_SHOW" }, function()
-    local kind, _, _, _, originator, isOriginator = GetPetitionInfo()
-    if kind ~= "guild" or isOriginator or ns.IsTrusted(originator) then return end
-    ClosePetition()
-    HST:Print("Declined a guild charter from " .. Who(originator) .. ".")
-end)
-
-local F = Block("BlockFriendRequests", {
-    name = "Auto-Decline Battle.net Friend Requests", category = "accept", order = 3, enabledByDefault = false,
-    summary = "Turns down Battle.net friend requests.",
-    description = "Turns down Battle.net friend requests and tells you who sent them.",
-    preview = Declined("Interface\\FriendsFrame\\Battlenet-Battleneticon", "Gankalot#1234 wants to be your Battle.net friend.",
-        "Declined a Battle.net friend request from Gankalot."),
--- Requests sent while you were offline arrive with the invite list after login, not as added ones.
-}, { "BN_FRIEND_INVITE_ADDED", "BN_FRIEND_INVITE_LIST_INITIALIZED" }, function(self) self:DeclineAll() end, false)
-
 -- On WoW Forever the game's Add Friend sends a character's friend request as a Battle.net invite too, at the "title"
 -- level; those are friend requests in the game, not Battle.net friendships, and are left to you.
 local TITLE_FRIEND = Enum and Enum.BattleNetFriendLevel and Enum.BattleNetFriendLevel.Title
-function F:DeclineAll()
+function D:DeclineFriendRequests()
+    if not (self:IsEnabled() and self.db.profile.friendRequests) then return end
     for i = (BNGetNumFriendInvites and BNGetNumFriendInvites() or 0), 1, -1 do
         local invite = C_BattleNet.GetFriendInviteInfo(i)
         if invite and invite.inviteID and not (TITLE_FRIEND and invite.friendLevel == TITLE_FRIEND) then
@@ -351,31 +313,96 @@ function F:DeclineAll()
         end
     end
 end
--- Requests that arrived before the block was on are declined when it turns on.
-function F:OnListen() self:DeclineAll() end
 
-local Q = Block("BlockSharedQuests", {
-    name = "Auto-Decline Shared Quests", category = "accept", order = 8, enabledByDefault = false,
-    summary = "Turns down quests your group shares with you.", examples = { { "trustFriends", "Let friends through" }, { "trustGuild", "Let guild members through" }, { "trustCommunities", "Let community members through" } },
-    description = "Turns down quests that group members share with you. You can let friends, guildmates or community members through.",
-    preview = Declined("Interface\\Icons\\INV_Scroll_03", "Gankalot shares a quest with you: |cffffd100Wanted: Hogger|r",
-        "Declined a quest shared by Gankalot."),
-    pagePreview = false,
-}, { "QUEST_DETAIL" }, function(self)
-    if not self:ShouldDecline() then return end
-    -- The whole name, as the other blocks print it ("First Surname" on WoW Forever).
-    local name, surname = UnitName("questnpc")
-    if not IsSecret(name) and name and not IsSecret(surname) then name = ns.FullName(name, surname) end
-    DeclineQuest()
-    HST:Print("Declined a quest shared by " .. Who(name) .. ".")
-end)
+local function OnEvent(_, event, ...)
+    local p = D.db.profile
+    if (event == "DUEL_REQUESTED" or event == "DUEL_TO_THE_DEATH_REQUESTED") and p.duels then
+        local name = ...
+        if ns.IsTrusted(name) then return end
+        CancelDuel()
+        StaticPopup_Hide(event)
+        HST:Print("Declined a " .. (event == "DUEL_REQUESTED" and "duel" or "duel to the death") .. " from " .. Who(name) .. ".")
+    elseif event == "PARTY_INVITE_REQUEST" and p.partyInvites then
+        local name, _, _, _, _, _, arg7, arg8 = ...
+        local guid = arg8
+        if not IsSecret(guid) and type(guid) ~= "string" then guid = arg7 end
+        if not IsSecret(guid) and type(guid) ~= "string" then guid = nil end
+        if ns.IsTrusted(name, guid) then return end
+        DeclineGroup()
+        StaticPopup_Hide("PARTY_INVITE")
+        if LFGInvitePopup and StaticPopupSpecial_Hide then StaticPopupSpecial_Hide(LFGInvitePopup) end
+        HST:Print("Declined a group invite from " .. Who(name) .. ".")
+    elseif event == "GROUP_INVITE_CONFIRMATION" and p.joinRequests then
+        D:CheckJoinRequest()
+    elseif event == "PETITION_SHOW" and p.charters then
+        local kind, _, _, _, originator, isOriginator = GetPetitionInfo()
+        if kind ~= "guild" or isOriginator or ns.IsTrusted(originator) then return end
+        ClosePetition()
+        HST:Print("Declined a guild charter from " .. Who(originator) .. ".")
+    elseif (event == "BN_FRIEND_INVITE_ADDED" or event == "BN_FRIEND_INVITE_LIST_INITIALIZED") and p.friendRequests then
+        D:DeclineFriendRequests()
+    elseif event == "QUEST_DETAIL" and p.sharedQuests then
+        if not D:ShouldDeclineSharedQuest() then return end
+        local name, surname = UnitName("questnpc")
+        if not IsSecret(name) and name and not IsSecret(surname) then name = ns.FullName(name, surname) end
+        DeclineQuest()
+        HST:Print("Declined a quest shared by " .. Who(name) .. ".")
+    end
+end
 
--- True when the open quest was shared by a group member who isn't a friend.
-function Q:ShouldDecline()
-    local ok, isPlayer = pcall(UnitIsPlayer, "questnpc")
-    if not ok or IsSecret(isPlayer) or not isPlayer then return false end
-    local name, realm = UnitName("questnpc")
-    if IsSecret(name) or not name then return false end
-    if not IsSecret(realm) and realm and realm ~= "" then name = name .. "-" .. realm end
-    return not ns.IsTrusted(name, UnitGUID("questnpc"))
+-- Registers only the events for the decline types currently turned on.
+function D:Apply()
+    if not (self.events or self:IsEnabled()) then return end
+    local f = self.events
+    if f then
+        f:UnregisterAllEvents()
+    else
+        f = CreateFrame("Frame")
+        self.events = f
+        f:SetScript("OnEvent", OnEvent)
+    end
+    if not self:IsEnabled() then return end
+    local p = self.db.profile
+    local function reg(ev) pcall(f.RegisterEvent, f, ev) end
+    if p.duels then reg("DUEL_REQUESTED"); reg("DUEL_TO_THE_DEATH_REQUESTED") end
+    if p.partyInvites then reg("PARTY_INVITE_REQUEST") end
+    if p.joinRequests then
+        reg("GROUP_INVITE_CONFIRMATION")
+        self:CheckJoinRequest()
+        if not self.joinHooked and UpdateInviteConfirmationDialogs then
+            self.joinHooked = true
+            hooksecurefunc("UpdateInviteConfirmationDialogs", function()
+                if D:IsEnabled() and D.db.profile.joinRequests then
+                    C_Timer.After(0, function() if D:IsEnabled() and D.db.profile.joinRequests then D:CheckJoinRequest() end end)
+                end
+            end)
+        end
+    end
+    if p.charters then reg("PETITION_SHOW") end
+    if p.friendRequests then
+        reg("BN_FRIEND_INVITE_ADDED")
+        reg("BN_FRIEND_INVITE_LIST_INITIALIZED")
+        self:DeclineFriendRequests()
+    end
+    if p.sharedQuests then reg("QUEST_DETAIL") end
+end
+
+function D:OnEnable() self:Apply() end
+function D:OnDisable() self:Apply() end
+
+-- Retire the 6 old Auto-Decline tweaks into AutoDecline.
+for oldKey, field in pairs({
+    BlockDuels = "duels",
+    BlockPartyInvites = "partyInvites",
+    BlockJoinRequests = "joinRequests",
+    DeclineCharters = "charters",
+    BlockFriendRequests = "friendRequests",
+    BlockSharedQuests = "sharedQuests",
+}) do
+    ns.Retire(oldKey, {
+        into = "AutoDecline", enabledByDefault = false,
+        adopt = function(_, write, wasOn)
+            if wasOn then write[field] = true end
+        end,
+    })
 end

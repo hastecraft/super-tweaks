@@ -3,7 +3,7 @@
 local ADDON, ns = ...
 local HST = ns.HST
 local S = HST:NewFeature("LevelUpScreenshot", {
-    name = "Screenshot Level-Ups", category = "leveling", order = 4,
+    name = "Screenshot Level-Ups", category = "leveling", order = 4, enabledByDefault = false,
     summary = "Takes a screenshot every time you level up.",
     description = "Takes a screenshot each time you level up, once the \"Level N\" banner is on screen.",
 })

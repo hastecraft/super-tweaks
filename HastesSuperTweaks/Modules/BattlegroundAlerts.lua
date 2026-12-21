@@ -18,12 +18,11 @@ local floor, ceil, max, min, abs, cos = math.floor, math.ceil, math.max, math.mi
 local MATCH_RESULTS = C_PvP ~= nil and C_PvP.GetPostMatchCurrencyRewards ~= nil
 
 local A = HST:NewFeature("BattlegroundAlerts", {
-    name = "Battleground Alerts", category = "pvp", order = 2,
-    summary = "Counts down battleground invites and alerts you as the gates open.",
-    examples = { "invite", "gates", { "gatesWarning", "Gates: 10 seconds before" }, "result", "countdown" },
-    description = "Shows how long you have left to enter a battleground, and flashes the taskbar as time runs out. Also alerts you as the gates open, and says in chat whether you won"
-        .. (MATCH_RESULTS and ", how long it took and the honor you earned." or " and how long it took.")
-        .. " Can also replace the game's countdown bar with one in your own look.",
+    name = "Battlegrounds", category = "pvp", order = 2, command = "bg",
+    summary = "Invite countdowns, gate alerts, match results and auto-release.",
+    examples = { "invite", "gates", "result", "countdown", "autoRelease" },
+    description = "Shows how long you have left to enter a battleground, flashes the taskbar as time runs out and as "
+        .. "the gates open, posts the match result in chat, can replace the countdown bar, and can auto-release on death.",
 })
 ns.BattlegroundAlerts = A
 -- The countdown bar: its own Edit Mode frame (see EditMode.lua), on while the tweak and its setting are.
@@ -63,7 +62,8 @@ local BAR = {
     border = 1, borderColor = { 0, 0, 0, 1 }, backgroundColor = { 0.035, 0.045, 0.06, 0.9 },
     barColor = { 0.85, 0.15, 0.15, 1 },
 }
-local defaults = { invite = true, gates = true, gatesWarning = false, sound = false, result = true, countdown = false }
+local defaults = { invite = true, gates = true, gatesWarning = false, sound = false, result = true, countdown = false,
+    autoRelease = false, releaseDelay = 0, skipAlterac = false }
 for key, value in pairs(BAR) do defaults[key] = value end
 
 ns.Configure(A, defaults, function(m)
@@ -122,6 +122,15 @@ ns.Configure(A, defaults, function(m)
         sample = { type = "execute", name = "Play sample", order = 20, desc = "Shows a sample gates countdown.",
             disabled = off, func = function() C:PlaySample() end },
     }))
+    local function noRelease() return not m.db.profile.autoRelease end
+    options.args.general.args.release = ns.Section("Auto release", 3, {
+        autoRelease = toggle("autoRelease", "Auto-Release on Death", 1,
+            "Releases your spirit automatically when you die in a battleground. Hold Shift to stay."),
+        releaseDelay = plain("range", "releaseDelay", "Delay (seconds)", 2, { min = 0, max = 5, step = 0.5,
+            desc = "Hold Shift during the countdown to stay.", disabled = noRelease }),
+        skipAlterac = toggle("skipAlterac", "Skip Alterac Valley", 3,
+            "Don't auto-release in Alterac Valley, where graveyards can be far away.", { disabled = noRelease }),
+    })
     return options
 end, "Apply")
 
@@ -624,7 +633,10 @@ end
 
 function A:START_PLAYER_COUNTDOWN(_, seconds, total) C:Start(PLAYER, seconds, total); C:FollowGame() end
 function A:CANCEL_PLAYER_COUNTDOWN() C:Stop(PLAYER); C:FollowGame() end
-function A:PLAYER_ENTERING_WORLD() C:Stop(GATES); C:FollowGame() end
+function A:PLAYER_ENTERING_WORLD()
+    if self.db.profile.countdown then C:Stop(GATES); C:FollowGame() end
+    if self.db.profile.autoRelease then self:OnReleaseEvent("PLAYER_ENTERING_WORLD") end
+end
 
 -- The game's bars: each countdown's bar is moved into a hidden frame while this replaces it, and back after. Its big
 -- final numbers and the logo as the gates open stay.
@@ -793,6 +805,67 @@ function A:Scan()
     for index = 1, count do self:Status(index) end
 end
 
+---------------------------------------------------------------------------
+-- Auto Release in Battlegrounds
+---------------------------------------------------------------------------
+A.ALTERAC_VALLEY = 30
+A.RETRY, A.CONFIRM, A.TRIES = 0.25, 1, 8
+
+local function CanSelfResurrect()
+    for _, option in ipairs(C_DeathInfo.GetSelfResurrectOptions() or {}) do
+        if option.canUse then return true end
+    end
+    return false
+end
+
+local function ResurrectionOffered()
+    return ResurrectGetOfferer and ResurrectGetOfferer() ~= nil or false
+end
+
+local function ReleaseHeld()
+    if IsFalling and IsFalling() and not (IsOutOfBounds and IsOutOfBounds()) then return true end
+    if C_InstanceEncounter and C_InstanceEncounter.IsEncounterSuppressingRelease
+        and C_InstanceEncounter.IsEncounterSuppressingRelease() then return true end
+    return HasNoReleaseAura ~= nil and HasNoReleaseAura() == true
+end
+
+function A:ShouldRelease()
+    local _, kind = IsInInstance()
+    if kind ~= "pvp" or CanSelfResurrect() then return false end
+    return not (self.db.profile.skipAlterac and select(8, GetInstanceInfo()) == self.ALTERAC_VALLEY)
+end
+
+local function ReleaseDue()
+    A.releaseWaiting = A.releaseWaiting - 1
+    if A.releaseWaiting == 0 then A:Release() end
+end
+
+function A:WaitRelease(seconds)
+    self.releaseWaiting = (self.releaseWaiting or 0) + 1
+    C_Timer.After(seconds, ReleaseDue)
+end
+
+function A:Release()
+    if not self.releaseDead or not (self:IsEnabled() and self.db.profile.autoRelease) or IsShiftKeyDown()
+        or UnitIsGhost("player") or not self:ShouldRelease() or ResurrectionOffered() then return end
+    if ReleaseHeld() then return self:WaitRelease(self.RETRY) end
+    if self.releaseTries >= self.TRIES then return end
+    self.releaseTries = self.releaseTries + 1
+    if UnitIsDead("player") then RepopMe() end
+    self:WaitRelease(self.CONFIRM)
+end
+
+function A:OnReleaseEvent(event)
+    local dead = event == "PLAYER_DEAD"
+        or event == "PLAYER_ENTERING_WORLD" and UnitIsDead("player") and not UnitIsGhost("player")
+    self.releaseDead, self.releaseTries = dead and self:ShouldRelease(), 0
+    if self.releaseDead then self:WaitRelease(self.db.profile.releaseDelay) end
+end
+
+function A:PLAYER_DEAD() self:OnReleaseEvent("PLAYER_DEAD") end
+function A:PLAYER_ALIVE() self:OnReleaseEvent("PLAYER_ALIVE") end
+function A:PLAYER_UNGHOST() self:OnReleaseEvent("PLAYER_UNGHOST") end
+
 -- Listens for what the settings that are on need, while the tweak is on, and ends what's under way for those that
 -- aren't. Turned off, nothing is listened to and nothing runs; never turned on, nothing is made.
 function A:Apply()
@@ -806,7 +879,8 @@ function A:Apply()
         f:SetScript("OnEvent", function(_, event, ...) self[event](self, ...) end)
     end
     local on, p = self:IsEnabled(), self.db.profile
-    local invite, gates, results, countdown = on and p.invite, on and p.gates, on and p.result, on and p.countdown
+    local invite, gates, results, countdown, release = on and p.invite, on and p.gates, on and p.result,
+        on and p.countdown, on and p.autoRelease
     if invite or results and not MATCH_RESULTS then Register(f, "UPDATE_BATTLEFIELD_STATUS") end
     if gates or countdown then
         Register(f, "START_TIMER")
@@ -815,7 +889,16 @@ function A:Apply()
     if countdown then
         Register(f, "START_PLAYER_COUNTDOWN")
         Register(f, "CANCEL_PLAYER_COUNTDOWN")
+    end
+    if countdown or release then
         Register(f, "PLAYER_ENTERING_WORLD")
+    end
+    if release then
+        Register(f, "PLAYER_DEAD")
+        Register(f, "PLAYER_ALIVE")
+        Register(f, "PLAYER_UNGHOST")
+    else
+        self.releaseDead = false
     end
     if results and MATCH_RESULTS then
         Register(f, "PVP_MATCH_COMPLETE")
@@ -846,6 +929,20 @@ ns.Retire("BattlegroundCountdown", {
             if value ~= default then write[key] = type(value) == "table" and { unpack(value) } or value end
         end
         if wasOn then write.countdown = true end
+        if wasOn and not hostWasOn then write.invite, write.gates, write.result = false, false, false end
+    end,
+})
+
+-- Auto Release in Battlegrounds, folded in.
+ns.Retire("AutoReleasePvP", {
+    into = "BattlegroundAlerts",
+    defaults = { delay = 0, skipAlterac = false },
+    enabledByDefault = false,
+    adopt = function(read, write, wasOn, _, hostWasOn)
+        if wasOn then write.autoRelease = true end
+        local delay = read("delay")
+        if delay ~= 0 then write.releaseDelay = delay end
+        if read("skipAlterac") then write.skipAlterac = true end
         if wasOn and not hostWasOn then write.invite, write.gates, write.result = false, false, false end
     end,
 })

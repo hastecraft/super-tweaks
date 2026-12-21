@@ -17,6 +17,8 @@ local IsSecret = ns.IsSecret
 local U = HST:NewFeature("GearUpgrades", {
     name = "Gear Upgrades", category = "gear", order = 1, enabledByDefault = false,
     summary = "Shows how much an item would improve on the gear you wear.",
+    examples = { "tooltip", "bags", "quests", "statless" },
+    essentials = { "tooltip", "bags", "quests", "markFrom", "statless", "allScales" },
     description = "Item tooltips show how much better or worse an item is than what you wear, scored with stat weights "
         .. "for your talents. Upgrades in your bags and the best quest reward get a green arrow.",
 })

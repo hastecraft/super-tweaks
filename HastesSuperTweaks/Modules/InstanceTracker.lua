@@ -17,11 +17,12 @@ local UNKNOWN_NAME = UNKNOWNOBJECT or "Unknown"
 
 local I = HST:NewFeature("InstanceTracker", {
     name = "Instance Tracker", category = "pvp", order = 1,
-    summary = "Records your dungeon and raid runs and counts instances an hour.",
+    summary = "Records your dungeon and raid runs, hourly limits, and an optional live boss timer.",
     examples = { "sayEnter", "sayLeave", "limitHour" },
-    description = "Records each dungeon and raid run: its time, XP, gold, kills, loot and who came along. Its window "
-        .. "shows your runs and how many instances you've entered against the game's hourly limit. /hit opens "
-        .. "it.",
+    essentials = { "open", "limitHour", "sayEnter", "sayLeave", "sayFree", "sayReset", { "enabled", "Enable Dungeon Timer" } },
+    description = "Records each dungeon and raid run (time, XP, gold, kills, loot, group), tracks your hourly "
+        .. "instance limit, and includes an optional live Dungeon Timer HUD comparing boss kill times against your best. "
+        .. "/hit opens the history window.",
 })
 ns.InstanceTracker = I
 
@@ -40,10 +41,11 @@ I.defaults = { profile = {
     lootQuality = 2, keep = 300, auction = false,
     -- Chat
     sayEnter = true, sayLeave = true, sayLeaveGroup = false, sayFree = true, sayReset = true,
-}, global = { chars = {} } }
+}, char = {}, global = { chars = {}, best = {} } }
 
 function I:OnInitialize()
     self.db = HST.db:RegisterNamespace(self:GetName(), self.defaults)
+    if self.Timer and self.Timer.AdoptSaved then self.Timer:AdoptSaved() end
     ns.OnProfile(self, "Apply")
 end
 
@@ -94,6 +96,7 @@ ns.LazyOptions(I, function(m)
                     { desc = "Tells your group when you reset instances as the group's leader." }),
             }),
         } },
+        timer = m.Timer and m.Timer:BuildOptionsGroup() or nil,
     } }
 end)
 
@@ -692,6 +695,12 @@ local function Merge(into, from)
     end
     if from.grp then for _, m in ipairs(from.grp) do AddMember(into, m.n, m.c, m.l) end end
     if from.maps then for _, map in ipairs(from.maps) do SeeMap(into, map) end end
+    if from.dl then
+        into.dl = into.dl or {}
+        for _, d in ipairs(from.dl) do
+            if #into.dl < 20 then into.dl[#into.dl + 1] = d end
+        end
+    end
 end
 
 -- A cast (or a mob: `mob`) may name the copy of the instance you're in. A new run in the copy the run before it was
@@ -879,6 +888,18 @@ ns.Listen(I, { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA" }, function(self
     elseif event == "PLAYER_DEAD" then
         self:Touch()
         run.dt = run.dt + 1
+        run.dl = run.dl or {}
+        if #run.dl < 20 then
+            local entry = { t = time() }
+            run.dl[#run.dl + 1] = entry
+            local dr = ns.DeathRecap
+            if dr and dr:IsEnabled() and dr.LastHeadline then
+                C_Timer.After(0.05, function()
+                    local h = dr:LastHeadline()
+                    if h then entry.s = h end
+                end)
+            end
+        end
         self:Refresh(true)
     elseif event == "GROUP_ROSTER_UPDATE" then
         self:Roster()
@@ -893,11 +914,13 @@ end)
 function I:OnListen()
     -- Turned on after logging in: there's no entering the world to hear.
     if HST.worldEntry then self:CheckZone() end
+    if self.Timer then self.Timer:SyncEnabled() end
 end
 
 function I:OnUnlisten()
     self:Leave(true)
     if self.Window then self.Window.Close() end
+    if self.Timer then self.Timer:SyncEnabled() end
 end
 
 ---------------------------------------------------------------------------
@@ -915,10 +938,14 @@ function I:ResetPosition()
     if self.Window and self.Window.frame then self.Window.Place() end
 end
 
--- Settings changed, or the profile did: the window follows.
+-- Settings changed, or the profile did: the window and timer follow.
 function I:Apply()
     if self:IsEnabled() then self:WatchFree() end
     if self.Window and self.Window.frame then self.Window.Apply() end
+    if self.Timer then
+        self.Timer:SyncEnabled()
+        self.Timer:Apply()
+    end
 end
 
 -- Something a shown window reads changed. A run's own events (`live`) come several to a kill: the window notes them

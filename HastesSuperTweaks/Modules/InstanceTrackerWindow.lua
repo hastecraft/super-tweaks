@@ -522,16 +522,27 @@ local function DetailLine(pane, i)
             GameTooltip:SetOwner(self, "ANCHOR_LEFT")
             GameTooltip:SetItemByID(self.item)
             GameTooltip:Show()
+        elseif self.tip then
+            W.Paint(self.left, P.accent)
+            GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+            GameTooltip:SetText(self.tip, 1, 1, 1)
+            GameTooltip:Show()
         end
     end)
-    line:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    line:SetScript("OnLeave", function(self)
+        if self.tip then W.Paint(self.left, P.text) end
+        GameTooltip:Hide()
+    end)
+    line:SetScript("OnClick", function(self)
+        if self.onClick then self.onClick() end
+    end)
     pane.lines[i] = line
     return line
 end
 
 -- Lays the next line: a header (left in the header color), or a label and a value, with an icon for an item. An
 -- amount of money goes in `money` (copper) and draws with coins.
-local function Put(pane, left, right, header, icon, item, money)
+local function Put(pane, left, right, header, icon, item, money, onClick, tip)
     pane.count = pane.count + 1
     local line = DetailLine(pane, pane.count)
     local gap = header and (pane.count > 1 and 10 or 0) or 0
@@ -539,7 +550,7 @@ local function Put(pane, left, right, header, icon, item, money)
     line:SetPoint("TOPLEFT", 0, -(pane.y + gap))
     line:SetPoint("TOPRIGHT", 0, -(pane.y + gap))
     pane.y = pane.y + gap + LINE
-    line.item = item
+    line.item, line.onClick, line.tip = item, onClick, tip
     line.icon:SetShown(icon ~= nil)
     if icon then line.icon:SetTexture(icon) end
     local coins = money ~= nil and line.money ~= nil
@@ -632,6 +643,21 @@ local function PaintDetail()
     if run.av then Put(pane, "Auction value of loot", nil, false, nil, nil, run.av) end
     Put(pane, "Kills", tostring(run.k))
     Put(pane, "Deaths", tostring(run.dt))
+    if run.dl and #run.dl > 0 then
+        Put(pane, "Death Log", nil, true)
+        local dr = ns.DeathRecap
+        local canOpen = dr and dr:IsEnabled() and dr.OpenAtTime and char == I:Character()
+        for _, d in ipairs(run.dl) do
+            local ts = d.t
+            local click = canOpen and function()
+                if not dr:OpenAtTime(ts) then
+                    HST:Print("That death is no longer in Death Recap's saved history.")
+                end
+            end or nil
+            Put(pane, d.s or "Died", Date("%H:%M", ts), false, nil, nil, nil,
+                click, click and "Click to view in Death Recap" or nil)
+        end
+    end
     if run.rep then
         Put(pane, "Reputation", nil, true)
         for faction, change in pairs(run.rep) do

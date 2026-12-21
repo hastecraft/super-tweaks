@@ -34,6 +34,7 @@ local C = HST:NewFeature("CampfireHelper", {
     name = "Campfire Helper", category = "leveling", order = 7, command = "camp", unavailable = unavailable,
     summary = "Timers for sitting by a campfire and for your camp buffs.",
     examples = { "style", "nearby", "keepShown", "warnAt" },
+    essentials = { "display", "style", "nearby", "keepShown", "warnAt", "blink", "sound" },
     description = "Shows when you're near a campfire, counts down while you sit by it, then shows how long your camp "
         .. "buffs have left. /hst camp check lists every camp timer. Move it in Edit Mode.",
 })

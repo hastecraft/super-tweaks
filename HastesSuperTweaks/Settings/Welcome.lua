@@ -241,17 +241,16 @@ local function Presets()
     if presets then return presets end
     presets = {
         { name = "All-Rounder", note = "Everyday essentials", icon = "Logo", tag = "RECOMMENDED",
-            on = { "AutoQuests", "AutoGossip", "SellJunk", "AutoRepair", "FastLoot", "Tooltip", "XPTracker", "GearUpgrades",
+            on = { "AutoQuests", "SellClutter", "AutoRepair", "LootWindow", "Tooltip", "XPTracker", "GearUpgrades",
                 "BagTweaks", "MailHelper", "FlightTimer", "DeathRecap" } },
         { name = "Leveling Speedrun", note = "Quest and loot faster", icon = "Competitive", small = true,
-            on = { "AutoQuests", "AutoGossip", "XPTracker", "KillsToLevel", "QuestXP", "QuestItemButton", "ZoneLevels",
-                "AutoBags", "SpellRanks", "TrainAll", "FastLoot", "SellJunk", "SellClutter", "AutoRepair", "CampfireHelper",
-                "FlightTimer" } },
+            on = { "AutoQuests", "XPTracker", "QuestItemButton", "BagTweaks", "SpellRanks", "TrainAll",
+                "LootWindow", "SellClutter", "AutoRepair", "CampfireHelper", "FlightTimer" } },
         { name = "Dungeon & Raid Pro", note = "Timers, alerts, combat", icon = "Expert", small = true,
-            on = { "CombatText", "ReadyCheck", "DungeonTimer", "InstanceTracker", "AuraReminders", "SwingTimer",
+            on = { "CombatText", "ReadyCheck", "InstanceTracker", "AuraReminders", "SwingTimer",
                 "EnemyAlerter", "DeathRecap", "GearShift", "BarSnapshot", "GroupFinder" } },
         { name = "Auction House Mogul", note = "Trade, mail, bag tools", icon = "Cart",
-            on = { "SuperAuctionHouse", "FarmTracker", "MailHelper", "MailGuard", "SellClutter", "BagCleaner",
+            on = { "SuperAuctionHouse", "FarmTracker", "MailHelper", "SellClutter", "BagCleaner",
                 "AltDashboard" } },
         { name = "Minimalist", note = "Every tweak off", icon = "Relaxed", small = true, clean = true },
         { name = "Keep Current Setup", note = "Every tweak as it is", icon = "Lock", keep = true },
@@ -357,7 +356,7 @@ end
 
 -- The tweaks whose Outline menus offer Match EllesmereUI (ns.OutlineChoices), so "EUI" is a value they understand.
 local EUI_OUTLINES = { AuraReminders = true, BagCleaner = true, BattlegroundAlerts = true, BreathMeter = true,
-    CampfireHelper = true, CombatText = true, DruidMana = true, DungeonTimer = true, EnemyAlerter = true,
+    CampfireHelper = true, CombatText = true, DruidMana = true, EnemyAlerter = true,
     FarmTracker = true, GearShift = true, GuildMOTD = true, LootWindow = true, ReadyCheck = true,
     Tooltip = true, WorldRefresh = true, XPTracker = true, RepTracker = true }
 
@@ -1163,13 +1162,13 @@ local function Spotlights()
             "A command palette for items, tabs and lists", "Prices on every item's tooltip" } })
     add({ name = "Combat & Dungeon Suite", note = "Clearer fights, faster runs", draw = DrawCombat, chips = { "/hst sct" },
         module = "CombatText",
-        lines = { "Scrolling combat text you can actually read", "Ready checks with food, flasks and raid buffs",
-            "Dungeon runs timed boss by boss, flights counted down", "A death recap, and a cursor you can't lose" } })
+        lines = { "Scrolling combat text and visual/audio Aura Alerts", "Ready checks with food, flasks and raid buffs",
+            "Instance Tracker with boss splits and Death Recap", "Detailed Death Recap with spell icons and HP bars" } })
     add({ name = "Character & Alt Command", note = "Every alt's gold, runs and mail", draw = DrawAlts, chips = { "/hst alts" },
         module = "AltDashboard", jump = "Open Alt Dashboard",
         open = function() HST:GetModule("AltDashboard"):ToggleWindow(true) end,
-        lines = { "Alt Dashboard: gold, rested XP, cooldowns, mail", "Instance Tracker: your runs, and instances an hour",
-            "Group Finder that sorts and filters groups", "Action bars saved and shared across alts" } })
+        lines = { "Sortable Alt Dashboard: gold, rested, cooldowns, mail", "Instance Tracker: your runs and hourly lockout counter",
+            "Group Finder that sorts and filters groups", "UI & Bar Snapshots: action bars, binds and Edit Mode backups" } })
     return list
 end
 

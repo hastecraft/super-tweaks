@@ -12,10 +12,11 @@ local HST = ns.HST
 local IsSecret = ns.IsSecret
 
 local R = HST:NewFeature("AuraReminders", {
-    name = "Aura Reminders", category = "combat", order = 3, enabledByDefault = false,
-    summary = "Blinks a reminder when a buff is missing or ending, or a proc is up.",
-    description = "Shows your own text in the middle of the screen when a buff you choose is missing or running out, or "
-        .. "while a proc is on you. Each reminder has its own conditions, color and sound.",
+    name = "Aura Alerts", category = "combat", order = 3, enabledByDefault = false, command = "auras",
+    summary = "Visual buff/proc reminders and combat-safe aura and extra-attack sounds.",
+    essentials = { "size", "blink", "pop", "y", { "enabled", "Enable Aura Sounds" }, { "extraAttack", "Extra attack sound" } },
+    description = "Shows on-screen text when a buff is missing or running out or a proc is up, and plays native "
+        .. "combat-safe sounds when buffs or debuffs appear, stack or fade (plus an extra-attack sound for procs like Windfury).",
 })
 ns.AuraReminders = R
 
@@ -664,6 +665,15 @@ end
 
 function R:Apply()
     local p = self.db.profile
+    if #p.reminders == 0 and #list == 0 then
+        if self:IsEnabled() and events then
+            RangeOn(false)
+            events:UnregisterAllEvents()
+        end
+        inCombat, dueAt = false, nil
+        if holder or sampleUntil > 0 then Draw() end
+        return
+    end
     -- What's known of each aura carries over: settings change mid-fight too, while auras can't be read.
     local was = {}
     for i = 1, #list do was[list[i].name] = list[i] end
@@ -725,13 +735,17 @@ function R:PlaySample()
     C_Timer.After(SAMPLE_SECONDS + 0.05, Draw)
 end
 
-function R:OnEnable() self:Apply() end
+function R:OnEnable()
+    self:Apply()
+    if self.Sounds then self.Sounds:SyncEnabled() end
+end
 
 function R:OnDisable()
     if events then RangeOn(false); events:UnregisterAllEvents() end
     inCombat, sampleUntil, dueAt = false, 0, nil
-    wipe(list)
-    Draw()
+    if #list > 0 then wipe(list) end
+    if holder or shownCount > 0 then Draw() end
+    if self.Sounds then self.Sounds:SyncEnabled() end
 end
 
 ---------------------------------------------------------------------------
@@ -1024,7 +1038,7 @@ ns.Configure(R, defaults, function(m)
     local outlines = ns.OutlineChoices("Drop shadow")
 
     return { name = m.info.name, type = "group", args = {
-        general = { type = "group", name = "General", order = 1, args = {
+        general = { type = "group", name = "Visual Reminders", order = 1, args = {
             reminders = ns.Section("Reminders", 1, {
                 list = { type = "custom", name = "Reminders", order = 1, build = ReminderList },
             }),
@@ -1071,5 +1085,9 @@ ns.Configure(R, defaults, function(m)
                 sample = { type = "execute", name = "Play sample", order = 10, func = function() m:PlaySample() end },
             }),
         } },
+        sounds = m.Sounds and m.Sounds:BuildOptionsGroup() or nil,
     } }
-end, "Apply")
+end, function(m)
+    m:Apply()
+    if m.Sounds then m.Sounds:SyncEnabled() end
+end)

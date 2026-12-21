@@ -550,6 +550,10 @@ ns.TrackerOptions(X, {
                     local p = X.db.profile; p.texture, p.texturePath, p.height, p.ticks, p.spark = "Solid", "", 16, 0, false; X:Apply()
                 end },
         })
+        options.args.general.args.tooltips = h.section("Mob tooltips", 4, {
+            killsToLevel = h.toggle("killsToLevel", "Kills to level", 1,
+                "Mob tooltips show about how many more kills of that mob you need to reach your next level."),
+        })
         local style = options.args.style.args
         style.colors.args.xpColor = h.color("xpColor", "XP", 1)
         style.colors.args.classColor = h.toggle("classColor", "Class color", 2)

@@ -10,15 +10,10 @@
 local ADDON, ns = ...
 local HST = ns.HST
 
-local A = HST:NewFeature("AuraSounds", {
-    name = "Aura Sounds", category = "sound", order = 3, enabledByDefault = false,
-    summary = "Plays a sound when buffs or debuffs you choose appear or fade.",
-    examples = { "feared", { "gained", "Auras you add" }, { "gainedSound", "Sound when gained" },
-        { "extraAttack", "Extra attacks" } },
-    description = "Plays a sound when a buff or debuff you choose appears on you, gains a stack or fades, and when "
-        .. "Windfury or another proc gives you an extra attack. Pick from your class's auras or add any by spell ID.",
-})
+local R = ns.AuraReminders
+local A = { info = { name = "Aura Sounds" } }
 ns.AuraSounds = A
+R.Sounds = A
 
 local IsSecret = ns.IsSecret
 local Auras = C_UnitAuras
@@ -26,7 +21,16 @@ local TRIGGER = Enum and Enum.UnitAuraSoundTrigger
 -- Whether the game plays sounds for auras, and says when you swing.
 local AURAS = (Auras and Auras.AddAuraSound and Auras.RemoveAuraSound and TRIGGER) and true or false
 local SWING = C_SwingTimer ~= nil
-if not (AURAS or SWING) then A.info.unavailable = "This client can't play sounds for auras." end
+
+function A:IsEnabled()
+    return (AURAS or SWING) and R:IsEnabled() and R.db ~= nil and R.db.profile.sounds.enabled == true
+end
+
+A.db = setmetatable({}, {
+    __index = function(_, k)
+        if k == "profile" then return R.db.profile.sounds end
+    end,
+})
 
 local SpellName = ns.SpellName
 
@@ -171,12 +175,21 @@ end
 
 -- Settings: each preset's sound ("" for off), your own spell ID lists and their sounds ("" for off), the channel they
 -- play on, and the extra attack sound with its own channel.
-local defaults = { presets = {}, channel = "Master", extraAttack = false, extraAttackSound = "Lightsaber",
+local oldDefaults = { presets = {}, channel = "Master", extraAttack = false, extraAttackSound = "Lightsaber",
     extraAttackFile = "", extraAttackChannel = "Master" }
-for _, trigger in ipairs(A.TRIGGERS) do defaults[trigger.key], defaults[trigger.key .. "Sound"] = "", trigger.sound end
+for _, trigger in ipairs(A.TRIGGERS) do oldDefaults[trigger.key], oldDefaults[trigger.key .. "Sound"] = "", trigger.sound end
 for _, list in pairs(A.PRESETS) do
-    for _, preset in ipairs(list) do defaults.presets[preset.key] = preset.on or "" end
+    for _, preset in ipairs(list) do oldDefaults.presets[preset.key] = preset.on or "" end
 end
+local defaults = { enabled = false, presets = {} }
+for k, v in pairs(oldDefaults) do
+    if k == "presets" then
+        for pk, pv in pairs(v) do defaults.presets[pk] = pv end
+    else
+        defaults[k] = v
+    end
+end
+R.defaults.profile.sounds = defaults
 
 -- The spell IDs in a list, in order and each once. Anything but digits separates them, so notes are fine as long as
 -- they have no numbers.
@@ -368,28 +381,47 @@ local function Swing(duration, kind)
     end
 end
 
--- Windfury Sound, folded in: its on/off became "extraAttack", its sound, file and channel the extra attack ones. An
--- account where it was on and this tweak off gets this tweak on with only the extra attack sound playing: every preset
--- and your own lists' sounds off.
+-- Windfury Sound and Aura Sounds, folded into Aura Alerts (AuraReminders).
 local SWING_DEFAULTS = { sound = "Lightsaber", file = "", channel = "Master" }
 ns.Retire("WindfurySound", {
-    into = "AuraSounds", defaults = SWING_DEFAULTS, enabledByDefault = false,
-    adopt = function(read, write, wasOn, _, hostWasOn)
-        if wasOn then write.extraAttack = true end
-        if read("sound") ~= SWING_DEFAULTS.sound then write.extraAttackSound = read("sound") end
-        if read("file") ~= SWING_DEFAULTS.file then write.extraAttackFile = read("file") end
-        if read("channel") ~= SWING_DEFAULTS.channel then write.extraAttackChannel = read("channel") end
-        if wasOn and not hostWasOn then
-            local presets = write.presets or {}
-            write.presets = presets
-            for _, list in pairs(A.PRESETS) do
-                for _, preset in ipairs(list) do presets[preset.key] = "" end
-            end
-            for _, trigger in ipairs(A.TRIGGERS) do
-                local list = write[trigger.key]
-                if list and list ~= "" then write[trigger.key .. "Sound"] = "" end
+    into = "AuraReminders", defaults = SWING_DEFAULTS, enabledByDefault = false,
+    adopt = function(read, write, wasOn)
+        if not wasOn then return end
+        local s = write.sounds or {}
+        write.sounds = s
+        s.enabled = true
+        s.extraAttack = true
+        if read("sound") ~= SWING_DEFAULTS.sound then s.extraAttackSound = read("sound") end
+        if read("file") ~= SWING_DEFAULTS.file then s.extraAttackFile = read("file") end
+        if read("channel") ~= SWING_DEFAULTS.channel then s.extraAttackChannel = read("channel") end
+        local presets = s.presets or {}
+        s.presets = presets
+        for _, list in pairs(A.PRESETS) do
+            for _, preset in ipairs(list) do presets[preset.key] = "" end
+        end
+    end,
+})
+ns.Retire("AuraSounds", {
+    into = "AuraReminders", defaults = oldDefaults, enabledByDefault = false,
+    adopt = function(read, write, wasOn)
+        local s = write.sounds or {}
+        if wasOn then s.enabled = true end
+        for k, def in pairs(oldDefaults) do
+            if k == "presets" then
+                local src = read("presets")
+                if type(src) == "table" then
+                    local dst = s.presets or {}
+                    for pk, pv in pairs(src) do
+                        if pv ~= def[pk] then dst[pk] = pv end
+                    end
+                    if next(dst) ~= nil then s.presets = dst end
+                end
+            else
+                local v = read(k)
+                if v ~= def then s[k] = v end
             end
         end
+        if next(s) ~= nil then write.sounds = s end
     end,
 })
 
@@ -485,17 +517,17 @@ function A:Uses(name)
 end
 
 -- A chosen sound from an addon that registers it after the sounds were handed over played the trigger's own until now.
-function A:OnEnable()
-    if AURAS then
+function A:SyncEnabled()
+    local want = self:IsEnabled()
+    if want and not self.lsmRegistered and AURAS then
+        self.lsmRegistered = true
         HST.LSM.RegisterCallback(self, "LibSharedMedia_Registered", function(_, kind, name)
             if kind == "sound" and not queued and self:Uses(name) then queued = true; C_Timer.After(0, Retry) end
         end)
+    elseif not want and self.lsmRegistered then
+        self.lsmRegistered = nil
+        HST.LSM.UnregisterCallback(self, "LibSharedMedia_Registered")
     end
-    self:Sync()
-end
-
-function A:OnDisable()
-    HST.LSM.UnregisterCallback(self, "LibSharedMedia_Registered")
     self:Sync()
 end
 
@@ -534,52 +566,6 @@ function A:Status()
     return text
 end
 
----------------------------------------------------------------------------
--- Settings preview: three of your auras in turn appearing, fading and appearing, each sounding as it does.
----------------------------------------------------------------------------
-A.info.pagePreview = false -- its preview shows in the tweak list, not on its settings page
-
-local SAMPLES = {
-    { "Interface\\Icons\\Spell_Shadow_ManaBurn", "Clearcasting", 0.4 },
-    { "Interface\\Icons\\Spell_Holy_InnerFire", "Inner Fire fades", 2.2, true },
-    { "Interface\\Icons\\Spell_Shadow_Possession", "Feared", 4.0 },
-}
-
-function A.info.preview(frame)
-    local W = ns.Widgets
-    local v = frame.hstAuraSounds
-    if not v then
-        v = { slots = {}, badges = {} }
-        frame.hstAuraSounds = v
-        local row = CreateFrame("Frame", nil, frame)
-        row:SetSize(2 * 86 + 34, 54)
-        for i, sample in ipairs(SAMPLES) do
-            local slot = W.Slot(row, sample[1], 34)
-            slot:SetPoint("TOPLEFT", (i - 1) * 86, 0)
-            local label = W.Text(row, "GameFontHighlightSmall", nil, "CENTER")
-            label:SetPoint("TOP", slot, "BOTTOM", 0, -6)
-            label:SetText(sample[2])
-            local badge = W.Speaker(slot, 16)
-            badge:SetPoint("CENTER", slot, "BOTTOMRIGHT", -1, 1)
-            v.slots[i], v.badges[i] = slot, badge
-        end
-        W.Column(frame, { row })
-    end
-    W.Loop(frame, 6, function(t)
-        for i, sample in ipairs(SAMPLES) do
-            -- As its sound plays, a gained aura lights up and a fading one dims; all start over at the end.
-            local at, fades = sample[3], sample[4]
-            local shown = W.Window(t, at, 5.8, 0.2)
-            v.slots[i]:SetAlpha(fades and 1 - 0.7 * shown or 0.3 + 0.7 * shown)
-            v.badges[i].waves:SetShown(t >= at and t < at + 1.2)
-        end
-    end, 4.6)
-end
-
----------------------------------------------------------------------------
--- Settings
----------------------------------------------------------------------------
--- A list's description: how to fill it, and which spells its IDs are.
 local function ListDesc(key)
     local text = "Spell IDs of buffs or debuffs on you, separated by commas, spaces or lines; notes without numbers are "
         .. "fine. Press Enter to apply, Shift+Enter for a new line."
@@ -592,7 +578,6 @@ local function ListDesc(key)
     return text
 end
 
--- After a list changed: says what didn't take.
 local function Committed(key)
     A:Sync()
     local unknown = {}
@@ -607,19 +592,21 @@ local function Committed(key)
     end
 end
 
-ns.Configure(A, defaults, function(m)
-    local profile = ns.OptionsFor(m)
+function A:BuildOptionsGroup()
+    local m = self
+    local function profile() return m.db.profile end
     local function menu(off)
         return function() return (SoundChoices(off)) end, function() return select(2, SoundChoices(off)) end
     end
     local offValues, offSorting = menu(true)
+    local function off() return not m.db.profile.enabled end
 
     -- Presets: a sound menu each, with Off; this class's, then every class's.
     local function presets(name, order, list)
         local args = {}
         for i, preset in ipairs(list) do
             args[preset.key] = { type = "select", name = preset.name, order = i, desc = preset.desc,
-                values = offValues, sorting = offSorting,
+                values = offValues, sorting = offSorting, disabled = off,
                 get = function() return m.db.profile.presets[preset.key] end,
                 set = function(_, choice)
                     m.db.profile.presets[preset.key] = choice
@@ -643,25 +630,25 @@ ns.Configure(A, defaults, function(m)
         local key = trigger.key
         own[key .. "Group"] = ns.Section(trigger.name, i, {
             [key] = ns.Option(profile, "input", key, "Spell IDs", 1,
-                { width = "full", multiline = true, desc = function() return ListDesc(key) end },
+                { width = "full", multiline = true, disabled = off, desc = function() return ListDesc(key) end },
                 function() Committed(key) end),
             [key .. "Sound"] = ns.Option(profile, "select", key .. "Sound", "Sound", 2,
-                { values = offValues, sorting = offSorting },
+                { values = offValues, sorting = offSorting, disabled = off },
                 function()
                     local name = m.db.profile[key .. "Sound"]
                     if name ~= "" then m:Preview(name, trigger.sound) end
                     m:Sync()
                 end),
             [key .. "Play"] = { type = "execute", name = "Play sample", order = 3,
-                disabled = function() return m.db.profile[key .. "Sound"] == "" end,
+                disabled = function() return off() or m.db.profile[key .. "Sound"] == "" end,
                 func = function() m:Preview(m.db.profile[key .. "Sound"], trigger.sound) end },
         })
     end
 
     -- Extra attacks: on/off, the sound (or a file of your own), and its channel.
-    local function noSwing() return not m.db.profile.extraAttack end
+    local function noSwing() return off() or not m.db.profile.extraAttack end
     local extra = {
-        extraAttack = ns.Option(profile, "toggle", "extraAttack", "Play a sound", 1, {
+        extraAttack = ns.Option(profile, "toggle", "extraAttack", "Play a sound", 1, { disabled = off,
             desc = "When you get an extra attack, from Windfury, Sword Specialization, Hand of Justice and other "
                 .. "procs." }, function() m:Sync(); HST:RefreshSettings() end),
         extraAttackSound = ns.Option(profile, "select", "extraAttackSound", "Sound", 2, { disabled = noSwing,
@@ -671,7 +658,7 @@ ns.Configure(A, defaults, function(m)
             disabled = noSwing, hidden = function() return m.db.profile.extraAttackSound ~= CUSTOM end,
             desc = "An .ogg or .mp3 in your Interface\\AddOns folder, such as MySounds\\windfury.ogg. The game finds "
                 .. "new files only after a restart." }),
-        extraAttackPlay = { type = "execute", name = "Play sample", order = 4, func = function() m:SampleSwing() end },
+        extraAttackPlay = { type = "execute", name = "Play sample", order = 4, disabled = off, func = function() m:SampleSwing() end },
         extraAttackChannel = ns.Option(profile, "select", "extraAttackChannel", "Sound channel", 5, {
             disabled = noSwing, values = CHANNELS, sorting = CHANNEL_ORDER,
             desc = "Which of the game's volume settings the sound follows. Master plays it even with sound effects "
@@ -679,20 +666,26 @@ ns.Configure(A, defaults, function(m)
     }
     local function noAuras() return not AURAS end
 
-    return { name = m.info.name, type = "group", args = {
-        general = { type = "group", name = "General", order = 1, args = {
-            status = { type = "description", order = 0, fontSize = "medium", name = function() return m:Status() end },
-            presets = ns.Section("Presets", 1, presetArgs, { hidden = noAuras }),
-            extra = ns.Section("Extra attacks", 2, extra, { hidden = function() return not SWING end }),
-            own = ns.Section("Custom Auras", 3, own, { hidden = noAuras }),
-            playback = ns.Section("Playback", 4, {
-                channel = ns.Option(profile, "select", "channel", "Sound channel", 1, {
-                    desc = "Which of the game's volume settings the sounds follow. Master plays them even with sound "
-                        .. "effects turned off.",
-                    values = { Master = "Master", SFX = "Sound effects", Ambience = "Ambience", Music = "Music",
-                        Dialog = "Dialog" },
-                    sorting = { "Master", "SFX", "Ambience", "Music", "Dialog" } }, function() m:Sync() end),
-            }, { hidden = noAuras }),
-        } },
+    return { type = "group", name = "Aura Sounds", order = 2, args = {
+        enable = ns.Section("Aura Sounds", 0, {
+            enabled = ns.Option(profile, "toggle", "enabled", "Enable Aura Sounds", 1, {
+                disabled = function() return not (AURAS or SWING) end,
+                desc = (AURAS or SWING)
+                    and "Plays native combat-safe sounds when chosen buffs or debuffs appear, stack or fade, and on extra-attack procs."
+                    or "This client can't play sounds for auras.",
+            }, function() m:SyncEnabled(); HST:RefreshSettings() end),
+            status = { type = "description", order = 2, fontSize = "medium", name = function() return m:Status() end },
+        }),
+        presets = ns.Section("Presets", 1, presetArgs, { hidden = noAuras }),
+        extra = ns.Section("Extra attacks", 2, extra, { hidden = function() return not SWING end }),
+        own = ns.Section("Custom Auras", 3, own, { hidden = noAuras }),
+        playback = ns.Section("Playback", 4, {
+            channel = ns.Option(profile, "select", "channel", "Sound channel", 1, { disabled = off,
+                desc = "Which of the game's volume settings the sounds follow. Master plays them even with sound "
+                    .. "effects turned off.",
+                values = { Master = "Master", SFX = "Sound effects", Ambience = "Ambience", Music = "Music",
+                    Dialog = "Dialog" },
+                sorting = { "Master", "SFX", "Ambience", "Music", "Dialog" } }, function() m:Sync() end),
+        }, { hidden = noAuras }),
     } }
-end, "Sync")
+end

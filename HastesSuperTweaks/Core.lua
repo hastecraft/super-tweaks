@@ -20,10 +20,8 @@ HST.categories = {
     { key = "gear", name = "Gear & Bags" },
     { key = "loot", name = "Loot & Vendors" },
     { key = "pvp", name = "Dungeons & PvP" },
-    { key = "accept", name = "Accept & Decline" },
-    { key = "social", name = "Chat, Guild & Mail" },
-    { key = "interface", name = "Interface" },
-    { key = "sound", name = "Sound" },
+    { key = "social", name = "Social, Mail & Invites" },
+    { key = "interface", name = "Interface & Sound" },
 }
 -- Module on/off states are account-wide; module settings live in profiles.
 HST.defaults = { global = { modules = { ["*"] = true } } }
@@ -93,7 +91,7 @@ end
 -- Starting points the settings window's welcome card offers: tweaks to turn on (on), or every tweak off (allOff).
 HST.startingPoints = {
     { name = "Add Leveling Set", tip = "Also turns on the tweaks that save time while leveling:",
-        on = { "AutoQuests", "AutoGossip", "SellJunk", "AutoRepair", "FastLoot", "SpellRanks", "AutoBags" } },
+        on = { "AutoQuests", "SellClutter", "AutoRepair", "LootWindow", "SpellRanks", "BagTweaks" } },
     { name = "Start with all off", allOff = true, confirm = "Turn every tweak off?" },
 }
 
@@ -736,7 +734,6 @@ local COMMAND_HELP = {
     upgrades = { "SuperAuctionHouse", "Open the Upgrades tab",
         more = { { "scan", "Scan the auction house for upgrades" }, { "max <gold>", "Set the max per item" },
             { "budget <gold>", "Set the total budget" } } },
-    customers = { "AutoInvite", "Open its settings", more = { { "on", "Turn it on" }, { "off", "Turn it off" } } },
     cleaner = { "BagCleaner", "Open its settings", more = { { "list", "Your stacks, and which it can offer" } } },
     sort = { "BagTweaks", "Clean up your bags" },
     bars = { "BarSnapshot", "Show or hide your snapshots",

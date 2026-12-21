@@ -79,7 +79,7 @@ end
 -- Mute Custom Sounds
 ---------------------------------------------------------------------------
 local S = HST:NewFeature("MuteCustomSounds", {
-    name = "Mute Custom Sounds", category = "sound", order = 1, enabledByDefault = false, unavailable = unavailable,
+    name = "Mute Custom Sounds", category = "interface", order = 10, enabledByDefault = false, unavailable = unavailable, command = "mute",
     summary = "Mutes mount sounds, the weather and any game sounds you choose.",
     examples = { "mounts", "weather", "fizzle", "list" },
     description = "Mutes game sounds you add by sound file ID, and has switches for mount and transport sounds, rain "

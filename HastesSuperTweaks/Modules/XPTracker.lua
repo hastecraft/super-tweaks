@@ -703,7 +703,7 @@ X.defaults = { profile = {
     x = 0, y = -230, strata = "MEDIUM", alpha = 1, combatAlpha = 1,
     hideCombat = false, hideMax = true, hideDungeon = false, hideRaid = false,
     mouseover = false, clickThrough = true, ignoreMouseInCombat = true,
-    hideBlizzard = false, tooltip = true, showRested = true, showQuests = true,
+    hideBlizzard = false, tooltip = true, showRested = true, showQuests = true, killsToLevel = true,
     reverse = false, orientation = "HORIZONTAL", texture = ns.GLOBAL_TEXTURE,
     texturePath = "", backgroundTexture = "Solid", backgroundPath = "",
     font = "Inter Semi Bold", fontPath = "", outline = "OUTLINE", textScale = 1,
@@ -755,8 +755,10 @@ function X:ResetSession()
     self:Render()
 end
 
-function X:SampleXP()
-    local xp, cap, level = UnitXP("player") or 0, UnitXPMax("player") or 0, UnitLevel("player")
+function X:SampleXP(xp, cap, level)
+    xp = xp or UnitXP("player") or 0
+    cap = cap or UnitXPMax("player") or 0
+    level = level or UnitLevel("player")
     if self.lastXP then
         local gain = 0
         if level == self.lastLevel then
@@ -778,11 +780,13 @@ function X:SampleXP()
     self.lastXP, self.lastMax, self.lastLevel = xp, cap, level
 end
 
+local FOREVER_NO_QUESTIE = not ns.AddOnLoaded("Questie") and select(7, C_Item.GetItemInfoInstant(2589)) == 5
+
 function X:UpdateQuestXP()
     -- Only scan on quest changes. Never change the user's selected quest.
     local Q = C_QuestLog
     local count = Q.GetNumQuestLogEntries or GetNumQuestLogEntries
-    -- Rewards come from ns.QuestRewardXP, as in the quest log; one that's unknown makes the total unknown.
+    -- Rewards come from ns.QuestRewardXP; one that's unknown makes the total unknown.
     local total, available, estimated = 0, count ~= nil, false
     if count then
         for i = 1, count() do
@@ -800,7 +804,7 @@ function X:UpdateQuestXP()
                 if complete then
                     local reward, source = ns.QuestRewardXP(id)
                     -- WoW Forever answers 0 for every quest: without Questie that's not a known reward.
-                    if reward and not (reward == 0 and source == "game" and ns.QuestXP and ns.QuestXP.info.unavailable) then
+                    if reward and not (reward == 0 and source == "game" and FOREVER_NO_QUESTIE) then
                         total, estimated = total + reward, estimated or source == "questie"
                     else available = false end
                 end
@@ -1017,16 +1021,142 @@ function X:OnInitialize()
     commands.hide = function() HST:SetFeatureEnabled("XPTracker", false) end
 end
 
+---------------------------------------------------------------------------
+-- Kills to Level (optional mob tooltip line, folded into XP Tracker)
+---------------------------------------------------------------------------
+local IsSecret, ceil = ns.IsSecret, math.ceil
+local KTL_LABEL = "Kills to level"
+local ZERO_DIFF = { { 7, 5 }, { 9, 6 }, { 11, 7 }, { 15, 8 }, { 19, 9 }, { 29, 11 }, { 39, 12 }, { 44, 13 },
+    { 49, 14 }, { 54, 15 }, { 59, 16 } }
+local ELITE_KIND = { elite = true, rareelite = true, worldboss = true }
+local KILL_UNITS = { "target", "mouseover" }
+
+local function ZeroDiff(level)
+    for _, step in ipairs(ZERO_DIFF) do
+        if level <= step[1] then return step[2] end
+    end
+    return 17
+end
+
+local function GrayLevel(level)
+    if level <= 5 then return 0 end
+    if level <= 39 then return level - floor(level / 10) - 5 end
+    if level <= 59 then return level - floor(level / 5) - 1 end
+    return level - 9
+end
+
+local function FormulaXP(level, mobLevel, classification)
+    if not mobLevel or mobLevel <= 0 or mobLevel <= GrayLevel(level) then return 0 end
+    local base = level * 5 + 45
+    local xp
+    if mobLevel >= level then
+        xp = base * (1 + 0.05 * min(mobLevel - level, 4))
+    else
+        xp = base * (1 - (level - mobLevel) / ZeroDiff(level))
+    end
+    if ELITE_KIND[classification] then xp = xp * 2 end
+    return max(0, floor(xp + 0.5))
+end
+
+local function KillsNeeded(xp, remaining, rested)
+    if xp <= 0 or remaining <= 0 then return nil end
+    rested = max(0, rested or 0)
+    local restedKills = floor(rested / xp)
+    if restedKills * xp * 2 >= remaining then return ceil(remaining / (xp * 2)) end
+    remaining = remaining - restedKills * xp * 2
+    local partial = rested - restedKills * xp
+    if partial > 0 then restedKills, remaining = restedKills + 1, remaining - xp - partial end
+    if remaining <= 0 then return restedKills end
+    return restedKills + ceil(remaining / xp)
+end
+
+local function XpPattern(fmt)
+    local escaped = fmt:gsub("[%%%(%)%.%+%-%*%?%[%]%^%$]", "%%%0")
+    return "^" .. escaped:gsub("%%%%s", "(.-)"):gsub("%%%%d", "(%%d+)")
+end
+local KTL_KILL = XpPattern((COMBATLOG_XPGAIN_FIRSTPERSON or "%s dies, you gain %d experience."):gsub("%.$", ""))
+local KTL_RESTED = XpPattern((COMBATLOG_XPGAIN_EXHAUSTION1 or "%s dies, you gain %d experience. (%s exp %s bonus)"):gsub("%)$", ""))
+
+local function KillContext(mobLevel)
+    local group = IsInGroup() and GetNumGroupMembers() or 0
+    return (UnitLevel("player") * 100 + mobLevel) * 100 + group
+end
+
+function X:OnKillXPMessage(message)
+    if not self.db.profile.killsToLevel or IsSecret(message) or not message then return end
+    if self.ktlNoXP then self.ktlNoXP = ns.AtMaxLevel() end
+    local name, total = message:match(KTL_KILL)
+    if not name then return end
+    local base = tonumber(total)
+    local _, _, bonus = message:match(KTL_RESTED)
+    if bonus then base = base - (tonumber((bonus:gsub("[^%d]", ""))) or 0) end
+    if base <= 0 then return end
+    for _, unit in ipairs(KILL_UNITS) do
+        local unitName = UnitName(unit)
+        if not IsSecret(unitName) and unitName == name then
+            local level = UnitLevel(unit)
+            if IsSecret(level) or not level or level <= 0 then return end
+            self.ktlSeen = self.ktlSeen or {}
+            local entry = self.ktlSeen[name] or {}
+            self.ktlSeen[name], entry[KillContext(level)] = entry, base
+            return
+        end
+    end
+end
+
+function X:OnUnitTooltip(tip, _, unit)
+    if self.ktlNoXP or not unit or not (self:IsEnabled() and self.db.profile.killsToLevel) then return end
+    local isPlayer = UnitIsPlayer(unit)
+    if IsSecret(isPlayer) or isPlayer then return end
+    local canAttack = UnitCanAttack("player", unit)
+    if IsSecret(canAttack) or not canAttack then return end
+    local dead = UnitIsDead(unit)
+    if IsSecret(dead) or dead then return end
+    local controlled = UnitPlayerControlled(unit)
+    if not IsSecret(controlled) and controlled then return end
+    local name, mobLevel = UnitName(unit), UnitLevel(unit)
+    if IsSecret(name) or IsSecret(mobLevel) or not name then return end
+    local entry = self.ktlSeen and self.ktlSeen[name]
+    local xp = entry and entry[KillContext(mobLevel)]
+    if not xp then
+        local classification = UnitClassification(unit)
+        if IsSecret(classification) then classification = nil end
+        xp = FormulaXP(UnitLevel("player"), mobLevel, classification)
+    end
+    if xp <= 0 then return end
+    local kills = KillsNeeded(xp, UnitXPMax("player") - (UnitXP("player") or 0), GetXPExhaustion() or 0)
+    if not kills then return end
+    if kills ~= self.ktlShownKills then
+        self.ktlShownKills, self.ktlShownText = kills, "~" .. kills
+    end
+    tip:AddDoubleLine(KTL_LABEL, self.ktlShownText, 0.7, 0.7, 0.7, 1, 1, 1)
+end
+
 -- Events a client lacks are skipped. The last two say the level cap changed, which the maximum level rule and the bar's
 -- "MAX LEVEL" depend on. Edit Mode switching layouts is followed through its UpdateLayoutInfo (see HookLayouts).
 ns.Listen(X, { "PLAYER_XP_UPDATE", "PLAYER_LEVEL_UP", "UPDATE_EXHAUSTION", "QUEST_LOG_UPDATE", "PLAYER_ENTERING_WORLD",
     "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "TIME_PLAYED_MSG", "ENABLE_XP_GAIN",
     "DISABLE_XP_GAIN", "PLAYER_MAX_LEVEL_UPDATE", "UPDATE_EXPANSION_LEVEL" }, function(self, event, ...)
-    if event == "PLAYER_XP_UPDATE" or event == "PLAYER_LEVEL_UP" then
-        if event == "PLAYER_XP_UPDATE" and (...) ~= "player" then return end
-        -- Read one settled snapshot after the XP and level notifications.
+    if event == "CHAT_MSG_COMBAT_XP_GAIN" then
+        return self:OnKillXPMessage(...)
+    elseif event == "PLAYER_XP_UPDATE" then
+        if (...) ~= "player" then return end
+        local xp, cap, level = UnitXP("player") or 0, UnitXPMax("player") or 0, UnitLevel("player")
+        -- Ordinary same-level XP gains update immediately; level-ups and cap changes settle once after 0.1s.
+        if not self.xpPending and self.lastXP and level == self.lastLevel and cap == self.lastMax and xp >= self.lastXP then
+            self:SampleXP(xp, cap, level)
+            self:Render()
+            return
+        end
         if not self.xpPending then self.xpPending = C_Timer.NewTimer(0.1, self.settleXP) end
         return
+    elseif event == "PLAYER_LEVEL_UP" then
+        self.ktlSeen = {}
+        self.ktlNoXP = ns.AtMaxLevel((...), 1)
+        if not self.xpPending then self.xpPending = C_Timer.NewTimer(0.1, self.settleXP) end
+        return
+    elseif event == "UPDATE_EXHAUSTION" then
+        if self.xpPending or (self.shown and not self.questDirty and (GetXPExhaustion() or 0) == self.state.rested) then return end
     elseif event == "QUEST_LOG_UPDATE" then
         self.questDirty = true
         return
@@ -1038,12 +1168,16 @@ ns.Listen(X, { "PLAYER_XP_UPDATE", "PLAYER_LEVEL_UP", "UPDATE_EXHAUSTION", "QUES
     elseif event == "PLAYER_ENTERING_WORLD" then
         local initial, reload = ...
         HST:EnsureCharacterKey()
+        self.ktlNoXP = ns.AtMaxLevel()
         if not self.loginHandled then
             self:EnteredWorld(initial, reload)
             -- A /reload keeps the times it counted; logging in asks the game.
             if initial then self:Greet() end
         end
         self:SampleXP(); self.questDirty = true; self:UpdateBlizzardBar()
+    elseif event == "ENABLE_XP_GAIN" or event == "DISABLE_XP_GAIN" or event == "PLAYER_MAX_LEVEL_UPDATE"
+        or event == "UPDATE_EXPANSION_LEVEL" then
+        self.ktlNoXP = ns.AtMaxLevel()
     elseif event == "PLAYER_REGEN_DISABLED" then self.inCombat = true; self:UpdateMouse()
     elseif event == "PLAYER_REGEN_ENABLED" then self.inCombat = false; self:UpdateMouse() end
     self:Render(event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" or event == "ZONE_CHANGED_NEW_AREA")
@@ -1052,10 +1186,29 @@ ns.Listen(X, { "PLAYER_XP_UPDATE", "PLAYER_LEVEL_UP", "UPDATE_EXHAUSTION", "QUES
     if panel and panel.settingsOwner == "XPTracker" and event ~= "TIME_PLAYED_MSG" then HST:RefreshSettings() end
 end)
 
+function X:SyncKillsToLevel()
+    if not self.events or not self:IsEnabled() then return end
+    if self.db.profile.killsToLevel then
+        self.events:RegisterEvent("CHAT_MSG_COMBAT_XP_GAIN")
+        if not self.ktlHooked then
+            self.ktlHooked = true
+            C_Timer.After(0, function() ns.HookUnitTooltip(self, function(tip, data, unit) self:OnUnitTooltip(tip, data, unit) end) end)
+        end
+    else
+        self.events:UnregisterEvent("CHAT_MSG_COMBAT_XP_GAIN")
+    end
+end
+
+function X:Apply()
+    B.Apply(self)
+    self:SyncKillsToLevel()
+end
+
 -- Reads XP afresh on being turned on; Apply scans the quest log, if something shows its XP.
 function X:Resample()
     self.settleXP = self.settleXP or function() self.xpPending = nil; self:SampleXP(); self:Render() end
     self.lastXP = nil
+    self.ktlNoXP = ns.AtMaxLevel()
     self:SampleXP()
     self.questDirty = true
 end
@@ -1066,6 +1219,15 @@ function X:Listening()
     if not self.loginHandled and HST.worldEntry then self:EnteredWorld(HST.worldEntry.initial, HST.worldEntry.reload) end
     if self.loginHandled then self:Greet() end
 end
+
+-- Kills to Level, folded in. Keep XPTracker's own on/off so turning the bar off stays respected.
+ns.Retire("KillsToLevel", {
+    into = "XPTracker", enabledByDefault = true,
+    turnOn = function(_, hostWasOn) return hostWasOn end,
+    adopt = function(_, write, wasOn)
+        if not wasOn then write.killsToLevel = false end
+    end,
+})
 
 -- XP that arrived while on and is still waiting to be read counts now; nothing is read after this.
 function X:StopListening()

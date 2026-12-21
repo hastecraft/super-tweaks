@@ -32,7 +32,6 @@ Modules\XPTrackerOptions.lua
 Modules\XPTrackerEditMode.lua
 Modules\RepTracker.lua
 Modules\RepTrackerOptions.lua
-Modules\HideGhostEffect.lua
 Modules\GameMenu.lua
 Modules\Tooltip.lua
 Modules\TooltipExtras.lua
@@ -46,11 +45,7 @@ Modules\WorldRefresh.lua
 Modules\DruidMana.lua
 Modules\OverpowerAlert.lua
 Modules\GuildMOTD.lua
-Modules\KillsToLevel.lua
-Modules\QuestXP.lua
-Modules\QuestSparkle.lua
 Modules\LevelUpScreenshot.lua
-Modules\ZoneLevels.lua
 Modules\CampfireHelper.lua
 Modules\Automation.lua
 Modules\SellClutter.lua
@@ -60,12 +55,10 @@ Modules\AuraSounds.lua
 Modules\Loot.lua
 Modules\SpellRanks.lua
 Modules\ConsumableMacros.lua
-Modules\AutoBags.lua
 Modules\GearShift.lua
 Modules\GearUpgradesScales.lua
 Modules\GearUpgrades.lua
 Modules\MailHelper.lua
-Modules\MailGuard.lua
 Modules\BagTweaks.lua
 Modules\BagCleaner.lua
 Modules\SuperAuctionHouse\Feature.lua
@@ -130,8 +123,6 @@ Modules\QuestTracker.lua
 Modules\QuestItemButton.lua
 Modules\QuestSounds.lua
 Modules\ChatFilter.lua
-Modules\AutoInvite.lua
-Modules\PetChatter.lua
 Modules\BattlegroundAlerts.lua
 Modules\EnemyAlerter.lua
 Modules\NameplateMarkers.lua

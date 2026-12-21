@@ -1,8 +1,8 @@
 -- Game Settings: console settings players share (a farther camera, nameplates from farther away, less weather, the
 -- action camera, the spell queue window) and settings WoW Forever's options don't show (threat percentage, the target
--- frame's debuffs, item comparison, outlines, the navigation marker, map fade, quest tracking, the Praise the Sun
--- banner), with a switch each, set again every time you log in, and put back as they were when switched off. Also
--- backs up your Edit Mode layouts with those settings, to restore after a crash or a switch between gamepad and keyboard.
+-- frame's debuffs, item comparison, outlines, quest item sparkle, the navigation marker, map fade, quest tracking,
+-- hiding the ghost screen effect, the Praise the Sun banner), with a switch each, set again every time you log in, and
+-- put back as they were when switched off.
 -- SPDX-License-Identifier: MPL-2.0
 local ADDON, ns = ...
 local HST = ns.HST
@@ -10,11 +10,11 @@ local ReadCVar, WriteCVar, Same = ns.ReadCVar, ns.WriteCVar, ns.SameCVar
 
 local G = HST:NewFeature("GameSettings", {
     name = "Game Settings", category = "interface", order = 5, command = "game", enabledByDefault = false,
-    summary = "Camera distance and other hidden game settings, and an Edit Mode backup.",
-    examples = { "camera", "nameplates", "threat", "actionCam", "spellQueue", "outline", "weather" },
-    description = "Sets game settings the options don't show, such as a farther camera, nameplates from farther away "
-        .. "and a map that doesn't fade, and sets them again at every login. Also backs up your Edit Mode "
-        .. "layouts.",
+    summary = "Camera distance, ghost effect, quest sparkle and other hidden game settings.",
+    examples = { "camera", "nameplates", "threat", "actionCam", "spellQueue", "outline", "questSparkle", "hideGhost" },
+    description = "Sets game settings the options don't show, such as a farther camera, nameplates from farther away, "
+        .. "quest item sparkles, hiding the ghost screen effect, and a map that doesn't fade, and sets them again at "
+        .. "every login.",
 })
 ns.GameSettings = G
 
@@ -57,6 +57,9 @@ G.SETTINGS = {
         values = { ["0"] = "Off", ["1"] = "Quest objectives", ["2"] = "Plus mouseover", ["3"] = "Plus your target" },
         sorting = { "0", "1", "2", "3" },
         desc = "Outlines quest objectives in the world, plus what you point at, plus your target." },
+    { key = "questSparkle", cvar = "outlineModeShowLootEffectWhenDisabled", on = "1", name = "Quest item sparkle",
+        section = "world", check = true,
+        desc = "Quest items and objects you can loot or use keep their sparkle even with outlines turned off." },
     { key = "navigation", cvar = "showInGameNavigation", on = "1", name = "Navigation marker", section = "world",
         check = true, forever = "Classic Era's own options have it.",
         desc = "A marker on your screen points to the quest or map pin you track, with its distance." },
@@ -69,6 +72,8 @@ G.SETTINGS = {
     { key = "questWatch", cvar = "autoQuestWatch", on = "0", name = "Disable Auto-Track", section = "interface",
         check = true, forever = "Classic Era's own options have it.",
         desc = "Quests you accept or make progress on aren't added to your quest tracker: you choose what it tracks." },
+    { key = "hideGhost", cvar = "ffxDeath", on = "0", name = "Hide ghost effect", section = "interface", check = true,
+        desc = "Turns off the gray, blurred screen you see while you're dead or a ghost." },
     { key = "praise", cvar = "PraiseTheSun", on = "1", name = "Praise the Sun", section = "interface", check = true,
         desc = "Boss kill banners say \"You Defeated\" instead of the boss's name, a Dark Souls joke the game keeps "
             .. "behind a console setting." },
@@ -79,14 +84,13 @@ G.ACTION_CAM_CVAR = "CameraKeepCharacterCentered"
 G.ACTION_CAM = { OFF = "Off", BASIC = "Over the shoulder", FULL = "Full" }
 G.ACTION_CAM_ORDER = { "OFF", "BASIC", "FULL" }
 
-local defaults = { actionCam = "OFF", backupAtLogin = true }
+local defaults = { actionCam = "OFF" }
 for _, setting in ipairs(G.SETTINGS) do defaults[setting.key] = false end
 defaults.cameraZoom, defaults.nameplateDistance, defaults.weatherLevel, defaults.spellQueueMs = 3.34, 41, 0, 200
 defaults.threatWhen, defaults.debuffsShown, defaults.outlineMode, defaults.compareWhen = "3", "1", "2", "1"
 
 -- What each console setting was before this changed it, and what the game reported once it was set (see G:Hold):
--- per character for settings the game keeps per character (nameplate distance), else account-wide. Saved per
--- character too: the Edit Mode backup.
+-- per character for settings the game keeps per character (nameplate distance), else account-wide.
 G.defaults = { profile = defaults, global = { cvars = {}, heldAs = {} }, char = { cvars = {}, heldAs = {} } }
 
 -- Where a setting's value before is kept: with the character when the game keeps the setting per character.
@@ -203,56 +207,6 @@ function G:OnExperimentalWarning()
 end
 
 ---------------------------------------------------------------------------
--- Edit Mode backup: your layouts as the game saves them (C_EditMode.GetLayouts), with the console settings above, kept
--- per character. Restoring saves them back and reloads the interface so the game lays it out again.
----------------------------------------------------------------------------
-local function OwnLayouts(info)
-    return type(info) == "table" and type(info.layouts) == "table" and #info.layouts or 0
-end
-
-function G:Backup(quiet)
-    local info = C_EditMode.GetLayouts()
-    local count = OwnLayouts(info)
-    -- Nothing of your own (the game's preset layouts only, as after losing them): the last backup is kept.
-    if count == 0 then
-        if not quiet then HST:Print("You have no Edit Mode layouts of your own to back up; the last backup is kept.") end
-        return
-    end
-    local cvars = {}
-    -- A setting held here is backed up as it was before: restoring one since switched off gives your value back.
-    for _, setting in ipairs(self.SETTINGS) do
-        local before = self:Records(setting.cvar)[setting.cvar]
-        if before == nil then before = ReadCVar(setting.cvar) end
-        cvars[setting.cvar] = before
-    end
-    self.db.char.backup = { at = time(), layouts = info, cvars = cvars }
-    if not quiet then HST:Print(string.format("Backed up %d Edit Mode %s and your console settings.", count, count == 1 and "layout" or "layouts")) end
-end
-
-function G:Restore()
-    local backup = self.db.char.backup
-    if not backup then return HST:Print("There's no backup to restore.") end
-    if InCombatLockdown() then return HST:Print("Can't restore during combat. Try again after the fight.") end
-    C_EditMode.SaveLayouts(backup.layouts)
-    -- Settings switched on above keep their values; the rest go back to the backup's, those this client can use.
-    local p = self.db.profile
-    for _, setting in ipairs(self.SETTINGS) do
-        local value = backup.cvars and backup.cvars[setting.cvar]
-        if value ~= nil and not (self:IsEnabled() and p[setting.key]) and not self:Unusable(setting) then
-            WriteCVar(setting.cvar, value)
-        end
-    end
-    ReloadUI()
-end
-
-function G:BackupText()
-    local backup = self.db.char.backup
-    if not backup then return "No backup yet on this character." end
-    local count = OwnLayouts(backup.layouts)
-    return string.format("Last backup: %s, %d %s.", date("%Y-%m-%d %H:%M", backup.at), count, count == 1 and "layout" or "layouts")
-end
-
----------------------------------------------------------------------------
 -- Events
 ---------------------------------------------------------------------------
 ns.Listen(G, { "PLAYER_ENTERING_WORLD", "EXPERIMENTAL_CVAR_CONFIRMATION_NEEDED" }, function(self, event, initial, reload)
@@ -267,13 +221,9 @@ ns.Listen(G, { "PLAYER_ENTERING_WORLD", "EXPERIMENTAL_CVAR_CONFIRMATION_NEEDED" 
     elseif event == "EXPERIMENTAL_CVAR_CONFIRMATION_NEEDED" then
         return self:OnExperimentalWarning()
     end
-    -- Logging in or reloading (not every loading screen): everything is set again, and layouts backed up.
+    -- Logging in or reloading (not every loading screen): everything is set again.
     if not (initial or reload) then return end
     self:Apply()
-    if initial and self.db.profile.backupAtLogin then
-        -- Once the game has loaded the layouts.
-        C_Timer.After(5, function() if self:IsEnabled() and self.db.profile.backupAtLogin then self:Backup(true) end end)
-    end
 end)
 function G:OnListen() self:Apply() end
 function G:OnUnlisten() self:Apply() end
@@ -284,7 +234,7 @@ function G:OnUnlisten() self:Apply() end
 local SECTIONS = { camera = { "Camera", 1 }, world = { "World", 2 }, combat = { "Combat", 3 }, interface = { "Interface", 4 } }
 
 ns.LazyOptions(G, function(m)
-    local profile, option = ns.OptionsFor(m, function() m:Apply() end)
+    local _, option = ns.OptionsFor(m, function() m:Apply() end)
     local groups = {}
     for key, section in pairs(SECTIONS) do groups[key] = ns.Section(section[1], section[2], {}) end
     for i, setting in ipairs(m.SETTINGS) do
@@ -322,21 +272,6 @@ ns.LazyOptions(G, function(m)
                 .. "meanwhile. Sound in Background and Error Speech are in the game's Options > Audio." },
             camera = groups.camera, world = groups.world, combat = groups.combat, interface = groups.interface,
         } },
-        backup = { type = "group", name = "Backup", order = 2, args = {
-            backup = ns.Section("Edit Mode backup", 1, {
-                help = { type = "description", order = 0, name = function() return "Saves your Edit Mode layouts and the "
-                    .. "console settings above on this character, to restore if the game loses them (after a crash, or "
-                    .. "switching between gamepad and keyboard). " .. m:BackupText() end },
-                backupAtLogin = ns.Option(profile, "toggle", "backupAtLogin", "Backup on Login", 1,
-                    { desc = "Backs up your Edit Mode layouts and settings at every login, only while you have layouts of your own so losing them never replaces a good backup." }),
-                now = { type = "execute", name = "Back up now", order = 2, func = function() m:Backup() end },
-                restore = { type = "execute", name = "Restore", order = 3, confirm = true,
-                    confirmText = "Restore your Edit Mode layouts and console settings from the backup? Your interface "
-                        .. "reloads to load them.",
-                    disabled = function() return not m.db.char.backup end,
-                    func = function() m:Restore() end },
-            }),
-        } },
     } }
 end)
 
@@ -344,6 +279,20 @@ function G:OnInitialize()
     self.db = HST.db:RegisterNamespace(self:GetName(), self.defaults)
     ns.OnProfile(self, "Apply")
 end
+
+-- Hide Ghost Effect and Quest Item Sparkle, folded in as single-CVar switches.
+ns.Retire("HideGhostEffect", {
+    into = "GameSettings", enabledByDefault = false,
+    adopt = function(_, write, wasOn)
+        if wasOn then write.hideGhost = true end
+    end,
+})
+ns.Retire("QuestSparkle", {
+    into = "GameSettings", enabledByDefault = true,
+    adopt = function(_, write, wasOn)
+        if wasOn then write.questSparkle = true end
+    end,
+})
 
 ---------------------------------------------------------------------------
 -- Settings preview: the settings it keeps, switched on.

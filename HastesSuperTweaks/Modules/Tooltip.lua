@@ -6,7 +6,10 @@ local ADDON, ns = ...
 local HST = ns.HST
 local T = HST:NewFeature("Tooltip", {
     name = "Better Tooltips", category = "interface", order = 1, command = "tooltip",
-    summary = "Health bars, class borders and guild info on tooltips.", examples = { "healthBar", { "barText", "Health text" }, "classBorder", { "guildLine", "Guild line" }, "guildNotes" },
+    summary = "Health bars, class borders and guild info on tooltips.",
+    examples = { "healthBar", { "barText", "Health text" }, "classBorder", { "guildLine", "Guild line" }, "guildNotes" },
+    essentials = { "healthBar", { "barText", "Health text" }, "colorBy", "classBorder",
+        { "guildLine", "Guild line" }, "guildNotes", "classFirst" },
     description = "Adds a health bar under player and mob tooltips, colors the border by class, shows guild ranks and "
         .. "notes, and turns the Alliance and Horde line into a faction logo.",
 })
