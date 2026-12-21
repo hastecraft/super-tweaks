@@ -35,10 +35,11 @@ I.defaults = { profile = {
     -- Window
     -- scaleKnown: see ns.OwnWindowScale; a default so a shared profile string carries it.
     scale = 1, scaleOverride = false, scaleKnown = false, posX = nil, posY = nil, view = "runs", scope = "char", period = "all",
+    columns = {},
     -- Limits
     limitHour = 5,
     -- Tracking
-    lootQuality = 2, keep = 300, auction = false,
+    record = true, lootQuality = 2, keep = 300, auction = false,
     -- Chat
     sayEnter = true, sayLeave = true, sayLeaveGroup = false, sayFree = true, sayReset = true,
 }, char = {}, global = { chars = {}, best = {} } }
@@ -75,6 +76,9 @@ ns.LazyOptions(I, function(m)
                     desc = "The game's limit is 5 instances an hour, counted across your characters on the realm." }, apply),
             }),
             tracking = ns.Section("Tracking", 3, {
+                record = ns.Option(profile, "toggle", "record", "Record Runs", 1,
+                    { desc = "Off, runs aren't recorded or counted and nothing is said in chat, for using the Dungeon "
+                        .. "Timer alone. Runs already recorded stay." }, apply),
                 lootQuality = ns.Option(profile, "select", "lootQuality", "Loot Min Quality", 2,
                     { values = m.QUALITIES, sorting = m.QUALITY_ORDER, desc = "Minimum item quality recorded in run loot." }),
                 keep = ns.Option(profile, "range", "keep", "Runs per Character", 3,
@@ -302,6 +306,9 @@ end
 ---------------------------------------------------------------------------
 -- Tracking
 ---------------------------------------------------------------------------
+-- Whether runs are recorded: Record Runs can be off, for the Dungeon Timer alone.
+function I:Recording() return self:IsEnabled() and self.db.profile.record end
+
 local TRACKED = { party = true, raid = true }
 local LIVE_EVENTS = { "PLAYER_LEVEL_UP", "CHAT_MSG_COMBAT_XP_GAIN", "CHAT_MSG_COMBAT_FACTION_CHANGE", "CHAT_MSG_LOOT",
     "PLAYER_MONEY", "PLAYER_DEAD", "GROUP_ROSTER_UPDATE", "PLAYER_LOGOUT", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS" }
@@ -419,7 +426,7 @@ local hourTimes = {}
 local watch = 0
 function I:WatchFree()
     watch = watch + 1
-    if not self.db.profile.sayFree then return end
+    if not (self.db.profile.sayFree and self:Recording()) then return end
     local limit = self.db.profile.limitHour
     local count = self:Entries(3600, hourTimes)
     if count < limit then return end
@@ -493,7 +500,7 @@ function I:Enter(name, kind, difficulty, mapID, login, reload)
             self.retry = true
             C_Timer.After(2, function()
                 self.retry = false
-                if self:IsEnabled() and not self.run then self:CheckZone(login, reload) end
+                if self:Recording() and not self.run then self:CheckZone(login, reload) end
             end)
         end
         return
@@ -841,7 +848,8 @@ function I:Reputation(message)
     rep[faction] = (rep[faction] or 0) + sign * amount
 end
 
-ns.Listen(I, { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA" }, function(self, event, a, b)
+local ZONE_EVENTS = { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA" }
+ns.Listen(I, ZONE_EVENTS, function(self, event, a, b)
     local run = self.run
     if event == "CHAT_MSG_SYSTEM" then
         if not IsSecret(a) and type(a) == "string" then self:SystemMessage(a) end
@@ -912,9 +920,27 @@ ns.Listen(I, { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA" }, function(self
 end)
 
 function I:OnListen()
-    -- Turned on after logging in: there's no entering the world to hear.
-    if HST.worldEntry then self:CheckZone() end
+    self.recording = self.db.profile.record
+    if not self.recording then
+        self.events:UnregisterAllEvents()
+    elseif HST.worldEntry then
+        self:CheckZone() -- turned on after logging in: there's no entering the world to hear
+    end
     if self.Timer then self.Timer:SyncEnabled() end
+end
+
+-- Record Runs switched on or off, or another profile's: nothing is listened to while it's off.
+function I:SyncRecording()
+    local record = self.db.profile.record
+    if not self:IsEnabled() or not self.events or record == self.recording then return end
+    self.recording = record
+    if record then
+        for _, event in ipairs(ZONE_EVENTS) do self.events:RegisterEvent(event) end
+        if HST.worldEntry then self:CheckZone() end
+    else
+        self:Leave(true)
+        self.events:UnregisterAllEvents()
+    end
 end
 
 function I:OnUnlisten()
@@ -940,6 +966,7 @@ end
 
 -- Settings changed, or the profile did: the window and timer follow.
 function I:Apply()
+    self:SyncRecording()
     if self:IsEnabled() then self:WatchFree() end
     if self.Window and self.Window.frame then self.Window.Apply() end
     if self.Timer then

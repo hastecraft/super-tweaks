@@ -280,19 +280,32 @@ function G:OnInitialize()
     ns.OnProfile(self, "Apply")
 end
 
--- Hide Ghost Effect and Quest Item Sparkle, folded in as single-CVar switches.
-ns.Retire("HideGhostEffect", {
-    into = "GameSettings", enabledByDefault = false,
-    adopt = function(_, write, wasOn)
-        if wasOn then write.hideGhost = true end
-    end,
-})
-ns.Retire("QuestSparkle", {
-    into = "GameSettings", enabledByDefault = true,
-    adopt = function(_, write, wasOn)
-        if wasOn then write.questSparkle = true end
-    end,
-})
+-- Hide Ghost Effect and Quest Item Sparkle, folded in as single-CVar switches. With Game Settings off, the settings
+-- switched on in it are switched off, so only the old tweak's comes on.
+local function Fold(oldKey, key, cvar, enabledByDefault)
+    ns.Retire(oldKey, {
+        into = "GameSettings", enabledByDefault = enabledByDefault,
+        adopt = function(_, write, wasOn, _, hostWasOn)
+            if not wasOn then return end
+            if not hostWasOn then
+                for _, setting in ipairs(G.SETTINGS) do write[setting.key] = nil end
+                write.actionCam = nil
+            end
+            write[key] = true
+            -- What the console setting was before the old tweak set it (saved account-wide), to give back once this is
+            -- switched off: read now, it's already the tweak's own value.
+            local namespaces = HST.db.sv.namespaces
+            local old, new = namespaces[oldKey], namespaces.GameSettings
+            local before = old and old.global and old.global.before
+            if before == nil then return end
+            new.global = new.global or {}
+            new.global.cvars = new.global.cvars or {}
+            if new.global.cvars[cvar] == nil then new.global.cvars[cvar] = before end
+        end,
+    })
+end
+Fold("HideGhostEffect", "hideGhost", "ffxDeath", false)
+Fold("QuestSparkle", "questSparkle", "outlineModeShowLootEffectWhenDisabled", true)
 
 ---------------------------------------------------------------------------
 -- Settings preview: the settings it keeps, switched on.

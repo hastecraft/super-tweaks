@@ -530,7 +530,7 @@ ns.TrackerOptions(X, {
     tokens = "Tokens:\n{level}\n{xp}  {max}  {remaining}  {percent}  {remainingpercent}\n{rested}  {restedpercent}  rested XP\n"
         .. "{quest}  {questpercent}  completed quest XP\n{rate} XP per hour,  {ttl} time to level\n{session}  {gained}  session time and XP\n"
         .. "{leveltime}  {played}  time this level and in total\n{status}  \"MAX LEVEL\" at maximum level\n\n||n starts a new line.",
-    hidden = { max = "hidden at maximum level", xpoff = "hidden while your XP is turned off", dungeon = "hidden in a dungeon",
+    hidden = { off = "off: turn on Show XP Bar on the General page", max = "hidden at maximum level", xpoff = "hidden while your XP is turned off", dungeon = "hidden in a dungeon",
         raid = "hidden in a raid", combat = "hidden in combat" },
     hideMax = { "At Max Level", "Also while your XP is turned off." },
     unit = "XP",
@@ -543,6 +543,10 @@ ns.TrackerOptions(X, {
         { "rate", "XP/Hour & TTL" }, { "bonus", "Rested & quest XP" },
         { "session", "Session" }, { "levelTime", "Level time" }, { "total", "Total played" } },
     extend = function(h, options)
+        local bar = options.args.general.args.bar.args
+        bar.showBar = h.toggle("showBar", "Show XP Bar", 0,
+            "Off, there's no bar and nothing is counted, for using Kills to level alone.")
+        bar.preview.disabled = h.whenUnset("showBar")
         options.args.general.args.presets = h.section("Presets", 3, {
             minimal = { type = "execute", name = "Minimal", order = 1, confirm = true,
                 desc = "Solid texture, 16 px height, no divisions or spark.",

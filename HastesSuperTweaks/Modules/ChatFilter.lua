@@ -31,7 +31,7 @@ F.LISTS = {
 }
 
 local defaults = { gold = true, boosting = true, recruitment = true, custom = true, guildTags = false,
-    petChatter = false, customChannels = false, sayYell = false, mutedGuilds = "" }
+    petChatter = false, customChannels = false, sayYell = false, muteGuilds = true, mutedGuilds = "" }
 for _, list in ipairs(F.LISTS) do defaults[list.words] = list.default end
 
 F.info.pagePreview = false -- its preview shows in the tweak list, not on its settings page
@@ -100,7 +100,7 @@ function F:Compile()
     end
     tags = p.guildTags
     wipe(muted); wipe(mutedNames); wipe(mutedTags)
-    for _, guild in ipairs(self.Words(p.mutedGuilds)) do
+    for _, guild in ipairs(self.Words(p.muteGuilds and p.mutedGuilds or "")) do
         if not muted[guild] then
             muted[guild] = true
             mutedNames[#mutedNames + 1] = guild
@@ -511,7 +511,9 @@ ns.Configure(F, defaults, function(m)
                         .. "<Guild>. A member is "
                         .. "only recognized once you've seen them: by pointing at or targeting them, their nameplate, "
                         .. "grouping with them or a /who. Members recognized: " .. count .. "." end },
+                muteGuilds = toggle("muteGuilds", "Mute Guilds", 0.5, "Off, the guilds below are kept but not muted."),
                 mutedGuilds = ns.Option(profile, "input", "mutedGuilds", "Guilds", 1, { width = "full", multiline = true,
+                    disabled = function() return not profile().muteGuilds end,
                     desc = "Guild names, separated by commas or lines; capitals don't matter. Press Enter to apply, "
                         .. "Shift+Enter for a new line." }, apply),
                 scan = { type = "execute", name = "Find members", order = 2,
@@ -542,6 +544,8 @@ ns.Retire("PetChatter", {
         if wasOn then write.petChatter = true end
         if wasOn and not hostWasOn then
             write.gold, write.boosting, write.recruitment, write.custom = false, false, false, false
+            write.guildTags = nil
+            if write.mutedGuilds and write.mutedGuilds ~= "" then write.muteGuilds = false end
         end
     end,
 })

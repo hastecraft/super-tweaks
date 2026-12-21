@@ -8,6 +8,12 @@ local S = HST:NewFeature("LevelUpScreenshot", {
     description = "Takes a screenshot each time you level up, once the \"Level N\" banner is on screen.",
 })
 ns.LevelUpScreenshot = S
+
+-- On by default before 7.0: an account that never turned it off keeps it.
+ns.CarryOver(function(stored)
+    if stored.LevelUpScreenshot == nil then HST.db.global.modules.LevelUpScreenshot = true end
+end)
+
 -- Settings preview: the game's "Level N" banner shows on screen, the screenshot flashes, and the shot lands beside
 -- "Saved to your Screenshots folder". The screen and the shot's thumbnail are drawn alike, the thumbnail scaled down.
 local SHOT_W, SHOT_H, BAR_W, THUMB_W = 220, 92, 196, 46

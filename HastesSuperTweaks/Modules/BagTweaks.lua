@@ -540,6 +540,8 @@ ns.Retire("AutoBags", {
         if not read("announce") then write.autoEquipAnnounce = false end
         if wasOn and not hostWasOn then
             write.move, write.freeSlots, write.sortButton = false, false, false
+            -- These have no switch: the game's own size and directions are their off.
+            write.scale, write.sortRight, write.insertLeft = nil, nil, nil
         end
     end,
 })

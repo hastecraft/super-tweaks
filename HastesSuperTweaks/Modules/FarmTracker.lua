@@ -453,7 +453,7 @@ local RECOUNT = 5
 local hourTimes = {}
 function F:Instances(now)
     local tracker = ns.InstanceTracker
-    if not (tracker and tracker:IsEnabled() and tracker.db) then
+    if not (tracker and tracker.db and tracker:Recording()) then
         self.hour = nil
         return
     end

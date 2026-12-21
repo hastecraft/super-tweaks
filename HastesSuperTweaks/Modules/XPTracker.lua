@@ -124,6 +124,9 @@ function B:HiddenReason()
     if p.hideCombat and self:InCombat() then return "combat" end
 end
 
+-- Whether the bar is in use: a tracker can be on for something else alone (see X:BarOn).
+function B:BarOn() return self:IsEnabled() end
+
 -- PLAYER_REGEN_DISABLED fires before InCombatLockdown() turns true, so track the events as well.
 function B:InCombat()
     return self.inCombat or InCombatLockdown()
@@ -272,7 +275,7 @@ end
 function B:ColorBars() end
 
 function B:Apply()
-    if not self.frame or not self:IsEnabled() then return end
+    if not self.frame or not self:BarOn() then return end
     wipe(self.paintedFrom)
     wipe(self.timeShown)
     if self.ticker and self.tickerInterval ~= self.db.profile.updateInterval then self:StartTicker() end
@@ -345,7 +348,7 @@ function B:ScanDue() return false end
 -- change whether and how faintly the bar shows, not what's on it) a bar that was already in view is left as drawn.
 -- Returns true when it read the readouts, so a tooltip shown next needn't read them again.
 function B:Render(sameContent)
-    if not self.frame or not self:IsEnabled() then return end
+    if not self.frame or not self:BarOn() then return end
     if self:HiddenReason() then
         -- OnLeave may not fire for a hidden frame; OnEnter fires again if it reappears under the cursor.
         self.hovered = false
@@ -503,7 +506,7 @@ local blizzardSaved = {}
 -- region's own alpha from before, and whether a frame took the mouse (an invisible bar would still show its tooltip
 -- and catch clicks). This client's bars aren't protected, so this works in combat; protected ones wait for it to end.
 function B:UpdateBlizzardBar()
-    local hide = self.db.profile.hideBlizzard and self:IsEnabled()
+    local hide = self.db.profile.hideBlizzard and self:BarOn()
     local hidden = self.blizzardHidden
     if not (hide or (hidden and next(hidden))) then return end -- off, with nothing to restore
     hidden = hidden or {}
@@ -573,7 +576,7 @@ function B:HookLayouts()
     if self.layoutsHooked or not (manager and manager.UpdateLayoutInfo) then return end
     self.layoutsHooked = true
     hooksecurefunc(manager, "UpdateLayoutInfo", function()
-        if self:IsEnabled() and self.frame and not self.editDrag then self:PlaceBar() end
+        if self:BarOn() and self.frame and not self.editDrag then self:PlaceBar() end
     end)
     -- Renaming a layout (Edit Mode's rename dialog, then RenameLayout) keeps its position under the new name.
     if not (manager.ShowRenameLayoutDialog and manager.RenameLayout) then return end
@@ -703,7 +706,7 @@ X.defaults = { profile = {
     x = 0, y = -230, strata = "MEDIUM", alpha = 1, combatAlpha = 1,
     hideCombat = false, hideMax = true, hideDungeon = false, hideRaid = false,
     mouseover = false, clickThrough = true, ignoreMouseInCombat = true,
-    hideBlizzard = false, tooltip = true, showRested = true, showQuests = true, killsToLevel = true,
+    showBar = true, hideBlizzard = false, tooltip = true, showRested = true, showQuests = true, killsToLevel = true,
     reverse = false, orientation = "HORIZONTAL", texture = ns.GLOBAL_TEXTURE,
     texturePath = "", backgroundTexture = "Solid", backgroundPath = "",
     font = "Inter Semi Bold", fontPath = "", outline = "OUTLINE", textScale = 1,
@@ -848,8 +851,12 @@ function X:GetState(gaining)
     return state
 end
 
--- "max" at the level cap and "xpoff" with XP turned off, when hiding at maximum level.
+-- With Show XP Bar off, only Kills to level runs.
+function X:BarOn() return self:IsEnabled() and self.db.profile.showBar end
+
+-- "off" with the bar switched off; "max" at the level cap and "xpoff" with XP turned off, when hiding at maximum level.
 function X:HiddenBy(p)
+    if not p.showBar then return "off" end
     if p.hideMax then
         if ns.AtMaxLevel(UnitLevel("player"), UnitXPMax("player")) then return "max" end
         if IsXPUserDisabled() then return "xpoff" end
@@ -1013,11 +1020,15 @@ function X:OnInitialize()
     commands.center = run(function() self:SetPosition(0, 0); self:Apply() end)
     commands.resetstats = run(function() self:ResetSession(); HST:Print("Session statistics reset.") end)
     commands.preview = run(function()
-        if not self:IsEnabled() then return HST:Print("XP Tracker is off. /hxp show turns it on.") end
+        if not self:BarOn() then return HST:Print("The XP bar is off. /hxp show turns it on.") end
         self.preview = not self.preview; self:Render()
         HST:Print(self.preview and "Preview on: sample data, visibility rules ignored." or "Preview off.")
     end)
-    commands.show = function() HST:SetFeatureEnabled("XPTracker", true) end
+    commands.show = function()
+        self.db.profile.showBar = true
+        self:Apply()
+        HST:SetFeatureEnabled("XPTracker", true)
+    end
     commands.hide = function() HST:SetFeatureEnabled("XPTracker", false) end
 end
 
@@ -1139,6 +1150,15 @@ ns.Listen(X, { "PLAYER_XP_UPDATE", "PLAYER_LEVEL_UP", "UPDATE_EXHAUSTION", "QUES
     "DISABLE_XP_GAIN", "PLAYER_MAX_LEVEL_UPDATE", "UPDATE_EXPANSION_LEVEL" }, function(self, event, ...)
     if event == "CHAT_MSG_COMBAT_XP_GAIN" then
         return self:OnKillXPMessage(...)
+    elseif not self.barListening then
+        -- Kills to level alone (KILL_EVENTS).
+        if event == "PLAYER_LEVEL_UP" then
+            self.ktlSeen = {}
+            self.ktlNoXP = ns.AtMaxLevel((...), 1)
+        else
+            self.ktlNoXP = ns.AtMaxLevel()
+        end
+        return
     elseif event == "PLAYER_XP_UPDATE" then
         if (...) ~= "player" then return end
         local xp, cap, level = UnitXP("player") or 0, UnitXPMax("player") or 0, UnitLevel("player")
@@ -1199,10 +1219,36 @@ function X:SyncKillsToLevel()
     end
 end
 
+-- With the bar off, only what says whether kills can give XP is listened to: nothing is counted, asked for or drawn.
+local KILL_EVENTS = { "PLAYER_LEVEL_UP", "PLAYER_ENTERING_WORLD", "ENABLE_XP_GAIN", "DISABLE_XP_GAIN",
+    "PLAYER_MAX_LEVEL_UPDATE", "UPDATE_EXPANSION_LEVEL" }
+function X:OnListen()
+    self.barListening = self.db.profile.showBar
+    if self.barListening then return B.OnListen(self) end
+    self.events:UnregisterAllEvents()
+    for _, event in ipairs(KILL_EVENTS) do pcall(self.events.RegisterEvent, self.events, event) end
+    self.ktlNoXP = ns.AtMaxLevel()
+    self:SyncKillsToLevel()
+end
+
+function X:OnUnlisten()
+    local bar = self.barListening
+    self.barListening = nil
+    if bar then B.OnUnlisten(self) end
+end
+
 function X:Apply()
+    -- The bar switched on or off, or another profile's: what's listened to starts over.
+    if self.barListening ~= nil and self.barListening ~= self.db.profile.showBar then
+        self:OnDisable()
+        return self:OnEnable()
+    end
     B.Apply(self)
     self:SyncKillsToLevel()
 end
+
+-- Edit Mode shows the bar only while it's in use.
+function X:EditFrame() return self.db.profile.showBar and self.frame or nil end
 
 -- Reads XP afresh on being turned on; Apply scans the quest log, if something shows its XP.
 function X:Resample()
@@ -1220,12 +1266,15 @@ function X:Listening()
     if self.loginHandled then self:Greet() end
 end
 
--- Kills to Level, folded in. Keep XPTracker's own on/off so turning the bar off stays respected.
+-- Kills to Level, folded in. With XP Tracker off, it comes on for this alone, its bar off.
 ns.Retire("KillsToLevel", {
     into = "XPTracker", enabledByDefault = true,
-    turnOn = function(_, hostWasOn) return hostWasOn end,
-    adopt = function(_, write, wasOn)
-        if not wasOn then write.killsToLevel = false end
+    adopt = function(_, write, wasOn, _, hostWasOn)
+        if not wasOn then
+            write.killsToLevel = false
+        elseif not hostWasOn then
+            write.showBar = false
+        end
     end,
 })
 

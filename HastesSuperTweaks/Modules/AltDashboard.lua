@@ -683,7 +683,7 @@ function M:RefreshUI()
         if totalWarnMail > 0 then bits[#bits + 1] = format("|cffff6644%d expiring mail|r", totalWarnMail) end
         if totalLocks > 0 then bits[#bits + 1] = format("%d lockout%s", totalLocks, totalLocks == 1 and "" or "s") end
         local it = ns.InstanceTracker
-        if it and it:IsEnabled() and it.Entries then
+        if it and it:Recording() then
             win.hourTimes = win.hourTimes or {}
             local hour = it:Entries(3600, win.hourTimes)
             local limit = it.db and it.db.profile and it.db.profile.limitHour or 5

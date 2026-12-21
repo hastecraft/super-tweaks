@@ -88,7 +88,7 @@ function HST:SetFeatureEnabled(key, enabled, batch)
     if not batch then self:RefreshSettings() end
 end
 
--- Starting points the settings window's welcome card offers: tweaks to turn on (on), or every tweak off (allOff).
+-- Starting points the settings window's cog offers: tweaks to turn on (on), or every tweak off (allOff).
 HST.startingPoints = {
     { name = "Add Leveling Set", tip = "Also turns on the tweaks that save time while leveling:",
         on = { "AutoQuests", "SellClutter", "AutoRepair", "LootWindow", "SpellRanks", "BagTweaks" } },
@@ -139,10 +139,39 @@ function HST:CountEnabled()
     return on, total
 end
 
--- The first time this account logs in with the addon, the setup wizard opens a moment after the world appears.
+-- The first time this account logs in with the addon, the setup wizard opens a moment after the world appears. An
+-- account that had the addon before sees what's new in this release instead, once (global.whatsNewSeen holds the
+-- release it saw, HST.whatsNewRelease from Settings/Welcome.lua); a new account starts on this release, so it never
+-- does.
 function HST:Introduce()
-    if self.db.global.introduced then return end
-    C_Timer.After(2.5, function() self:ShowWelcome(true) end)
+    local global = self.db.global
+    local release = self.whatsNewRelease
+    if not global.introduced then
+        global.whatsNewSeen = release
+        C_Timer.After(2.5, function() self:ShowWelcome(true) end)
+    elseif release and global.whatsNewSeen ~= release then
+        C_Timer.After(2.5, function() self:ShowWhatsNew(true) end)
+    end
+end
+
+-- Opens what's new in this release (Settings/Welcome.lua), at once or, with a fight under way, when it ends. auto: it
+-- opened by itself after the update, which counts as seen once it has shown; should it fail to, one chat line says
+-- where to find it.
+function HST:ShowWhatsNew(auto)
+    auto = auto == true or self.whatsNewDue == "auto"
+    if InCombatLockdown() then
+        if not auto and not self.whatsNewDue then self:Print("What's new opens when you leave combat.") end
+        self.whatsNewDue = auto and "auto" or "replay"
+        self.events:RegisterEvent("PLAYER_REGEN_ENABLED")
+        return
+    end
+    self.whatsNewDue = nil
+    local welcome = ns.Welcome
+    local shown = welcome and securecallfunction(welcome.ShowWhatsNew, welcome, auto)
+    if not auto then return end
+    self.db.global.whatsNewSeen = self.whatsNewRelease
+    if shown then return end
+    self:Print("See what's new in this version with /hst whatsnew.")
 end
 
 -- Opens the setup wizard (Settings/Welcome.lua): at once, or with a fight under way, when it ends. first: this is the
@@ -278,10 +307,9 @@ end
 --   spec.enabledByDefault: the old tweak's own default for being on (true unless false).
 --   spec.adopt(read, write, wasOn, profileName, hostWasOn): per profile saved under either tweak. read(key) is the old
 --     value or its default; write is the new tweak's saved profile table (raw: only what differs from its defaults
---     counts). When the old tweak was on and the new one off, the new one comes on: adopt then turns the new one's
---     own parts off in write, so the player sees what they saw before. With no spec.into, adopt(read, nil, wasOn)
---     writes where the setting belongs and nothing is turned on.
---   spec.turnOn(wasOn, hostWasOn): whether the tweak that took it in should be on now. Default: on if either was.
+--     counts). The new tweak is on afterwards if either was. When the old one was on and the new one off, adopt turns
+--     the new one's own parts off in write, so the player sees what they saw before. With no spec.into,
+--     adopt(read, nil, wasOn) writes where the setting belongs and nothing is turned on.
 -- The old namespace's data is left where it was; global.retired[oldKey] keeps this from running twice.
 local retired = {}
 function ns.Retire(oldKey, spec)
@@ -289,8 +317,30 @@ function ns.Retire(oldKey, spec)
     retired[#retired + 1] = spec
 end
 
--- One retired tweak's settings and on/off, carried into the tweak that took it in.
-function HST:AdoptOne(spec, namespaces)
+-- What else an account from before 7.0 keeps: a tweak that was on by default and no longer is, or a feature that moved
+-- to a tweak that stays. ns.CarryOver(fn) registers fn(stored, namespaces, profiles); it runs once for such an account,
+-- before the retired tweaks (one of them may turn on a tweak fn asks about).
+--   stored: the on/off states the player had saved, by tweak (nil: never changed from its default then).
+--   namespaces: every tweak's saved data. profiles: the names of the account's profiles, as keys.
+local carried = {}
+function ns.CarryOver(fn) carried[#carried + 1] = fn end
+
+-- Every profile of the account, as keys. AceDB drops a namespace's profile with nothing saved, so one left at the
+-- defaults is only known from the main database's own lists: its profiles and every character's choice. "Default" is
+-- the one a new character starts on.
+function HST:SavedProfiles()
+    local sv = self.db.sv
+    local names = { Default = true, [self.db:GetCurrentProfile()] = true }
+    for name in pairs(sv.profiles or {}) do names[name] = true end
+    for _, name in pairs(sv.profileKeys or {}) do names[name] = true end
+    for _, namespace in pairs(sv.namespaces) do
+        for name in pairs(namespace.profiles or {}) do names[name] = true end
+    end
+    return names
+end
+
+-- One retired tweak's settings and on/off, carried into the tweak that took it in, in each of the profiles named.
+function HST:AdoptOne(spec, namespaces, names)
     local global = self.db.global
     -- Raw: global.modules answers true ("*") for any key nothing saved.
     local stored = rawget(global.modules, spec.key)
@@ -312,19 +362,10 @@ function HST:AdoptOne(spec, namespaces)
     if hostStored == nil then hostWasOn = self.defaults.global.modules[spec.into] ~= false else hostWasOn = hostStored == true end
     local old = namespaces[spec.key]
     local profiles = old and old.profiles or {}
-    -- Every profile either tweak saved, and the one in use: a profile that never touched the old tweak still takes
-    -- its defaults into the new one.
-    local names = {}
-    for name in pairs(profiles) do names[name] = true end
     local host = namespaces[spec.into] or {}
     namespaces[spec.into] = host
     host.profiles = host.profiles or {}
-    for name in pairs(host.profiles) do names[name] = true end
-    -- AceDB drops a namespace's profile with nothing saved, so a profile both tweaks left at defaults is only known
-    -- from the main database's own lists: its profiles and every character's choice.
-    for name in pairs(self.db.sv.profiles or {}) do names[name] = true end
-    for _, name in pairs(self.db.sv.profileKeys or {}) do names[name] = true end
-    names[self.db:GetCurrentProfile()] = true
+    -- A profile that never touched the old tweak still takes its defaults into the new one.
     for name in pairs(names) do
         local saved = profiles[name] or {}
         local function read(key)
@@ -335,14 +376,13 @@ function HST:AdoptOne(spec, namespaces)
         host.profiles[name] = host.profiles[name] or {}
         spec.adopt(read, host.profiles[name], wasOn, name, hostWasOn)
     end
-    local on
-    if spec.turnOn then on = spec.turnOn(wasOn, hostWasOn) else on = wasOn or hostWasOn end
-    global.modules[spec.into] = on
+    global.modules[spec.into] = wasOn or hostWasOn
     global.modules[spec.key] = nil
 end
 
 -- A profile string's settings (modules: namespace -> settings) for retired tweaks, carried into the tweaks that took
--- them in, as AdoptRetired carries saved ones. A string has no on/off, so only the settings come along.
+-- them in, as AdoptRetired carries saved ones. A string has no on/off, so only the settings come along: with both
+-- tweaks given as off, adopt switches nothing.
 function HST:AdoptRetiredSettings(modules)
     for _, spec in ipairs(retired) do
         local saved = spec.into and modules[spec.key]
@@ -353,31 +393,49 @@ function HST:AdoptRetiredSettings(modules)
                 local value = saved[key]
                 if value == nil and spec.defaults then value = spec.defaults[key] end
                 return value
-            end, host, false, nil, true)
+            end, host, false, nil, false)
             modules[spec.key] = nil
         end
     end
 end
 
-function HST:AdoptRetired()
+-- The on/off states an account had saved before this login, by tweak, or nil for a new account. Any saved data makes it
+-- an old one: AceDB saves only what differs from the defaults, so a tweak the player had but never changed left no trace
+-- of its own. Read before AceDB opens the data, as it fills in the defaults.
+local function StoredStates()
+    local sv = _G.HastesSuperTweaksDB
+    if type(sv) ~= "table" or next(sv) == nil then return nil end
+    local states = {}
+    for key, on in pairs(sv.global and sv.global.modules or states) do states[key] = on end
+    return states
+end
+
+-- stored: see StoredStates. A new account has nothing to carry over: every tweak starts at its default.
+function HST:AdoptRetired(stored)
     local sv, global = self.db.sv, self.db.global
-    global.retired = global.retired or {}
     sv.namespaces = sv.namespaces or {}
     local namespaces = sv.namespaces
+    local names = stored and self:SavedProfiles()
+    if not global.retired then
+        global.retired = {}
+        if stored then
+            -- Accounts from before the welcome message have no mark that they've had one.
+            global.introduced = true
+            for _, fn in ipairs(carried) do fn(stored, namespaces, names) end
+        end
+    end
     for _, spec in ipairs(retired) do
         if not global.retired[spec.key] then
             global.retired[spec.key] = true
-            -- An account that never saved anything for the old tweak (a new one) has nothing to carry over: the tweak
-            -- that took it in starts as it would anyway.
-            local old = namespaces[spec.key]
-            if rawget(global.modules, spec.key) ~= nil or (old and old.profiles) then self:AdoptOne(spec, namespaces) end
+            if stored then self:AdoptOne(spec, namespaces, names) end
         end
     end
 end
 
 function HST:OnInitialize()
+    local stored = StoredStates()
     self.db = LibStub("AceDB-3.0"):New("HastesSuperTweaksDB", self.defaults, true)
-    self:AdoptRetired()
+    self:AdoptRetired(stored)
     for _, event in ipairs({ "OnProfileShutdown", "OnProfileChanged", "OnProfileCopied", "OnProfileReset", "OnProfileDeleted" }) do
         self.db.RegisterCallback(self, event, "OnProfileEvent")
     end
@@ -498,11 +556,10 @@ end
 
 -- The About page's "What's new": the newest release's headlines (highlights, then new features, then changes; four at
 -- most, an even count filling the two columns) and a link to all its notes. Read from the patch notes page's own
--- releases, so patch releases are folded in as they are there.
+-- releases (HST:PatchNoteReleases), so patch releases are folded in as they are there.
 local NEWS_MOST = 4
 function HST:WhatsNewOptions()
-    local latest = self:PatchNotesOptions().args.v1
-    local release = latest and latest.release
+    local release = self:PatchNoteReleases()[1]
     if not release then return nil end
     local args, n = {}, 0
     if release.summary then
@@ -650,7 +707,10 @@ function HST:GeneralOptions()
     self.generalOptions.args.start.args.wizard = { type = "execute", order = 0, name = "Setup Wizard",
         desc = "Replay the interactive first-time setup walkthrough (/hst welcome).",
         func = function() self:ShowWelcome() end }
-    -- The welcome card's starting points, for after it's put away.
+    self.generalOptions.args.start.args.whatsnew = { type = "execute", order = 0.5, name = "What's New",
+        desc = "Replay the tour of what's new in this version (/hst whatsnew).",
+        func = function() self:ShowWhatsNew() end }
+    -- The starting points.
     for i, point in ipairs(self.startingPoints) do
         self.generalOptions.args.start.args["point" .. i] = { type = "execute", order = i, name = point.name,
             desc = function() return self:StartingPointTip(point) end,
@@ -678,6 +738,7 @@ function HST:OnEnable()
         if event == "PLAYER_REGEN_ENABLED" then
             self.events:UnregisterEvent("PLAYER_REGEN_ENABLED")
             if self.welcomeDue then return self:ShowWelcome() end
+            if self.whatsNewDue then return self:ShowWhatsNew() end
             return
         end
         self.events:UnregisterEvent("PLAYER_ENTERING_WORLD")
@@ -698,8 +759,9 @@ end
 -- all. /hxp holds the XP bar's words (HST.xpCommands); on its own it opens the XP Tracker
 -- settings.
 HST.commands, HST.xpCommands = {}, {}
--- /hst welcome replays the setup wizard.
+-- /hst welcome replays the setup wizard, and /hst whatsnew the tour of what's new in this release.
 HST.commands.welcome = function() HST:ShowWelcome() end
+HST.commands.whatsnew = function() HST:ShowWhatsNew() end
 local function Split(message)
     return (message or ""):lower():match("^%s*(%S*)%s*(.-)%s*$")
 end
@@ -721,7 +783,7 @@ function HST:Command(message)
     end
     table.sort(words)
     self:Print("/hst opens settings; /hst <tweak> opens a tweak's settings (" .. table.concat(words, ", ")
-        .. "). Also: /hst welcome (replays the setup wizard), /hst clutter list, /hst keep <item>, /hst sell <item>, /hst mail check, /hst sort, /hst refresh now, /hft (shows or hides Farm Tracker), /hea (shows or hides Enemy Alerter). XP bar commands: /hxp help.")
+        .. "). Also: /hst welcome (replays the setup wizard), /hst whatsnew (replays what's new in this version), /hst clutter list, /hst keep <item>, /hst sell <item>, /hst mail check, /hst sort, /hst refresh now, /hft (shows or hides Farm Tracker), /hea (shows or hides Enemy Alerter). XP bar commands: /hxp help.")
 end
 
 -- What the About page says about the /hst words (HST.commands). The commands listed are the ones registered, in
@@ -730,6 +792,7 @@ end
 -- more = { { words after it, what they do }, ... } }. A word that's also a tweak's info.command needn't name the tweak.
 local COMMAND_HELP = {
     welcome = { nil, "Replay the setup wizard" },
+    whatsnew = { nil, "Replay what's new in this version" },
     alts = { "AltDashboard", "Show or hide the dashboard" },
     upgrades = { "SuperAuctionHouse", "Open the Upgrades tab",
         more = { { "scan", "Scan the auction house for upgrades" }, { "max <gold>", "Set the max per item" },
@@ -748,6 +811,7 @@ local COMMAND_HELP = {
     upgrade = { "GearUpgrades", "An item's stats and upgrade scores", args = "<item>" },
     instances = { "InstanceTracker", "Show or hide the tracker" },
     mail = { "MailHelper", "Open its settings", more = { { "check", "Mail expiring soon, in chat" } } },
+    mailguard = { "MailHelper", "Open its settings" },
     ready = { "ReadyCheck", "Open its settings", more = { { "check", "Check your group's buffs" } } },
     keep = { "SellClutter", "Never sell an item (again to undo)", args = "<item>" },
     sell = { "SellClutter", "Always sell an item (again to undo)", args = "<item>" },
@@ -1052,16 +1116,6 @@ function ns.RaidWarningSound()
     PlaySound(SOUNDKIT.RAID_WARNING, "Master")
 end
 
--- This character's realm, the one way the game spells it for addons, or nil while it still can't say. The game
--- answers with an empty name until it knows (right after login, and on a loading screen): that is no name at all,
--- and anything saved under one goes somewhere this realm never looks again. GetRealmName() is a different spelling
--- again ("PvP" where this is "CAMWOWUS1Realm8PvP"), so it is no help here: a key saved under it is a third store.
-function ns.RealmName()
-    local name = GetNormalizedRealmName()
-    if IsSecret(name) or type(name) ~= "string" or name == "" then return nil end
-    return name
-end
-
 -- Character names. On WoW Forever every character has a first name and a surname, unique across the region: the
 -- game gives the surname where other clients give a realm (UnitName's second return), shows "First Surname" and also
 -- takes "First-Surname". On other clients "Name-Realm" names a character on another realm.
@@ -1069,6 +1123,43 @@ local regionalNames
 function ns.RegionalNames()
     if regionalNames == nil then regionalNames = RegionalUniqueNamesEnabled ~= nil and RegionalUniqueNamesEnabled() == true end
     return regionalNames
+end
+
+-- This character's realm, the one way the game spells it for addons, or nil while it still can't say. On WoW Forever
+-- characters share regional ruleset realms ("PvP", "Normal", "Roleplay", "Roleplay PvP", "Hardcore") while
+-- GetNormalizedRealmName() can be empty or vary by shard, so the active ruleset is the stable realm key.
+-- The ruleset, once known: a character can't change it without logging out, so it's worked out once a session.
+local ruleset
+
+-- This character's ruleset from the game rules (Enum.GameRule.HardcoreRuleset, RPRuleset and PvPRuleset, as WoW
+-- Forever 1.60.1 names them in game), or nil on a client without them: ns.RealmName then falls back to the realm's
+-- name, which callers don't take for a ruleset.
+local function RulesetRealm()
+    if ruleset then return ruleset end
+    local rules, enum = C_GameRules, Enum and Enum.GameRule
+    if not (rules and rules.IsGameRuleActive and enum and enum.RPRuleset and enum.PvPRuleset) then return nil end
+    local found
+    if (rules.IsHardcoreActive and rules.IsHardcoreActive() == true)
+        or (enum.HardcoreRuleset and rules.IsGameRuleActive(enum.HardcoreRuleset) == true) then
+        found = "Hardcore"
+    else
+        local rp = rules.IsGameRuleActive(enum.RPRuleset) == true
+        local pvp = rules.IsGameRuleActive(enum.PvPRuleset) == true
+        found = rp and pvp and "Roleplay PvP" or rp and "Roleplay" or pvp and "PvP" or "Normal"
+    end
+    -- Kept only once logged in: before that the game may not have its rules yet, and would read as Normal.
+    if IsLoggedIn() then ruleset = found end
+    return found
+end
+
+function ns.RealmName()
+    if ns.RegionalNames() then
+        local ruleset = RulesetRealm()
+        if ruleset then return ruleset end
+    end
+    local name = GetNormalizedRealmName()
+    if IsSecret(name) or type(name) ~= "string" or name == "" then return nil end
+    return name
 end
 
 -- "First Surname" on WoW Forever, from a first name and a surname (UnitName's two returns); elsewhere the name. A first

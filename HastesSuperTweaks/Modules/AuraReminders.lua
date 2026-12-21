@@ -24,7 +24,7 @@ local SAMPLE_SECONDS = 4
 local GOLD = { 1, 0.82, 0, 1 }
 
 -- Text settings as Better Scrolling Combat Text's; the reminders, each a table as NewReminder makes.
-local defaults = { reminders = {}, font = "", size = 30, outline = "OUTLINE", slug = true, blink = true, pop = true,
+local defaults = { showReminders = true, reminders = {}, font = "", size = 30, outline = "OUTLINE", slug = true, blink = true, pop = true,
     shake = false, fadeIn = true, y = 150 }
 
 -- A new reminder: its aura (a spell ID from the picker, or a name or spell ID typed for another), when it shows
@@ -663,9 +663,13 @@ local function OnEvent(_, event, a, b, c)
     Update()
 end
 
+-- The reminders in play: none with Show Reminders off (for the sounds alone); they stay saved.
+local NONE = {}
+
 function R:Apply()
     local p = self.db.profile
-    if #p.reminders == 0 and #list == 0 then
+    local reminders = p.showReminders and p.reminders or NONE
+    if #reminders == 0 and #list == 0 then
         if self:IsEnabled() and events then
             RangeOn(false)
             events:UnregisterAllEvents()
@@ -680,7 +684,7 @@ function R:Apply()
     wipe(list)
     needOut, wantRange = false, false
     local groupMatters = false
-    for _, saved in ipairs(p.reminders) do
+    for _, saved in ipairs(reminders) do
         local name = AuraName(saved)
         if name then
             local text = ns.Trim(saved.text or "")
@@ -1040,6 +1044,8 @@ ns.Configure(R, defaults, function(m)
     return { name = m.info.name, type = "group", args = {
         general = { type = "group", name = "Visual Reminders", order = 1, args = {
             reminders = ns.Section("Reminders", 1, {
+                showReminders = option("toggle", "showReminders", "Show Reminders", 0,
+                    { desc = "Off, none of these show; they stay saved. Aura Sounds has its own switch." }),
                 list = { type = "custom", name = "Reminders", order = 1, build = ReminderList },
             }),
             selected = ns.Section("Selected reminder", 2, {

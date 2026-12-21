@@ -1137,10 +1137,11 @@ ns.Retire("SellJunk", {
             if read("skipConfirm") then write.skipJunkConfirm = true end
             if not hostWasOn then
                 write.sellClutter = false
-                if not read("summary") then write.summary = false end
-                if read("auction") then write.auction = true end
-                local gain = read("auctionGain")
-                if gain ~= 10 then write.auctionGain = gain end
+                write.summary, write.auction = read("summary"), read("auction")
+                if write.auction then write.auctionGain = read("auctionGain") end
+            elseif read("auction") and not write.auction then
+                -- One setting for both now: what either kept for the auction house isn't sold.
+                write.auction, write.auctionGain = true, read("auctionGain")
             end
         elseif hostWasOn then
             write.sellJunk = false

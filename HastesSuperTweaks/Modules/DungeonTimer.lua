@@ -1383,9 +1383,10 @@ function D:ApplyEditMode() self:Update() end
 -- Dungeon Timer, folded into Instance Tracker.
 ns.Retire("DungeonTimer", {
     into = "InstanceTracker", defaults = OLD_DEFAULTS, enabledByDefault = false,
-    adopt = function(read, write, wasOn)
+    adopt = function(read, write, wasOn, _, hostWasOn)
         local t = write.timer or {}
         if wasOn then t.enabled = true end
+        if wasOn and not hostWasOn then write.record = false end
         for k, def in pairs(OLD_DEFAULTS) do
             local v = read(k)
             if v ~= def then t[k] = type(v) == "table" and { unpack(v) } or v end

@@ -662,3 +662,24 @@ end)
 function M:OnUnlisten()
     if win then win:Hide() end
 end
+
+-- Game Settings backed up Edit Mode layouts at every login before this did (its backupAtLogin, on by default): with it
+-- on, this comes on to go on doing so. Nothing else here runs by itself.
+ns.CarryOver(function(stored, namespaces, profiles)
+    local old, host = namespaces.GameSettings, namespaces.BarSnapshot or {}
+    host.profiles = host.profiles or {}
+    local wanted = false
+    for name in pairs(profiles) do
+        local saved = old and old.profiles and old.profiles[name]
+        if saved and saved.backupAtLogin == false then
+            host.profiles[name] = host.profiles[name] or {}
+            host.profiles[name].backupAtLogin = false
+        else
+            wanted = true
+        end
+    end
+    namespaces.BarSnapshot = host
+    if stored.GameSettings and wanted and C_EditMode and C_EditMode.GetLayouts then
+        HST.db.global.modules.BarSnapshot = true
+    end
+end)

@@ -22,8 +22,9 @@ local TRIGGER = Enum and Enum.UnitAuraSoundTrigger
 local AURAS = (Auras and Auras.AddAuraSound and Auras.RemoveAuraSound and TRIGGER) and true or false
 local SWING = C_SwingTimer ~= nil
 
+-- The aura sounds' own switch; the extra attack sound has another (extraAttack, see A:Sync).
 function A:IsEnabled()
-    return (AURAS or SWING) and R:IsEnabled() and R.db ~= nil and R.db.profile.sounds.enabled == true
+    return AURAS and R:IsEnabled() and R.db ~= nil and R.db.profile.sounds.enabled == true
 end
 
 A.db = setmetatable({}, {
@@ -381,29 +382,28 @@ local function Swing(duration, kind)
     end
 end
 
--- Windfury Sound and Aura Sounds, folded into Aura Alerts (AuraReminders).
+-- Windfury Sound and Aura Sounds, folded into Aura Alerts (AuraReminders). With Aura Reminders off, only their sounds
+-- come on: reminders saved there stay saved, and off.
+local function KeepRemindersOff(write)
+    if write.reminders and next(write.reminders) ~= nil then write.showReminders = false end
+end
 local SWING_DEFAULTS = { sound = "Lightsaber", file = "", channel = "Master" }
 ns.Retire("WindfurySound", {
     into = "AuraReminders", defaults = SWING_DEFAULTS, enabledByDefault = false,
-    adopt = function(read, write, wasOn)
-        if not wasOn then return end
+    adopt = function(read, write, wasOn, _, hostWasOn)
         local s = write.sounds or {}
-        write.sounds = s
-        s.enabled = true
-        s.extraAttack = true
+        if wasOn then s.extraAttack = true end
         if read("sound") ~= SWING_DEFAULTS.sound then s.extraAttackSound = read("sound") end
         if read("file") ~= SWING_DEFAULTS.file then s.extraAttackFile = read("file") end
         if read("channel") ~= SWING_DEFAULTS.channel then s.extraAttackChannel = read("channel") end
-        local presets = s.presets or {}
-        s.presets = presets
-        for _, list in pairs(A.PRESETS) do
-            for _, preset in ipairs(list) do presets[preset.key] = "" end
-        end
+        if next(s) ~= nil then write.sounds = s end
+        if wasOn and not hostWasOn then KeepRemindersOff(write) end
     end,
 })
 ns.Retire("AuraSounds", {
     into = "AuraReminders", defaults = oldDefaults, enabledByDefault = false,
-    adopt = function(read, write, wasOn)
+    adopt = function(read, write, wasOn, _, hostWasOn)
+        if wasOn and not hostWasOn then KeepRemindersOff(write) end
         local s = write.sounds or {}
         if wasOn then s.enabled = true end
         for k, def in pairs(oldDefaults) do
@@ -484,11 +484,11 @@ local function Listen()
 end
 
 -- Hands the game the sounds the settings want while on, and none while off; the ones it has are taken back first.
--- Listens for swings while on with the extra attack sound on.
+-- Listens for swings while Aura Alerts is on with the extra attack sound on.
 function A:Sync()
     if self.info.unavailable then return end
     local on = self:IsEnabled()
-    local swing = SWING and on and self.db.profile.extraAttack or false
+    local swing = SWING and R:IsEnabled() and self.db.profile.extraAttack or false
     if swing ~= self.swing then self.swing = swing; lastSwing = -math.huge end
     if AURAS then
         if on and not (HST.worldEntry or self.entered) then
@@ -552,7 +552,7 @@ end
 
 -- The settings' first line: what plays, or why not yet.
 function A:Status()
-    if not self:IsEnabled() then return "" end
+    if not (self:IsEnabled() or self.swing) then return "" end
     if self.wait == "combat" then return "Your changes apply once combat ends." end
     if self.wait then return "" end
     local names = handedNames
@@ -646,9 +646,9 @@ function A:BuildOptionsGroup()
     end
 
     -- Extra attacks: on/off, the sound (or a file of your own), and its channel.
-    local function noSwing() return off() or not m.db.profile.extraAttack end
+    local function noSwing() return not m.db.profile.extraAttack end
     local extra = {
-        extraAttack = ns.Option(profile, "toggle", "extraAttack", "Play a sound", 1, { disabled = off,
+        extraAttack = ns.Option(profile, "toggle", "extraAttack", "Play a sound", 1, {
             desc = "When you get an extra attack, from Windfury, Sword Specialization, Hand of Justice and other "
                 .. "procs." }, function() m:Sync(); HST:RefreshSettings() end),
         extraAttackSound = ns.Option(profile, "select", "extraAttackSound", "Sound", 2, { disabled = noSwing,
@@ -658,7 +658,7 @@ function A:BuildOptionsGroup()
             disabled = noSwing, hidden = function() return m.db.profile.extraAttackSound ~= CUSTOM end,
             desc = "An .ogg or .mp3 in your Interface\\AddOns folder, such as MySounds\\windfury.ogg. The game finds "
                 .. "new files only after a restart." }),
-        extraAttackPlay = { type = "execute", name = "Play sample", order = 4, disabled = off, func = function() m:SampleSwing() end },
+        extraAttackPlay = { type = "execute", name = "Play sample", order = 4, func = function() m:SampleSwing() end },
         extraAttackChannel = ns.Option(profile, "select", "extraAttackChannel", "Sound channel", 5, {
             disabled = noSwing, values = CHANNELS, sorting = CHANNEL_ORDER,
             desc = "Which of the game's volume settings the sound follows. Master plays it even with sound effects "
@@ -669,9 +669,8 @@ function A:BuildOptionsGroup()
     return { type = "group", name = "Aura Sounds", order = 2, args = {
         enable = ns.Section("Aura Sounds", 0, {
             enabled = ns.Option(profile, "toggle", "enabled", "Enable Aura Sounds", 1, {
-                disabled = function() return not (AURAS or SWING) end,
-                desc = (AURAS or SWING)
-                    and "Plays native combat-safe sounds when chosen buffs or debuffs appear, stack or fade, and on extra-attack procs."
+                disabled = noAuras,
+                desc = AURAS and "Plays native combat-safe sounds when chosen buffs or debuffs appear, stack or fade."
                     or "This client can't play sounds for auras.",
             }, function() m:SyncEnabled(); HST:RefreshSettings() end),
             status = { type = "description", order = 2, fontSize = "medium", name = function() return m:Status() end },
