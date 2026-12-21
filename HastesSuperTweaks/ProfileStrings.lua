@@ -12,8 +12,10 @@ local HST = ns.HST
 local min, max = math.min, math.max
 
 -- "HST1:" strings are compressed; a client that can't compress writes "HST1R:" ones (raw CBOR), which every client
--- reads. A later format takes the next number.
+-- reads. "HST2:" / "HST2R:" add optional enabled-tweak states. "HST2M:" / "HST2MR:" hold a single tweak's settings.
 local PACKED, RAW = "HST1", "HST1R"
+local PACKED2, RAW2 = "HST2", "HST2R"
+local MOD_PACKED, MOD_RAW = "HST2M", "HST2MR"
 -- The most an import reads: characters pasted, and bytes once unpacked (the game's own limit is 100 MB,
 -- EncodingUtilConstants' EncodingDecompressSizeLimit). A profile string is a few thousand characters.
 local MAX_TEXT, MAX_DATA = 100000, 1000000
@@ -163,10 +165,43 @@ local function Changes(values, defaults)
     return changes
 end
 
--- The active profile as a profile string: its name, and how the addon's own settings and each module's differ from
--- their defaults (see Changes). Returns nil and the problem when it can't be made.
-function HST:ProfileString()
+-- Encodes a Lua table as CBOR (+ optional Deflate) + URL-safe Base64 with the chosen prefixes.
+local function EncodePayload(data, packedTag, rawTag)
     local E = C_EncodingUtil
+    local ok, text = pcall(E.SerializeCBOR, data)
+    local version = rawTag
+    if ok and type(text) == "string" and E.CompressString then
+        local packed, compressed = pcall(E.CompressString, text, Enumerated("CompressionMethod", "Deflate", 0),
+            Enumerated("CompressionLevel", "OptimizeForSize", 2))
+        if packed and type(compressed) == "string" and compressed ~= "" then text, version = compressed, packedTag end
+    end
+    if ok and type(text) == "string" then
+        ok, text = pcall(E.EncodeBase64, text, Enumerated("Base64Variant", "StandardUrlSafe", 1))
+    end
+    if not (ok and type(text) == "string" and text ~= "") then return nil end
+    return version .. ":" .. text
+end
+
+-- Decodes a Base64 (+ Deflate when compressed) + CBOR payload. Returns table or nil, problem.
+local function DecodePayload(payload, compressed)
+    local E = C_EncodingUtil
+    local ok, data = pcall(E.DecodeBase64, payload, Enumerated("Base64Variant", "StandardUrlSafe", 1))
+    if ok and type(data) == "string" and compressed then
+        if not E.DecompressString then return nil, "This game client can't unpack that string." end
+        ok, data = pcall(E.DecompressString, data, Enumerated("CompressionMethod", "Deflate", 0))
+    end
+    if ok and type(data) == "string" and #data <= MAX_DATA then
+        ok, data = pcall(E.DeserializeCBOR, data)
+    else
+        ok = false
+    end
+    if not (ok and type(data) == "table") then return nil, "That string is damaged or cut short. Copy it again." end
+    return data
+end
+
+-- The active profile as a profile string: its name, how the addon's own settings and each module's differ from their
+-- defaults (see Changes), and optionally which tweaks are enabled (HST2:). Returns nil and the problem on failure.
+function HST:ProfileString(includeEnabled)
     if not self:CanShareProfiles() then return nil, "This game client can't make profile strings." end
     local db = self.db
     local data = { name = db:GetCurrentProfile(), core = Changes(db.profile, db.defaults and db.defaults.profile or {}),
@@ -175,18 +210,36 @@ function HST:ProfileString()
         local defaults = child.defaults and child.defaults.profile
         if defaults then data.modules[space] = Changes(child.profile, defaults) end
     end
-    local ok, text = pcall(E.SerializeCBOR, data)
-    local version = RAW
-    if ok and type(text) == "string" and E.CompressString then
-        local packed, compressed = pcall(E.CompressString, text, Enumerated("CompressionMethod", "Deflate", 0),
-            Enumerated("CompressionLevel", "OptimizeForSize", 2))
-        if packed and type(compressed) == "string" and compressed ~= "" then text, version = compressed, PACKED end
+    if includeEnabled then
+        local enabled = {}
+        for _, module in ipairs(self:Features()) do
+            local key = module:GetName()
+            enabled[key] = db.global.modules[key] and true or false
+        end
+        data.enabled = enabled
     end
-    if ok and type(text) == "string" then
-        ok, text = pcall(E.EncodeBase64, text, Enumerated("Base64Variant", "StandardUrlSafe", 1))
-    end
-    if not (ok and type(text) == "string" and text ~= "") then return nil, "Couldn't make a string of this profile." end
-    return version .. ":" .. text
+    local encoded = EncodePayload(data, includeEnabled and PACKED2 or PACKED, includeEnabled and RAW2 or RAW)
+    if not encoded then return nil, "Couldn't make a string of this profile." end
+    return encoded
+end
+
+-- Whether a tweak has profile settings that can be exported/imported on its own.
+function HST:CanShareModule(key)
+    if not (key and self:CanShareProfiles()) then return false end
+    local child = self.db and self.db.children and self.db.children[key]
+    return child ~= nil and child.defaults ~= nil and type(child.defaults.profile) == "table"
+end
+
+-- A single tweak's profile settings as a shareable HST2M: string.
+function HST:ModuleString(key)
+    if not self:CanShareProfiles() then return nil, "This game client can't make share strings." end
+    local child = self.db and self.db.children and self.db.children[key]
+    local defaults = child and child.defaults and child.defaults.profile
+    if not defaults then return nil, "That tweak has no profile settings to export." end
+    local data = { module = key, settings = Changes(child.profile, defaults) or {} }
+    local encoded = EncodePayload(data, MOD_PACKED, MOD_RAW)
+    if not encoded then return nil, "Couldn't make a string for this tweak." end
+    return encoded
 end
 
 ---------------------------------------------------------------------------
@@ -275,10 +328,10 @@ local function Clean(values, defaults, top)
 end
 
 -- Reads a profile string into what ApplyProfile takes: the settings this version has (see Clean), the name of the
--- profile it was made from (when a profile can have that name) and how many values were left out. Each step of the
--- decoding is guarded, as the text may be anything. Returns nil and the problem for text this version can't read.
+-- profile it was made from (when a profile can have that name), optional enabled-tweak map (HST2:), and how many values
+-- were left out. Each step of the decoding is guarded, as the text may be anything. Returns nil and the problem for
+-- text this version can't read.
 function HST:ReadProfileString(text)
-    local E = C_EncodingUtil
     if not self:CanShareProfiles() then return nil, "This game client can't read profile strings." end
     -- Chat and forums break long text into lines.
     -- Far too long to be one even with its line breaks: not copied to take them out.
@@ -287,24 +340,19 @@ function HST:ReadProfileString(text)
     if text == "" then return nil, "Paste a profile string first." end
     if #text > MAX_TEXT then return nil, "That's too long to be a profile string." end
     local version, payload = text:match("^(HST%w*):(.*)$")
-    if version ~= PACKED and version ~= RAW then
+    local compressed = version == PACKED or version == PACKED2
+    if not (compressed or version == RAW or version == RAW2) then
+        if version == MOD_PACKED or version == MOD_RAW then
+            return nil, "That's a single-tweak string. Open that tweak's page and click Import there."
+        end
         if version and version:match("^HST%d") then
             return nil, "That profile string is from a newer version of " .. self.title .. "."
         end
         return nil, "That isn't a profile string."
     end
-    local ok, data = pcall(E.DecodeBase64, payload, Enumerated("Base64Variant", "StandardUrlSafe", 1))
-    if ok and type(data) == "string" and version == PACKED then
-        if not E.DecompressString then return nil, "This game client can't unpack that profile string." end
-        ok, data = pcall(E.DecompressString, data, Enumerated("CompressionMethod", "Deflate", 0))
-    end
-    if ok and type(data) == "string" and #data <= MAX_DATA then
-        ok, data = pcall(E.DeserializeCBOR, data)
-    else
-        ok = false
-    end
-    if not (ok and type(data) == "table" and type(data.modules) == "table"
-        and (data.core == nil or type(data.core) == "table")) then
+    local data, problem = DecodePayload(payload, compressed)
+    if not data then return nil, problem end
+    if type(data.modules) ~= "table" or (data.core ~= nil and type(data.core) ~= "table") then
         return nil, "That profile string is damaged or cut short. Copy it again."
     end
     local db = self.db
@@ -321,15 +369,64 @@ function HST:ReadProfileString(text)
             profile.left = profile.left + (type(values) == "table" and Count(values) or 1)
         end
     end
+    if type(data.enabled) == "table" then
+        local enabled = {}
+        for key, on in pairs(data.enabled) do
+            if type(key) == "string" and type(on) == "boolean" and self:GetModule(key, true) then
+                enabled[key] = on
+            end
+        end
+        if next(enabled) ~= nil then profile.enabled = enabled end
+    end
     local valid, name = self:ValidProfileName(data.name)
     profile.name = valid and name or nil
     return profile
 end
 
+-- Reads a single-tweak string (HST2M: / HST2MR:) and checks that it belongs to expectedKey.
+function HST:ReadModuleString(text, expectedKey)
+    if not self:CanShareProfiles() then return nil, "This game client can't read share strings." end
+    if type(text) == "string" and #text > MAX_TEXT * 4 then return nil, "That's too long to be a tweak string." end
+    text = type(text) == "string" and (text:gsub("%s+", "")) or ""
+    if text == "" then return nil, "Paste a tweak string first." end
+    if #text > MAX_TEXT then return nil, "That's too long to be a tweak string." end
+    local version, payload = text:match("^(HST%w*):(.*)$")
+    local compressed = version == MOD_PACKED
+    if not (compressed or version == MOD_RAW) then
+        if version == PACKED or version == RAW or version == PACKED2 or version == RAW2 then
+            return nil, "That's a full profile string. Import it on the Profiles page."
+        end
+        return nil, "That isn't a tweak string."
+    end
+    local data, problem = DecodePayload(payload, compressed)
+    if not data or type(data.module) ~= "string" or type(data.settings) ~= "table" then
+        return nil, problem or "That tweak string is damaged or cut short. Copy it again."
+    end
+    local bag = { [data.module] = data.settings }
+    self:AdoptRetiredSettings(bag)
+    local key, values = next(bag)
+    if not key or type(values) ~= "table" then
+        return nil, "That tweak isn't in this version of " .. self.title .. "."
+    end
+    if expectedKey and key ~= expectedKey then
+        local from = self:GetModule(key, true)
+        local target = self:GetModule(expectedKey, true)
+        return nil, string.format("That string is for %s, not %s.",
+            from and from.info and from.info.name or key,
+            target and target.info and target.info.name or expectedKey)
+    end
+    local child = self.db and self.db.children and self.db.children[key]
+    local defaults = child and child.defaults and child.defaults.profile
+    if not defaults then return nil, "That tweak has no profile settings to import." end
+    local settings, left = Clean(values, defaults, true)
+    return { module = key, settings = settings, left = left }
+end
+
 -- Saves read settings as a new profile `name` and switches to it, or without a name, copies them over the active
 -- profile's (as Copy from does). Either way AceDB switches or copies as it always does, so each module applies the
--- settings as it applies any profile change. A profile's tables are used once: read the string again to apply it again.
-function HST:ApplyProfile(profile, name)
+-- settings as it applies any profile change. When applyEnabled is true and the string included enabled tweaks (HST2:),
+-- each tweak's on/off state is applied too.
+function HST:ApplyProfile(profile, name, applyEnabled)
     local db = self.db
     local key = name
     if not key then
@@ -345,6 +442,35 @@ function HST:ApplyProfile(profile, name)
         db:CopyProfile(key)
         db:DeleteProfile(key, true)
     end
+    if applyEnabled and profile.enabled then
+        for modKey, on in pairs(profile.enabled) do
+            local module = self:GetModule(modKey, true)
+            if module and not module.info.unavailable and module:IsEnabled() ~= on then
+                self:SetFeatureEnabled(modKey, on, true)
+            end
+        end
+        self:RefreshSettings()
+    end
+end
+
+-- Replaces one tweak's settings in the active profile and notifies its profile callbacks.
+function HST:ApplyModuleSettings(key, settings)
+    local child = self.db and self.db.children and self.db.children[key]
+    if not child then return end
+    local active = child.keys.profile
+    child:ResetProfile()
+    local function merge(dst, src)
+        for k, v in pairs(src) do
+            if type(v) == "table" and type(dst[k]) == "table" and not IsColor(v) and next(v) ~= nil then
+                merge(dst[k], v)
+            else
+                dst[k] = v
+            end
+        end
+    end
+    merge(child.profile, settings)
+    child.callbacks:Fire("OnProfileChanged", child, active)
+    self:RefreshSettings()
 end
 
 ---------------------------------------------------------------------------
@@ -404,10 +530,12 @@ end
 -- The export and new-profile popups. The new profile's name is offered as data.name; data.import(name) imports it.
 local function Dialogs()
     if StaticPopupDialogs.HASTES_SUPER_TWEAKS_EXPORT then return end
-    ns.CopyPopup("HASTES_SUPER_TWEAKS_EXPORT", "Profile string of \"%s\"\n\nPress Ctrl+C to copy it.")
+    ns.CopyPopup("HASTES_SUPER_TWEAKS_EXPORT", "Share string for \"%s\"\n\nPress Ctrl+C to copy it.")
     local import = ns.PastePopup("HASTES_SUPER_TWEAKS_IMPORT", "Import as a new profile named:",
         function(typed, data) return data.import(typed) end)
     import.editBoxWidth, import.maxLetters = nil, HST.PROFILE_NAME_MAX
+    ns.PastePopup("HASTES_SUPER_TWEAKS_MOD_IMPORT", "Paste a \"%s\" tweak string to replace its settings:",
+        function(typed, data) return data.import(typed) end)
 end
 
 local function ProfileSet(db)
@@ -437,19 +565,48 @@ local function Imported(text, left)
 end
 
 -- Export profile: the active profile's string in a popup, selected for copying.
-function HST:ShowProfileString()
-    local text, problem = self:ProfileString()
+function HST:ShowProfileString(includeEnabled)
+    local text, problem = self:ProfileString(includeEnabled)
     if not text then return self:Print(problem) end
     Dialogs()
     StaticPopup_Show("HASTES_SUPER_TWEAKS_EXPORT", self.db:GetCurrentProfile(), nil, text)
 end
 
+-- Export / Import a single tweak's settings right from its settings page.
+function HST:ShowModuleExport(key)
+    local text, problem = self:ModuleString(key)
+    if not text then return self:Print(problem) end
+    local module = self:GetModule(key, true)
+    Dialogs()
+    StaticPopup_Show("HASTES_SUPER_TWEAKS_EXPORT", module and module.info and module.info.name or key, nil, text)
+end
+
+function HST:ShowModuleImport(key)
+    if not self:CanShareModule(key) then return end
+    local module = self:GetModule(key, true)
+    local name = module and module.info and module.info.name or key
+    Dialogs()
+    StaticPopup_Show("HASTES_SUPER_TWEAKS_MOD_IMPORT", name, nil, {
+        import = function(typed)
+            local parsed, problem = self:ReadModuleString(typed, key)
+            if not parsed then
+                self:Print(problem)
+                return false
+            end
+            self:ApplyModuleSettings(key, parsed.settings)
+            Imported("Imported " .. name .. " settings into \"" .. self.db:GetCurrentProfile() .. "\".", parsed.left)
+            return true
+        end,
+    })
+end
+
 -- Imports a profile string into a new profile, asking its name (checked as New profile checks one), or into the active
 -- profile once you confirm. done runs once it's imported.
-function HST:ImportProfileString(text, asNew, done)
+function HST:ImportProfileString(text, asNew, done, applyEnabled)
     local profile, problem = self:ReadProfileString(text)
     if not profile then return self:Print(problem) end
     local db = self.db
+    local willToggle = applyEnabled and profile.enabled ~= nil
     if asNew then
         local function import(typed)
             local ok, name = self:ValidProfileName(typed)
@@ -458,8 +615,9 @@ function HST:ImportProfileString(text, asNew, done)
                 self:Print(name)
                 return false
             end
-            self:ApplyProfile(profile, name)
-            Imported("Imported the profile string as \"" .. name .. "\", now your active profile.", profile.left)
+            self:ApplyProfile(profile, name, willToggle)
+            Imported("Imported the profile string as \"" .. name .. "\", now your active profile"
+                .. (willToggle and " (enabled tweaks updated)." or "."), profile.left)
             done()
             return true
         end
@@ -470,11 +628,14 @@ function HST:ImportProfileString(text, asNew, done)
     -- The settings window's confirmation, which does nothing once the profile has changed (it was asked about the one
     -- active then).
     local generation = self.profileGeneration
-    StaticPopup_Show("HASTES_SUPER_TWEAKS_CONFIRM", "Replace the active profile's settings with the imported ones?", nil,
-        function()
+    StaticPopup_Show("HASTES_SUPER_TWEAKS_CONFIRM",
+        willToggle and "Replace the active profile's settings and enabled tweaks with the imported ones?"
+            or "Replace the active profile's settings with the imported ones?",
+        nil, function()
             if self.profileGeneration ~= generation then return end
-            self:ApplyProfile(profile)
-            Imported("Imported the profile string into \"" .. db:GetCurrentProfile() .. "\".", profile.left)
+            self:ApplyProfile(profile, nil, willToggle)
+            Imported("Imported the profile string into \"" .. db:GetCurrentProfile() .. "\""
+                .. (willToggle and " (enabled tweaks updated)." or "."), profile.left)
             done()
         end)
 end
@@ -482,7 +643,7 @@ end
 -- The Profiles page's Export and Import cards (see HST:ProfileOptions). What's pasted into the Import card is kept
 -- here until it's imported, never saved.
 function HST:ProfileShareOptions()
-    local pasted = ""
+    local pasted, includeEnabled, applyEnabled = "", false, true
     local function unsupported() return not self:CanShareProfiles() end
     local function empty() return unsupported() or not pasted:find("%S") end
     local function done()
@@ -493,23 +654,29 @@ function HST:ProfileShareOptions()
         export = { type = "group", inline = true, name = "Export", order = 3, args = {
             help = { type = "description", order = 1, name = function()
                 if unsupported() then return "This game client can't make profile strings." end
-                return "A profile string holds every tweak's settings in the active profile, to share or keep. Which "
-                    .. "tweaks are on, and statistics, aren't in it."
+                return "A profile string holds every tweak's settings in the active profile. You can also include which "
+                    .. "tweaks are enabled, or use Export/Import on any individual tweak's page."
             end },
-            show = { type = "execute", name = "Export profile", order = 2, disabled = unsupported,
+            includeEnabled = { type = "toggle", name = "Include enabled tweaks", order = 2, disabled = unsupported,
+                desc = "Also include which tweaks are turned on or off (HST2: format).",
+                get = function() return includeEnabled end, set = function(_, v) includeEnabled = v end },
+            show = { type = "execute", name = "Export profile", order = 3, disabled = unsupported,
                 desc = "Shows the active profile's string, ready to copy.",
-                func = function() self:ShowProfileString() end },
+                func = function() self:ShowProfileString(includeEnabled) end },
         } },
         import = { type = "group", inline = true, name = "Import", order = 4, args = {
             text = { type = "input", name = "Profile string", order = 1, width = "full", multiline = 5, live = true,
-                desc = "Paste a profile string here, then import it as a new profile or into the active one.",
+                desc = "Paste a profile string (HST1: or HST2:) here, then import it as a new profile or into the active one.",
                 disabled = unsupported, get = function() return pasted end, set = function(_, text) pasted = text end },
-            new = { type = "execute", name = "Import as new profile", order = 2, disabled = empty,
+            applyEnabled = { type = "toggle", name = "Apply enabled tweaks", order = 2, disabled = unsupported,
+                desc = "When importing an HST2: string that includes enabled tweaks, also turn those tweaks on or off.",
+                get = function() return applyEnabled end, set = function(_, v) applyEnabled = v end },
+            new = { type = "execute", name = "Import as new profile", order = 3, disabled = empty,
                 desc = "Makes a profile with the string's settings, named as you choose, and switches to it.",
-                func = function() self:ImportProfileString(pasted, true, done) end },
-            active = { type = "execute", name = "Into Active Profile", order = 3, disabled = empty,
+                func = function() self:ImportProfileString(pasted, true, done, applyEnabled) end },
+            active = { type = "execute", name = "Into Active Profile", order = 4, disabled = empty,
                 desc = "Replaces the active profile's settings with the string's.",
-                func = function() self:ImportProfileString(pasted, false, done) end },
+                func = function() self:ImportProfileString(pasted, false, done, applyEnabled) end },
         } },
     }
 end

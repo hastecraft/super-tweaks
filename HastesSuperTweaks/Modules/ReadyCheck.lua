@@ -466,39 +466,49 @@ local function HeadClick(head, button)
     if button == "LeftButton" and head.view.canReport then R:Report(head.col) end
 end
 
+local function PaintWindowChrome(v, p)
+    local W = ns.Widgets
+    local C = W.C
+    local win, border, accent = C.window, C.border, C.accent
+    v.bg:SetColorTexture(win[1], win[2], win[3], p and p.background or 0.92)
+    v.edges:SetColor(border[1], border[2], border[3], border[4] or 1)
+    v.bar:SetStatusBarColor(accent[1], accent[2], accent[3], 1)
+end
+
 local function NewWindow(parent, name)
+    local W = ns.Widgets
+    local C = W.C
     local v = CreateFrame("Frame", name, parent)
     v.texts, v.smallTexts, v.lines, v.heads = {}, {}, {}, {}
     v.bg = v:CreateTexture(nil, "BACKGROUND")
     v.bg:SetAllPoints()
     v.edges = ns.CreateEdges(v, "BORDER")
-    v.titleBg = v:CreateTexture(nil, "BACKGROUND", nil, 1)
-    v.titleBg:SetColorTexture(1, 1, 1, 0.05)
+    v.titleBg = W.Fill(v, C.titlebar, "BACKGROUND", 1)
     v.title = NewText(v, v, "LEFT")
     v.count = NewText(v, v, "RIGHT")
     v.count.hstFormat = "%d/%d ready"
     v.bar = CreateFrame("StatusBar", nil, v)
     v.bar:SetStatusBarTexture(ns.WHITE)
-    v.bar:SetStatusBarColor(1, 0.82, 0.1, 1)
     v.bar:SetHeight(2)
     v.bar:Hide()
     v.close = CreateFrame("Button", nil, v)
     v.close:SetSize(16, 16)
-    v.close.icon = ns.Widgets.CloseIcon(v.close, 10, GREY)
-    v.close:SetAlpha(0.8)
-    v.close:SetScript("OnEnter", function(b) b:SetAlpha(1) end)
-    v.close:SetScript("OnLeave", function(b) b:SetAlpha(0.8) end)
+    v.close.icon = W.CloseIcon(v.close, 10, C.muted)
+    v.close:SetScript("OnEnter", function(b) W.Paint(b.icon, C.bright) end)
+    v.close:SetScript("OnLeave", function(b) W.Paint(b.icon, C.muted) end)
+    PaintWindowChrome(v, R.db and R.db.profile)
+    W.OnTheme(function() PaintWindowChrome(v, R.db and R.db.profile) end)
     return v
 end
 
 local function Line(v, i)
     local l = v.lines[i]
     if l then return l end
+    local W = ns.Widgets
     l = CreateFrame("Frame", nil, v)
     l.view, l.cells = v, {}
-    l.stripe = l:CreateTexture(nil, "BACKGROUND", nil, 1)
+    l.stripe = W.Fill(l, W.C.rowOdd, "BACKGROUND", 1)
     l.stripe:SetAllPoints()
-    l.stripe:SetColorTexture(1, 1, 1, 0.035)
     l.mark = l:CreateTexture(nil, "ARTWORK")
     l.name = NewText(v, l, "LEFT")
     l.note = NewText(v, l, "LEFT")
@@ -563,9 +573,8 @@ local function Style(v, p)
     v.fontSize, v.smallSize = p.fontSize, max(8, p.fontSize - 2)
     for _, fs in ipairs(v.texts) do FontOf(v, fs) end
     for _, fs in ipairs(v.smallTexts) do FontOf(v, fs, true) end
-    v.bg:SetColorTexture(0.035, 0.04, 0.055, p.background)
     v.edges:Layout(v, 1)
-    v.edges:SetColor(0, 0, 0, 1)
+    PaintWindowChrome(v, p)
     v.rowH = p.fontSize + 6
     v.mask = nil
     for _, l in ipairs(v.lines) do l.nameRow, l.nameText = nil, nil end
@@ -1025,8 +1034,8 @@ function R:CreateWindow()
     f.header:SetPoint("TOPLEFT", f.titleBg)
     f.header:SetPoint("BOTTOMRIGHT", f.titleBg, "BOTTOMRIGHT", -21, 0)
     f.header:SetScript("OnClick", function() R:Minimize(not R.db.profile.minimized) end)
-    f.header:SetScript("OnEnter", function() f.titleBg:SetColorTexture(1, 1, 1, 0.1) end)
-    f.header:SetScript("OnLeave", function() f.titleBg:SetColorTexture(1, 1, 1, 0.05) end)
+    f.header:SetScript("OnEnter", function() ns.Widgets.Paint(f.titleBg, ns.Widgets.C.hover) end)
+    f.header:SetScript("OnLeave", function() ns.Widgets.Paint(f.titleBg, ns.Widgets.C.titlebar) end)
     f:SetScript("OnUpdate", OnUpdate)
     -- Escape closes it, as it does the game's windows. Hidden with the whole UI (Alt+Z, cinematic), keep it open.
     f:SetScript("OnHide", function() if not f:IsShown() and R.mode then R:Close() end end)

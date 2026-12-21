@@ -3131,6 +3131,18 @@ function P:CreatePageView(main)
     header.pin = PinButton(header)
     header.pin:SetPoint("RIGHT", header.state, "LEFT", -8, 0)
     header.pin:SetScript("OnClick", function() if self.openModule then self:TogglePin(self.openModule) end end)
+    header.importBtn = TextButton(header, "Import", "GameFontNormalSmall")
+    header.importBtn:SetPoint("RIGHT", header.pin, "LEFT", -10, 0)
+    header.importBtn:SetScript("OnClick", function()
+        if self.openModule then HST:ShowModuleImport(self.openModule) end
+    end)
+    header.importBtn:Hide()
+    header.exportBtn = TextButton(header, "Export", "GameFontNormalSmall")
+    header.exportBtn:SetPoint("RIGHT", header.importBtn, "LEFT", -10, 0)
+    header.exportBtn:SetScript("OnClick", function()
+        if self.openModule then HST:ShowModuleExport(self.openModule) end
+    end)
+    header.exportBtn:Hide()
     -- On the patch notes, the New Patch Dot switch in its place, level with the line under the title (P:RefreshHeader).
     header.notesDot = NotesDotToggle(header)
     header.notesDot:Hide()
@@ -3352,8 +3364,9 @@ function P:LayoutPageView(resized)
     local view, header = self.pageView, self.pageHeader
     local main, dock, side, content = self:PageGeometry()
     local module = self.view == "module"
-    -- Header: title, where it is, and the module's description beside its switch and Pin.
-    local textWidth = main - PAD * 2 - (module and 110 + header.pin:GetWidth() + 12 or self.view == "notes" and header.notesDot:GetWidth() + 16 or 0)
+    -- Header: title, where it is, and the module's description beside its switch, Pin, and Export/Import.
+    local shareWidth = header.shownShare and (header.exportBtn:GetWidth() + header.importBtn:GetWidth() + 20) or 0
+    local textWidth = main - PAD * 2 - (module and 110 + header.pin:GetWidth() + 12 + shareWidth or self.view == "notes" and header.notesDot:GetWidth() + 16 or 0)
     header.title:SetWidth(textWidth)
     header.crumb:SetWidth(textWidth)
     local y = header.title:GetStringHeight() + 6 + header.crumb:GetStringHeight()
@@ -3555,6 +3568,12 @@ function P:RefreshHeader()
         local middle = header.title:GetStringHeight() + 6 + header.crumb:GetStringHeight() / 2
         header.notesDot:ClearAllPoints()
         header.notesDot:SetPoint("RIGHT", header, "TOPRIGHT", 0, -math.floor(middle + 0.5))
+    end
+    local share = switch and HST:CanShareModule(self.openModule) or false
+    if share ~= header.shownShare then
+        header.shownShare = share
+        header.exportBtn:SetShown(share)
+        header.importBtn:SetShown(share)
     end
     if not module then return self:RefreshOffOverlay(nil) end
     local on, info = module:IsEnabled(), module.info

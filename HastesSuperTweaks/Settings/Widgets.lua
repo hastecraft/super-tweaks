@@ -719,7 +719,7 @@ local function FitShown(parent)
     local list, screen, scale = parent.hstIcons, ScreenHeight(), parent:GetEffectiveScale()
     -- Only shapes read their parent's size.
     local width, height
-    if parent.hstShapes then width, height = parent:GetWidth(), parent:GetHeight() end
+    if parent.hstHasShape then width, height = parent:GetWidth(), parent:GetHeight() end
     for i = 1, #list do list[i]:Fit(screen, width, height, scale) end
 end
 local function FitSized(parent)
@@ -740,6 +740,7 @@ local function Track(t, sized)
     end
     list[#list + 1] = t
     if sized then
+        parent.hstHasShape = true
         local shapes = parent.hstShapes
         if not shapes then
             shapes = {}
@@ -1010,7 +1011,7 @@ end
 -- and bottom): a rectangle with corners `radius` units round (less the inset, so shapes inside one another stay
 -- concentric), or, with no radius, a pill whose ends follow the frame's height. With `ring`, only its outline, a unit
 -- wide. Returns a setter for its color, and its pieces.
-function W.Round(frame, radius, inset, layer, sublevel, ring)
+function W.Round(frame, radius, inset, layer, sublevel, ring, fixed)
     local art = ring and RING or DISC
     local pieces = {}
     local x, top, bottom = inset or 0, inset or 0, inset or 0
@@ -1045,11 +1046,12 @@ function W.Round(frame, radius, inset, layer, sublevel, ring)
             pieces[#pieces + 1] = middle
         end
     end
-    local screen, width, height = ScreenHeight(), frame:GetWidth(), frame:GetHeight()
+    frame.hstHasShape = true
+    local screen, width, height, scale = ScreenHeight(), frame:GetWidth(), frame:GetHeight(), frame:GetEffectiveScale()
     for i = 1, #pieces do
         if pieces[i].Fit then
-            Track(pieces[i], true)
-            pieces[i]:Fit(screen, width, height)
+            Track(pieces[i], not fixed)
+            pieces[i]:Fit(screen, width, height, scale)
         end
     end
     return Painter(pieces), pieces
@@ -1057,9 +1059,9 @@ end
 
 -- A rounded control's look: its fill, and a rim a unit wide around its edge (a pill with no radius), in `layer`
 -- (BACKGROUND unless given). Returns setters for the rim and the fill.
-function W.Outline(frame, radius, rim, fill, layer)
-    local setFill = W.Round(frame, radius, 0, layer or "BACKGROUND", 0)
-    local setRim = W.Round(frame, radius, 0, layer or "BACKGROUND", 1, true)
+function W.Outline(frame, radius, rim, fill, layer, fixed)
+    local setFill = W.Round(frame, radius, 0, layer or "BACKGROUND", 0, false, fixed)
+    local setRim = W.Round(frame, radius, 0, layer or "BACKGROUND", 1, true, fixed)
     setRim(rim or C.border); setFill(fill or C.pane)
     return setRim, setFill
 end
@@ -1236,7 +1238,7 @@ function W.Switch(parent)
     local s = CreateFrame("Button", nil, parent)
     s:SetSize(SWITCH_W, SWITCH_H)
     -- Made as Paint draws it switched off, unlit and enabled.
-    s.SetRim, s.SetTrack = W.Outline(s, nil, C.border, C.trackOff, "ARTWORK")
+    s.SetRim, s.SetTrack = W.Outline(s, nil, C.border, C.trackOff, "ARTWORK", true)
     s.knob = W.Dot(s, KNOB, C.knob, nil, "ARTWORK", 3)
     s.knob:SetPoint("LEFT", KNOB_OFF, 0)
     s.off = false
