@@ -73,8 +73,10 @@ local function SetCoords(module, x, y, show)
 end
 
 local NUDGE_KEYS = { LEFT = { -1, 0 }, RIGHT = { 1, 0 }, UP = { 0, 1 }, DOWN = { 0, -1 } }
-local function SelectModule(module)
-    if selectedModule == module then return end
+local SelectModule
+function SelectModule(module)
+    -- None is picked in a fight, when the keyboard can't be taken.
+    if selectedModule == module or module and InCombatLockdown() then return end
     local old = selectedModule
     selectedModule = module
     if old then
@@ -87,6 +89,9 @@ local function SelectModule(module)
         SetCoords(module, x, y, true)
         if not nudger then
             nudger = CreateFrame("Frame", nil, UIParent)
+            -- A fight locks the keyboard calls: one starting right after a nudge would leave this frame keeping your
+            -- keys from the game. The event comes just before the lock, in time to let them through again.
+            nudger:SetScript("OnEvent", function() SelectModule(nil) end)
             nudger:SetScript("OnKeyDown", function(self, key)
                 local dir = NUDGE_KEYS[key]
                 if not (selectedModule and selectedModule.editMode and dir) then
@@ -106,10 +111,13 @@ local function SelectModule(module)
                 HST:RefreshSettings()
             end)
         end
+        nudger:RegisterEvent("PLAYER_REGEN_DISABLED")
         nudger:Show()
         if nudger.EnableKeyboard then nudger:EnableKeyboard(true) end
         if nudger.SetPropagateKeyboardInput then nudger:SetPropagateKeyboardInput(true) end
     elseif nudger then
+        nudger:UnregisterEvent("PLAYER_REGEN_DISABLED")
+        if nudger.SetPropagateKeyboardInput then nudger:SetPropagateKeyboardInput(true) end
         if nudger.EnableKeyboard then nudger:EnableKeyboard(false) end
         nudger:Hide()
         ShowGuides(false, false)
