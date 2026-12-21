@@ -109,6 +109,21 @@ local DEFENSIVES = {
     WARLOCK = { { id = 6789, name = "Death Coil" }, { id = 7812, name = "Sacrifice" } },
 }
 
+-- Your class's, by the names the game gives them in the player's language: a fading buff is told apart by its name.
+-- One the game won't name yet keeps its English name and is asked for again.
+local function ClassDefensives()
+    local list = DEFENSIVES[select(2, UnitClass("player"))]
+    if not list then return nil end
+    for i = 1, #list do
+        local sp = list[i]
+        if not sp.named then
+            local name = ns.SpellName(sp.id)
+            if name then sp.name, sp.named = name, true end
+        end
+    end
+    return list
+end
+
 local EMERGENCY_ITEMS = {
     { id = 13446, name = "Major Healing Potion" },
     { id = 3928,  name = "Superior Healing Potion" },
@@ -200,8 +215,7 @@ end
 
 local function DefensiveByName(name)
     if IsSecret(name) or type(name) ~= "string" or name == "" then return nil end
-    local cls = select(2, UnitClass("player"))
-    local list = cls and DEFENSIVES[cls]
+    local list = ClassDefensives()
     if not list then return nil end
     for i = 1, #list do
         if list[i].name == name then return list[i] end
@@ -289,8 +303,7 @@ local function CheckReadyDefensives()
     local ready = {}
     local sawSecretCD = false
     local uptime = GetTime()
-    local cls = select(2, UnitClass("player"))
-    for _, sp in ipairs(DEFENSIVES[cls] or {}) do
+    for _, sp in ipairs(ClassDefensives() or {}) do
         if C_SpellBook.IsSpellKnown(sp.id) then
             -- Hidden where the game hides cooldowns, which is where people die.
             local start, dur, hidden = ns.SpellCooldown(sp.id)
@@ -310,7 +323,7 @@ local function CheckReadyDefensives()
                 sawSecretCD = true
             elseif not start or start == 0 or not dur or dur <= 1.5 or (start + dur - uptime) <= 0 then
                 seenName[it.name] = true
-                ready[#ready + 1] = it.name
+                ready[#ready + 1] = ns.Text(C_Item.GetItemNameByID(it.id)) or it.name
             end
         end
     end
