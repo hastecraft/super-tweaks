@@ -2002,8 +2002,9 @@ end)
 '''
 
 COUNTDOWN = r'''
--- Battleground Alerts with only its countdown bar on.
+-- Battleground Alerts with only its countdown bar on (older bases lack it).
 local A = HST:GetModule('BattlegroundAlerts')
+if not A.Countdown then return end
 local p = A.db.profile
 p.invite, p.gates, p.result, p.countdown = false, false, false, true
 Only({ 'BattlegroundAlerts' })
@@ -2280,7 +2281,7 @@ end
 
 -- The crafting queue (older bases lack it) hears bags only while the professions window is open with a recipe
 -- queued: a bag change then, with 60 recipes saved and 5 of them queued, and one with the window closed.
-if S.Queue then
+if S.Queue and S.Recipes.Store then
     Section('Super Auction House: crafting queue', function()
         Only({ 'SuperAuctionHouse' })
         local saved = { name = 'Alchemy' }
