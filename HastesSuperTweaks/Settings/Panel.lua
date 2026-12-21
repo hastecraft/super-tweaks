@@ -471,23 +471,13 @@ local function NoteLine(parent, note)
     return line
 end
 
--- A highlight: a card with an accent rule along its top and its title in the accent over its text. One that names a
+-- A highlight: a card with its title in the accent over its text. One that names a
 -- module lights its rim when pointed at and opens its settings when clicked.
 local function NoteCard(parent, note)
     local module = NoteModule(note)
     local card = CreateFrame(module and "Button" or "Frame", nil, parent)
     local box = W.Box(card, C.pane, C.border, INNER)
     card.SetBorderColor = function(color) box:SetRim(color) end
-    -- The rule runs between a round box's corners.
-    local rule = W.Fill(card, C.accent, "ARTWORK")
-    W.Line(rule)
-    local function placeRule()
-        local x = W.theme.round and INNER.radius or 1
-        rule:SetPoint("TOPLEFT", x, -1)
-        rule:SetPoint("TOPRIGHT", -x, -1)
-    end
-    placeRule()
-    W.OnTheme(placeRule)
     local title = type(note) == "table" and note.title
     if title then
         card.title = W.Text(card, "GameFontNormal", C.accent)
@@ -965,32 +955,17 @@ function Build.theme(parent, o, chain, info)
     for _, theme in pairs(W.THEMES) do themes[#themes + 1] = theme end
     table.sort(themes, function(a, b) return a.order < b.order end)
     c.tiles = {}
-    -- The bar across the chosen tile's top sits inside the tile's rounded corners; another theme rounds them by a
-    -- different amount, so it is placed again whenever one is painted.
-    local function placeTop(tile)
-        local inset = W.Corner()
-        if tile.topInset == inset then return end
-        tile.topInset = inset
-        tile.accentTop:ClearAllPoints()
-        tile.accentTop:SetPoint("TOPLEFT", inset, -1)
-        tile.accentTop:SetPoint("TOPRIGHT", -inset, -1)
-    end
+    -- The chosen tile takes the accent rim and its badge.
     local function paint(tile)
-        placeTop(tile)
         local chosen, lit = tile.theme.key == c.value, tile:IsMouseOver()
         tile.box:SetRim(chosen and C.accent or lit and C.line or C.border)
         W.Paint(tile.name, (chosen or lit) and C.bright or C.text)
-        tile.accentTop:SetShown(chosen)
         tile.badge:SetShown(chosen)
     end
     for i, theme in ipairs(themes) do
         local tile = CreateFrame("Button", nil, c)
         tile.theme = theme
         tile.box = W.Box(tile, C.well, C.border)
-        tile.accentTop = W.Fill(tile, C.accent, "OVERLAY")
-        -- The bar sits inside the tile's rounded corners, which another theme rounds differently (placeTop).
-        tile.accentTop:SetHeight(2)
-        tile.accentTop:Hide()
         tile.sketch = ThemeSketch(tile, theme)
         tile.sketch:SetPoint("TOPLEFT", TILE_PAD, -TILE_PAD)
         local badge = CreateFrame("Frame", nil, tile)
@@ -3860,17 +3835,6 @@ end
 -- for the setup wizard, the patch notes and the web links.
 function Build.aboutHero(parent, o, chain, info)
     local c = W.Card(parent)
-    -- An accent rule along its top, between a round box's corners.
-    local rule = W.Fill(c, C.accent, "ARTWORK")
-    rule:SetHeight(2)
-    local function placeRule()
-        local x = W.Corner()
-        rule:ClearAllPoints()
-        rule:SetPoint("TOPLEFT", x, -1)
-        rule:SetPoint("TOPRIGHT", -x, -1)
-    end
-    placeRule()
-    W.OnTheme(placeRule)
     c.logo = W.PixelIcon(c, W.ART .. "Logo", HERO_LOGO, C.logo)
     c.logo:SetPoint("TOPLEFT", HERO_PAD, -HERO_PAD)
     c.title = W.Text(c, "GameFontNormalHuge", C.title)

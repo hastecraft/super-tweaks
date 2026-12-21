@@ -582,8 +582,6 @@ end
 local function ThemeCard(parent, theme, width, note)
     local card = Card(parent, width, THEME_H)
     card.theme = theme
-    card.top = W.Fill(card, theme.palette.accent, "OVERLAY")
-    card.top:SetHeight(2)
     ThemeMini(card, theme):SetPoint("TOP", 0, -12)
     card.title = W.Text(card, "GameFontNormal", C.text)
     card.title:SetPoint("TOPLEFT", 14, -100)
@@ -709,17 +707,9 @@ local function BuildLook(host)
     function page:Refresh()
         local on, total = HST:CountEnabled()
         Write(self.intro, total .. " tweaks for this client, " .. on .. " of them on. Four quick steps make it yours.")
-        local inset = W.Corner()
         for _, card in ipairs(self.cards) do
             card.chosen = card.theme == W.theme
             card.tag:SetShown(card.chosen)
-            -- The bar along a card's top stops where the card's corners start to turn.
-            if card.inset ~= inset then
-                card.inset = inset
-                card.top:ClearAllPoints()
-                card.top:SetPoint("TOPLEFT", inset, -1)
-                card.top:SetPoint("TOPRIGHT", -inset, -1)
-            end
             PaintCard(card)
         end
         local accentable = W.theme.accentable == true

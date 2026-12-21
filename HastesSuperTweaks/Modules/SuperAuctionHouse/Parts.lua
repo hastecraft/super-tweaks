@@ -214,6 +214,7 @@ end
 ---------------------------------------------------------------------------
 -- A card for one figure: a small title, the figure, a line under it, and a sparkline on its right when given values.
 -- card:SetMoney(copper, prefix), card:SetText(text), card:SetNote(text, color), card:SetSpark(values, color).
+-- card:SetAccent(color) puts a status dot before the title (nil takes it away), as the toasts and the gold show theirs.
 ---------------------------------------------------------------------------
 function K.Card(parent, title, width, height)
     local P = K.Palette()
@@ -221,24 +222,31 @@ function K.Card(parent, title, width, height)
     c:SetSize(width or 180, height or 76)
     -- Quiet raised elevation (no loud resting outline).
     c.box = K.Box(c, P.raised, P.clear, { radius = 6 })
-    c.accentBar = W.Fill(c, P.accent, "ARTWORK")
-    c.accentBar:SetPoint("TOPLEFT", 12, 0)
-    c.accentBar:SetPoint("TOPRIGHT", -12, 0)
-    c.accentBar:SetHeight(2)
-    c.accentBar:Hide()
     c.title = K.Text(c, "micro", P.muted)
     c.title:SetPoint("TOPLEFT", 16, -12)
     c.title:SetText(string.upper(title or ""))
+    -- The figure and the note keep the card's left edge whether or not the dot pushes the title over, so the figure
+    -- hangs from the title's line, not from the title.
+    local titleH = math.ceil(c.title:GetStringHeight())
+    c.dot = W.Dot(c, 6, P.accent)
+    -- At the card's left edge, centered on the title's line.
+    c.dot:SetPoint("LEFT", c, "TOPLEFT", 16, -12 - floor(titleH / 2))
+    c.dot:Hide()
+    c.dotShown = false
     c.value = K.Text(c, "kpi", P.bright)
-    c.value:SetPoint("TOPLEFT", c.title, "BOTTOMLEFT", 0, -6)
+    c.value:SetPoint("TOPLEFT", 16, -12 - titleH - 6)
     c.note = K.Text(c, "note", P.muted)
     c.note:SetPoint("BOTTOMLEFT", 16, 10)
     c.note:SetPoint("RIGHT", -16, 0)
     c.note:SetWordWrap(false)
     function c:SetAccent(color)
-        if not color then self.accentBar:Hide(); return end
-        W.Paint(self.accentBar, color)
-        self.accentBar:Show()
+        local on = color ~= nil
+        if on then W.Paint(self.dot, color) end
+        if self.dotShown == on then return end
+        self.dotShown = on
+        self.dot:SetShown(on)
+        -- The title steps right to make room, so the dot sits where the title began, over the figure's edge.
+        self.title:SetPoint("TOPLEFT", on and 28 or 16, -12)
     end
     function c:SetMoney(copper, prefix)
         if copper == nil then
