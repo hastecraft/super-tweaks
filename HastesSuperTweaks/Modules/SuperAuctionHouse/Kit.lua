@@ -1749,10 +1749,14 @@ end
 -- and branch into each of its children, as a file tree's do.
 ---------------------------------------------------------------------------
 local RAIL_PIN_H, RAIL_SEC_H, RAIL_ROW_H = 36, 28, 32
+-- Below a pinned row (Market Home): its rule sits in the middle of this gap, clear of the row's highlight.
+local RAIL_PIN_GAP = 12
 -- How far each level is set in, where a row's content starts at level 0, and where a level's tree line runs: under its
 -- rows' first letter. A branch stops TREE_GAP short of the child's content; the line out of a parent starts TREE_STUB
 -- below its middle, clear of its text or icon.
 local RAIL_INDENT, RAIL_LEFT, TREE_X, TREE_GAP, TREE_STUB = 14, 16, 20, 4, 11
+-- A section header's line, below the row's middle: its chevron, title and count all sit on it.
+local RAIL_SECTION_Y = -2
 -- How strong the selected row's glow starts at its left end; it fades to nothing at the right (W.Paint's hstFade).
 local RAIL_GLOW = 0.13
 
@@ -1777,9 +1781,10 @@ local function FillRailRow(row, it, isSec, selected, lit)
             K.UseFont(row.label, "micro")
         end
         row.label:ClearAllPoints()
-        row.label:SetPoint("LEFT", 28, -2)
-        row.label:SetPoint("RIGHT", -44, -2)
+        row.label:SetPoint("LEFT", 28, RAIL_SECTION_Y)
+        row.label:SetPoint("RIGHT", -44, RAIL_SECTION_Y)
         row.label:SetText(it._upper or "")
+        row.val:SetPoint("RIGHT", -12, RAIL_SECTION_Y)
         W.Paint(row.label, lit and P.bright or P.muted)
         row.val:SetWidth(32)
         row.val:SetText(it._countStr or "")
@@ -1803,6 +1808,7 @@ local function FillRailRow(row, it, isSec, selected, lit)
         row.icon:Hide()
     end
     local vtxt = it.value or ""
+    row.val:SetPoint("RIGHT", -12, 0)
     row.val:SetWidth(0)
     row.val:SetText(vtxt)
     W.Paint(row.val, it.valueColor or (selected and P.bright or P.muted))
@@ -1930,7 +1936,7 @@ function K.Rail(parent, spec)
         row = CreateFrame("Button", nil, r.area.child)
         row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
         row.chev = W.Chevron(row, 10, P.muted)
-        row.chev:SetPoint("LEFT", 14, 0)
+        row.chev:SetPoint("LEFT", 14, RAIL_SECTION_Y)
         row.chev:Hide()
         row.icon = row:CreateTexture(nil, "ARTWORK")
         row.icon:SetSize(20, 20)
@@ -1942,8 +1948,8 @@ function K.Rail(parent, spec)
         row.val:SetPoint("RIGHT", -12, 0)
         row.val:SetWordWrap(false)
         row.rule = K.Hairline(row)
-        row.rule:SetPoint("BOTTOMLEFT", 12, 0)
-        row.rule:SetPoint("BOTTOMRIGHT", -12, 0)
+        row.rule:SetPoint("BOTTOMLEFT", 12, -RAIL_PIN_GAP / 2)
+        row.rule:SetPoint("BOTTOMRIGHT", -12, -RAIL_PIN_GAP / 2)
         row.rule:Hide()
         row.guides = {}
 
@@ -2079,7 +2085,7 @@ function K.Rail(parent, spec)
             self.offsets[i] = y
             self.heights[i] = h
             y = y + h
-            if it.kind == "pinned" then y = y + 6 end
+            if it.kind == "pinned" then y = y + RAIL_PIN_GAP end
         end
 
         -- The tree. A row's parent is the nearest row above it, in its section, set in less far than it is.
