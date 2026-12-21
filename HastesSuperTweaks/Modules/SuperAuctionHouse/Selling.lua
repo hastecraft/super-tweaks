@@ -2429,8 +2429,9 @@ function build.List(frame)
         if Se.bagTable and Se.bagTable:IsShown() then Se.bagTable:Layout() end
         Se.Layout()
     end)
-    splitter:SetPoint("TOPLEFT", list, "TOPRIGHT", -3, 0)
-    splitter:SetPoint("BOTTOMLEFT", list, "BOTTOMRIGHT", -3, 0)
+    -- Centered on the list's edge line, so its hover line lands on that same pixel.
+    splitter:SetPoint("TOP", rightLine, "TOP")
+    splitter:SetPoint("BOTTOM", rightLine, "BOTTOM")
     splitter:SetFrameLevel(list:GetFrameLevel() + 4)
     Se.splitter = splitter
 

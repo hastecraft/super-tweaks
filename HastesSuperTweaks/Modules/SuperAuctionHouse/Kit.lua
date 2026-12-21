@@ -25,6 +25,8 @@ function K.Palette()
     P.canvas = C.window
     P.raised = C.card
     P.overlay = C.pane
+    -- A side list's tree lines: a touch stronger than a hairline, so nested rows read as hanging off their parent.
+    P.guide = C.tableHeadRule
     -- The quiet structure and button tokens (hairline, quietBtn, btnRim, inputRim, hoverRow, ...) come from the
     -- theme itself (Widgets.lua FillPalette), so they repaint with it.
     return P
@@ -1743,8 +1745,14 @@ end
 --   onToggleSection(sectionKey)
 -- Items passed to rail:SetItems(items):
 --   { kind = "pinned"|"section"|"item"|"more", key, label, count, value, valueColor, icon, quality, indent, collapsed, data }
+-- A row set in further than the row above it hangs off it: tree lines run down from under the parent's first letter
+-- and branch into each of its children, as a file tree's do.
 ---------------------------------------------------------------------------
 local RAIL_PIN_H, RAIL_SEC_H, RAIL_ROW_H = 36, 28, 32
+-- How far each level is set in, where a row's content starts at level 0, and where a level's tree line runs: under its
+-- rows' first letter. A branch stops TREE_GAP short of the child's content; the line out of a parent starts TREE_STUB
+-- below its middle, clear of its text or icon.
+local RAIL_INDENT, RAIL_LEFT, TREE_X, TREE_GAP, TREE_STUB = 14, 16, 20, 4, 11
 -- How strong the selected row's glow starts at its left end; it fades to nothing at the right (W.Paint's hstFade).
 local RAIL_GLOW = 0.13
 
@@ -1784,7 +1792,7 @@ local function FillRailRow(row, it, isSec, selected, lit)
         row.placedFont = font
         K.UseFont(row.label, font)
     end
-    local leftX = 16 + (it.indent or 0) * 14
+    local leftX = RAIL_LEFT + (it.indent or 0) * RAIL_INDENT
     if it.icon then
         row.icon:ClearAllPoints()
         row.icon:SetPoint("LEFT", leftX, 0)
@@ -1807,6 +1815,67 @@ local function FillRailRow(row, it, isSec, selected, lit)
     W.Paint(row.label, selected and P.bright or (it.kind == "more" and P.accent or P.text))
 end
 
+-- Puts a row's tree line for level c in one of its modes: "full" (top to bottom), "upper" (top to the middle, for a
+-- last child), "stub" (from under the parent's text to the bottom), or false (none). Lines are made the first time a
+-- row needs one at that level, and kept.
+local function TreeLine(row, c, mode)
+    local g = row.guides[c + 1]
+    if not g then
+        if not mode then return end
+        g = W.Fill(row, P.guide, "ARTWORK")
+        W.Line(g, true)
+        row.guides[c + 1] = g
+    end
+    if g.mode == mode then return end
+    g.mode = mode
+    if not mode then
+        g:Hide()
+        return
+    end
+    local x = TREE_X + c * RAIL_INDENT
+    g:ClearAllPoints()
+    if mode == "stub" then g:SetPoint("TOPLEFT", row, "LEFT", x, -TREE_STUB) else g:SetPoint("TOPLEFT", x, 0) end
+    if mode == "upper" then g:SetPoint("BOTTOMLEFT", row, "LEFT", x, 0) else g:SetPoint("BOTTOMLEFT", x, 0) end
+    g:Show()
+end
+
+-- Draws a row's part of the tree: the lines of the levels above it that go on past it (pass, one bit per level), the
+-- line from its parent's level (col, -1 when it has none) with the branch into it, and the line down to its own
+-- children (stub). Left alone when nothing about it changed.
+local function DrawTree(row, indent, col, pass, isLast, stub)
+    if row.treeIndent == indent and row.treeCol == col and row.treePass == pass and row.treeLast == isLast
+        and row.treeStub == stub then
+        return
+    end
+    row.treeIndent, row.treeCol, row.treePass, row.treeLast, row.treeStub = indent, col, pass, isLast, stub
+    for c = 0, max(indent, #row.guides - 1) do
+        local mode = false
+        if c == col then
+            mode = isLast and "upper" or "full"
+        elseif c == indent then
+            mode = stub and "stub"
+        elseif c < col and floor(pass / 2 ^ c) % 2 == 1 then
+            mode = "full"
+        end
+        TreeLine(row, c, mode)
+    end
+    local e = row.elbow
+    if col >= 0 then
+        if not e then
+            e = W.Fill(row, P.guide, "ARTWORK")
+            W.Line(e)
+            row.elbow = e
+        end
+        local x = TREE_X + col * RAIL_INDENT
+        e:ClearAllPoints()
+        e:SetPoint("TOPLEFT", row, "LEFT", x, 0)
+        e:SetWidth(RAIL_LEFT + indent * RAIL_INDENT - TREE_GAP - x)
+        e:Show()
+    elseif e then
+        e:Hide()
+    end
+end
+
 function K.Rail(parent, spec)
     spec = spec or {}
     local r = CreateFrame("Frame", nil, parent)
@@ -1815,6 +1884,8 @@ function K.Rail(parent, spec)
     local edge = K.Hairline(r, true)
     edge:SetPoint("TOPRIGHT")
     edge:SetPoint("BOTTOMRIGHT")
+    -- Where a splitter centers itself, so its line lands on this one.
+    r.edge = edge
 
     local topY = 0
     if spec.placeholder then
@@ -1848,6 +1919,9 @@ function K.Rail(parent, spec)
     local activeRow
 
     r.items, r.offsets, r.heights, r.pool = {}, {}, {}, {}
+    -- The tree, per item: its parent's level (-1 for none), the levels above whose lines pass it (bits), whether it is
+    -- its parent's last child, whether its first child follows it; and scratch for working them out.
+    r.tCol, r.tPass, r.tLast, r.tStub, r.tPar, r.tStack, r.tSib = {}, {}, {}, {}, {}, {}, {}
     local hoveredRow
 
     local function AcquireRow(idx)
@@ -1871,6 +1945,7 @@ function K.Rail(parent, spec)
         row.rule:SetPoint("BOTTOMLEFT", 12, 0)
         row.rule:SetPoint("BOTTOMRIGHT", -12, 0)
         row.rule:Hide()
+        row.guides = {}
 
         row:SetScript("OnEnter", function(self)
             hoveredRow = self
@@ -1940,6 +2015,7 @@ function K.Rail(parent, spec)
                 local lit = isSec and row == hoveredRow
 
                 FillRailRow(row, it, isSec, selected, lit)
+                DrawTree(row, it.indent or 0, r.tCol[i], r.tPass[i], r.tLast[i], r.tStub[i])
 
                 if selected then
                     activeFound = true
@@ -2004,6 +2080,47 @@ function K.Rail(parent, spec)
             self.heights[i] = h
             y = y + h
             if it.kind == "pinned" then y = y + 6 end
+        end
+
+        -- The tree. A row's parent is the nearest row above it, in its section, set in less far than it is.
+        local list, n = self.items, #self.items
+        local col, pass, last, stub = self.tCol, self.tPass, self.tLast, self.tStub
+        local par, stack, sib = self.tPar, self.tStack, self.tSib
+        local depth = 0
+        for i = 1, n do
+            local it = list[i]
+            local d = it.indent or 0
+            par[i], stub[i] = 0, false
+            if it.kind == "section" or it.kind == "pinned" then
+                depth = 0
+            else
+                while depth > 0 and (list[stack[depth]].indent or 0) >= d do depth = depth - 1 end
+                if depth > 0 then
+                    par[i] = stack[depth]
+                    -- A parent's first child comes right after it.
+                    if par[i] == i - 1 then stub[i - 1] = true end
+                end
+                depth = depth + 1
+                stack[depth] = i
+            end
+        end
+        wipe(sib)
+        for i = n, 1, -1 do
+            local p = par[i]
+            last[i] = p > 0 and not sib[p]
+            if p > 0 then sib[p] = true end
+        end
+        -- Parents come first, so each row takes the lines passing its parent, and its parent's own line when the parent
+        -- has a sibling still to come.
+        for i = 1, n do
+            local p = par[i]
+            if p > 0 then
+                local gp = par[p]
+                col[i] = list[p].indent or 0
+                pass[i] = pass[p] + ((gp > 0 and not last[p]) and 2 ^ (list[gp].indent or 0) or 0)
+            else
+                col[i], pass[i] = -1, 0
+            end
         end
         self.area:SetContentHeight(y + 8)
         if not keepScroll then self.area:ScrollTo(0) end

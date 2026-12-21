@@ -1913,8 +1913,11 @@ function Sh.Build(frame)
     Sh.rail = rail
     Sh.side = rail
 
-    splitter:SetPoint("TOPLEFT", rail, "TOPRIGHT", -2, 0)
-    splitter:SetPoint("BOTTOMLEFT", rail, "BOTTOMRIGHT", -2, 0)
+    -- Centered on the rail's edge line, so the splitter's line draws over it and its grip reaches as far either side;
+    -- above the rail, which would otherwise take the mouse over the grip's left half.
+    splitter:SetPoint("TOP", rail.edge, "TOP")
+    splitter:SetPoint("BOTTOM", rail.edge, "BOTTOM")
+    splitter:SetFrameLevel(rail:GetFrameLevel() + 6)
 
     -- Quiet ghost footer inside the rail (+ New list / Import)
     local footSep = K.Hairline(rail)
