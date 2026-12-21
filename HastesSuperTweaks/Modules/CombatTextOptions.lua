@@ -11,9 +11,8 @@ local ALIGNS = { values = { LEFT = "Left", CENTER = "Middle", RIGHT = "Right" },
 function S:BuildOptions()
     -- EllesmereUI's outline modes, and its own setting when it's loaded.
     local outlines = ns.OutlineChoices("Drop shadow")
-    local function profile() return S.db.profile end
     local function apply() S:Apply() end
-    local function option(kind, key, name, order, extra) return ns.Option(profile, kind, key, name, order, extra, apply) end
+    local profile, option = ns.OptionsFor(S, apply)
     local function toggle(key, name, order, desc) return option("toggle", key, name, order, desc and { desc = desc }) end
     -- A notice shown here, in the game's own combat text, or not at all. Where the game hides a notice's details from
     -- addons (WoW Forever), it can't be handed to the game's combat text, so that choice isn't offered.
@@ -62,24 +61,24 @@ function S:BuildOptions()
             fontSize = opt("range", "fontSize", "Text size", 3, { min = 8, max = 40, step = 1 }),
             height = opt("range", "height", "Scroll distance", 4, { min = 20, max = 400, step = 5,
                 desc = "How far texts travel. Also the height of the area's box in Edit Mode." }),
-            duration = opt("range", "duration", "Show for (seconds)", 5, { min = 0.5, max = 6, step = 0.1 }),
+            duration = opt("range", "duration", "Duration (sec)", 5, { min = 0.5, max = 6, step = 0.1,
+                desc = "How many seconds each text stays visible." }),
             x = opt("range", "x", "Horizontal", 6, { min = -2000, max = 2000, step = 1,
                 desc = "From the middle of the screen." }),
             y = opt("range", "y", "Vertical", 7, { min = -1200, max = 1200, step = 1,
                 desc = "From the middle of the screen." }),
-            reset = { type = "execute", name = "Reset position", order = 8,
-                func = function()
-                    local a, default = area(), S.AREA_DEFAULTS[key]
-                    a.x, a.y = default.x, default.y
-                    apply()
-                end },
+            reset = ns.ResetPositionOption(8, function()
+                local a, default = area(), S.AREA_DEFAULTS[key]
+                a.x, a.y = default.x, default.y
+                apply()
+            end),
         }, hidden and { hidden = hidden })
     end
 
     local options = { name = S.info.name, type = "group", args = {
         general = { type = "group", name = "General", order = 1, args = {
             main = Section("Combat text", 1, {
-                replaceBlizzard = toggle("replaceBlizzard", "Replace the game's combat text", 1,
+                replaceBlizzard = toggle("replaceBlizzard", "Replace the game's text", 1,
                     "Hides the game's own combat text, so nothing shows twice. Turning this off takes a /reload."),
                 sample = { type = "execute", name = "Play sample", order = 2,
                     desc = "Shows sample texts in every area in use.",
@@ -97,7 +96,7 @@ function S:BuildOptions()
                 numbers = option("select", "numbers", "Numbers", 5, {
                     values = { SHORT = "12.3k", GROUPED = "12,345", FULL = "12345" }, sorting = { "SHORT", "GROUPED", "FULL" },
                     desc = "12.3k shortens amounts from 10,000 up, and writes millions as 1.2m." }),
-                schoolColors = toggle("schoolColors", "Color spells by school", 6,
+                schoolColors = toggle("schoolColors", "School Colors", 6,
                     "Colors spell damage on enemies and your pet: fire orange, frost light blue, nature green, shadow "
                         .. "purple, arcane pink, holy yellow."),
                 fadeIn = toggle("fadeIn", "Fade in", 8),
@@ -113,7 +112,7 @@ function S:BuildOptions()
                     desc = "How much larger critical hits and crushing blows are than other texts." }),
                 critPop = toggle("critPop", "Pop", 2, "Critical hits start twice as large and shrink into place."),
                 critShake = toggle("critShake", "Shake", 3, "Critical hits jolt about for a moment as they land."),
-                stickyCrits = toggle("stickyCrits", "Stay in the middle", 4,
+                stickyCrits = toggle("stickyCrits", "Center Crits", 4,
                     "Critical hits stay in the middle of their scroll area while they fade."),
             }),
         } },
@@ -121,29 +120,31 @@ function S:BuildOptions()
             show = Section("Show", 1, {
                 inDamage = toggle("inDamage", "Damage", 1),
                 inHeals = toggle("inHeals", "Healing", 2),
-                inMisses = toggle("inMisses", "Dodge, parry and miss", 3,
-                    "Also evades, deflects, reflects and immunities."),
+                inMisses = toggle("inMisses", "Misses & Avoids", 3,
+                    "Dodges, parries, misses, evades, deflects, reflects and immunities."),
                 inReduction = toggle("inReduction", "Damage reduction", 4,
                     "Blocks, absorbs and resists, next to the damage when only part was stopped."),
                 inEnergy = toggle("inEnergy", "Power gains", 5, "Mana, rage or energy you gain from spells and effects."),
-                inPet = toggle("inPet", "Include your pet", 6, "Shows damage and healing your pet takes, marked Pet."),
+                inPet = toggle("inPet", "Include Pet", 6, "Shows damage and healing your pet takes, marked Pet."),
             }),
             filters = Section("Filters", 2, {
-                inDamageMin = option("range", "inDamageMin", "Hide damage under", 1, { min = 0, max = 2000, step = 5,
-                    desc = "0 shows every hit.", disabled = function() return not S.db.profile.inDamage end }),
-                inHealMin = option("range", "inHealMin", "Hide healing under", 2, { min = 0, max = 2000, step = 5,
-                    desc = "0 shows every heal.", disabled = function() return not S.db.profile.inHeals end }),
+                inDamageMin = option("range", "inDamageMin", "Min Damage", 1, { min = 0, max = 2000, step = 5,
+                    desc = "Hides damage below this amount. 0 shows every hit.",
+                    disabled = function() return not S.db.profile.inDamage end }),
+                inHealMin = option("range", "inHealMin", "Min Healing", 2, { min = 0, max = 2000, step = 5,
+                    desc = "Hides healing below this amount. 0 shows every heal.",
+                    disabled = function() return not S.db.profile.inHeals end }),
             }),
             colors = Section("Colors", 3, {
                 damageColor = option("color", "damageColor", "Damage", 1, {
                     desc = "Also your pet's physical damage." }),
                 healColor = option("color", "healColor", "Healing", 2),
-                missColor = option("color", "missColor", "Misses and reductions", 3, { desc = "Also used for misses on enemies." }),
+                missColor = option("color", "missColor", "Misses & Reductions", 3, { desc = "Also used for misses on enemies." }),
             }),
             area = areaSection("incoming", 4),
         } },
         enemies = { type = "group", name = "Enemies", order = 3, args = {
-            show = Section("Damage to enemies", 1, {
+            show = Section("Enemy Damage", 1, {
                 enemyMode = option("select", "enemyMode", "Show", 1, {
                     values = { NAMEPLATE = "On their nameplates", AREA = "Your target's, in a scroll area",
                         GAME = "The game's own numbers", OFF = "Off" },
@@ -151,30 +152,34 @@ function S:BuildOptions()
                     desc = "Nameplates and the scroll area show everyone's damage, not only yours. Nameplate numbers "
                         .. "need enemy nameplates on. The game's own numbers show only your damage, and need the game's "
                         .. "Show Damage option on." }),
-                hideWorldDamage = enemyOption("toggle", "hideWorldDamage", "Hide the game's damage numbers", 2, {
+                hideWorldDamage = enemyOption("toggle", "hideWorldDamage", "Hide the game's numbers", 2, {
                     desc = "Turns off the game's floating damage numbers while this shows its own." }),
-                skipTapped = enemyOption("toggle", "skipTapped", "Skip other players' mobs", 3,
+                skipTapped = enemyOption("toggle", "skipTapped", "Skip Others' Mobs", 3,
                     { desc = "Shows nothing on mobs tapped by players outside your group." }),
-                enemyMisses = enemyOption("toggle", "enemyMisses", "Misses, dodges and parries", 4),
-                enemyMin = enemyOption("range", "enemyMin", "Hide damage under", 5, { min = 0, max = 2000, step = 5,
-                    desc = "0 shows every hit." }),
+                enemyMisses = enemyOption("toggle", "enemyMisses", "Misses & Avoids", 4,
+                    { desc = "Shows misses, dodges, parries and other avoided hits on enemies." }),
+                enemyMin = enemyOption("range", "enemyMin", "Min Damage", 5, { min = 0, max = 2000, step = 5,
+                    desc = "Hides damage below this amount. 0 shows every hit." }),
                 enemyColor = enemyOption("color", "enemyColor", "Damage color", 6,
                     { desc = "Physical damage, and spells when they aren't colored by school." }),
                 enemyCritColor = enemyOption("color", "enemyCritColor", "Critical hit color", 7,
                     { desc = "Critical hits, whatever their school." }),
             }),
             plates = Section("Nameplates", 2, {
-                enemyTargetOnly = toggle("enemyTargetOnly", "Only your target", 1),
+                enemyTargetOnly = toggle("enemyTargetOnly", "Target Only", 1,
+                    "Shows enemy damage numbers only on your current target's nameplate."),
                 plateAnimation = option("select", "plateAnimation", "Animation", 2, {
                     values = { FOUNTAIN = "Fountain", UP = "Rise", STATIC = "Pop and fade" }, sorting = { "FOUNTAIN", "UP", "STATIC" },
                     desc = "Fountain throws numbers up and out to alternating sides. Rise floats them straight up. Pop and "
                         .. "fade stacks them in place." }),
                 plateSize = option("range", "plateSize", "Text size", 3, { min = 8, max = 40, step = 1 }),
-                plateHeight = option("range", "plateHeight", "Distance", 4, { min = 10, max = 200, step = 5,
+                plateHeight = option("range", "plateHeight", "Travel distance", 4, { min = 10, max = 200, step = 5,
                     desc = "How far numbers travel from the nameplate." }),
-                plateDuration = option("range", "plateDuration", "Show for (seconds)", 5, { min = 0.5, max = 4, step = 0.1 }),
-                plateOffset = option("range", "plateOffset", "Height above the nameplate", 6, { min = -40, max = 80, step = 1 }),
-                plateLayer = option("select", "plateLayer", "Draw numbers", 7, {
+                plateDuration = option("range", "plateDuration", "Duration (sec)", 5, { min = 0.5, max = 4, step = 0.1,
+                    desc = "How many seconds each number stays visible." }),
+                plateOffset = option("range", "plateOffset", "Height above plate", 6, { min = -40, max = 80, step = 1,
+                    desc = "Vertical offset above the nameplate." }),
+                plateLayer = option("select", "plateLayer", "Draw Layer", 7, {
                     values = { PLATE = "Behind their nameplate", WORLD = "Behind all nameplates",
                         BACKGROUND = "Interface: Background", LOW = "Interface: Low", MEDIUM = "Interface: Medium",
                         HIGH = "Interface: High", DIALOG = "Interface: Dialog" },
@@ -193,31 +198,33 @@ function S:BuildOptions()
                 gameDamageSize = option("range", "gameDamageSize", "Size", 2, { min = 0.5, max = 2, step = 0.05,
                     isPercent = true,
                     desc = "Also resizes the game's other floating text, such as XP gains." }),
-                gameDirectional = gameSwitch("gameDirectional", "Fly out to the sides", 3,
+                gameDirectional = gameSwitch("gameDirectional", "Sideways Arc", 3,
                     "Numbers fly out from the mob in different directions instead of rising straight up."),
-                gameAllAutos = gameSwitch("gameAllAutos", "Every auto attack", 4,
+                gameAllAutos = gameSwitch("gameAllAutos", "All Auto Attacks", 4,
                     "Shows a number for each of your auto attacks, not only the ones that stand out."),
-                gamePetMelee = gameSwitch("gamePetMelee", "Your pet's melee damage", 5),
-                gamePetSpells = gameSwitch("gamePetSpells", "Your pet's spell damage", 6),
+                gamePetMelee = gameSwitch("gamePetMelee", "Pet Melee Damage", 5,
+                    "Shows your pet's melee damage numbers."),
+                gamePetSpells = gameSwitch("gamePetSpells", "Pet Spell Damage", 6,
+                    "Shows your pet's spell damage numbers."),
             }, { hidden = mode("GAME") }),
         } },
         notices = { type = "group", name = "Notices", order = 4, args = {
             show = Section("Show", 1, {
-                combatState = notice("combatState", "Entering and leaving combat", 1),
+                combatState = notice("combatState", "Combat State", 1, "Entering and leaving combat."),
                 lowHealth = notice("lowHealth", "Low health", 2,
                     "Warns at 20% health, and again after you've been back above 30%. No warning where the game hides "
                         .. "your health."),
                 lowMana = notice("lowMana", "Low mana", 3, "Warns at 20% mana, and again after you've been back above 30%."),
                 reactives = notice("reactives", "Spell alerts", 4,
                     "Abilities that become usable after a dodge, parry, block or kill, such as Overpower, Revenge and Execute."),
-                reactiveHide = option("toggle", "reactiveHide", "Hide spell alerts once used", 4.6, {
+                reactiveHide = option("toggle", "reactiveHide", "Hide Used Alerts", 4.6, {
                     desc = "Fades an alert once you use the ability, unless it's still usable. Works for Overpower, "
                         .. "Revenge, Execute, Riposte, Counterattack, Mongoose Bite and Hammer of Wrath.",
                     disabled = function() return not S.db.profile.reactives end }),
-                reactiveOnce = option("toggle", "reactiveOnce", "One alert per ability", 4.4, {
+                reactiveOnce = option("toggle", "reactiveOnce", "Single Alert", 4.4, {
                     desc = "A new alert replaces the one already showing for that ability instead of stacking up.",
                     disabled = function() return not S.db.profile.reactives end }),
-                reactiveBlink = option("toggle", "reactiveBlink", "Blink spell alerts", 4.5, {
+                reactiveBlink = option("toggle", "reactiveBlink", "Blink Alerts", 4.5, {
                     disabled = function() return not S.db.profile.reactives end }),
                 comboPoints = toggle("comboPoints", "Combo points", 5),
                 buffs = notice("buffs", "Buffs gained", 6),
@@ -228,7 +235,7 @@ function S:BuildOptions()
                 skills = toggle("skills", "Skill-ups", 11, "Weapon, profession and other skills going up."),
             }),
             areas = Section("Areas", 2, {
-                splitNotices = toggle("splitNotices", "Separate area for each kind", 1,
+                splitNotices = toggle("splitNotices", "Separate Areas", 1,
                     "Gives each kind of notice its own scroll area and settings, to place apart in Edit Mode."),
             }),
             area = areaSection("notices", 3, function() return S.db.profile.splitNotices end),

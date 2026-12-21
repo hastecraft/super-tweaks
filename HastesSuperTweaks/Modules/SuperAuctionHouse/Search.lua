@@ -26,12 +26,22 @@ local floor = math.floor
 -- A term's price limits are in gold, with fractions: this is one in copper.
 function T.Copper(gold) return floor(gold * 10000 + 0.5) end
 
+-- Past the game's largest price, below nothing, infinite ("1e999") or not a number at all is no price. Infinity and
+-- NaN pass every `>` guard that watches what you spend, so they are turned away here. Zero stays a number: it is how
+-- "0s" in a search reads, and how a price is cleared.
+local function Copper(value)
+    if type(value) ~= "number" or value ~= value then return nil end
+    value = floor(value + 0.5)
+    if value < 0 or value > S.PRICE_MOST then return nil end
+    return value
+end
+
 -- Money as typed: "50s", "1g 50s", "1g50s20c"; a bare number is gold. Nil for anything else.
 function T.Money(text)
     text = (text or ""):lower():gsub("%s+", "")
     if text == "" then return nil end
     local plain = tonumber(text)
-    if plain then return floor(plain * 10000 + 0.5) end
+    if plain then return Copper(plain * 10000) end
     local total = 0
     for amount, unit in text:gmatch("([%d%.]+)([gsc])") do
         local n = tonumber(amount)
@@ -39,7 +49,7 @@ function T.Money(text)
         total = total + n * (unit == "g" and 10000 or unit == "s" and 100 or 1)
     end
     if text:gsub("[%d%.]+[gsc]", "") ~= "" then return nil end
-    return floor(total + 0.5)
+    return Copper(total)
 end
 
 -- Money as it's typed back: "1g50s".
@@ -73,8 +83,11 @@ function T.Parse(text)
             if name and field ~= "" then
                 if FLAGS[name] then
                     term[name] = field == "1" or nil
+                elseif name == "maxPrice" then
+                    term[name] = Copper(tonumber(field))
                 elseif NUMERIC[name] then
-                    term[name] = tonumber(field)
+                    local n = tonumber(field)
+                    term[name] = n and n == n and n or nil
                 else
                     term[name] = field
                 end
@@ -120,7 +133,7 @@ local function Range(low, high, unit)
 end
 
 local function PriceRange(low, high)
-    local money = S.Kit.ShortMoney
+    local money = S.Kit.Money
     if low and high then return money(T.Copper(low)) .. " to " .. money(T.Copper(high)) end
     if low then return "over " .. money(T.Copper(low)) end
     if high then return "under " .. money(T.Copper(high)) end
@@ -141,7 +154,7 @@ function T.Limits(term)
     add(term.usable and "usable", "usable")
     add(term.uncollected and "not collected", "uncollected")
     add(term.quantity and ("buy " .. term.quantity), "quantity")
-    add(term.maxPrice and ("at most " .. S.Kit.ShortMoney(term.maxPrice)) or term.maxFormula and ("at most " .. term.maxFormula),
+    add(term.maxPrice and ("at most " .. S.Kit.Money(term.maxPrice)) or term.maxFormula and ("at most " .. term.maxFormula),
         "maxPrice", "maxFormula")
     return limits
 end
@@ -198,8 +211,9 @@ function T.Quick(text)
         local coin = price and lower:match("^%d+([sc])$")
         coin = coin and COIN_RANK[coin] < rank and coin
         if not coin then price = nil end
-        if coin then
-            term[price], rank = term[price] + T.Money(lower) / 10000, COIN_RANK[coin]
+        local more = coin and T.Money(lower)
+        if more then
+            term[price], rank = term[price] + more / 10000, COIN_RANK[coin]
         elseif copper then
             price, rank = sign == "<" and "maxGold" or "minGold", COIN_RANK[amount:match("([sc])$") or "g"]
             term[price] = copper / 10000
@@ -363,6 +377,11 @@ local function Done()
     local finished = run
     run = nil
     if finished.onDone then finished.onDone(finished) end
+    -- A scan waiting for the browse list this search was using can have it now (the Deal Radar says so itself when
+    -- its passes end, since it keeps running between them).
+    if not S.Sniper.IsRunning() then
+        S.Scan.SearchFreed()
+    end
 end
 
 local NextTerm
@@ -462,9 +481,9 @@ N.On("AUCTION_HOUSE_BROWSE_FAILURE", function(event)
     end
 end)
 
--- A query sent elsewhere took the browse list: this search can't go on.
+-- A query sent elsewhere took the browse list: this search can't go on, and whoever took it is using it.
 local function Lost(token)
-    if run and run.token == token then Q.Stop() end
+    if run and run.token == token then Q.Stop(false, true) end
 end
 
 NextTerm = function(r)
@@ -494,14 +513,20 @@ function Q.Start(terms, handlers)
     return r
 end
 
-function Q.Stop(replaced)
+function Q.Stop(replaced, lost)
     if not run then return end
     local stopped = run
     run = nil
     if replaced then
         if stopped.onReplaced then stopped.onReplaced(stopped) end
-    elseif stopped.onStop then
-        stopped.onStop(stopped)
+    else
+        if stopped.onStop then stopped.onStop(stopped) end
+        -- A scan waiting for the browse list goes now: this search is done with it either way. Not when the list
+        -- was taken by something outside this addon, which is using it, and not while the Deal Radar is between
+        -- passes. A scan waiting on either looks again by itself (Scan's fallback).
+        if not lost and not S.Sniper.IsRunning() then
+            S.Scan.SearchFreed()
+        end
     end
 end
 

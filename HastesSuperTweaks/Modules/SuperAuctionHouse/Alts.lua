@@ -23,38 +23,14 @@ S.defaults.global.alts = {}
 S.defaults.profile.tipAlts = false
 S.defaults.profile.altStock = false
 
-local function Me() return ns.PlayerName() or UnitName("player") end
+-- The answer while the game can't name the realm or this character: nothing of anyone's, kept nowhere.
+local NONE = {}
 
-local realmName
-local function Realm(make)
-    realmName = realmName or S.Prices.RealmName()
-    local name = realmName
-    if not name then return nil end
-    local all = S.db.global.alts
-    if not all then
-        if not make then return nil end
-        all = {}
-        S.db.global.alts = all
-    end
-    local realm = all[name]
-    if not realm and make then
-        realm = {}
-        all[name] = realm
-    end
-    return realm
-end
+local function Realm(make) return S.RealmStore("alts", make) end
 
--- This character's record, made when there's something to put in it.
-local function Mine()
-    local realm, me = Realm(true), Me()
-    if not (realm and me) then return nil end
-    local record = realm[me]
-    if not record then
-        record = {}
-        realm[me] = record
-    end
-    return record
-end
+-- This character's record, made when there's something to put in it. Nil until the game can name this character: a
+-- record under "" or "Unknown" would be another character's.
+local function Mine() return S.CharStore("alts", true) end
 
 ---------------------------------------------------------------------------
 -- Counting
@@ -74,7 +50,8 @@ local function CountBags()
     if not record then return end
     local bags = {}
     for bag = 0, BAG_LAST + ((Enum.BagIndex and Enum.BagIndex.ReagentBag) and 1 or 0) do CountBag(bags, bag) end
-    record.bags = bags
+    -- When this character was last counted: two copies of one character can then be told apart (Prices.Adopt).
+    record.bags, record.t = bags, GetServerTime()
 end
 
 -- The bank: WoW Forever's character tabs, or Classic Era's bank and its bag slots. The account's bank is every
@@ -91,7 +68,7 @@ local function CountBank()
         CountBag(bank, BANK_CONTAINER or -1)
         for i = 1, NUM_BANKBAGSLOTS or 6 do CountBag(bank, BAG_LAST + i) end
     end
-    record.bank = bank
+    record.bank, record.t = bank, GetServerTime()
 end
 
 -- What's attached to the letters the mailbox shows. A letter you'd have to pay for isn't yours yet.
@@ -108,7 +85,7 @@ local function CountMail()
             end
         end
     end
-    record.mail = mail
+    record.mail, record.t = mail, GetServerTime()
 end
 
 -- While a bank or a mailbox is open, its changes are counted once they've settled. The frame hears nothing otherwise.
@@ -181,19 +158,20 @@ end
 
 local function Others()
     if others then return others end
+    local realm, me = Realm(), ns.PlayerName()
+    -- Asked before the game can name the realm or this character: answered for now, and asked again next time
+    -- rather than kept, or every alt count would read as nothing for the rest of the session.
+    if not (realm and me) then return NONE end
     others, names = {}, {}
-    local realm, me = Realm(), Me()
-    if realm and me then
-        for name, record in pairs(realm) do
-            if name ~= me then
-                names[#names + 1] = name
-                AddUp(others, record.bags)
-                AddUp(others, record.bank)
-                AddUp(others, record.mail)
-            end
+    for name, record in pairs(realm) do
+        if name ~= me then
+            names[#names + 1] = name
+            AddUp(others, record.bags)
+            AddUp(others, record.bank)
+            AddUp(others, record.mail)
         end
-        table.sort(names)
     end
+    table.sort(names)
     return others
 end
 
@@ -204,7 +182,7 @@ end
 
 -- How many of an item is in this character's mailbox, as last counted there.
 function A.InMail(itemID)
-    local realm, me = Realm(), Me()
+    local realm, me = Realm(), ns.PlayerName()
     local record = realm and me and realm[me]
     local mail = record and record.mail
     return mail and mail[itemID] or 0
@@ -255,7 +233,7 @@ end
 
 -- Forgets what every other character on this realm has: for characters that are gone.
 function A.Forget()
-    local realm, me = Realm(), Me()
+    local realm, me = Realm(), ns.PlayerName()
     if not realm then return end
     for name in pairs(realm) do
         if name ~= me then realm[name] = nil end
@@ -267,10 +245,13 @@ end
 S.WhenOff(function() others, names = nil, nil end)
 
 S.Extend(function(args, option)
-    args.tooltips.args.lines.args.tipAlts = option("toggle", "tipAlts", "How many your other characters have", 6.8)
+    args.tooltips.args.lines.args.tipAlts = option("toggle", "tipAlts", "Alt stock count", 6.8,
+        { desc = "Shows how many of this item your other characters on this realm hold." })
     local shopping = args.shopping.args.shopping.args
-    shopping.altStock = option("toggle", "altStock", "Count your other characters' items as yours", 5.2)
-    args.general.args.history.args.forgetAlts = { type = "execute", name = "Forget your other characters' items", order = 4,
+    shopping.altStock = option("toggle", "altStock", "Include alt stock", 5.2,
+        { desc = "Counts your other characters' items as yours when calculating shopping needs." })
+    args.general.args.history.args.forgetAlts = { type = "execute", name = "Clear alt inventory", order = 4,
+        desc = "Forgets cached bag and bank counts for your other characters on this realm.",
         confirm = true, confirmText = "Forget what your other characters on this realm have?",
         func = function() S.Alts.Forget() end }
 end)

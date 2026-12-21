@@ -17,15 +17,16 @@ local IsSecret = ns.IsSecret
 local U = HST:NewFeature("GearUpgrades", {
     name = "Gear Upgrades", category = "gear", order = 1, enabledByDefault = false,
     summary = "Shows how much an item would improve on the gear you wear.",
+    examples = { "tooltip", "bags", "quests", "statless" },
+    essentials = { "tooltip", "bags", "quests", "markFrom", "statless", "allScales" },
     description = "Item tooltips show how much better or worse an item is than what you wear, scored with stat weights "
         .. "for your talents. Upgrades in your bags and the best quest reward get a green arrow.",
 })
 ns.GearUpgrades = U
 
 local SCALES, LEVELING = ns.GearUpgradeScales, ns.GearUpgradeLeveling
-local ItemInfoInstant = C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
-local ItemInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
-local DualWield = CanDualWield or function() return false end
+local ItemInfoInstant = C_Item.GetItemInfoInstant
+local ItemInfo = C_Item.GetItemInfo
 local format, lower, match, gsub, tonumber = string.format, string.lower, string.match, string.gsub, tonumber
 local max, abs, huge = math.max, math.abs, math.huge
 
@@ -46,11 +47,11 @@ local STAT_ORDER = {
 }
 local STAT_NAMES = {
     MainHandDps = "Main hand DPS", OffHandDps = "Off hand DPS", MeleeDps = "Melee weapon DPS",
-    RangedDps = "Ranged weapon DPS", MainHandDamage = "Main hand damage per swing",
-    OffHandDamage = "Off hand damage per swing", RangedDamage = "Ranged damage per shot", Strength = "Strength",
+    RangedDps = "Ranged weapon DPS", MainHandDamage = "MH Swing Damage",
+    OffHandDamage = "OH Swing Damage", RangedDamage = "Ranged Shot Damage", Strength = "Strength",
     Agility = "Agility", Stamina = "Stamina", Intellect = "Intellect", Spirit = "Spirit", HitRating = "Hit",
     CritRating = "Crit", HasteRating = "Haste", ExpertiseRating = "Expertise", ArmorPenetration = "Armor piercing",
-    Ap = "Attack power", Rap = "Ranged attack power", FeralAp = "Attack power in forms", SpellDamage = "Spell damage",
+    Ap = "Attack power", Rap = "Ranged attack power", FeralAp = "Feral Attack Power", SpellDamage = "Spell damage",
     Healing = "Healing", ArcaneSpellDamage = "Arcane damage", FireSpellDamage = "Fire damage",
     FrostSpellDamage = "Frost damage", HolySpellDamage = "Holy damage", NatureSpellDamage = "Nature damage",
     ShadowSpellDamage = "Shadow damage", SpellPenetration = "Spell piercing", Mp5 = "Mana per 5 sec",
@@ -61,9 +62,9 @@ local STAT_NAMES = {
 }
 -- Caps: the stat each measures, how many of it make one unit of the cap (1% or 1 defense), and its name.
 local CAPS = {
-    MeleeHitCap = { stat = "HitRating", per = 10, name = "Melee hit", unit = "%" },
-    RangedHitCap = { stat = "HitRating", per = 10, name = "Ranged hit", unit = "%" },
-    SpellHitCap = { stat = "HitRating", per = 10, name = "Spell hit", unit = "%" },
+    MeleeHitCap = { stat = "HitRating", per = 10, name = "Melee Hit", unit = "%" },
+    RangedHitCap = { stat = "HitRating", per = 10, name = "Ranged Hit", unit = "%" },
+    SpellHitCap = { stat = "HitRating", per = 10, name = "Spell Hit", unit = "%" },
     ExpertiseCap = { stat = "ExpertiseRating", per = 10, name = "Expertise", unit = "%" },
     DefenseCap = { stat = "DefenseRating", per = 1, name = "Defense", unit = "" },
 }
@@ -296,7 +297,7 @@ local function ReadStats(link)
     local name, _, _, _, _, _, subType = ItemInfo(link)
     if not name then return nil end
     local stats = {}
-    if english == nil then english = (GetLocale and GetLocale() or "enUS"):match("^en") ~= nil end
+    if english == nil then english = GetLocale():match("^en") ~= nil end
     local tipData = C_TooltipInfo and C_TooltipInfo.GetHyperlink
     if english and tipData then
         local data = tipData(link)
@@ -324,7 +325,7 @@ local function ReadStats(link)
             if stat and not IsSecret(amount) then Add(stats, stat, amount) end
         end
         local dps = mods and mods.ITEM_MOD_DAMAGE_PER_SECOND_SHORT
-        if dps and not IsSecret(dps) then stats.dps = dps end
+        if not IsSecret(dps) and dps then stats.dps = dps end
     end
     return stats
 end
@@ -603,6 +604,13 @@ local function IsTwoHand(link)
     return equip == "INVTYPE_2HWEAPON"
 end
 
+-- Whether the game lets you wear only one of this item (unique, or unique-equipped with a limit of one): a second
+-- copy for the other ring, trinket or hand is then no upgrade at all.
+local function WearOnce(link)
+    local unique, _, limit = C_Item.GetItemUniquenessByID(link)
+    return unique == true or limit == 1
+end
+
 -- Whether scale c counts anything on an item: a stat it weighs, or weapon damage it weighs. Fishing poles never count.
 local function Counts(c, stats, link, where)
     local classID, subclassID = select(6, ItemInfoInstant(link))
@@ -626,67 +634,136 @@ local function Percent(new, old)
     return 0
 end
 
--- How an item compares with what you wear for scale c: the percent change (huge: a slot that's empty now) and where
--- ("OH" when it'd go in your off hand); or nil when it can't be compared (not gear, a type you can't use, the item
--- you're wearing), with WAIT while the item's or your gear's details are still loading. A ring or trinket, with both
--- of its slots worn, also gives the change for each: { { worn link, percent }, { worn link, percent } }.
+-- Weighs link against the gear you wear for compiled scale c, returning:
+-- newScore, oldScore, deltaEP, percent, stats, where, isEmpty (or nil, WAIT while item/gear stats are loading).
+-- For a slot you have two of, four more follow: the gain and the percent for each of them, in slot order (a ring's
+-- 11 then 12, a trinket's 13 then 14, a one-hander's main hand then off hand; the off hand's are nil when you can't
+-- dual-wield). An item worth more in the second slot is only worth taking for the one the first pick leaves, so the
+-- caller needs both. With a two-hander worn, losing it is charged to the main hand and the off hand counts as empty,
+-- so a main-hand gain and an off-hand gain add up to what taking both really gives.
+-- For the tooltip (compare true), Show Statless Items lets through an item the scale counts nothing on, and a ring or
+-- trinket you already wear in either slot isn't compared at all.
 local WAIT = "wait"
-local function Compare(c, link)
+local function Walk(c, link, compare)
     local _, _, _, equip = ItemInfoInstant(link)
     local where = SLOTS[equip]
     if not where then return nil end
     local stats = U.Stats(link)
     if not stats then return nil, WAIT end
     if stats.unusable then return nil end
-    if not U.db.profile.statless and not Counts(c, stats, link, where) then return nil end
+    if not (compare and U.db.profile.statless) and not Counts(c, stats, link, where) then return nil end
     local key = Plain(link)
     if type(where) == "number" or where == "RANGED" then
         local slot = where == "RANGED" and 18 or where
         local worn, wornStats = Worn(slot)
-        if not worn then return huge end
-        if Plain(worn) == key then return nil end
-        if not wornStats then return nil, WAIT end
+        if worn and Plain(worn) == key then return nil end
+        if worn and not wornStats then return nil, WAIT end
         local hand = where == "RANGED" and "RANGED" or "MH"
-        return Percent(Swap(c, stats, hand, wornStats, hand))
+        local new, old = Swap(c, stats, hand, wornStats, hand)
+        return new, old, new - old, worn and Percent(new, old) or huge, stats, where, worn == nil
     end
     if where == "RING" or where == "TRINKET" then
         local first = where == "RING" and 11 or 13
-        local best, each
+        local bestNew, bestOld, bestDelta, bestPct, bestEmpty
+        -- Each of the two slots gives its own gain, and both are handed back: an item taken for the second slot has to
+        -- be worth it against what's worn THERE, not against whichever of the pair is weaker.
+        local deltaA, deltaB, pctA, pctB
         for slot = first, first + 1 do
             local worn, wornStats = Worn(slot)
-            if worn and Plain(worn) == key then return nil end
-            if not worn then return huge end
-            if not wornStats then return nil, WAIT end
-            local change = Percent(Swap(c, stats, "MH", wornStats, "MH"))
-            if not best or change > best then best = change end
-            each = each or {}
-            each[#each + 1] = { worn, change }
+            if worn and not wornStats then return nil, WAIT end
+            -- Already wearing this very item in this slot: there is nothing to gain here. The other slot is still
+            -- judged, since a second one of a ring you can wear twice belongs there; one you can wear only once
+            -- has nothing to offer either slot.
+            if worn and Plain(worn) == key then
+                if compare or WearOnce(link) then return nil end
+            else
+                local new, old = Swap(c, stats, "MH", wornStats, "MH")
+                local delta = new - old
+                local pct = worn and Percent(new, old) or huge
+                if slot == first then deltaA, pctA = delta, pct else deltaB, pctB = delta, pct end
+                if not bestDelta or delta > bestDelta then
+                    bestNew, bestOld, bestDelta, bestPct, bestEmpty = new, old, delta, pct, worn == nil
+                end
+                -- The tooltip offers an empty slot as it comes to it, whatever the other slot holds.
+                if compare and not worn then break end
+            end
         end
-        return best, nil, each
+        -- One in each slot already: nothing to offer.
+        if not bestDelta then return nil end
+        return bestNew, bestOld, bestDelta, bestPct, stats, where, bestEmpty, deltaA, deltaB, pctA, pctB
     end
     local main, mainStats = Worn(16)
     local off, offStats = Worn(17)
     if (main and not mainStats) or (off and not offStats) then return nil, WAIT end
-    if (main and Plain(main) == key) or (off and Plain(off) == key) then return nil end
+    local inMain = main ~= nil and Plain(main) == key
+    local inOff = off ~= nil and Plain(off) == key
+    -- Wearing it already: in both hands, or in the only hand this item could go to (a one-hander's only hand is the
+    -- main one when you can't dual-wield). A dual-wielder's second copy of a one-hander is still worth offering for
+    -- the hand that hasn't got one, unless the game lets you wear just one. The tooltip never compares a weapon you
+    -- wear with itself.
+    if (compare and (inMain or inOff)) or (inMain and inOff) or (inMain and (where == "2H" or where == "MH"))
+        or (inOff and where == "OH")
+        or (inMain and where == "1H" and not CanDualWield())
+        or ((inMain or inOff) and where == "1H" and WearOnce(link)) then
+        return nil
+    end
     local twoHand = IsTwoHand(main)
     if where == "2H" then
-        if not main and not off then return huge end
-        return Percent(Swap(c, stats, "MH", mainStats, "MH", offStats, "OH"))
+        local new, old = Swap(c, stats, "MH", mainStats, "MH", offStats, "OH")
+        local empty = not main and not off
+        return new, old, new - old, empty and huge or Percent(new, old), stats, where, empty
     end
     if where == "OH" then
-        if twoHand then return nil end
-        if not off then return huge end
-        return Percent(Swap(c, stats, "OH", offStats, "OH"))
+        if twoHand then
+            -- As for a one-hander: losing the two-hander is the main hand's cost, so the off hand counts as empty
+            -- and a main-hand pick plus this one add up to what taking both gives.
+            local new = Swap(c, stats, "OH")
+            return new, 0, new, huge, stats, where, true
+        end
+        local new, old = Swap(c, stats, "OH", offStats, "OH")
+        return new, old, new - old, off and Percent(new, old) or huge, stats, where, off == nil
     end
-    -- A main-hand or one-hand weapon in your main hand (a two-hander comes off), or a one-hander in your off hand.
-    local best, at
-    if not main then best = huge
-    else best = Percent(Swap(c, stats, "MH", mainStats, "MH")) end
-    if where == "1H" and DualWield() and not twoHand then
-        local change = off and Percent(Swap(c, stats, "OH", offStats, "OH")) or huge
-        if change > best then best, at = change, "OH" end
+    local newM, oldM = Swap(c, stats, "MH", mainStats, "MH")
+    local bestNew, bestOld, bestDelta, bestPct, bestEmpty = newM, oldM, newM - oldM, main and Percent(newM, oldM) or huge, main == nil
+    -- A one-hander is worth different amounts in each hand, and the caller has to know which hand its gain is for.
+    local deltaMH, deltaOH = newM - oldM, nil
+    local pctMH, pctOH = main and Percent(newM, oldM) or huge, nil
+    if where == "1H" and CanDualWield() then
+        -- A one-hander in the off hand is scored with off-hand weights: it is worth less there than in the main hand.
+        -- With a two-hander worn, taking it off is charged to the main hand (newM already lost it), so the off hand
+        -- counts as empty here and a pair's two gains add up to what the pair really gives.
+        local newO, oldO
+        if twoHand then newO, oldO = Swap(c, stats, "OH"), 0
+        else newO, oldO = Swap(c, stats, "OH", offStats, "OH") end
+        local deltaO = newO - oldO
+        deltaOH, pctOH = deltaO, (not twoHand and off) and Percent(newO, oldO) or huge
+        if not twoHand and deltaO > bestDelta then
+            bestNew, bestOld, bestDelta, bestPct, bestEmpty = newO, oldO, deltaO, pctOH, off == nil
+        end
     end
-    return best, at
+    return bestNew, bestOld, bestDelta, bestPct, stats, where, bestEmpty, deltaMH, deltaOH, pctMH, pctOH
+end
+
+-- How an item compares with what you wear for scale c: the percent change (huge: a slot that's empty now) and where
+-- ("OH" when it'd go in your off hand); or nil when it can't be compared (not gear, a type you can't use, the item
+-- you're wearing), with WAIT while the item's or your gear's details are still loading. A ring or trinket, with both
+-- of its slots worn, also gives the change for each: { { worn link, percent }, { worn link, percent } }.
+local function Compare(c, link)
+    local new, wait, _, pct, _, where, _, _, _, pctA, pctB = Walk(c, link, true)
+    if not new then return nil, wait end
+    if where == "RING" or where == "TRINKET" then
+        if pctA == huge or pctB == huge then return huge end
+        local first = where == "RING" and 11 or 13
+        return max(pctA, pctB), nil, { { (Worn(first)), pctA }, { (Worn(first + 1)), pctB } }
+    end
+    if where == "OH" or where == "1H" then
+        -- With a two-hander worn, an off-hand item has no hand to go to, and a one-hander only the main one.
+        local twoHand = IsTwoHand((Worn(16)))
+        if where == "OH" then return not twoHand and pct or nil end
+        if pctB and not twoHand and pctB > pctA then return pctB, "OH" end
+        return pctA
+    end
+    return pct
 end
 
 ---------------------------------------------------------------------------
@@ -703,7 +780,7 @@ local NONE = false
 local function WornName(link)
     local name, _, quality = ItemInfo(link)
     if IsSecret(name) or not name then return nil end
-    local color = ITEM_QUALITY_COLORS and not IsSecret(quality) and ITEM_QUALITY_COLORS[quality]
+    local color = ns.QualityColor(quality)
     return color and color.hex and color.hex .. name .. "|r" or name
 end
 
@@ -746,6 +823,12 @@ function U:Result(scale, link)
     return result or nil
 end
 
+-- Evaluates link against your currently worn gear for scale (or a custom { key, weights } table): what Walk returns.
+function U:Evaluate(scale, link)
+    if not scale or not link then return nil end
+    return Walk(Compile(scale), link)
+end
+
 -- Something changed what items are worth: your gear, talents, level or scale.
 function U:Changed()
     wipe(results)
@@ -776,13 +859,13 @@ local function TooltipLink(data)
 end
 
 local LABEL = { 0.6, 0.6, 0.6 }
--- A scale's name is in its class's color.
+-- A scale's name is in its class's color. A scale's class and yours are never hidden, so this runs on every tooltip
+-- redraw without asking.
 local function NameColor(scale)
-    local c = RAID_CLASS_COLORS and RAID_CLASS_COLORS[scale.class or Class()]
+    local c = RAID_CLASS_COLORS[scale.class or Class()]
     if c then return c.r, c.g, c.b end
     return LABEL[1], LABEL[2], LABEL[3]
 end
-U.NameColor = NameColor
 
 local equips = {} -- where each item ID goes (false: not gear)
 local function AddLine(tip, scale, link)
@@ -836,13 +919,12 @@ end
 ---------------------------------------------------------------------------
 local arrows, arrowLinks = {}, {}
 local ARROW_ATLAS = "bags-greenarrow"
-local HasAtlas = C_Texture and C_Texture.GetAtlasInfo
 
 local function Arrow(owner, parent)
     local arrow = arrows[owner]
     if arrow then return arrow end
     arrow = (parent or owner):CreateTexture(nil, "OVERLAY", nil, 4)
-    if HasAtlas and HasAtlas(ARROW_ATLAS) then
+    if ns.HasAtlas(ARROW_ATLAS) then
         arrow:SetAtlas(ARROW_ATLAS)
     else
         arrow:SetTexture("Interface\\Buttons\\UI-MicroStream-Green")
@@ -869,11 +951,9 @@ function U:IsUpgrade(link)
     return result and result[1] >= max(self.db.profile.markFrom, 0.05) or false
 end
 
-local GetLink = C_Container and C_Container.GetContainerItemLink
-local bags = {}
+local bags = {} -- the game's bag frames, hooked (see U:Hook)
 
 local function MarkBag(frame)
-    if not U:IsEnabled() then return end
     if U.db.profile.bags then
         for button, link in pairs(ns.SlotLinks(frame, U)) do
             link = link or nil
@@ -886,12 +966,6 @@ local function MarkBag(frame)
         arrowLinks[button] = nil
         SetArrow(button, nil)
     end
-end
-
-local function HookBag(frame)
-    if not (frame and frame.UpdateItems and frame.EnumerateValidItems and GetLink) or bags[frame] then return end
-    hooksecurefunc(frame, "UpdateItems", MarkBag)
-    bags[frame] = true
 end
 
 -- EllesmereUI Bags paints each slot through this while the tweak is on; arrows go on its overlay above the icon.
@@ -965,9 +1039,7 @@ end
 function U:Hook()
     if self.hooked then return end
     self.hooked = true
-    local frames = ContainerFrameContainer and ContainerFrameContainer.ContainerFrames
-    for _, frame in ipairs(frames or {}) do HookBag(frame) end
-    HookBag(ContainerFrameCombinedBags)
+    bags = ns.HookBags(self, MarkBag)
     if QuestInfo_Display then hooksecurefunc("QuestInfo_Display", function() if U:IsEnabled() then U:MarkQuest() end end) end
     if QuestInfo_ShowRewards then
         hooksecurefunc("QuestInfo_ShowRewards", function() if U:IsEnabled() then U:MarkQuest() end end)
@@ -1140,35 +1212,13 @@ ns.Configure(U, { tooltip = true, allScales = false, bags = true, quests = true,
 U.defaults.char = { scale = "AUTO" }
 U.defaults.global = { scales = {} }
 
--- The Export and Import popups, defined the first time they're needed. Every popup shares one text box, and a
--- popup's maxLetters stays on it; these set their own (0: no limit).
-local function EditBoxOf(popup) return popup.editBox or popup.EditBox end
+-- The Export and Import popups, defined the first time they're needed. data.import(text) adds the pasted weights, or
+-- says why it can't and keeps the popup open.
 local function Dialogs()
     if StaticPopupDialogs.HASTES_SUPER_TWEAKS_WEIGHTS_EXPORT then return end
-    StaticPopupDialogs.HASTES_SUPER_TWEAKS_WEIGHTS_EXPORT = {
-        text = "Stat weights of \"%s\"\n\nPress Ctrl+C to copy them.", button1 = CLOSE or "Close",
-        hasEditBox = true, editBoxWidth = 350, maxLetters = 0,
-        OnShow = function(popup, text)
-            local box = EditBoxOf(popup)
-            box:SetText(text); box:HighlightText(); box:SetFocus()
-        end,
-        EditBoxOnTextChanged = function(box, text)
-            if box:IsVisible() and box:GetText() ~= text then box:SetText(text); box:HighlightText() end
-        end,
-        EditBoxOnEnterPressed = function(box) box:GetParent():Hide() end,
-        EditBoxOnEscapePressed = function(box) box:GetParent():Hide() end,
-        timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
-    }
-    -- data.import(text) adds the pasted weights, or says why it can't and keeps the popup open.
-    StaticPopupDialogs.HASTES_SUPER_TWEAKS_WEIGHTS_IMPORT = {
-        text = "Paste stat weights:", button1 = ACCEPT or "Accept", button2 = CANCEL or "Cancel",
-        hasEditBox = true, editBoxWidth = 350, maxLetters = 0,
-        OnShow = function(popup) local box = EditBoxOf(popup); box:SetText(""); box:SetFocus() end,
-        OnAccept = function(popup, data) return not data.import(EditBoxOf(popup):GetText()) end,
-        EditBoxOnEnterPressed = function(box, data) if data.import(box:GetText()) then box:GetParent():Hide() end end,
-        EditBoxOnEscapePressed = function(box) box:GetParent():Hide() end,
-        timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
-    }
+    ns.CopyPopup("HASTES_SUPER_TWEAKS_WEIGHTS_EXPORT", "Stat weights of \"%s\"\n\nPress Ctrl+C to copy them.")
+    ns.PastePopup("HASTES_SUPER_TWEAKS_WEIGHTS_IMPORT", "Paste stat weights:",
+        function(typed, data) return data.import(typed) end)
     -- Weights from elsewhere don't say what their hit, crit, haste and expertise are per: the player picks.
     StaticPopupDialogs.HASTES_SUPER_TWEAKS_WEIGHTS_UNITS = {
         text = "Are its hit, crit, haste and expertise weights per rating point or per 1%%?",
@@ -1180,9 +1230,9 @@ local function Dialogs()
 end
 
 function U:BuildOptions()
-    local function profile() return self.db.profile end
-    local function char() return self.db.char end
     local function remark() if self:IsEnabled() then self:Changed() end end
+    local profile, option = ns.OptionsFor(self, remark)
+    local function char() return self.db.char end
     local function picked() return self:Active() end
     local function isCustom() return picked().custom == true end
 
@@ -1279,9 +1329,9 @@ function U:BuildOptions()
         for j = 1, 2 do
             local at = j * 2 - 1
             local function hidden() local b = bands(); return not b or #b < at + 2 end
-            local nth = j == 1 and "cap" or "second cap"
-            weightArgs[kind .. j] = weightInput(i * 10 + j * 2 - 1, cap.name .. " " .. nth .. unit,
-                j == 1 and "Clear it to remove the cap." or nil, hidden,
+            local capLabel = j == 1 and "Cap" or "Cap 2"
+            weightArgs[kind .. j] = weightInput(i * 10 + j * 2 - 1, cap.name .. " " .. capLabel .. unit,
+                j == 1 and "Clear it to remove the cap." or "Second cap threshold. Clear it to remove.", hidden,
                 function() local b = bands(); return b and b[at] end,
                 function(scale, n)
                     local b = scale.weights[kind]
@@ -1289,14 +1339,18 @@ function U:BuildOptions()
                     elseif j == 1 then scale.weights[kind] = nil
                     else table.remove(b, at); table.remove(b, at) end
                 end)
-            weightArgs[kind .. j .. "Below"] = weightInput(i * 10 + j * 2, cap.name .. " under the " .. nth, nil, hidden,
+            weightArgs[kind .. j .. "Below"] = weightInput(i * 10 + j * 2,
+                cap.name .. (j == 1 and " (< Cap)" or " (< Cap 2)"),
+                j == 1 and ("Weight per rating point under the " .. cap.name:lower() .. " cap.")
+                    or ("Weight per rating point under the second " .. cap.name:lower() .. " cap."),
+                hidden,
                 function() local b = bands(); return b and b[at + 1] end,
                 function(scale, n) scale.weights[kind][at + 1] = n or 0 end)
         end
         weightArgs[kind .. "Past"] = weightInput(i * 10 + 5, function()
                 local b = bands()
-                return cap.name .. (b and #b >= 5 and " past the second cap" or " past the cap")
-            end, nil, function() return not bands() end,
+                return cap.name .. (b and #b >= 5 and " (> Cap 2)" or " (> Cap)")
+            end, "Weight per rating point past the cap.", function() return not bands() end,
             function() local b = bands(); return b and b[#b] end,
             function(scale, n) local b = scale.weights[kind]; b[#b] = n or 0 end)
     end
@@ -1309,7 +1363,7 @@ function U:BuildOptions()
             function(scale, n) scale.weights[stat] = n end)
     end
     local CAP_AT = { MeleeHitCap = 8, RangedHitCap = 8, SpellHitCap = 16, ExpertiseCap = 6.5, DefenseCap = 440 }
-    weightArgs.add = { type = "select", order = 200, name = "Add a stat",
+    weightArgs.add = { type = "select", order = 200, name = "Add Stat",
         values = function()
             local w, values = picked().weights, {}
             for _, stat in ipairs(STAT_ORDER) do if w[stat] == nil then values[stat] = STAT_NAMES[stat] end end
@@ -1328,7 +1382,7 @@ function U:BuildOptions()
             scale.weights[key] = CAPS[key] and { CAP_AT[key], 1, 0 } or 1
             changed(scale)
         end }
-    weightArgs.delete = { type = "execute", order = 201, name = "Delete scale",
+    weightArgs.delete = { type = "execute", order = 201, name = "Delete Scale",
         hidden = function() return not isCustom() end,
         confirm = function() return "Delete " .. picked().name .. "?" end,
         func = function()
@@ -1342,24 +1396,28 @@ function U:BuildOptions()
 
     return { name = self.info.name, type = "group", args = {
         general = { type = "group", name = "General", order = 1, args = {
-            weights = ns.Section("Stat weights", 1, {
+            weights = ns.Section("Stat Weights", 1, {
                 scale = scaleSelect(1),
-                allScales = ns.Option(profile, "toggle", "allScales", "Show every scale on tooltips", 2,
-                    { disabled = function() return not profile().tooltip end }, remark),
+                allScales = option("toggle", "allScales", "All Scales in Tooltip", 2,
+                    { desc = "Show every scale for your class on item tooltips, not just the active one.",
+                        disabled = function() return not profile().tooltip end }),
             }),
             show = ns.Section("Show", 2, {
-                tooltip = ns.Option(profile, "toggle", "tooltip", "In item tooltips", 1, nil, remark),
-                bags = ns.Option(profile, "toggle", "bags", "Arrows on upgrades in your bags", 2,
-                    { desc = "The game's bags. Bag addons that replace them draw their own." }, remark),
-                quests = ns.Option(profile, "toggle", "quests", "An arrow on the best quest reward", 3, nil, remark),
-                markFrom = ns.Option(profile, "range", "markFrom", "Arrow from (% better)", 4,
+                tooltip = option("toggle", "tooltip", "Item Tooltips", 1,
+                    { desc = "Show the upgrade percentage on item tooltips." }),
+                bags = option("toggle", "bags", "Bag Upgrade Arrows", 2,
+                    { desc = "Show upgrade arrows on better gear in the game's bags. Bag addons that replace them draw their own." }),
+                quests = option("toggle", "quests", "Quest Reward Arrow", 3,
+                    { desc = "Show an upgrade arrow on the best quest reward." }),
+                markFrom = option("range", "markFrom", "Min Upgrade (%)", 4,
                     { min = 0, max = 20, step = 0.5,
-                        disabled = function() local p = profile(); return not (p.bags or p.quests) end }, remark),
-                statless = ns.Option(profile, "toggle", "statless", "Items with none of your stats", 5,
-                    { desc = "Such as Carrot on a Stick or a fishing pole." }, remark),
+                        desc = "Only show upgrade arrows on items at least this much better.",
+                        disabled = function() local p = profile(); return not (p.bags or p.quests) end }),
+                statless = option("toggle", "statless", "Unweighted Items", 5,
+                    { desc = "Compare items that have none of your weighted stats, such as Carrot on a Stick or a fishing pole." }),
             }),
         } },
-        scales = { type = "group", name = "Stat weights", order = 2, args = {
+        scales = { type = "group", name = "Stat Weights", order = 2, args = {
             edit = ns.Section("Settings", 1, weightArgs),
         } },
     } }
@@ -1402,7 +1460,7 @@ function U.info.preview(frame)
             slot:SetPoint("TOPLEFT", (i - 1) * 25, 0)
             if UPGRADES[i] then
                 local arrow = slot:CreateTexture(nil, "OVERLAY", nil, 4)
-                if HasAtlas and HasAtlas(ARROW_ATLAS) then
+                if ns.HasAtlas(ARROW_ATLAS) then
                     arrow:SetAtlas(ARROW_ATLAS)
                 else
                     arrow:SetTexture("Interface\\Buttons\\UI-MicroStream-Green")

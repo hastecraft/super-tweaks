@@ -1,10 +1,11 @@
--- Mute Mount Sounds and Mute Custom Sounds: silence game sound files by ID, without a reload.
+-- Mute Custom Sounds: silences game sound files by ID, without a reload: a list of your own, and presets (weather,
+-- the spell fizzle, anvils, mounts and transports).
 -- SPDX-License-Identifier: MPL-2.0
 local ADDON, ns = ...
 local HST = ns.HST
 
 ---------------------------------------------------------------------------
--- Shared muting. A sound file stays muted while any module wants it, and everything this addon
+-- Muting. A sound file stays muted while any module wants it, and everything this addon
 -- muted is unmuted at logout and reload, so nothing stays muted after a module is turned off.
 -- The game keeps one mute per sound file, not one per addon: unmuting a sound another addon also muted unmutes
 -- it for that addon too, until it mutes it again.
@@ -16,7 +17,7 @@ local owners = {} -- sound file ID -> set of modules muting it
 local function Mute(id) return (pcall(MuteSoundFile, id)) end
 local function Unmute(id) pcall(UnmuteSoundFile, id) end
 
--- Made once something is muted (both tweaks start off).
+-- Made once something is muted (the tweak starts off).
 local logout
 local function UnmuteAll()
     for id in pairs(owners) do Unmute(id) end
@@ -35,10 +36,15 @@ local function SetMuted(module, wanted)
         if not by and Mute(id) then by = {}; owners[id] = by end
         if by then by[module] = true end
     end
-    if not logout and next(owners) then
-        logout = CreateFrame("Frame")
+    -- Only while something is muted: with nothing muted there is nothing to put back at logout.
+    if next(owners) then
+        if not logout then
+            logout = CreateFrame("Frame")
+            logout:SetScript("OnEvent", UnmuteAll)
+        end
         logout:RegisterEvent("PLAYER_LOGOUT")
-        logout:SetScript("OnEvent", UnmuteAll)
+    elseif logout then
+        logout:UnregisterEvent("PLAYER_LOGOUT")
     end
 end
 
@@ -57,121 +63,27 @@ local unavailable = not (MuteSoundFile and UnmuteSoundFile) and "This client can
 -- A speaker badge for previews on a dark disc; SetMuted crosses it out or shows it playing.
 local function Speaker(parent, size)
     local W = ns.Widgets
-    local badge = CreateFrame("Frame", nil, parent)
-    badge:SetSize(size, size)
-    local disc = W.Icon(badge, "Interface\\CHARACTERFRAME\\TempPortraitAlphaMask", size + 2, "BACKGROUND")
-    disc:SetPoint("CENTER")
-    disc:SetVertexColor(0, 0, 0, 0.85)
-    -- The speaker, waves and cross are drawn to line up in the same square.
-    W.Icon(badge, "Interface\\Common\\VoiceChat-Speaker", size, "ARTWORK"):SetPoint("CENTER")
-    local waves = W.Icon(badge, "Interface\\Common\\VoiceChat-On", size, "ARTWORK")
-    waves:SetPoint("CENTER")
+    local badge = W.Speaker(parent, size)
+    -- Drawn to line up with the speaker in the same square.
     local cross = W.Icon(badge, "Interface\\Common\\VoiceChat-Muted", size * 0.75, "OVERLAY")
     cross:SetPoint("CENTER")
     function badge:SetMuted(muted)
         cross:SetShown(muted)
-        waves:SetShown(not muted)
+        self.waves:SetShown(not muted)
     end
     badge:SetMuted(true)
     return badge
 end
 
 ---------------------------------------------------------------------------
--- Mute Mount Sounds
----------------------------------------------------------------------------
-local M = HST:NewFeature("MuteMountSounds", {
-    name = "Mute Mount Sounds", category = "sound", order = 1, enabledByDefault = false, unavailable = unavailable,
-    summary = "Silences the noisiest mount and transport sounds.", examples = { "horsesteps", "mechsteps", "airships", "zeppelins" },
-    description = "Silences horse hooves, mechanostriders, mechanical footsteps, airships and zeppelins. "
-        .. "Turning it off unmutes them, even if another addon muted them too.",
-})
-ns.MuteMountSounds = M
-
-M.info.pagePreview = false -- its preview shows in the tweak list, not on its settings page
-
--- Settings preview: the mounts and transports, each crossed out while its sounds are muted.
--- Cards: label, icon, and the settings that mute it.
-local MOUNTS = {
-    { "Horses", "Interface\\Icons\\Ability_Mount_RidingHorse", { "horsesteps" } },
-    { "Striders", "Interface\\Icons\\Ability_Mount_MechaStrider", { "mechsteps", "striders" } },
-    { "Airships", "Interface\\Icons\\Achievement_Dungeon_HordeAirship", { "airships" } },
-    { "Zeppelins", "Interface\\Icons\\INV_ZeppelinMount", { "zeppelins" } },
-}
-function M.info.preview(frame)
-    local W = ns.Widgets
-    if not frame.hstBadges then
-        frame.hstBadges = {}
-        -- The cards with the labels under them.
-        local row = CreateFrame("Frame", nil, frame)
-        row:SetSize(196, 54)
-        W.Column(frame, { row })
-        for i, mount in ipairs(MOUNTS) do
-            local slot = W.Slot(row, mount[2], 34)
-            slot:SetPoint("TOPLEFT", (i - 1) * 54, 0)
-            local label = W.Text(row, "GameFontHighlightSmall", nil, "CENTER")
-            label:SetPoint("TOP", slot, "BOTTOM", 0, -6)
-            label:SetText(mount[1])
-            local badge = Speaker(slot, 16)
-            badge:SetPoint("CENTER", slot, "BOTTOMRIGHT", -1, 1)
-            frame.hstBadges[i] = badge
-        end
-    end
-    local p = M.db.profile
-    for i, mount in ipairs(MOUNTS) do
-        local muted = false
-        for _, key in ipairs(mount[3]) do muted = muted or p[key] end
-        frame.hstBadges[i]:SetMuted(muted)
-    end
-end
-
--- Sound file IDs per setting.
-M.sounds = {
-    -- sound/creature/horse/mfootstepshorse: dirt, grass, snow, stone and wood, five each.
-    horsesteps = { 552083, 552081, 552072, 552089, 552078, 552087, 552085, 552062, 552071, 552079, 552065, 552084, 552058,
-        552073, 552077, 552090, 552068, 552070, 552082, 552060, 552086, 552075, 552076, 552066, 552063 },
-    -- Goblin shredder mech footsteps, then gnome spider tank (mechanostrider) footsteps and wounds.
-    mechsteps = { 893935, 893937, 893939, 893941, 893943, 893945, 893947, 893949,
-        550507, 550514, 550501, 550500, 550511, 550504, 550498 },
-    -- sound/creature/mechastrider: aggro, attacks, loop and wounds.
-    striders = { 555127, 555125, 555123, 555132, 555124, 555128, 555129, 555130, 555131 },
-    -- sound/creature/allianceairship and the alliance gunship.
-    airships = { 1659528, 1659529, 1659530, 1659504, 1659505, 1659506, 1659507, 1659508, 1659509, 1659510, 1659511, 1686533,
-        1686534, 1686535, 1686536, 1659512, 1659513, 1659514, 1686537, 1686538, 1686539, 1659515, 1659516, 1659517, 1659518,
-        1659519, 1686540, 1686541, 1659520, 1659521, 1659522, 1659523, 1659524, 1659525, 1659526, 1659527, 603149 },
-    -- sound/creature/hordezeppelin, zeppelin doodads and the horde gunship.
-    zeppelins = { 1659491, 1659492, 1659493, 1659494, 1659495, 1659496, 1685499, 1659497, 1659498, 1659499, 1659500, 1659501,
-        1659502, 1659503, 567190, 652796, 604805, 566604, 565623, 566258, 567042, 603224 },
-}
-
-function M:Wanted()
-    local wanted = {}
-    for key, ids in pairs(self.sounds) do
-        if self.db.profile[key] then for _, id in ipairs(ids) do wanted[id] = true end end
-    end
-    return wanted
-end
-
-Setup(M, { horsesteps = true, mechsteps = true, striders = true, airships = true, zeppelins = true }, function(m)
-    local function toggle(key, name, order, desc)
-        return ns.Option(function() return m.db.profile end, "toggle", key, name, order, { desc = desc }, function() m:Apply() end)
-    end
-    return ns.OnePage(m.info.name, "sounds", "Settings", {
-        horsesteps = toggle("horsesteps", "Horse hooves", 1),
-        mechsteps = toggle("mechsteps", "Mechanical footsteps", 2, "Mechanostriders and other mechanical mounts."),
-        striders = toggle("striders", "Mechanostrider noises", 3, "Whirring and combat sounds."),
-        airships = toggle("airships", "Airships", 4, "Alliance airship and gunship engines."),
-        zeppelins = toggle("zeppelins", "Zeppelins", 5, "Horde zeppelin and gunship engines."),
-    })
-end)
-
----------------------------------------------------------------------------
 -- Mute Custom Sounds
 ---------------------------------------------------------------------------
 local S = HST:NewFeature("MuteCustomSounds", {
-    name = "Mute Custom Sounds", category = "sound", order = 2, enabledByDefault = false, unavailable = unavailable,
-    summary = "Mutes any game sounds you choose.", examples = { "weather", "fizzle", "anvil", "list" },
-    description = "Mutes any game sounds by their sound file IDs, or rain and weather, the spell fizzle and anvils "
-        .. "with a switch. Its settings can play sounds by ID, to find the ones you want.",
+    name = "Mute Custom Sounds", category = "interface", order = 10, enabledByDefault = false, unavailable = unavailable, command = "mute",
+    summary = "Mutes mount sounds, the weather and any game sounds you choose.",
+    examples = { "mounts", "weather", "fizzle", "list" },
+    description = "Mutes game sounds you add by sound file ID, and has switches for mount and transport sounds, rain "
+        .. "and weather, the spell fizzle and anvils. Turning it off unmutes them, even ones another addon muted.",
 })
 ns.MuteCustomSounds = S
 
@@ -242,14 +154,63 @@ S.PRESETS = {
         ids = { 569814, 569822, 569799, 569809, 569819, 569820, 537332, 569801, 569811, 569792, 569794, 569821 } },
 }
 
+-- The noisiest mounts and transports, muted while "mounts" is on, each by its own switch (all on to start with).
+S.MOUNTS = {
+    { key = "horsesteps", name = "Horse hooves", order = 2,
+        -- sound/creature/horse/mfootstepshorse: dirt, grass, snow, stone and wood, five each.
+        ids = { 552083, 552081, 552072, 552089, 552078, 552087, 552085, 552062, 552071, 552079, 552065, 552084, 552058,
+            552073, 552077, 552090, 552068, 552070, 552082, 552060, 552086, 552075, 552076, 552066, 552063 } },
+    { key = "mechsteps", name = "Mechanical footsteps", order = 3, desc = "Mechanostriders and other mechanical mounts.",
+        -- Goblin shredder mech footsteps, then gnome spider tank (mechanostrider) footsteps and wounds.
+        ids = { 893935, 893937, 893939, 893941, 893943, 893945, 893947, 893949,
+            550507, 550514, 550501, 550500, 550511, 550504, 550498 } },
+    { key = "striders", name = "Mechanostrider noises", order = 4, desc = "Whirring and combat sounds.",
+        -- sound/creature/mechastrider: aggro, attacks, loop and wounds.
+        ids = { 555127, 555125, 555123, 555132, 555124, 555128, 555129, 555130, 555131 } },
+    { key = "airships", name = "Airships", order = 5, desc = "Alliance airship and gunship engines.",
+        -- sound/creature/allianceairship and the alliance gunship.
+        ids = { 1659528, 1659529, 1659530, 1659504, 1659505, 1659506, 1659507, 1659508, 1659509, 1659510, 1659511,
+            1686533, 1686534, 1686535, 1686536, 1659512, 1659513, 1659514, 1686537, 1686538, 1686539, 1659515, 1659516,
+            1659517, 1659518, 1659519, 1686540, 1686541, 1659520, 1659521, 1659522, 1659523, 1659524, 1659525, 1659526,
+            1659527, 603149 } },
+    { key = "zeppelins", name = "Zeppelins", order = 6, desc = "Horde zeppelin and gunship engines.",
+        -- sound/creature/hordezeppelin, zeppelin doodads and the horde gunship.
+        ids = { 1659491, 1659492, 1659493, 1659494, 1659495, 1659496, 1685499, 1659497, 1659498, 1659499, 1659500,
+            1659501, 1659502, 1659503, 567190, 652796, 604805, 566604, 565623, 566258, 567042, 603224 } },
+}
+
 function S:Wanted()
     local p = self.db.profile
-    local wanted = self.Parse(p.list)
+    local wanted = p.listOn and self.Parse(p.list) or {}
     for _, preset in ipairs(self.PRESETS) do
         if p[preset.key] then for _, id in ipairs(preset.ids) do wanted[id] = true end end
     end
+    if p.mounts then
+        for _, group in ipairs(self.MOUNTS) do
+            if p[group.key] then for _, id in ipairs(group.ids) do wanted[id] = true end end
+        end
+    end
     return wanted
 end
+
+-- Mute Mount Sounds, folded in: its on/off became "mounts", its switches the mount switches. An account where it was
+-- on and this tweak off gets this tweak on with only the mounts muted, its other switches and list off.
+local MOUNT_DEFAULTS = { horsesteps = true, mechsteps = true, striders = true, airships = true, zeppelins = true }
+ns.Retire("MuteMountSounds", {
+    into = "MuteCustomSounds", defaults = MOUNT_DEFAULTS, enabledByDefault = false,
+    adopt = function(read, write, wasOn, _, hostWasOn)
+        if wasOn then write.mounts = true end
+        for key in pairs(MOUNT_DEFAULTS) do
+            if not read(key) then write[key] = false end
+        end
+        if wasOn and not hostWasOn then
+            for _, preset in ipairs(S.PRESETS) do
+                if write[preset.key] then write[preset.key] = false end
+            end
+            if write.list and write.list ~= "" then write.listOn = false end
+        end
+    end,
+})
 
 -- Plays a sound file for finding IDs, stopping the one before.
 function S:Play(id)
@@ -264,19 +225,30 @@ function S:Stop()
     self.playing = nil
 end
 
-Setup(S, { list = "", weather = false, fizzle = false, anvil = false }, function(s)
-    local function profile() return s.db.profile end
+local DEFAULTS = { list = "", listOn = true, weather = false, fizzle = false, anvil = false, mounts = false }
+for key, on in pairs(MOUNT_DEFAULTS) do DEFAULTS[key] = on end
+
+Setup(S, DEFAULTS, function(s)
+    local function apply() s:Apply() end
+    local profile, option = ns.OptionsFor(s, apply)
     local function step(delta) return function() s:Play((s.testSound or 0) + delta) end end
     local function noTest() return not s.testSound end
     local presets = {}
     for _, preset in ipairs(s.PRESETS) do
-        presets[preset.key] = ns.Option(profile, "toggle", preset.key, preset.name, preset.order, { desc = preset.desc },
-            function() s:Apply() end)
+        presets[preset.key] = option("toggle", preset.key, preset.name, preset.order, { desc = preset.desc })
+    end
+    local function noMounts() return not profile().mounts end
+    local mounts = { mounts = option("toggle", "mounts", "Mute mounts", 1) }
+    for _, group in ipairs(s.MOUNTS) do
+        mounts[group.key] = option("toggle", group.key, group.name, group.order,
+            { desc = group.desc, disabled = noMounts })
     end
     return { name = s.info.name, type = "group", args = {
         general = { type = "group", name = "General", order = 1, args = {
             presets = ns.Section("Presets", 0, presets),
-            mute = ns.Section("Sounds to mute", 1, {
+            mounts = ns.Section("Mounts and transports", 1, mounts),
+            mute = ns.Section("Sounds to mute", 2, {
+                listOn = option("toggle", "listOn", "Mute these sounds", 0),
                 list = ns.Option(profile, "input", "list", "Sound file IDs", 1, { multiline = true,
                     desc = "Separate IDs with commas, spaces or lines. Notes without numbers are fine. "
                         .. "Press Enter to apply, Shift+Enter for a new line." },
@@ -284,12 +256,18 @@ Setup(S, { list = "", weather = false, fizzle = false, anvil = false }, function
                         s:Apply()
                         local _, count = s.Parse(profile().list)
                         local sounds = count .. (count == 1 and " sound" or " sounds")
-                        HST:Print(s:IsEnabled() and ("Muting " .. sounds .. ".") or ("Saved " .. sounds .. "; turn on Mute Custom Sounds to mute them."))
+                        if not s:IsEnabled() then
+                            HST:Print("Saved " .. sounds .. "; turn on Mute Custom Sounds to mute them.")
+                        elseif not profile().listOn then
+                            HST:Print("Saved " .. sounds .. "; turn on Mute these sounds to mute them.")
+                        else
+                            HST:Print("Muting " .. sounds .. ".")
+                        end
                     end),
                 example = { type = "description", order = 2,
                     name = "For example, \"Devotion Aura 569679, Retribution Aura 568744\" mutes those two spells. Sounds are unmuted when you remove them or turn this tweak off." },
             }),
-            player = ns.Section("Sound player", 2, {
+            player = ns.Section("Sound player", 3, {
                 play = { type = "input", name = "Play sound file ID", order = 1,
                     desc = "Press Enter to hear it. Previous and Next play the neighboring IDs.",
                     get = function() return s.testSound and tostring(s.testSound) or "" end,

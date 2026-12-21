@@ -37,6 +37,7 @@ function ClearCursor() CURSOR = nil end
 C_Container = {
     ContainerIDToInventoryID = function(bag) assert(bag >= 1 and bag <= 4, 'bag slot'); return bag + 30 end,
     GetContainerNumSlots = slots,
+    GetBagName = function() return nil end, -- bags here have no names
     GetContainerItemID = function(bag, slot) local i = CONTENTS[bag] and CONTENTS[bag][slot]; return i and i.id end,
     GetContainerItemInfo = function(bag, slot)
         local i = CONTENTS[bag] and CONTENTS[bag][slot]

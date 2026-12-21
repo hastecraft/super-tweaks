@@ -34,6 +34,7 @@ local C = HST:NewFeature("CampfireHelper", {
     name = "Campfire Helper", category = "leveling", order = 7, command = "camp", unavailable = unavailable,
     summary = "Timers for sitting by a campfire and for your camp buffs.",
     examples = { "style", "nearby", "keepShown", "warnAt" },
+    essentials = { "display", "style", "nearby", "keepShown", "warnAt", "blink", "sound" },
     description = "Shows when you're near a campfire, counts down while you sit by it, then shows how long your camp "
         .. "buffs have left. /hst camp check lists every camp timer. Move it in Edit Mode.",
 })
@@ -61,7 +62,6 @@ local defaults = {
 }
 ns.Configure(C, defaults, function(m) return m:BuildOptions() end, "Apply")
 
-local function Print(text) HST:Print(text) end
 -- Whether a chat message of this kind is wanted.
 local function Says(key) local p = C.db.profile; return p.chat and p[key] end
 
@@ -84,8 +84,8 @@ end
 
 -- A spell's name in the game's language, or `fallback`.
 local function SpellName(id, fallback)
-    local name = C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)
-    if IsSecret(name) or type(name) ~= "string" or name == "" then return fallback end
+    local name = ns.SpellName(id)
+    if not name or name == "" then return fallback end
     return name
 end
 
@@ -113,7 +113,7 @@ local function RestedText()
 end
 
 -- The time on your computer's clock, for timers kept across a /reload or logout.
-local function Clock() return GetServerTime and GetServerTime() or time() end
+local function Now() return GetServerTime and GetServerTime() or time() end
 
 -- Your aura from this spell; nil when you don't have it, and HIDDEN when the game hides it from addons.
 local HIDDEN = {}
@@ -193,7 +193,7 @@ local spellIcons = {}
 local function SpellIcon(id)
     local icon = spellIcons[id]
     if icon == nil then
-        icon = C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(id)
+        icon = C_Spell.GetSpellTexture(id)
         if IsSecret(icon) or not icon then icon = 134400 end -- the question mark
         spellIcons[id] = icon
     end
@@ -315,10 +315,10 @@ local function StyleRing(v, p, size)
     Shown(v.back, p.backdrop)
     v.glow:SetSize(size * 1.6, size * 1.6)
     v.glow:SetPoint("CENTER", 0, -size * 0.04)
-    for _, fire in ipairs({ v.fire, v.still }) do
-        fire:SetSize(size * 0.74, size * 0.74)
-        fire:SetPoint("CENTER", 0, size * 0.04)
-    end
+    v.fire:SetSize(size * 0.74, size * 0.74)
+    v.fire:SetPoint("CENTER", 0, size * 0.04)
+    v.still:SetSize(size * 0.74, size * 0.74)
+    v.still:SetPoint("CENTER", 0, size * 0.04)
 end
 
 local function DrawRing(v, p, state, start, length, warning, frozen)
@@ -745,7 +745,7 @@ function C:ShowTooltip(owner)
         Line("Your camp buffs ended. Sit by a campfire for " .. Span(60) .. " for new ones.", WHITE)
         Line("Click to put this away.", GREY)
     end
-    local fire = self.db.char.fireEnds and self.db.char.fireEnds - Clock() or 0
+    local fire = self.db.char.fireEnds and self.db.char.fireEnds - Now() or 0
     if fire > 0 then Line("Your campfire burns for " .. Span(fire) .. " more.", GREY) end
     local r = self.boosted
     if r.on then Line(SpellName(BOOSTED_REST, "Boosted Rest") .. ": " .. Span(r.ends - now) .. " left.", GREY) end
@@ -773,7 +773,6 @@ function C:OnUnlisten()
 end
 
 -- The time left on the cooldown for lighting a campfire, in seconds (0 when you can).
-local GetItemSpell = C_Item and C_Item.GetItemSpell or GetItemSpell
 local GetItemCooldown = C_Item and C_Item.GetItemCooldown or (C_Container and C_Container.GetItemCooldown)
 local kitSpell, kitOfSpell = {}, {} -- each kit's spell, and the reverse
 local function Left(start, duration)
@@ -785,9 +784,9 @@ function C:FireCooldown()
     local left = 0
     for _, kit in ipairs(KITS) do
         local spell = kitSpell[kit]
-        if spell and C_Spell and C_Spell.GetSpellCooldown then
-            local info = C_Spell.GetSpellCooldown(spell)
-            if not IsSecret(info) and type(info) == "table" then left = max(left, Left(info.startTime, info.duration)) end
+        if spell then
+            local start, duration = ns.SpellCooldown(spell)
+            left = max(left, Left(start, duration))
         end
         if GetItemCooldown then left = max(left, Left(GetItemCooldown(kit))) end
     end
@@ -801,13 +800,13 @@ function C:LearnKits()
     self.kitsAsked = now
     local known = true
     for _, kit in ipairs(KITS) do
-        if not kitSpell[kit] and GetItemSpell then
-            local _, spell = GetItemSpell(kit)
+        if not kitSpell[kit] then
+            local _, spell = C_Item.GetItemSpell(kit)
             if not IsSecret(spell) and type(spell) == "number" and spell > 0 then
                 kitSpell[kit], kitOfSpell[spell] = spell, kit
             else
                 known = false
-                if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(kit) end
+                C_Item.RequestLoadItemDataByID(kit)
             end
         end
     end
@@ -817,7 +816,7 @@ end
 -- The fire's end is kept per character in real time, so its timers carry over a /reload.
 function C:TimeFire()
     local ends = self.db.char.fireEnds
-    local left = ends and ends - Clock()
+    local left = ends and ends - Now()
     if not left or left <= 0 then
         self.db.char.fireEnds = nil
         self:Schedule("fireWarning", nil); self:Schedule("fireOut", nil)
@@ -829,7 +828,7 @@ end
 
 local function AnnounceFire()
     if not (C:IsEnabled() and Says("fire")) then return end
-    Print(FireText(C:FireCooldown()))
+    HST:Print(FireText(C:FireCooldown()))
 end
 
 -- A spell you cast: lighting a campfire starts its timers.
@@ -844,28 +843,28 @@ function C:OnCast(spellID)
     local now = GetTime()
     if self.litAt and now - self.litAt < 5 then return end
     self.litAt = now
-    self.db.char.fireEnds = Clock() + FIRE_TIME
+    self.db.char.fireEnds = Now() + FIRE_TIME
     self:TimeFire()
     C_Timer.After(0.2, AnnounceFire) -- once the cooldown has started
 end
 
 ON_TIMER.fireWarning = function()
     C.timers.fireWarning = nil
-    if Says("fire") then Print("Your campfire goes out in " .. Span(FIRE_WARNING) .. ".") end
+    if Says("fire") then HST:Print("Your campfire goes out in " .. Span(FIRE_WARNING) .. ".") end
 end
 ON_TIMER.fireOut = function()
     C.timers.fireOut = nil
     C.db.char.fireEnds = nil
     if not Says("fire") then return end
     local cooldown = C:FireCooldown()
-    Print("Your campfire went out." .. (cooldown > 0 and (" You can light another in " .. Span(cooldown) .. ".") or ""))
+    HST:Print("Your campfire went out." .. (cooldown > 0 and (" You can light another in " .. Span(cooldown) .. ".") or ""))
 end
 ON_TIMER.buffsEnding = function()
     C.timers.buffsEnding = nil
     if not C.benefits.on then return end
     local p = C.db.profile
-    if Says("ending") then Print(EndingText(C.benefits.ends - GetTime())) end
-    if p.sound and p.display and SOUNDKIT and SOUNDKIT.RAID_WARNING then PlaySound(SOUNDKIT.RAID_WARNING, "Master") end
+    if Says("ending") then HST:Print(EndingText(C.benefits.ends - GetTime())) end
+    if p.sound and p.display then ns.RaidWarningSound() end
     C:Refresh()
 end
 ON_TIMER.nearbyFirst = function()
@@ -913,7 +912,7 @@ function C:CountBuffs(quiet)
         end
     end
     if quiet or not Says("buffs") then return end
-    Print(BuffsText(b.ends - GetTime(), names, count))
+    HST:Print(BuffsText(b.ends - GetTime(), names, count))
 end
 local function CountLoud() if C:IsEnabled() then C:CountBuffs(false) end end
 local function CountQuiet() if C:IsEnabled() then C:CountBuffs(true) end end
@@ -930,7 +929,7 @@ function C:LostBuff(id)
     local b = self.benefits
     local left = b.on and b.ends - GetTime() or 0
     if left > ON_TIME and Says("buffs") then
-        Print("A camp buff ended early: " .. name .. ". The others last " .. Span(left) .. ".")
+        HST:Print("A camp buff ended early: " .. name .. ". The others last " .. Span(left) .. ".")
     end
 end
 
@@ -971,8 +970,8 @@ function C:Check(quiet)
         self:Schedule("buffsEnding", nil)
         if not quiet and wasEnding <= ON_TIME then
             self.ended = true
-            if Says("ending") then Print(EndedText()) end
-            if p.sound and p.display and p.without ~= "none" and SOUNDKIT and SOUNDKIT.RAID_WARNING then PlaySound(SOUNDKIT.RAID_WARNING, "Master") end
+            if Says("ending") then HST:Print(EndedText()) end
+            if p.sound and p.display and p.without ~= "none" then ns.RaidWarningSound() end
         end
     end
     local w = self.welcome
@@ -983,19 +982,19 @@ function C:Check(quiet)
         self.ended = false
         if not quiet and Says("sitting") then
             if b.on and not gained then
-                Print("You still have camp buffs for " .. Span(b.ends - now) .. ", so this campfire gives you none until they end.")
+                HST:Print("You still have camp buffs for " .. Span(b.ends - now) .. ", so this campfire gives you none until they end.")
             else
-                Print(SittingText(w.ends - now))
+                HST:Print(SittingText(w.ends - now))
             end
         end
     elseif change == "gone" and not quiet and Says("sitting") and not gained and not b.on and welcomeLeft > 2 then
-        Print("You moved too soon: no camp buffs yet. Sit by the fire for " .. Span(60) .. " to get them.")
+        HST:Print("You moved too soon: no camp buffs yet. Sit by the fire for " .. Span(60) .. " to get them.")
     end
     changed = Track(self.near, near) ~= nil or changed or self.ended ~= ended
     local r = self.boosted
     local restLeft = r.on and r.ends - now
     if Track(r, boosted) == "gone" and not quiet and Says("boosted") and restLeft <= ON_TIME then
-        Print(RestedText())
+        HST:Print(RestedText())
     end
     if changed then self:Refresh(now) end
 end
@@ -1120,27 +1119,27 @@ ns.EditMode.Add(C)
 -- /hst camp check
 ---------------------------------------------------------------------------
 function C:Report()
-    if self.info.unavailable then return Print(self.info.unavailable) end
-    if not self:IsEnabled() then return Print("Campfire Helper is off. Turn it on with /hst camp.") end
-    if InCombatLockdown() then return Print("Camp timers show once combat ends.") end
+    if self.info.unavailable then return HST:Print(self.info.unavailable) end
+    if not self:IsEnabled() then return HST:Print("Campfire Helper is off. Turn it on with /hst camp.") end
+    if InCombatLockdown() then return HST:Print("Camp timers show once combat ends.") end
     self:Check()
     local now = GetTime()
-    local fire = self.db.char.fireEnds and self.db.char.fireEnds - Clock() or 0
-    if fire > 0 then Print("Your campfire burns for " .. Span(fire) .. " more.") end
+    local fire = self.db.char.fireEnds and self.db.char.fireEnds - Now() or 0
+    if fire > 0 then HST:Print("Your campfire burns for " .. Span(fire) .. " more.") end
     local cooldown = self:FireCooldown()
-    Print(cooldown > 0 and ("You can light a campfire in " .. Span(cooldown) .. ".") or "You can light a campfire.")
+    HST:Print(cooldown > 0 and ("You can light a campfire in " .. Span(cooldown) .. ".") or "You can light a campfire.")
     local w, b, r = self.welcome, self.benefits, self.boosted
-    if w.on and not b.on then Print(SittingText(w.ends - now)) end
+    if w.on and not b.on then HST:Print(SittingText(w.ends - now)) end
     if b.on then
         local count = 0
         for _ in pairs(self.campBuffs) do count = count + 1 end
-        Print("Camp buffs: " .. Span(b.ends - now) .. " left" .. (count > 0 and (", " .. count .. " from camp objects") or "") .. ".")
+        HST:Print("Camp buffs: " .. Span(b.ends - now) .. " left" .. (count > 0 and (", " .. count .. " from camp objects") or "") .. ".")
     elseif self.near.on then
-        Print("A campfire is nearby: sit by it for " .. Span(60) .. " for camp buffs.")
+        HST:Print("A campfire is nearby: sit by it for " .. Span(60) .. " for camp buffs.")
     else
-        Print("No camp buffs. Sit by a campfire for " .. Span(60) .. " to get them.")
+        HST:Print("No camp buffs. Sit by a campfire for " .. Span(60) .. " to get them.")
     end
-    if r.on then Print(SpellName(BOOSTED_REST, "Boosted Rest") .. ": " .. Span(r.ends - now) .. " left.") end
+    if r.on then HST:Print(SpellName(BOOSTED_REST, "Boosted Rest") .. ": " .. Span(r.ends - now) .. " left.") end
 end
 
 -- /hst camp check shows every camp timer; /hst camp on its own opens the settings.
@@ -1316,9 +1315,8 @@ end
 -- Settings
 ---------------------------------------------------------------------------
 function C:BuildOptions()
-    local function profile() return C.db.profile end
     local function apply() C:Apply() end
-    local function option(kind, key, name, order, extra) return ns.Option(profile, kind, key, name, order, extra, apply) end
+    local profile, option = ns.OptionsFor(C, apply)
     local function range(key, name, order, low, high, extra)
         return option("range", key, name, order, ns.With({ min = low, max = high, step = 1 }, extra))
     end
@@ -1333,44 +1331,42 @@ function C:BuildOptions()
     -- The countdown's colors, on the ring's and the bar's tabs.
     local function colors(order)
         return ns.Section("Colors", order, {
-            sittingColor = option("color", "sittingColor", "While you sit", 1),
-            buffsColor = option("color", "buffsColor", "While camp buffs last", 2),
+            sittingColor = option("color", "sittingColor", "Sitting", 1),
+            buffsColor = option("color", "buffsColor", "Camp Buffs", 2),
             warnColor = option("color", "warnColor", "Ending soon", 3, { disabled = noWarning }),
         })
     end
     return { name = C.info.name, type = "group", args = {
         general = { type = "group", name = "General", order = 1, args = {
             show = ns.Section("On screen", 1, {
-                display = option("toggle", "display", "Show on screen", 1),
+                display = option("toggle", "display", "Show Display", 1),
                 style = option("select", "style", "Style", 2, { disabled = off,
                     values = { campfire = "Campfire", bar = "Bar", icons = "Icon" },
                     sorting = { "campfire", "bar", "icons" } }),
-                reset = { type = "execute", name = "Reset position", order = 3, disabled = off,
-                    desc = "Moves it back near the top of the screen.",
-                    func = function()
-                        local p = C.db.profile
-                        p.x, p.y = defaults.x, defaults.y
-                        apply()
-                    end },
+                reset = ns.ResetPositionOption(3, function()
+                    local p = C.db.profile
+                    p.x, p.y = defaults.x, defaults.y
+                    apply()
+                end, "Moves it back near the top of the screen.", { disabled = off }),
             }),
-            when = ns.Section("When it shows", 2, {
+            when = ns.Section("Visibility", 2, {
                 nearby = option("toggle", "nearby", "Near a campfire", 1, { disabled = off, desc =
                     "Close enough to sit by it for camp buffs." }),
-                nearbyAt = range("nearbyAt", "Switch to a nearby fire at (minutes left)", 2, 0, 60, {
+                nearbyAt = range("nearbyAt", "Switch Fire (min)", 2, 0, 60, {
                     disabled = function() return off() or not C.db.profile.nearby end, desc =
                     "Near a campfire, shows the fire instead of your camp buffs once they have this many minutes "
                         .. "left. 0: never, 60: always." }),
-                keepShown = option("toggle", "keepShown", "While camp buffs last", 3, { disabled = off,
-                    desc = "When off, it only shows once they're about to run out." }),
-                without = option("select", "without", "Without camp buffs", 4, { disabled = off,
+                keepShown = option("toggle", "keepShown", "While Buffed", 3, { disabled = off,
+                    desc = "Keeps the display shown while camp buffs last. When off, it only shows once they're about to run out." }),
+                without = option("select", "without", "Without Buffs", 4, { disabled = off,
                     values = { none = "Never", ended = "Once they end, until clicked", always = "Always" },
                     sorting = { "none", "ended", "always" } }),
-                blink = option("toggle", "blink", "Blink without camp buffs", 9, { disabled = noneWithout }),
+                blink = option("toggle", "blink", "Blink Without Buffs", 9, { disabled = noneWithout }),
             }),
             ending = ns.Section("Ending soon", 3, {
-                warnAt = range("warnAt", "Warn at (minutes left)", 1, 0, 30, { disabled = off,
-                    desc = "Turns red and blinks. 0 turns the warning off." }),
-                sound = option("toggle", "sound", "Play a sound", 2, { disabled = off, desc =
+                warnAt = range("warnAt", "Warn Under (min)", 1, 0, 30, { disabled = off,
+                    desc = "Minutes left when the warning starts (turns red and blinks). 0 turns the warning off." }),
+                sound = option("toggle", "sound", "Sound Alert", 2, { disabled = off, desc =
                     "The raid warning sound, as your camp buffs run out." }),
             }),
         } },
@@ -1379,7 +1375,7 @@ function C:BuildOptions()
                 size = range("size", "Size", 1, 32, 160),
                 ring = option("select", "ring", "Ring", 2, { values = RING_NAMES, sorting = RING_ORDER }),
                 fireArt = option("toggle", "fireArt", "Fire", 3),
-                animate = option("toggle", "animate", "Animate the fire", 4, { disabled = noFire }),
+                animate = option("toggle", "animate", "Animate Fire", 4, { disabled = noFire }),
                 glow = option("toggle", "glow", "Glow", 5),
                 backdrop = option("toggle", "backdrop", "Dark backdrop", 6),
             }),
@@ -1394,7 +1390,7 @@ function C:BuildOptions()
                     values = { left = "Left", right = "Right", none = "None" }, sorting = { "left", "right", "none" },
                     get = function() return IconSide(C.db.profile) end }),
             }),
-            frame = ns.Section("Border and background", 2, {
+            frame = ns.Section("Border & Background", 2, {
                 border = range("border", "Border", 1, 0, 4),
                 borderColor = option("color", "borderColor", "Border color", 2),
                 backgroundColor = option("color", "backgroundColor", "Background", 3),
@@ -1428,21 +1424,23 @@ function C:BuildOptions()
             colors = ns.Section("Colors", 3, {
                 textColor = option("color", "textColor", "Time left", 1),
                 labelColor = option("color", "labelColor", "Status", 2),
-                warnTextColor = option("color", "warnTextColor", "Time left, ending soon", 3, { disabled = noWarning }),
+                warnTextColor = option("color", "warnTextColor", "Warning Time", 3, { disabled = noWarning,
+                    desc = "Color of the time remaining text when camp buffs are ending soon." }),
             }),
         } },
         chat = { type = "group", name = "Chat", order = 4, args = {
             chat = ns.Section("Chat messages", 1, {
-                chat = option("toggle", "chat", "Say it in chat", 1),
+                chat = option("toggle", "chat", "Chat Message", 1, {
+                    desc = "Posts campfire and camp buff updates to chat." }),
                 fire = option("toggle", "fire", "Your campfire", 2, { disabled = quiet, desc =
                     "How long a campfire you light burns, a warning a minute before it goes out, and when you can "
                         .. "light another." }),
                 sitting = option("toggle", "sitting", "Keep sitting", 3, { disabled = quiet, desc =
                     "How long until your camp buffs land, and a warning if you got up too soon or your old camp "
                         .. "buffs block new ones." }),
-                buffs = option("toggle", "buffs", "Camp buffs you got", 4, { disabled = quiet, desc =
-                    "Also warns when one of them ends before the others." }),
-                ending = option("toggle", "ending", "Camp buffs ending", 5, { disabled = quiet, desc =
+                buffs = option("toggle", "buffs", "Buffs Gained", 4, { disabled = quiet, desc =
+                    "Announces the camp buffs you gained, and warns when one ends before the others." }),
+                ending = option("toggle", "ending", "Buffs Ending", 5, { disabled = quiet, desc =
                     "At the warning time set on General, and when they're gone." }),
                 boosted = option("toggle", "boosted", "Boosted Rest", 6, { disabled = quiet, desc =
                     "Says when it ends, so a Camp Tent gives rested XP again." }),

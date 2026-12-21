@@ -1,8 +1,8 @@
 -- Game Settings: console settings players share (a farther camera, nameplates from farther away, less weather, the
 -- action camera, the spell queue window) and settings WoW Forever's options don't show (threat percentage, the target
--- frame's debuffs, item comparison, outlines, the navigation marker, map fade, quest tracking, the Praise the Sun
--- banner), with a switch each, set again every time you log in, and put back as they were when switched off. Also
--- backs up your Edit Mode layouts with those settings, to restore after a crash or a switch between gamepad and keyboard.
+-- frame's debuffs, item comparison, outlines, quest item sparkle, the navigation marker, map fade, quest tracking,
+-- hiding the ghost screen effect, the Praise the Sun banner), with a switch each, set again every time you log in, and
+-- put back as they were when switched off.
 -- SPDX-License-Identifier: MPL-2.0
 local ADDON, ns = ...
 local HST = ns.HST
@@ -10,18 +10,17 @@ local ReadCVar, WriteCVar, Same = ns.ReadCVar, ns.WriteCVar, ns.SameCVar
 
 local G = HST:NewFeature("GameSettings", {
     name = "Game Settings", category = "interface", order = 5, command = "game", enabledByDefault = false,
-    summary = "Camera distance and other hidden game settings, and an Edit Mode backup.",
-    examples = { "camera", "nameplates", "threat", "actionCam", "spellQueue", "outline", "weather" },
-    description = "Sets game settings the options don't show, such as a farther camera, nameplates from farther away "
-        .. "and a map that doesn't fade, and sets them again at every login. Also backs up your Edit Mode "
-        .. "layouts.",
+    summary = "Camera distance, ghost effect, quest sparkle and other hidden game settings.",
+    examples = { "camera", "nameplates", "threat", "actionCam", "spellQueue", "outline", "questSparkle", "hideGhost" },
+    description = "Sets game settings the options don't show, such as a farther camera, nameplates from farther away, "
+        .. "quest item sparkles, hiding the ghost screen effect, and a map that doesn't fade, and sets them again at "
+        .. "every login.",
 })
 ns.GameSettings = G
 
 -- WoW Forever, told apart from Classic Era by its item data: Forever files Linen Cloth by kind (Trade Goods, subclass
 -- 5); Classic Era as plain Trade Goods (subclass 0).
-local ItemInfoInstant = C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
-local FOREVER = ItemInfoInstant ~= nil and select(7, ItemInfoInstant(2589)) == 5
+local FOREVER = select(7, C_Item.GetItemInfoInstant(2589)) == 5
 
 -- The settings, each a switch (key) and the console setting it holds: at a fixed value (on), or at its slider's
 -- (value, with its range) or menu's (value, with values and sorting) value. Two settings with one key share its switch,
@@ -53,11 +52,14 @@ G.SETTINGS = {
         valueName = "Show debuffs", section = "combat", check = true,
         values = { ["1"] = "Every player's", ["0"] = "Only yours" }, sorting = { "1", "0" },
         desc = "Which debuffs your target's frame shows on mobs: every player's (the game's default) or only yours." },
-    { key = "outline", cvar = "Outline", name = "NPC and object outlines", value = "outlineMode", valueName = "Outline",
+    { key = "outline", cvar = "Outline", name = "Outline Mode", value = "outlineMode", valueName = "Outline",
         section = "world", check = true, forever = "Classic Era's own options have it.",
         values = { ["0"] = "Off", ["1"] = "Quest objectives", ["2"] = "Plus mouseover", ["3"] = "Plus your target" },
         sorting = { "0", "1", "2", "3" },
         desc = "Outlines quest objectives in the world, plus what you point at, plus your target." },
+    { key = "questSparkle", cvar = "outlineModeShowLootEffectWhenDisabled", on = "1", name = "Quest item sparkle",
+        section = "world", check = true,
+        desc = "Quest items and objects you can loot or use keep their sparkle even with outlines turned off." },
     { key = "navigation", cvar = "showInGameNavigation", on = "1", name = "Navigation marker", section = "world",
         check = true, forever = "Classic Era's own options have it.",
         desc = "A marker on your screen points to the quest or map pin you track, with its distance." },
@@ -67,9 +69,11 @@ G.SETTINGS = {
     { key = "mapFade", cvar = "mapFade", on = "0", name = "No map fade", section = "interface", check = true,
         forever = "Classic Era's map doesn't fade.",
         desc = "The world map stays solid while you move, instead of fading to half unless you point at it." },
-    { key = "questWatch", cvar = "autoQuestWatch", on = "0", name = "No automatic quest tracking", section = "interface",
+    { key = "questWatch", cvar = "autoQuestWatch", on = "0", name = "Disable Auto-Track", section = "interface",
         check = true, forever = "Classic Era's own options have it.",
         desc = "Quests you accept or make progress on aren't added to your quest tracker: you choose what it tracks." },
+    { key = "hideGhost", cvar = "ffxDeath", on = "0", name = "Hide ghost effect", section = "interface", check = true,
+        desc = "Turns off the gray, blurred screen you see while you're dead or a ghost." },
     { key = "praise", cvar = "PraiseTheSun", on = "1", name = "Praise the Sun", section = "interface", check = true,
         desc = "Boss kill banners say \"You Defeated\" instead of the boss's name, a Dark Souls joke the game keeps "
             .. "behind a console setting." },
@@ -80,23 +84,19 @@ G.ACTION_CAM_CVAR = "CameraKeepCharacterCentered"
 G.ACTION_CAM = { OFF = "Off", BASIC = "Over the shoulder", FULL = "Full" }
 G.ACTION_CAM_ORDER = { "OFF", "BASIC", "FULL" }
 
-local defaults = { actionCam = "OFF", backupAtLogin = true }
+local defaults = { actionCam = "OFF" }
 for _, setting in ipairs(G.SETTINGS) do defaults[setting.key] = false end
 defaults.cameraZoom, defaults.nameplateDistance, defaults.weatherLevel, defaults.spellQueueMs = 3.34, 41, 0, 200
 defaults.threatWhen, defaults.debuffsShown, defaults.outlineMode, defaults.compareWhen = "3", "1", "2", "1"
 
 -- What each console setting was before this changed it, and what the game reported once it was set (see G:Hold):
--- per character for settings the game keeps per character (nameplate distance), else account-wide. Saved per
--- character too: the Edit Mode backup.
+-- per character for settings the game keeps per character (nameplate distance), else account-wide.
 G.defaults = { profile = defaults, global = { cvars = {}, heldAs = {} }, char = { cvars = {}, heldAs = {} } }
 
 -- Where a setting's value before is kept: with the character when the game keeps the setting per character.
 function G:Records(name)
-    local perCharacter = false
-    if C_CVar and C_CVar.GetCVarInfo then
-        local ok, _, _, _, character = pcall(C_CVar.GetCVarInfo, name)
-        perCharacter = ok and character == true
-    end
+    local ok, _, _, _, character = pcall(C_CVar.GetCVarInfo, name)
+    local perCharacter = ok and character == true
     local records = perCharacter and self.db.char or self.db.global
     return records.cvars, records.heldAs
 end
@@ -105,13 +105,8 @@ end
 -- isn't WoW Forever (forever says why not elsewhere), or the game doesn't let addons change the setting.
 function G:Unusable(setting)
     if not setting.check then return nil end
-    local value, locked, secure, readOnly
-    if C_CVar and C_CVar.GetCVarInfo then
-        local ok, current, _, _, _, isLocked, isSecure, isReadOnly = pcall(C_CVar.GetCVarInfo, setting.cvar)
-        if ok then value, locked, secure, readOnly = current, isLocked, isSecure, isReadOnly end
-    else
-        value = ReadCVar(setting.cvar)
-    end
+    local ok, value, _, _, _, locked, secure, readOnly = pcall(C_CVar.GetCVarInfo, setting.cvar)
+    if not ok then value = nil end
     if value == nil then return "This client doesn't have this setting." end
     if setting.forever and not FOREVER then return setting.forever end
     if locked or secure or readOnly then return "The game doesn't let addons change it." end
@@ -212,57 +207,6 @@ function G:OnExperimentalWarning()
 end
 
 ---------------------------------------------------------------------------
--- Edit Mode backup: your layouts as the game saves them (C_EditMode.GetLayouts), with the console settings above, kept
--- per character. Restoring saves them back and reloads the interface so the game lays it out again.
----------------------------------------------------------------------------
-local function OwnLayouts(info)
-    return type(info) == "table" and type(info.layouts) == "table" and #info.layouts or 0
-end
-
-function G:Backup(quiet)
-    if not (C_EditMode and C_EditMode.GetLayouts) then return end
-    local info = C_EditMode.GetLayouts()
-    local count = OwnLayouts(info)
-    -- Nothing of your own (the game's preset layouts only, as after losing them): the last backup is kept.
-    if count == 0 then
-        if not quiet then HST:Print("You have no Edit Mode layouts of your own to back up; the last backup is kept.") end
-        return
-    end
-    local cvars = {}
-    -- A setting held here is backed up as it was before: restoring one since switched off gives your value back.
-    for _, setting in ipairs(self.SETTINGS) do
-        local before = self:Records(setting.cvar)[setting.cvar]
-        if before == nil then before = ReadCVar(setting.cvar) end
-        cvars[setting.cvar] = before
-    end
-    self.db.char.backup = { at = time(), layouts = info, cvars = cvars }
-    if not quiet then HST:Print(string.format("Backed up %d Edit Mode %s and your console settings.", count, count == 1 and "layout" or "layouts")) end
-end
-
-function G:Restore()
-    local backup = self.db.char.backup
-    if not (backup and C_EditMode and C_EditMode.SaveLayouts) then return HST:Print("There's no backup to restore.") end
-    if InCombatLockdown() then return HST:Print("Can't restore during combat. Try again after the fight.") end
-    C_EditMode.SaveLayouts(backup.layouts)
-    -- Settings switched on above keep their values; the rest go back to the backup's, those this client can use.
-    local p = self.db.profile
-    for _, setting in ipairs(self.SETTINGS) do
-        local value = backup.cvars and backup.cvars[setting.cvar]
-        if value ~= nil and not (self:IsEnabled() and p[setting.key]) and not self:Unusable(setting) then
-            WriteCVar(setting.cvar, value)
-        end
-    end
-    ReloadUI()
-end
-
-function G:BackupText()
-    local backup = self.db.char.backup
-    if not backup then return "No backup yet on this character." end
-    local count = OwnLayouts(backup.layouts)
-    return string.format("Last backup: %s, %d %s.", date("%Y-%m-%d %H:%M", backup.at), count, count == 1 and "layout" or "layouts")
-end
-
----------------------------------------------------------------------------
 -- Events
 ---------------------------------------------------------------------------
 ns.Listen(G, { "PLAYER_ENTERING_WORLD", "EXPERIMENTAL_CVAR_CONFIRMATION_NEEDED" }, function(self, event, initial, reload)
@@ -277,13 +221,9 @@ ns.Listen(G, { "PLAYER_ENTERING_WORLD", "EXPERIMENTAL_CVAR_CONFIRMATION_NEEDED" 
     elseif event == "EXPERIMENTAL_CVAR_CONFIRMATION_NEEDED" then
         return self:OnExperimentalWarning()
     end
-    -- Logging in or reloading (not every loading screen): everything is set again, and layouts backed up.
+    -- Logging in or reloading (not every loading screen): everything is set again.
     if not (initial or reload) then return end
     self:Apply()
-    if initial and self.db.profile.backupAtLogin then
-        -- Once the game has loaded the layouts.
-        C_Timer.After(5, function() if self:IsEnabled() and self.db.profile.backupAtLogin then self:Backup(true) end end)
-    end
 end)
 function G:OnListen() self:Apply() end
 function G:OnUnlisten() self:Apply() end
@@ -294,8 +234,7 @@ function G:OnUnlisten() self:Apply() end
 local SECTIONS = { camera = { "Camera", 1 }, world = { "World", 2 }, combat = { "Combat", 3 }, interface = { "Interface", 4 } }
 
 ns.LazyOptions(G, function(m)
-    local function profile() return m.db.profile end
-    local function apply() m:Apply() end
+    local _, option = ns.OptionsFor(m, function() m:Apply() end)
     local groups = {}
     for key, section in pairs(SECTIONS) do groups[key] = ns.Section(section[1], section[2], {}) end
     for i, setting in ipairs(m.SETTINGS) do
@@ -310,43 +249,28 @@ ns.LazyOptions(G, function(m)
                     return why and (setting.desc .. " " .. why) or setting.desc
                 end
             end
-            args[setting.key] = ns.Option(profile, "toggle", setting.key, setting.name, i * 2 - 1,
-                { desc = desc, disabled = setting.check and unusable or nil }, apply)
+            args[setting.key] = option("toggle", setting.key, setting.name, i * 2 - 1,
+                { desc = desc, disabled = setting.check and unusable or nil })
         end
         local function off() return not m.db.profile[setting.key] or unusable() end
         if setting.values then
-            args[setting.value] = ns.Option(profile, "select", setting.value, setting.valueName, i * 2,
-                { values = setting.values, sorting = setting.sorting, desc = setting.valueDesc, disabled = off }, apply)
+            args[setting.value] = option("select", setting.value, setting.valueName, i * 2,
+                { values = setting.values, sorting = setting.sorting, desc = setting.valueDesc, disabled = off })
         elseif setting.value then
-            args[setting.value] = ns.Option(profile, "range", setting.value, setting.valueName, i * 2,
-                { min = setting.min, max = setting.max, step = setting.step, disabled = off }, apply)
+            args[setting.value] = option("range", setting.value, setting.valueName, i * 2,
+                { min = setting.min, max = setting.max, step = setting.step, disabled = off })
         end
     end
-    groups.camera.args.actionCam = ns.Option(profile, "select", "actionCam", "Action camera", 10, {
+    groups.camera.args.actionCam = option("select", "actionCam", "Action camera", 10, {
         values = m.ACTION_CAM, sorting = m.ACTION_CAM_ORDER,
         desc = "The game's experimental action camera. Full adds head movement and focus on your target. Turns off "
-            .. "Keep Character Centered while on." }, apply)
+            .. "Keep Character Centered while on." })
     return { name = m.info.name, type = "group", args = {
         general = { type = "group", name = "Settings", order = 1, args = {
             help = { type = "description", order = 0, fontSize = "medium", name = "Each setting is set again every "
                 .. "time you log in, and put back as it was when you switch it off, unless you changed it yourself "
                 .. "meanwhile. Sound in Background and Error Speech are in the game's Options > Audio." },
             camera = groups.camera, world = groups.world, combat = groups.combat, interface = groups.interface,
-        } },
-        backup = { type = "group", name = "Backup", order = 2, args = {
-            backup = ns.Section("Edit Mode backup", 1, {
-                help = { type = "description", order = 0, name = function() return "Saves your Edit Mode layouts and the "
-                    .. "console settings above on this character, to restore if the game loses them (after a crash, or "
-                    .. "switching between gamepad and keyboard). " .. m:BackupText() end },
-                backupAtLogin = ns.Option(profile, "toggle", "backupAtLogin", "Back up at every login", 1,
-                    { desc = "Only while you have layouts of your own, so losing them never replaces a good backup." }),
-                now = { type = "execute", name = "Back up now", order = 2, func = function() m:Backup() end },
-                restore = { type = "execute", name = "Restore", order = 3, confirm = true,
-                    confirmText = "Restore your Edit Mode layouts and console settings from the backup? Your interface "
-                        .. "reloads to load them.",
-                    disabled = function() return not m.db.char.backup end,
-                    func = function() m:Restore() end },
-            }),
         } },
     } }
 end)
@@ -355,6 +279,33 @@ function G:OnInitialize()
     self.db = HST.db:RegisterNamespace(self:GetName(), self.defaults)
     ns.OnProfile(self, "Apply")
 end
+
+-- Hide Ghost Effect and Quest Item Sparkle, folded in as single-CVar switches. With Game Settings off, the settings
+-- switched on in it are switched off, so only the old tweak's comes on.
+local function Fold(oldKey, key, cvar, enabledByDefault)
+    ns.Retire(oldKey, {
+        into = "GameSettings", enabledByDefault = enabledByDefault,
+        adopt = function(_, write, wasOn, _, hostWasOn)
+            if not wasOn then return end
+            if not hostWasOn then
+                for _, setting in ipairs(G.SETTINGS) do write[setting.key] = nil end
+                write.actionCam = nil
+            end
+            write[key] = true
+            -- What the console setting was before the old tweak set it (saved account-wide), to give back once this is
+            -- switched off: read now, it's already the tweak's own value.
+            local namespaces = HST.db.sv.namespaces
+            local old, new = namespaces[oldKey], namespaces.GameSettings
+            local before = old and old.global and old.global.before
+            if before == nil then return end
+            new.global = new.global or {}
+            new.global.cvars = new.global.cvars or {}
+            if new.global.cvars[cvar] == nil then new.global.cvars[cvar] = before end
+        end,
+    })
+end
+Fold("HideGhostEffect", "hideGhost", "ffxDeath", false)
+Fold("QuestSparkle", "questSparkle", "outlineModeShowLootEffectWhenDisabled", true)
 
 ---------------------------------------------------------------------------
 -- Settings preview: the settings it keeps, switched on.

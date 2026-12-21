@@ -41,8 +41,6 @@ local MAX_WAIT = 2 * 60 * 60
 local EVENTS = { "SHARD_TRANSFER_IMMINENT", "SHARD_TRANSFER", "SHARD_TRANSFER_CANCELLED", "PLAYER_ENTERING_WORLD" }
 local WINDOW_EVENTS = { "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE" }
 
-local function Print(text) HST:Print(text) end
-
 -- The game's wait, in seconds, or nil when none is waiting.
 local function GameWait()
     local seconds = GetEvictionTimeRemaining and GetEvictionTimeRemaining()
@@ -51,10 +49,7 @@ local function GameWait()
 end
 
 -- "6:42" for seconds left.
-local function Clock(seconds)
-    seconds = max(0, ceil(seconds))
-    return string.format("%d:%02d", floor(seconds / 60), seconds % 60)
-end
+local function Clock(seconds) return ns.Clock(max(0, ceil(seconds))) end
 
 local function Minutes(seconds)
     local minutes = ceil(seconds / 60)
@@ -86,11 +81,11 @@ end
 function R:UnsafeReason()
     if InCombatLockdown() or UnitAffectingCombat("player") then return "you're in combat" end
     if UnitIsDeadOrGhost("player") then return "you're dead" end
-    if UnitOnTaxi and UnitOnTaxi("player") then return "you're on a flight" end
-    if IsFalling and IsFalling() then return "you're falling" end
+    if UnitOnTaxi("player") then return "you're on a flight" end
+    if IsFalling() then return "you're falling" end
     if IsInInstance() then return "you're in an instance" end
-    if InCinematic and InCinematic() then return "a cutscene is playing" end
-    if (UnitCastingInfo and Busy("player", UnitCastingInfo)) or (UnitChannelInfo and Busy("player", UnitChannelInfo)) then
+    if InCinematic() then return "a cutscene is playing" end
+    if Busy("player", UnitCastingInfo) or Busy("player", UnitChannelInfo) then
         return "you're casting"
     end
     if next(windows) then return "a window is open" end
@@ -127,18 +122,7 @@ end
 -- The bar
 ---------------------------------------------------------------------------
 local function CreateBar(parent)
-    local bar = CreateFrame("StatusBar", nil, parent)
-    bar.bg = bar:CreateTexture(nil, "BACKGROUND")
-    bar.bg:SetAllPoints()
-    bar.bg:SetTexture(ns.WHITE)
-    bar.edges = ns.CreateEdges(bar, "OVERLAY")
-    bar.label = bar:CreateFontString(nil, "OVERLAY")
-    bar.label:SetPoint("LEFT", 6, 0)
-    bar.label:SetJustifyH("LEFT")
-    bar.time = bar:CreateFontString(nil, "OVERLAY")
-    bar.time:SetPoint("RIGHT", -6, 0)
-    bar.time:SetJustifyH("RIGHT")
-    for _, text in ipairs({ bar.label, bar.time }) do text:SetShadowColor(0, 0, 0, 1) end
+    local bar = ns.TimerBar(parent, 6)
     bar:SetMinMaxValues(0, 1)
     -- The last warning's pulse, run by the game rather than by a script every frame.
     local pulse = bar:CreateAnimationGroup()
@@ -152,20 +136,8 @@ local function CreateBar(parent)
     return bar
 end
 
-local function Style(bar, p, font, flags)
-    bar:SetSize(p.width, p.height)
-    bar:SetStatusBarTexture(ns.Media("statusbar", p.texture))
-    bar.bg:SetVertexColor(unpack(p.backgroundColor))
-    bar.edges:Layout(bar, p.border, true)
-    bar.edges:SetColor(unpack(p.borderColor))
-    bar.edges:SetShown(p.border > 0)
-    local shadow = flags == "" and 1 or 0
-    for _, text in ipairs({ bar.label, bar.time }) do
-        ns.SetFont(text, font, p.fontSize, flags)
-        text:SetShadowOffset(shadow, -shadow)
-        text:SetTextColor(unpack(p.textColor))
-    end
-    bar.label:SetShown(p.showLabel)
+local function Style(bar, p)
+    ns.StyleTimerBar(bar, p)
     bar.shownLabel, bar.shownTime, bar.shownColor = nil, nil, nil
 end
 
@@ -211,7 +183,7 @@ function R:Layout()
     f:SetSize(p.width, p.height)
     f:ClearAllPoints()
     f:SetPoint("CENTER", UIParent, "CENTER", p.x, p.y)
-    Style(f.bar, p, ns.Media("font", p.font), ns.OutlineFlags(p.outline))
+    Style(f.bar, p)
 end
 
 -- The bar is made when a refresh starts or Edit Mode shows it.
@@ -266,7 +238,7 @@ end
 ---------------------------------------------------------------------------
 local function Alert(sound, flash)
     if flash and FlashClientIcon then FlashClientIcon() end
-    local id = sound and SOUNDKIT and SOUNDKIT[sound]
+    local id = sound and SOUNDKIT[sound]
     if id then PlaySound(id, "Master") end
 end
 
@@ -287,7 +259,7 @@ function R:Start(seconds, sample, quiet)
     -- The last warning comes only on the way down through it.
     self.warned = seconds <= p.warnAt
     if not quiet then
-        if p.chat then Print(StartText(seconds, sample, p.autoRefresh ~= "off")) end
+        if p.chat then HST:Print(StartText(seconds, sample, p.autoRefresh ~= "off")) end
         Alert(p.startSound and "READY_CHECK", p.flash)
     end
     if self.ticker then self.ticker:Cancel() end
@@ -334,20 +306,20 @@ end
 
 -- Refresh now (auto: by itself). The game answers with SHARD_TRANSFER.
 function R:RefreshNow(auto)
-    if not self:IsEnabled() then return Print("Turn on " .. self.info.name .. " to use this.") end
-    if not self.deadline then return Print("No world refresh is waiting.") end
+    if not self:IsEnabled() then return HST:Print("Turn on " .. self.info.name .. " to use this.") end
+    if not self.deadline then return HST:Print("No world refresh is waiting.") end
     if self.sample then
-        Print("(Sample) The world would refresh now.")
+        HST:Print("(Sample) The world would refresh now.")
         return self:Finish()
     end
     -- The game turns the refresh down in combat; asking anyway would leave the bar waiting on an answer that never comes.
     -- Refreshing by itself, the tick has just checked.
     if not auto and (InCombatLockdown() or UnitAffectingCombat("player")) then
-        return Print("Can't refresh during combat. Try again after the fight.")
+        return HST:Print("Can't refresh during combat. Try again after the fight.")
     end
     self.graceLeft, self.requested = nil, true
     self:ListenToWindows(false)
-    if auto and self.db.profile.chat then Print(AUTO_CHAT) end
+    if auto and self.db.profile.chat then HST:Print(AUTO_CHAT) end
     Confirm()
     self:Draw()
 end
@@ -360,7 +332,7 @@ function R:NotNow()
     if self:AutoWanted() then
         self.declined, self.graceLeft = true, nil
         self:ListenToWindows(false)
-        if p.chat then Print("Not refreshing by itself this time. Click the bar to refresh when you're ready.") end
+        if p.chat then HST:Print("Not refreshing by itself this time. Click the bar to refresh when you're ready.") end
     end
     self.hiddenUntil = left > p.warnAt and p.warnAt or 0
     if left <= self.hiddenUntil then self.hiddenUntil = nil end
@@ -371,8 +343,8 @@ end
 
 -- Starts a sample: a refresh a little before the last warning that refreshes nothing.
 function R:PlaySample()
-    if not self:IsEnabled() then return Print("Turn on " .. self.info.name .. " to see it.") end
-    if self.deadline and not self.sample then return Print("A real world refresh is waiting.") end
+    if not self:IsEnabled() then return HST:Print("Turn on " .. self.info.name .. " to see it.") end
+    if self.deadline and not self.sample then return HST:Print("A real world refresh is waiting.") end
     self:Start(self.db.profile.warnAt + 8, true)
 end
 
@@ -512,7 +484,7 @@ function R.info.preview(frame)
         v.warning = W.Text(frame, "GameFontNormalLarge", nil, "CENTER")
     end
     local bar, warnAt, auto = v.bar, p.warnAt, p.autoRefresh ~= "off"
-    Style(bar, p, ns.Media("font", p.font), ns.OutlineFlags(p.outline))
+    Style(bar, p)
     bar:SetSize(min(p.width, 240), p.height)
     -- Game seconds at the start, and the loop's times: the last warning, the countdown's end (refreshing by itself, a
     -- while into the warning) and the loop's end.
@@ -560,17 +532,24 @@ end
 -- Settings
 ---------------------------------------------------------------------------
 function R:BuildOptions()
-    local function profile() return R.db.profile end
     local function apply() R:Apply() end
-    local function option(kind, key, name, order, extra) return ns.Option(profile, kind, key, name, order, extra, apply) end
+    local profile, option = ns.OptionsFor(R, apply)
+    local look = ns.BarLookOptions(option, profile, apply)
+    look.height.min = 8
+    look.reset = ns.ResetPositionOption(7, function()
+        local p = R.db.profile
+        p.x, p.y = defaults.x, defaults.y
+        apply()
+    end, "Moves the bar back under the middle of the screen.")
     local outlines = ns.OutlineChoices("Drop shadow")
     local function noAuto() return R.db.profile.autoRefresh == "off" end
     local function noWarning() return R.db.profile.warnAt == 0 end
     return { name = R.info.name, type = "group", args = {
         general = { type = "group", name = "General", order = 1, args = {
             main = ns.Section("World refresh", 1, {
-                hideBlizzard = option("toggle", "hideBlizzard", "Replace the game's notice", 1),
-                autoRefresh = option("select", "autoRefresh", "Refresh by itself", 2, {
+                hideBlizzard = option("toggle", "hideBlizzard", "Replace the game's alert", 1, {
+                    desc = "Hides the game's own world refresh notice and shows this bar instead." }),
+                autoRefresh = option("select", "autoRefresh", "Auto-Refresh", 2, {
                     desc = "Refreshes for you out of combat, when you're not flying, casting or in an instance. "
                         .. "Right-click the bar to skip one.",
                     values = { off = "Never", safe = "Anywhere safe", rested = "In an inn or city" },
@@ -582,46 +561,33 @@ function R:BuildOptions()
                     func = function() R:PlaySample() end },
             }),
             alerts = ns.Section("Alerts", 2, {
-                chat = option("toggle", "chat", "Say it in chat", 1),
-                startSound = option("toggle", "startSound", "Play a sound", 2, {
+                chat = option("toggle", "chat", "Chat Message", 1, {
+                    desc = "Prints world refresh notices in chat." }),
+                startSound = option("toggle", "startSound", "Sound On Start", 2, {
                     desc = "Plays the ready check sound when a refresh starts waiting, even with sound effects off." }),
-                flash = option("toggle", "flash", "Flash the taskbar", 3, {
+                flash = option("toggle", "flash", "Taskbar Flash", 3, {
                     desc = "Flashes the game's taskbar icon when a refresh starts waiting and at the last warning." }),
             }),
             warning = ns.Section("Last warning", 3, {
-                warnAt = option("range", "warnAt", "Warn at (seconds left)", 1, { min = 0, max = 300, step = 5,
-                    desc = "0 turns the last warning off." }),
-                warnMessage = option("toggle", "warnMessage", "Message on screen", 2, { disabled = noWarning,
+                warnAt = option("range", "warnAt", "Warn At (sec)", 1, { min = 0, max = 300, step = 5,
+                    desc = "Seconds remaining before the last warning fires. 0 turns the last warning off." }),
+                warnMessage = option("toggle", "warnMessage", "Screen Warning", 2, { disabled = noWarning,
                     desc = "Shows the time left in the middle of the screen, like a raid warning." }),
-                warnSound = option("toggle", "warnSound", "Play a sound", 3, { disabled = noWarning,
+                warnSound = option("toggle", "warnSound", "Sound On Warning", 3, { disabled = noWarning,
                     desc = "The raid warning sound." }),
                 warnPulse = option("toggle", "warnPulse", "Pulse", 4, { disabled = noWarning }),
             }),
         } },
         look = { type = "group", name = "Look", order = 2, args = {
-            bar = ns.Section("Bar", 1, {
-                width = option("range", "width", "Width", 1, { min = 80, max = 600, step = 1 }),
-                height = option("range", "height", "Height", 2, { min = 8, max = 60, step = 1 }),
-                texture = ns.MediaOption(profile, "statusbar", "texture", "Texture", 3, nil, apply),
-                border = option("range", "border", "Border", 4, { min = 0, max = 4, step = 1 }),
-                borderColor = option("color", "borderColor", "Border color", 5,
-                    { disabled = function() return R.db.profile.border == 0 end }),
-                backgroundColor = option("color", "backgroundColor", "Background", 6),
-                reset = { type = "execute", name = "Reset position", order = 7,
-                    desc = "Moves the bar back under the middle of the screen.",
-                    func = function()
-                        local p = R.db.profile
-                        p.x, p.y = defaults.x, defaults.y
-                        apply()
-                    end },
-            }),
+            bar = ns.Section("Bar", 1, look),
             colors = ns.Section("Colors", 2, {
                 barColor = option("color", "barColor", "Counting down", 1),
                 warnColor = option("color", "warnColor", "Last warning", 2),
                 autoColor = option("color", "autoColor", "Refreshing", 3),
             }),
             text = ns.Section("Text", 3, {
-                showLabel = option("toggle", "showLabel", "Show \"World refresh\"", 1),
+                showLabel = option("toggle", "showLabel", "Show Label", 1, {
+                    desc = "Shows the \"World refresh\" label on the countdown bar." }),
                 font = ns.MediaOption(profile, "font", "font", "Font", 2, nil, apply),
                 fontSize = option("range", "fontSize", "Size", 3, { min = 6, max = 32, step = 1 }),
                 outline = option("select", "outline", "Outline", 4, ns.With({

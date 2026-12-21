@@ -1,13 +1,14 @@
--- Fast Loot and Loot Window: take all the loot at once, and a compact loot window in this addon's
--- style that lists what you picked up while auto looting.
+-- Loot: Fast Loot (take all loot at once), a compact loot window in this addon's style that lists what you picked up
+-- while auto looting, and movable group loot rolls.
 -- SPDX-License-Identifier: MPL-2.0
 local ADDON, ns = ...
 local HST = ns.HST
 local MONEY_SLOT = Enum and Enum.LootSlotType and Enum.LootSlotType.Money or 2
 local Configure, Money = ns.Configure, ns.Money
-local GetCount = C_Item and C_Item.GetItemCount or GetItemCount
+local Widgets = ns.Widgets
+local GetCount = C_Item.GetItemCount
 
--- When the auto loot toggle key was last released, watched while a loot module is on.
+-- When the auto loot toggle key was last released, watched while a loot handler is on.
 local lastToggleRelease = -math.huge
 local modifiers, watchers = CreateFrame("Frame"), {}
 modifiers:SetScript("OnEvent", function(_, _, key, down)
@@ -15,8 +16,8 @@ modifiers:SetScript("OnEvent", function(_, _, key, down)
     local toggle = GetModifiedClick and GetModifiedClick("AUTOLOOTTOGGLE") or "SHIFT"
     if toggle ~= "NONE" and key:find(toggle, 1, true) then lastToggleRelease = GetTime() end
 end)
-local function WatchModifiers(module, on)
-    watchers[module] = on or nil
+local function WatchModifiers(owner, on)
+    watchers[owner] = on or nil
     if next(watchers) then modifiers:RegisterEvent("MODIFIER_STATE_CHANGED") else modifiers:UnregisterAllEvents() end
 end
 
@@ -32,13 +33,8 @@ end
 -- True while you're the master looter. Your raid slot is compared by number: comparing units can be hidden from addons
 -- in raids.
 local function MasterLooter()
-    local method, partyID, raidID
-    if C_PartyInfo and C_PartyInfo.GetLootMethod then
-        method, partyID, raidID = C_PartyInfo.GetLootMethod()
-    elseif GetLootMethod then
-        method, partyID, raidID = GetLootMethod()
-    end
-    local master = Enum and Enum.LootMethod and Enum.LootMethod.Masterlooter
+    local method, partyID, raidID = C_PartyInfo.GetLootMethod()
+    local master = Enum.LootMethod.Masterlooter
     if not method or (method ~= "master" and method ~= master) then return false end
     if partyID == 0 then return true end
     if raidID == nil or not UnitInRaid then return false end
@@ -46,91 +42,7 @@ local function MasterLooter()
     return not ns.IsSecret(slot) and slot ~= nil and slot == raidID
 end
 
----------------------------------------------------------------------------
--- Fast Loot
----------------------------------------------------------------------------
-local F = HST:NewFeature("FastLoot", {
-    name = "Fast Loot", category = "loot", order = 3, enabledByDefault = false,
-    summary = "Takes all the loot at once when you auto loot.", examples = { "autoLoot", { "speed", "Looting speed" }, { "soloBind", "Take BoP items when solo" } },
-    description = "Takes all the loot at once whenever the game auto loots. "
-        .. "Hold the auto loot key (Shift by default) to look first.",
-})
-ns.FastLoot = F
-Configure(F, { soloBind = false, rollBind = false, speed = "MODERATE" }, function(m)
-    return ns.OnePage(m.info.name, "settings", "Settings", {
-        autoLoot = { type = "toggle", name = "Auto Loot", order = 1,
-            desc = "The game's own setting. Fast Loot works while it's on, or while you hold the auto loot key.",
-            get = function() return GetCVarBool("autoLootDefault") end,
-            set = function(_, value) SetCVar("autoLootDefault", value and "1" or "0") end },
-        speed = ns.Option(function() return m.db.profile end, "select", "speed", "Speed", 2, {
-            values = { MODERATE = "Moderate", MAXIMUM = "Maximum" }, sorting = { "MODERATE", "MAXIMUM" },
-            desc = "Moderate waits a frame so addons that track gathering see the loot first. Maximum is instant, but "
-                .. "those addons can miss it." }),
-        soloBind = ns.Option(function() return m.db.profile end, "toggle", "soloBind", "Take bind-on-pickup loot solo", 3,
-            { desc = "Skips the bind confirmation while you're not in a group." }),
-        rollBind = ns.Option(function() return m.db.profile end, "toggle", "rollBind", "Skip the bind confirmation on rolls", 4),
-    })
-end)
-
--- The auto loot key's name, or nil when none is set.
-local KEY_NAMES = { SHIFT = "Shift", CTRL = "Ctrl", ALT = "Alt" }
-local function AutoLootKey()
-    return KEY_NAMES[GetModifiedClick and GetModifiedClick("AUTOLOOTTOGGLE") or "SHIFT"]
-end
-
--- Settings preview: a corpse's loot all taken at once, listed as the Loot Window would list it, and under it a line
--- when Auto Loot is off.
-local FAST_MONEY = { amount = 152 }
-function F.info.preview(frame)
-    local L, W = ns.LootWindow, ns.Widgets
-    local f, caption = frame.hstWindow, frame.hstCaption
-    if not f then
-        f = L:BuildWindow(frame)
-        frame.hstWindow = f
-        caption = W.Caption(frame, "")
-        frame.hstCaption = caption
-    end
-    local look = L:Look({ hotkey = "" })
-    local list = L:SampleNotices(look)
-    local money = look.money and FAST_MONEY or nil
-    local empty = #list == 0 and not money
-    local text = empty and "Nothing at the Loot Window's lowest quality" or nil
-    if not GetCVarBool("autoLootDefault") then
-        local key = AutoLootKey()
-        local off = key and "Auto Loot is off: hold " .. key .. " as you loot" or "Auto Loot is off, with no auto loot key"
-        text = text and text .. "\n" .. off or off
-    end
-    caption:SetText(text or "")
-    caption:SetShown(text ~= nil)
-    f:SetShown(not empty)
-    if empty then
-        frame:SetScript("OnUpdate", nil)
-        return W.Column(frame, { caption })
-    end
-    L:Layout(f, list, false, look, money)
-    -- Most of its size, smaller to fit above the caption.
-    local room = W.PREVIEW_HEIGHT - (text and caption:GetStringHeight() + 6 or 0) - 8
-    f:SetScale(math.min(0.8, room / f:GetHeight(), (W.PREVIEW_WIDTH - 8) / f:GetWidth()))
-    L:FitLines(f)
-    L:SnapEdges(f, look)
-    W.Column(frame, text and { f, 6, caption } or { f })
-    -- The list opens and every item lands in it at once, a beat apart (newest at the edge it grows toward), the money
-    -- last.
-    local count, up = #list, look.growUp
-    W.Loop(frame, 4, function(t)
-        f:SetAlpha(W.Window(t, 0.1, 3.8, 0.2))
-        for i = 1, count do
-            local at = 0.3 + (up and count + 1 - i or i) * 0.1
-            f.rows[i]:SetAlpha(W.Ease(t, at, at + 0.15))
-        end
-        local at = 0.3 + (count + 1) * 0.1
-        f.footer:SetAlpha(W.Ease(t, at, at + 0.15))
-    end)
-end
-
--- Errors that mean loot can't be taken now, by the game's message ID: bags (or a bag) full, a unique item you
--- already carry, an item still being rolled for, loot that can't be taken yet or is gone. Other errors (a spell
--- out of range, say) have nothing to do with looting. Returns the error's ID, or false.
+-- Errors that mean loot can't be taken now, by the game's message ID.
 local LOOT_ERRORS = { ERR_INV_FULL = true, ERR_BAG_FULL = true, ERR_ITEM_MAX_COUNT = true, ERR_LOOT_ROLL_PENDING = true,
     ERR_LOOT_CANT_LOOT_THAT_NOW = true, ERR_LOOT_GONE = true, ERR_ITEM_LOCKED = true }
 local function IsLootError(errorType, message)
@@ -143,23 +55,34 @@ local function IsLootError(errorType, message)
     return false
 end
 
--- A Fast Loot session runs from auto loot opening until it closes: the slots tried (session[slot]), and whether an
--- error stopped it.
--- Closing the loot or turning the module off ends it, and nothing started for it (a retry waiting on its timer)
--- acts after that; looting that opens later starts afresh.
+---------------------------------------------------------------------------
+-- Loot (Loot Window + Fast Loot + Movable Loot Rolls)
+---------------------------------------------------------------------------
+local L = HST:NewFeature("LootWindow", {
+    name = "Loot", category = "loot", order = 1, command = "loot", enabledByDefault = false,
+    summary = "Fast auto-looting, a compact loot window, auto-loot list and movable rolls.",
+    examples = { "fastLoot", "window", "notify", "underMouse", "rolls" },
+    essentials = { "fastLoot", "fastSpeed", "soloBind", "rollBind", "window", "underMouse", "notify", "rolls" },
+    description = "Takes all loot at once when auto looting, replaces the loot window with a compact list (with a "
+        .. "Take All key and auto-loot feed), and lets you move and scale group loot rolls in Edit Mode.",
+})
+ns.LootWindow = L
+
+-- Fast Loot sub-handler: runs only while Loot is enabled and p.fastLoot is on.
+local F = {}
+L.Fast = F
+
+function F:IsActive() return L:IsEnabled() and L.db.profile.fastLoot end
+
 function F:EndSession()
     if self.retry then self.retry:Cancel() end
     self.session, self.retry = nil, nil
-    self.events:UnregisterEvent("UI_ERROR_MESSAGE")
+    if self.events then self.events:UnregisterEvent("UI_ERROR_MESSAGE") end
 end
 
--- Loots every slot once; a slot whose contents change (area loot, a roll ending) is tried again. Items being rolled on
--- are left, and so, for the master looter, are items to hand out: the game's master loot menu only works from its own
--- loot window.
 function F:TakeAll(session)
-    if not session or session ~= self.session or session.stopped or not self:IsEnabled() then return end
-    local loot = ns.LootWindow
-    if loot and loot:IsEnabled() and not loot.blizzard then loot:PrepareAutoLoot() end
+    if not session or session ~= self.session or session.stopped or not self:IsActive() then return end
+    if L:WindowOn() and not L.blizzard then L:PrepareAutoLoot() end
     local threshold = MasterLooter() and GetLootThreshold and GetLootThreshold()
     for slot = 1, GetNumLootItems() do
         if not session[slot] and LootSlotHasItem(slot) then
@@ -172,78 +95,74 @@ function F:TakeAll(session)
     end
 end
 
--- UI_ERROR_MESSAGE is added while a session lasts: in a fight errors arrive with every ability that isn't ready, and
--- they only matter while there is loot being taken.
-ns.Listen(F, { "LOOT_READY", "LOOT_OPENED", "LOOT_SLOT_CHANGED", "LOOT_CLOSED", "LOOT_BIND_CONFIRM", "CONFIRM_LOOT_ROLL",
-    "CONFIRM_DISENCHANT_ROLL" }, function(self, event, arg, message)
+local FAST_EVENTS = { "LOOT_READY", "LOOT_OPENED", "LOOT_SLOT_CHANGED", "LOOT_CLOSED", "LOOT_BIND_CONFIRM",
+    "CONFIRM_LOOT_ROLL", "CONFIRM_DISENCHANT_ROLL" }
+
+local function OnFastEvent(_, event, arg, message)
+    local p = L.db.profile
     if event == "LOOT_READY" or event == "LOOT_OPENED" then
         if IsAutoLoot(arg) then
-            local session = self.session
+            local session = F.session
             if not session then
                 session = {}
-                self.session = session
-                self.events:RegisterEvent("UI_ERROR_MESSAGE")
+                F.session = session
+                F.events:RegisterEvent("UI_ERROR_MESSAGE")
             end
-            -- Maximum takes it at once. Moderate waits for loot to open and then a frame, so every other addon's
-            -- LOOT_OPENED has read the slots before they empty.
-            if self.db.profile.speed ~= "MODERATE" then
-                self:TakeAll(session)
+            if p.fastSpeed ~= "MODERATE" then
+                F:TakeAll(session)
             elseif event == "LOOT_OPENED" then
-                self.takeSession = session
-                self.takeNext = self.takeNext or function()
-                    local waiting = self.takeSession
-                    self.takeSession = nil
-                    self:TakeAll(waiting)
+                F.takeSession = session
+                F.takeNext = F.takeNext or function()
+                    local waiting = F.takeSession
+                    F.takeSession = nil
+                    F:TakeAll(waiting)
                 end
-                C_Timer.After(0, self.takeNext)
+                C_Timer.After(0, F.takeNext)
             end
         end
     elseif event == "LOOT_SLOT_CHANGED" then
-        local session = self.session
+        local session = F.session
         if session and not session.stopped then
             session[arg] = nil
-            -- Changes come in bursts; try once they settle. Ending the session cancels the retry, so the session it
-            -- finds is this one.
-            if self.retry then self.retry:Cancel() end
-            self.retryTake = self.retryTake or function() self.retry = nil; self:TakeAll(self.session) end
-            self.retry = C_Timer.NewTimer(0.3, self.retryTake)
+            if F.retry then F.retry:Cancel() end
+            F.retryTake = F.retryTake or function() F.retry = nil; F:TakeAll(F.session) end
+            F.retry = C_Timer.NewTimer(0.3, F.retryTake)
         end
     elseif event == "LOOT_BIND_CONFIRM" then
-        -- Only for what Fast Loot is taking: binding an item you loot by hand (after an error stopped it, say) stays
-        -- your choice.
-        local session = self.session
-        if session and session[arg] and not session.stopped and self.db.profile.soloBind and not IsInGroup() then
+        local session = F.session
+        if session and session[arg] and not session.stopped and p.soloBind and not IsInGroup() then
             ConfirmLootSlot(arg)
-            -- The game shows its confirmation for this event too (for this slot); close it once it has.
             C_Timer.After(0, function() StaticPopup_Hide("LOOT_BIND", arg) end)
         end
     elseif event == "CONFIRM_LOOT_ROLL" or event == "CONFIRM_DISENCHANT_ROLL" then
-        -- You clicked Need, Greed or Disenchant on a bind-on-pickup item: confirm that roll (message is its type), and
-        -- close the game's confirmation for it once it shows.
-        if self.db.profile.rollBind then
+        if p.rollBind then
             ConfirmLootRoll(arg, message)
             C_Timer.After(0, function() StaticPopup_Hide("CONFIRM_LOOT_ROLL", arg) end)
         end
     elseif event == "UI_ERROR_MESSAGE" then
-        -- Bags full or an item that can't be taken: stop trying, so what's left stays in the loot window.
-        if self.session and IsLootError(arg, message) then self.session.stopped = true end
+        if F.session and IsLootError(arg, message) then F.session.stopped = true end
     elseif event == "LOOT_CLOSED" then
-        self:EndSession()
+        F:EndSession()
     end
-end)
-function F:OnListen() WatchModifiers(self, true) end
-function F:OnUnlisten() self:EndSession(); WatchModifiers(self, false) end
+end
 
----------------------------------------------------------------------------
--- Loot Window
----------------------------------------------------------------------------
-local L = HST:NewFeature("LootWindow", {
-    name = "Loot Window", category = "loot", order = 1, command = "loot", enabledByDefault = false,
-    summary = "A compact loot window, and a list of what you auto loot.", examples = { "underMouse", "notify", "vendorPrice", { "backgroundStyle", "Background style" }, "iconSize" },
-    description = "Replaces the loot window with a compact one with a Take All button and hotkey. While you auto loot, "
-        .. "it lists what you picked up instead. Move it in Edit Mode.",
-})
-ns.LootWindow = L
+function F:SetActive(on)
+    on = on and true or false
+    if on == (self.active == true) then return end
+    self.active = on
+    if on then
+        if not self.events then
+            self.events = CreateFrame("Frame")
+            self.events:SetScript("OnEvent", OnFastEvent)
+        end
+        for _, ev in ipairs(FAST_EVENTS) do pcall(self.events.RegisterEvent, self.events, ev) end
+        WatchModifiers(self, true)
+    else
+        self:EndSession()
+        if self.events then self.events:UnregisterAllEvents() end
+        WatchModifiers(self, false)
+    end
+end
 
 local QUALITIES = { [0] = "Poor", "Common", "Uncommon", "Rare", "Epic" }
 -- How the window looks; Reset appearance restores these.
@@ -261,17 +180,22 @@ local LOOK = {
     footerAlign = "LEFT", footerSize = 14, footerColor = { 1, 1, 1, 1 }, footerRule = false,
 }
 local defaults = {
+    fastLoot = true, fastSpeed = "MODERATE", soloBind = false, rollBind = false,
+    window = true, rolls = false, rollX = false, rollY = false, rollScale = 1,
     underMouse = false, x = false, y = false, bottom = false, scale = 1, ownedCount = false, hotkey = "E",
     notify = true, hoverStay = true, combatClickThrough = true, fade = 5, maxRows = 8, minQuality = 0, combineJunk = true, money = true, growUp = true,
     vendorPrice = "JUNK",
 }
 for key, value in pairs(LOOK) do defaults[key] = value end
 Configure(L, defaults, function(m)
-    local function profile() return m.db.profile end
     local function refresh() m:Refresh() end
-    local function option(kind, key, name, order, extra) return ns.Option(profile, kind, key, name, order, extra, refresh) end
+    local profile, option = ns.OptionsFor(m, refresh)
     local function off(key) return function() return not m.db.profile[key] end end
-    local quiet = off("notify")
+    local noFast = off("fastLoot")
+    local noWindow = off("window")
+    local function quiet() local p = m.db.profile; return not (p.window and p.notify) end
+    local noRolls = off("rolls")
+    local function rolls() m.Rolls:Update() end
     -- Background settings are off while neither the loot to take nor the auto loot list has one.
     local function noBackground() local p = m.db.profile; return not p.takeBackground and p.noticeAlpha <= 0 end
     -- Settings for one background style, hidden while the other is chosen (and off without a background).
@@ -280,96 +204,131 @@ Configure(L, defaults, function(m)
     end
     local qualityNames = {}
     for q, name in pairs(QUALITIES) do
-        local color = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
+        local color = ns.QualityColor(q)
         qualityNames[q] = color and color.hex and (color.hex .. name .. "|r") or name
     end
     return { name = m.info.name, type = "group", args = {
         general = { type = "group", name = "General", order = 1, args = {
-            window = ns.Section("Loot window", 1, {
-                underMouse = option("toggle", "underMouse", "Open at the mouse", 1,
-                    { desc = "When off, it opens where you placed it in Edit Mode." }),
-                ownedCount = option("toggle", "ownedCount", "Show how many you have", 2),
-                scale = option("range", "scale", "Scale", 3, { min = 0.6, max = 1.6, step = 0.05, isPercent = true }),
-                hotkey = { type = "input", name = "Take All key", order = 4,
+            fast = ns.Section("Fast Loot", 0, {
+                fastLoot = { type = "toggle", name = "Fast Loot", order = 1,
+                    desc = "Takes all the loot at once whenever the game auto loots. Hold the auto loot key (Shift by default) to look first.",
+                    get = function() return m.db.profile.fastLoot end,
+                    set = function(_, on) m.db.profile.fastLoot = on; m.Fast:SetActive(m:IsEnabled() and on) end },
+                autoLoot = { type = "toggle", name = "Game Auto Loot", order = 2, disabled = noFast,
+                    desc = "The game's own setting. Fast Loot works while it's on, or while you hold the auto loot key.",
+                    get = function() return GetCVarBool("autoLootDefault") end,
+                    set = function(_, value) SetCVar("autoLootDefault", value and "1" or "0") end },
+                fastSpeed = option("select", "fastSpeed", "Speed", 3, { disabled = noFast,
+                    values = { MODERATE = "Moderate", MAXIMUM = "Maximum" }, sorting = { "MODERATE", "MAXIMUM" },
+                    desc = "Moderate waits a frame so addons that track gathering see the loot first. Maximum is instant, "
+                        .. "but those addons can miss it." }),
+                soloBind = option("toggle", "soloBind", "Auto-Take Solo BoP", 4, { disabled = noFast,
+                    desc = "Skips the bind-on-pickup confirmation while you're not in a group." }),
+                rollBind = option("toggle", "rollBind", "Skip Roll BoP Prompt", 5, { disabled = noFast,
+                    desc = "Skips the bind-on-pickup confirmation dialog when rolling on loot." }),
+            }),
+            window = ns.Section("Loot Window", 1, {
+                window = { type = "toggle", name = "Replace Loot Window", order = 0.5,
+                    desc = "When off, the game's own loot window shows, and only the rolls below are moved.",
+                    get = function() return m.db.profile.window end,
+                    set = function(_, on) m.db.profile.window = on; m:SetWindow(m:IsEnabled() and on); m:Refresh() end },
+                underMouse = option("toggle", "underMouse", "Open at Cursor", 1, { disabled = noWindow,
+                    desc = "Open the loot window at the cursor. When off, it opens where you placed it in Edit Mode." }),
+                ownedCount = option("toggle", "ownedCount", "Show Bag Count", 2, { disabled = noWindow,
+                    desc = "Show how many of each looted item you already have in your bags." }),
+                scale = option("range", "scale", "Scale", 3, { min = 0.6, max = 1.6, step = 0.05, isPercent = true,
+                    disabled = noWindow }),
+                hotkey = { type = "input", name = "Take All Key", order = 4, disabled = noWindow,
                     desc = "Takes everything while the window is open, out of combat. Leave empty for no key.",
                     get = function() return m.db.profile.hotkey end,
                     set = function(_, text) m.db.profile.hotkey = text:upper():gsub("%s", ""); m:Refresh() end },
-                reset = { type = "execute", name = "Reset position", order = 5,
+                reset = { type = "execute", name = "Reset Position", order = 5, disabled = noWindow,
                     func = function() local p = m.db.profile; p.x, p.y, p.bottom = false, false, false; m:Refresh() end },
-                onScreen = { type = "execute", name = "Show on screen", order = 6,
+                onScreen = { type = "execute", name = "Show Sample", order = 6, disabled = noWindow,
                     desc = "Shows a sample where the loot window opens, until you leave these settings. Drag its top bar "
                         .. "to move it.",
                     func = function() m:ShowOnScreen() end },
             }),
-            notify = ns.Section("While auto looting", 2, {
-                play = { type = "execute", name = "Play auto loot sample", order = 0, disabled = quiet,
+            notify = ns.Section("Auto-Loot List", 2, {
+                play = { type = "execute", name = "Play Sample", order = 0, disabled = quiet,
                     desc = "Lists sample loot as if you just auto looted it.",
                     func = function() m:PlayNoticeSample() end },
-                notify = option("toggle", "notify", "List what you pick up", 1,
+                notify = option("toggle", "notify", "Show Auto-Loot List", 1,
                     { desc = "Briefly shows each item you auto loot, in the window's spot." }),
-                hoverStay = option("toggle", "hoverStay", "Stay while hovered", 2, { disabled = quiet,
-                    desc = "Shift-click an item to link it." }),
-                combatClickThrough = option("toggle", "combatClickThrough", "Click-through in combat", 2.5, {
+                hoverStay = option("toggle", "hoverStay", "Hold on Hover", 2, { disabled = quiet,
+                    desc = "Keep the auto-loot list visible while hovered. Shift-click an item to link it." }),
+                combatClickThrough = option("toggle", "combatClickThrough", "Combat Click-Through", 2.5, {
                     disabled = function() return quiet() or not m.db.profile.hoverStay end,
                     desc = "In combat, clicks pass through the list and it fades on time, even under the mouse." }),
                 growUp = { type = "select", name = "Direction", order = 3, disabled = quiet,
                     values = { DOWN = "Grow down", UP = "Grow up" }, sorting = { "DOWN", "UP" },
                     get = function() return m.db.profile.growUp and "UP" or "DOWN" end,
                     set = function(_, value) m.db.profile.growUp = value == "UP"; m:Refresh() end },
-                fade = option("range", "fade", "Show for (seconds)", 4, { min = 2, max = 10, step = 0.5, disabled = quiet,
+                fade = option("range", "fade", "Duration (sec)", 4, { min = 2, max = 10, step = 0.5, disabled = quiet,
                     desc = "How long the list stays after the last item arrives." }),
-                maxRows = option("range", "maxRows", "Most items at once", 5, { min = 3, max = 15, step = 1, disabled = quiet }),
-                minQuality = option("select", "minQuality", "Lowest quality listed", 6, { disabled = quiet,
+                maxRows = option("range", "maxRows", "Max Visible Items", 5, { min = 3, max = 15, step = 1, disabled = quiet }),
+                minQuality = option("select", "minQuality", "Min Quality", 6, { disabled = quiet,
                     values = qualityNames, sorting = { 0, 1, 2, 3, 4 } }),
-                combineJunk = option("toggle", "combineJunk", "Combine junk into one line", 7,
-                    { disabled = quiet }),
-                money = option("toggle", "money", "Show money", 8, { disabled = quiet,
+                combineJunk = option("toggle", "combineJunk", "Combine Junk Line", 7,
+                    { disabled = quiet, desc = "Combine all grey junk items into a single line." }),
+                money = option("toggle", "money", "Show Money", 8, { disabled = quiet,
                     desc = "Totals the money you loot, including group shares, at the bottom of the list." }),
-                vendorPrice = option("select", "vendorPrice", "Vendor price", 9, { disabled = quiet,
+                vendorPrice = option("select", "vendorPrice", "Vendor Price", 9, { disabled = quiet,
                     values = { OFF = "Off", JUNK = "Junk only", ALL = "All items" }, sorting = { "OFF", "JUNK", "ALL" },
                     desc = "Shows what each line sells for: the whole stack, or the total for combined junk." }),
+            }),
+            rolls = ns.Section("Loot Rolls", 3, {
+                rolls = ns.Option(profile, "toggle", "rolls", "Move Loot Rolls", 1, {
+                    desc = "Lets you move the group loot rolls (Need, Greed and Pass) in Edit Mode, where a sample "
+                        .. "shows." }, rolls),
+                rollScale = ns.Option(profile, "range", "rollScale", "Roll Scale", 2,
+                    { min = 0.5, max = 1.5, step = 0.05, isPercent = true, disabled = noRolls }, rolls),
+                rollReset = { type = "execute", name = "Reset Roll Position", order = 3, disabled = noRolls,
+                    desc = "Gives the rolls back their place above your action bars.",
+                    func = function() local p = m.db.profile; p.rollX, p.rollY = false, false; rolls() end },
             }),
         } },
         window = { type = "group", name = "Window", order = 2, args = {
             background = ns.Section("Background", 1, {
-                takeBackground = option("toggle", "takeBackground", "Loot background", 1,
+                takeBackground = option("toggle", "takeBackground", "Loot Background", 1,
                     { desc = "When you loot by hand, and for what auto looting leaves behind." }),
-                noticeAlpha = option("range", "noticeAlpha", "Auto loot list background", 2, { min = 0, max = 1, step = 0.05,
+                noticeAlpha = option("range", "noticeAlpha", "List Background", 2, { min = 0, max = 1, step = 0.05,
                     isPercent = true, disabled = quiet,
-                    desc = "At 0% the list has no background." }),
+                    desc = "Opacity of the auto-loot list background. At 0% the list has no background." }),
                 backgroundStyle = option("select", "backgroundStyle", "Style", 3, { disabled = noBackground,
                     values = { SOLID = "Solid color", PAGE = "Burnt page" }, sorting = { "SOLID", "PAGE" } }),
-                backgroundColor = option("color", "backgroundColor", "Solid color", 4,
+                backgroundColor = option("color", "backgroundColor", "Solid Color", 4,
                     { hidden = otherStyle("SOLID"), disabled = noBackground }),
-                pageColor = option("color", "pageColor", "Page color", 5, { hasAlpha = false, hidden = otherStyle("PAGE"),
+                pageColor = option("color", "pageColor", "Page Color", 5, { hasAlpha = false, hidden = otherStyle("PAGE"),
                     disabled = noBackground }),
-                pageAlpha = option("range", "pageAlpha", "Page opacity", 6, { min = 0.05, max = 1, step = 0.05, isPercent = true,
+                pageAlpha = option("range", "pageAlpha", "Page Opacity", 6, { min = 0.05, max = 1, step = 0.05, isPercent = true,
                     hidden = otherStyle("PAGE"), disabled = noBackground }),
-                scorchColor = option("color", "scorchColor", "Scorch color", 7, { hasAlpha = false, hidden = otherStyle("PAGE"),
+                scorchColor = option("color", "scorchColor", "Scorch Color", 7, { hasAlpha = false, hidden = otherStyle("PAGE"),
                     disabled = noBackground, desc = "The singed band just inside the charred edge." }),
-                qualityScorch = option("toggle", "qualityScorch", "Scorch in the best item's color", 8,
+                qualityScorch = option("toggle", "qualityScorch", "Quality Scorch Tint", 8,
                     { hidden = otherStyle("PAGE"), disabled = noBackground,
-                        desc = "Uses the best item's quality color, from Uncommon up." }),
-                scorchAlpha = option("range", "scorchAlpha", "Burnt edge strength", 9, { min = 0, max = 1, step = 0.05,
+                        desc = "Tint the scorch using the best item's quality color, from Uncommon up." }),
+                scorchAlpha = option("range", "scorchAlpha", "Scorch Strength", 9, { min = 0, max = 1, step = 0.05,
                     isPercent = true, hidden = otherStyle("PAGE"), disabled = noBackground,
-                    desc = "At 0% the paper just has a ragged edge." }),
+                    desc = "Burnt edge strength. At 0% the paper just has a ragged edge." }),
             }),
             border = ns.Section("Border", 2, {
-                border = option("toggle", "border", "Show border", 1),
-                borderColor = option("color", "borderColor", "Border color", 2, { disabled = off("border") }),
-                borderSize = option("range", "borderSize", "Border size", 3, { min = 1, max = 6, step = 1, disabled = off("border") }),
-                qualityBorder = option("toggle", "qualityBorder", "Border in the best item's color", 4, { disabled = off("border"),
-                    desc = "Uses the best item's quality color, from Uncommon up." }),
+                border = option("toggle", "border", "Show Border", 1),
+                borderColor = option("color", "borderColor", "Border Color", 2, { disabled = off("border") }),
+                borderSize = option("range", "borderSize", "Border Size", 3, { min = 1, max = 6, step = 1, disabled = off("border") }),
+                qualityBorder = option("toggle", "qualityBorder", "Quality Border Tint", 4, { disabled = off("border"),
+                    desc = "Tint the border using the best item's quality color, from Uncommon up." }),
                 glow = option("toggle", "glow", "Glow", 5, { desc = "A soft glow around a quality-colored border.",
                     disabled = function() local p = m.db.profile; return not (p.border and p.qualityBorder) end }),
             }),
-            top = ns.Section("Top bar", 3, {
-                headerRule = option("toggle", "headerRule", "Line under the top bar", 1),
-                closeButton = option("toggle", "closeButton", "Close button", 2),
+            top = ns.Section("Top Bar", 3, {
+                headerRule = option("toggle", "headerRule", "Header Divider", 1,
+                    { desc = "Show a divider line under the top bar." }),
+                closeButton = option("toggle", "closeButton", "Close Button", 2),
             }),
             reset = ns.Section("Reset", 4, {
-                resetLook = { type = "execute", name = "Reset appearance", order = 1, confirm = true,
-                    desc = "Resets this page and Items & text.",
+                resetLook = { type = "execute", name = "Reset Appearance", order = 1, confirm = true,
+                    desc = "Resets this page and Items & Text.",
                     confirmText = "Reset the loot window's appearance to its defaults?",
                     func = function()
                         local p = m.db.profile
@@ -378,35 +337,38 @@ Configure(L, defaults, function(m)
                     end },
             }),
         } },
-        items = { type = "group", name = "Items & text", order = 3, args = {
+        items = { type = "group", name = "Items & Text", order = 3, args = {
             items = ns.Section("Items", 1, {
-                iconSize = option("range", "iconSize", "Icon size", 1, { min = 16, max = 40, step = 1 }),
-                spacing = option("range", "spacing", "Space between items", 2, { min = 0, max = 12, step = 1 }),
+                iconSize = option("range", "iconSize", "Icon Size", 1, { min = 16, max = 40, step = 1 }),
+                spacing = option("range", "spacing", "Item Spacing", 2, { min = 0, max = 12, step = 1 }),
                 padding = option("range", "padding", "Padding", 3, { min = 0, max = 24, step = 1,
                     desc = "Space inside the window's edge. Use at least 12 with the burnt page, so its ragged edge "
                         .. "doesn't cover items." }),
-                iconBorder = option("toggle", "iconBorder", "Icon borders in the item's color", 4),
+                iconBorder = option("toggle", "iconBorder", "Quality Icon Borders", 4,
+                    { desc = "Color each icon border by the item's quality." }),
             }),
             text = ns.Section("Text", 2, {
                 font = ns.MediaOption(profile, "font", "font", "Font", 1, nil, refresh, "Game font"),
-                fontSize = option("range", "fontSize", "Text size", 2, { min = 8, max = 20, step = 1 }),
+                fontSize = option("range", "fontSize", "Text Size", 2, { min = 8, max = 20, step = 1 }),
                 outline = option("select", "outline", "Outline", 3, ns.With({
                     desc = ns.OutlineDesc() }, ns.OutlineChoices())),
-                qualityText = option("toggle", "qualityText", "Names in the item's color", 4),
-                textColor = option("color", "textColor", "Text color", 5,
+                qualityText = option("toggle", "qualityText", "Quality Item Names", 4,
+                    { desc = "Color each item name by its quality." }),
+                textColor = option("color", "textColor", "Text Color", 5,
                     { desc = "For amounts, and for names when they aren't in the item's color." }),
             }),
             money = ns.Section("Money", 3, {
                 footerAlign = option("select", "footerAlign", "Position", 1, {
                     values = { LEFT = "Left", CENTER = "Middle", RIGHT = "Right" }, sorting = { "LEFT", "CENTER", "RIGHT" },
                     desc = "Click the money to take it." }),
-                footerSize = option("range", "footerSize", "Text size", 2, { min = 8, max = 20, step = 1 }),
-                footerColor = option("color", "footerColor", "Text color", 3),
-                footerRule = option("toggle", "footerRule", "Line above it", 4),
+                footerSize = option("range", "footerSize", "Text Size", 2, { min = 8, max = 20, step = 1 }),
+                footerColor = option("color", "footerColor", "Text Color", 3),
+                footerRule = option("toggle", "footerRule", "Top Divider", 4,
+                    { desc = "Show a divider line above the money footer." }),
             }),
         } },
     } }
-end, "Refresh")
+end, "ProfileChanged")
 
 -- Sample loot for previews and the sample window: icon, name, quantity, quality, quest item, how many you "own", and
 -- what one sells for.
@@ -433,7 +395,7 @@ L.samples = {
 local HEADER = 32
 
 local function QualityColor(quality)
-    local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality or 1]
+    local c = ITEM_QUALITY_COLORS[quality or 1]
     if c then return c.r, c.g, c.b end
     return 1, 1, 1
 end
@@ -530,7 +492,7 @@ end
 -- least what you had when the loot opened plus what you took (item.expected); samples give their own number.
 function L.Owned(item)
     if item.owned then return item.owned end
-    local count = item.link and GetCount and GetCount(item.link) or 0
+    local count = item.link and GetCount(item.link) or 0
     return math.max(count, item.expected or 0)
 end
 
@@ -568,11 +530,16 @@ local function CreateRow(window)
         if item.slot then GameTooltip:SetLootItem(item.slot) else GameTooltip:SetHyperlink(item.link) end
         GameTooltip:Show()
     end
-    row:SetScript("OnEnter", row.Enter)
+    -- The window hears of the pointer coming and going over its rows too (the auto loot list stays while pointed at).
+    row:SetScript("OnEnter", function(r)
+        r.Enter(r)
+        if window.onPointer then window.onPointer() end
+    end)
     row:SetScript("OnLeave", function(r)
         r.hover:Hide()
         r.hovered = nil
         ns.Widgets.HideTooltip(r)
+        if window.onPointer then window.onPointer() end
     end)
     row:SetScript("OnClick", function(r)
         local item = r.item
@@ -594,9 +561,26 @@ local function NoticeMouse(p)
     return p.hoverStay and not (p.combatClickThrough and (inCombat or InCombatLockdown()))
 end
 
--- Fills a row; notices (manual false) show what arrived as "+N name". Returns the row's text.
-local function FillRow(row, item, manual, p, font, flags, noticeMouse)
+-- An auto loot list line with n of its item: "+n name", then what n of them sell for. Written for every count it rolls
+-- through as more of the item arrives, from what FillRow keeps on the row.
+local function NoticeText(n, row)
+    local text = row.noticeCode .. "+" .. n .. " |r" .. row.noticeName
+    local value = row.noticeValue
+    if value then
+        if n ~= row.noticeCount then value = math.floor(value * n / row.noticeCount + 0.5) end
+        text = text .. "  " .. row.noticeCode .. Money(value, row.noticeSize, row.noticeCode) .. "|r"
+    end
+    return text
+end
+
+local function OwnedText(n) return n .. " owned" end
+local function GainedMoney(copper, size) return "+" .. Money(copper, size) end
+
+-- Fills a row; notices (manual false) show what arrived as "+N name". Returns the row's text. instant: true when the
+-- window has just appeared, so no number rolls; false when it was already up (see W.Roll).
+local function FillRow(row, item, manual, p, font, flags, noticeMouse, instant)
     local C = ns.Widgets.INGAME
+    local previous = row.item
     row.item = item
     -- Sizes and insets change only with the settings; only this function sets them.
     if row.sizedIcon ~= p.iconSize or row.sizedSpacing ~= p.spacing or row.sizedPadding ~= p.padding then
@@ -627,20 +611,42 @@ local function FillRow(row, item, manual, p, font, flags, noticeMouse)
     ns.SetFont(row.label, font, p.fontSize, flags)
     local text = item.name or ""
     if not manual then
-        local code = ns.ColorCode(p.textColor)
-        text = code .. "+" .. quantity .. " |r" .. text
         -- What it sells for, after the name.
         local priced = p.vendorPrice == "ALL" or p.vendorPrice == "JUNK" and quality == 0
-        if priced and item.value and item.value > 0 then text = text .. "  " .. code .. Money(item.value, p.fontSize, code) .. "|r" end
+        row.noticeCode, row.noticeName, row.noticeSize, row.noticeCount = ns.ColorCode(p.textColor), text, p.fontSize, quantity
+        row.noticeValue = priced and item.value and item.value > 0 and item.value or nil
+        text = NoticeText(quantity, row)
     end
-    row.label:SetText(text)
+    if row.shownLabel ~= text then
+        row.shownLabel = text
+        if manual then
+            Widgets.RollReset(row.label)
+            row.label:SetText(text)
+        elseif previous == item and row.labelCount and quantity > row.labelCount and not instant then
+            -- More of an item already listed: its count (and price) counts up.
+            Widgets.Roll(row.label, quantity, NoticeText, row, instant)
+        else
+            Widgets.RollReset(row.label)
+            Widgets.Roll(row.label, quantity, NoticeText, row, true)
+        end
+    end
+    row.labelCount = not manual and quantity or nil
     if item.locked then row.label:SetTextColor(unpack(C.disabled))
     elseif not p.qualityText then row.label:SetTextColor(unpack(p.textColor))
     else row.label:SetTextColor(QualityColor(quality)) end
     local owned = p.ownedCount and L.Owned(item)
     row.shownOwned = owned
     local ownedText = owned and owned > 0 and (owned .. " owned") or ""
-    if row.ownedText ~= ownedText then row.ownedText = ownedText; row.owned:SetText(ownedText) end
+    if row.ownedText ~= ownedText then
+        row.ownedText = ownedText
+        if ownedText == "" then
+            Widgets.RollReset(row.owned)
+            row.owned:SetText("")
+        else
+            -- The same item's count rolls as your bags change; another item's is written at once.
+            Widgets.Roll(row.owned, owned, OwnedText, nil, previous ~= item or instant)
+        end
+    end
     return text
 end
 
@@ -713,16 +719,25 @@ function L:BuildWindow(parent, name)
     f.measure:Hide()
     f.measureFooter = W.Text(f, "GameFontNormal")
     f.measureFooter:Hide()
+    -- And one in the owned counts' font, for a count still rolling to what it will show.
+    f.measureOwned = W.Text(f, "GameFontNormalSmall")
+    f.measureOwned:Hide()
     return f
 end
 
 -- Lays out a window built by BuildWindow: items, and money ({ amount = copper, text = shown when there is no amount,
 -- slot = loot slot }) for the bottom line. p holds the display settings (see L:Look). The top bar with Take All
 -- shows when looting by hand; with a note (what auto looting left, and why), the note shows in it, and Take All
--- without its key. placed: the caller places the rows itself right after (the auto loot list's animation).
+-- without its key. placed: the caller places the rows and sets their opacity itself (the auto loot list). The loot
+-- window sets f.rollInstant: true when it has just appeared (its numbers are written as they are rather than rolled),
+-- false when it was already up; previews leave it unset.
 function L:Layout(f, items, manual, p, money, note, placed)
     -- Rows past the last layout's are hidden already.
     local before = f.itemCount or #f.rows
+    -- The auto loot list's height may be on its way somewhere: the window takes the height laid out here.
+    Widgets.CancelTween(f, "height", false)
+    local instant = f.rollInstant
+    f.rollInstant = nil
     f.itemCount = #items
     local header = manual
     local inset, edge, extra = Insets(p)
@@ -772,17 +787,26 @@ function L:Layout(f, items, manual, p, money, note, placed)
     for i, item in ipairs(items) do
         local row = f.rows[i] or CreateRow(f)
         f.rows[i] = row
-        local text = FillRow(row, item, manual, p, font, flags, noticeMouse)
+        local text = FillRow(row, item, manual, p, font, flags, noticeMouse, instant)
         if not placed then
             row:ClearAllPoints()
             row:SetPoint("TOPLEFT", 0, -(top + (i - 1) * rowHeight))
             row:SetPoint("TOPRIGHT", 0, -(top + (i - 1) * rowHeight))
             row:SetAlpha(1)
         end
-        row.animX, row.animY, row.animAlpha = nil, nil, nil -- placed anew; the notices' animation starts over
+        row.animY, row.animUp = nil, nil -- placed anew: the auto loot list anchors it again
         row:Show()
         f.measure:SetText(text)
-        local ownedWidth = row.ownedText ~= "" and row.owned:GetStringWidth() or 0 -- empty text is 0 wide
+        -- A count still rolling is measured as it will end (empty text is 0 wide).
+        local ownedWidth = 0
+        if row.ownedText ~= "" then
+            if Widgets.Rolling(row.owned) then
+                f.measureOwned:SetText(row.ownedText)
+                ownedWidth = f.measureOwned:GetStringWidth()
+            else
+                ownedWidth = row.owned:GetStringWidth()
+            end
+        end
         widest = math.max(widest, p.iconSize + 8 + f.measure:GetStringWidth() + ownedWidth + 18)
         best = math.max(best, item.quality or 1)
     end
@@ -805,7 +829,13 @@ function L:Layout(f, items, manual, p, money, note, placed)
         footer.rule:SetShown(p.footerRule and #items > 0)
         local text = money.amount and Money(money.amount, p.footerSize) or money.text or ""
         if not manual then text = "+" .. text end
-        footer.text:SetText(text)
+        -- The sum rolls as more money is looted; the window was sized for where it ends (measured below).
+        if money.amount then
+            Widgets.Roll(footer.text, money.amount, manual and Money or GainedMoney, p.footerSize, instant)
+        else
+            Widgets.RollReset(footer.text)
+            footer.text:SetText(text)
+        end
         ns.SetFont(footer.text, font, p.footerSize, flags)
         footer.text:SetTextColor(unpack(p.footerColor))
         -- Money on its own fills the window, centered.
@@ -862,10 +892,13 @@ function L:FitLines(f)
     for i = 1, #f.rows do FitBorder(f.rows[i].slot) end
 end
 
--- Sets the window's opacity unless it has it already: the notices' animation sets it every frame while they fade.
+-- Sets the window's opacity unless it has it already, ending the auto loot list's fade in or out if one is under way.
 local function WindowAlpha(f, alpha)
+    Widgets.CancelTween(f, "fade", false)
     if f.shownAlpha ~= alpha then f.shownAlpha = alpha; f:SetAlpha(alpha) end
 end
+-- One step of the auto loot list's fade in or out, on the shared tween driver.
+local function FadeStep(f, alpha) f.shownAlpha = alpha; f:SetAlpha(alpha) end
 
 -- Display settings: the profile, with some replaced (for previews).
 function L:Look(changes)
@@ -888,6 +921,10 @@ function L:Window()
     f:SetClampedToScreen(true)
     f:SetMovable(true)
     f.onTakeAll = function() self:TakeAll() end
+    -- The pointer came onto or left the window or one of its rows: the auto loot list stays while it's pointed at.
+    f.onPointer = function() if self.mode == "notices" then self:NoticePointer() end end
+    f:SetScript("OnEnter", f.onPointer)
+    f:SetScript("OnLeave", f.onPointer)
     f.onMoney = function() if self.money and self.money.slot and self.mode ~= "sample" then LootSlot(self.money.slot) end end
     -- Drag the top bar to move the window; its spot is where it opens (unless at the mouse) and where notices appear.
     f.header:EnableMouse(true)
@@ -904,14 +941,15 @@ function L:Window()
         local was = self.mode
         if LOOTING[was] and self.session and self.session.open then CloseLoot() end
         self.mode, self.money, self.noticeMoney = nil, nil, 0
+        self.noticeHeld, self.noticeFading = false, false
         wipe(self.notices)
-        f:SetScript("OnUpdate", nil)
+        Widgets.CancelTween(f, "height", true)
         self:UpdateHotkey()
         self:WatchBags()
         -- With its settings or Edit Mode open the sample comes back once loot or the auto loot list is done with it.
         if (self.settingsOpen or self.editMode) and was ~= "sample" then
             C_Timer.After(0, function()
-                if (self.settingsOpen or self.editMode) and self:IsEnabled() and not f:IsShown() then self:ShowSample(true) end
+                if (self.settingsOpen or self.editMode) and self:WindowOn() and not f:IsShown() then self:ShowSample(true) end
             end)
         end
     end)
@@ -994,6 +1032,8 @@ end
 -- Loot in the open window, by slot: what GetLootSlotInfo says, kept so cleared slots can still be named.
 L.slots, L.notices, L.noticeMoney = {}, {}, 0
 L.slotNotified, L.chatNotified = {}, {}
+-- Filled again for each line the chat fallback reads, so no loot event makes a table (L:NotifyFromChat).
+L.chatNotice = {}
 
 function L:ReadSlot(slot)
     local icon, name, quantity, _, quality, locked, isQuestItem, questID, _, isCoin = GetLootSlotInfo(slot)
@@ -1004,7 +1044,7 @@ function L:ReadSlot(slot)
         quality = quality or 1, locked = locked, quest = isQuestItem or questID ~= nil, coin = coin, link = link,
         amount = coin and ParseMoney(name) or nil,
         -- How many you had before taking it, for the owned count while your bags catch up (see L.Owned).
-        before = self.db.profile.ownedCount and link and GetCount and GetCount(link) or nil }
+        before = self.db.profile.ownedCount and link and GetCount(link) or nil }
 end
 
 -- Reads the loot's slots; with missing, only those not fully read yet (loot opening right after it was read as
@@ -1028,19 +1068,24 @@ function L:PrepareAutoLoot()
     self:Capture(true)
 end
 
--- What's still in the loot window, in slot order, and the money in it for the bottom line.
+-- What's still in the loot window, in slot order, and the money in it for the bottom line. Every slot taken and
+-- every bag update asks again, so the list and the money are filled in place rather than made each time.
+local remaining, remainingCoin = {}, {}
 function L:Remaining()
-    local items, money = {}, nil
+    local items, money, n = remaining, nil, 0
     for slot = 1, GetNumLootItems() do
         if LootSlotHasItem(slot) then
             local item = self.slots[slot] or self:ReadSlot(slot)
             if item and item.coin then
-                money = { amount = item.amount, text = item.name, slot = slot }
+                money = remainingCoin
+                money.amount, money.text, money.slot = item.amount, item.name, slot
             elseif item then
-                items[#items + 1] = item
+                n = n + 1
+                items[n] = item
             end
         end
     end
+    for i = #items, n + 1, -1 do items[i] = nil end
     return items, money
 end
 
@@ -1066,17 +1111,13 @@ end
 
 -- A brief glow over the window, fading out over FLASH seconds: it has just turned into loot to take.
 L.FLASH, L.FLASH_ALPHA = 0.45, 0.35
+local function FlashStep(flash, alpha) flash:SetAlpha(alpha) end
+local function FlashDone(flash) flash:Hide() end
 function L:Flash(f)
     local flash = f.flash
-    flash.started = GetTime()
     flash:SetAlpha(L.FLASH_ALPHA)
     flash:Show()
-    self.flashStep = self.flashStep or function(frame)
-        local left = 1 - (GetTime() - frame.started) / L.FLASH
-        if left <= 0 then frame:SetScript("OnUpdate", nil); return frame:Hide() end
-        frame:SetAlpha(L.FLASH_ALPHA * left)
-    end
-    flash:SetScript("OnUpdate", self.flashStep)
+    Widgets.Tween(flash, "flash", L.FLASH_ALPHA, 0, L.FLASH, FlashStep, FlashDone)
 end
 
 -- The loot to take by hand. What auto looting left shows where the list of picked-up items does, its top bar saying
@@ -1088,23 +1129,29 @@ function L:ShowManual(items, money)
     if #items == 0 and not money then return false end
     local shown = f:IsShown() and LOOTING[self.mode]
     -- Turning from the list of what you picked up (or appearing while auto looting) into loot to take, it flashes.
-    local auto = self.session ~= nil and self.session.auto
+    -- The leftovers window stays leftovers while it's up: every slot taken shows it again, and the session's `auto`
+    -- is spent on the first of those, which would otherwise turn it into the ordinary loot window (Take All key and
+    -- all) halfway through.
+    local auto = (shown and self.mode == "leftovers") or (self.session ~= nil and self.session.auto)
     local flash = not shown and (self.mode == "notices" or auto)
     self.mode, self.money = auto and "leftovers" or "loot", money
     if self.session then self.session.auto = false end
     wipe(self.notices)
     self.noticeMoney = 0
     -- Already up with loot to take (only this puts it there), the window is set as it needs.
-    if not shown then
-        f:SetScript("OnUpdate", nil)
-        f:EnableMouse(true)
-    end
+    if not shown then f:EnableMouse(true) end
     self:CloseOnEscape(true)
     -- Placed (and scaled) first: the border is laid out on whole pixels at the window's scale.
     if not shown then self:Place(not auto and self.db.profile.underMouse) end
+    f.rollInstant = not shown
     self:Layout(f, items, true, self.db.profile, money, auto and self:LeftNote(items) or nil)
     WindowAlpha(f, 1)
-    if not shown then f:Show() end
+    if not shown then
+        f:Show()
+        -- Its rows come in one after another from the top, the money last.
+        for i = 1, #items do Widgets.Arrive(f.rows[i], (i - 1) * 0.035) end
+        if money then Widgets.Arrive(f.footer, #items * 0.035) end
+    end
     f:Raise()
     if flash then self:Flash(f) end
     self:UpdateHotkey()
@@ -1118,7 +1165,7 @@ end
 
 -- The window with sample loot, where it opens. quiet: say nothing when the module is off (its settings opening).
 function L:ShowSample(quiet)
-    if not self:IsEnabled() then
+    if not self:WindowOn() then
         if not quiet then HST:Print("Turn on Loot Window to see it.") end
         return
     end
@@ -1129,6 +1176,7 @@ function L:ShowSample(quiet)
     f:EnableMouse(true)
     self:CloseOnEscape(true)
     self:Place(false)
+    f.rollInstant = true
     self:Layout(f, self.samples.window, true, self.db.profile, { amount = self.samples.money })
     WindowAlpha(f, 1)
     f:Show()
@@ -1139,7 +1187,7 @@ end
 -- The settings window previews the loot window itself; Show on screen shows the sample where the window opens, until
 -- its settings close (Settings/Panel.lua calls OnSettingsHidden).
 function L:ShowOnScreen()
-    if not self:IsEnabled() then return HST:Print("Turn on Loot Window to see it.") end
+    if not self:WindowOn() then return HST:Print("Turn on Loot Window to see it.") end
     self.settingsOpen = true
     if not (self.window and self.window:IsShown()) then self:ShowSample(true) end
 end
@@ -1151,26 +1199,27 @@ end
 
 -- Lists sample loot as if just auto looted, an item at a time, then money.
 function L:PlayNoticeSample()
-    if not self:IsEnabled() then return HST:Print("Turn on Loot Window to see it.") end
+    if not self:WindowOn() then return HST:Print("Turn on Loot Window to see it.") end
     if self.session and self.session.open then return end
     local items = self.samples.fast
     for i, item in ipairs(items) do
-        C_Timer.After((i - 1) * 0.4, function() if self:IsEnabled() then self:Notify(item) end end)
+        C_Timer.After((i - 1) * 0.4, function() if self:WindowOn() then self:Notify(item) end end)
     end
-    C_Timer.After(#items * 0.4, function() if self:IsEnabled() then self:NotifyMoney(self.samples.money) end end)
+    C_Timer.After(#items * 0.4, function() if self:WindowOn() then self:NotifyMoney(self.samples.money) end end)
 end
 
--- While auto looting, each item fades and slides in as it arrives, the others slide to make room and the window
--- follows their height. The list stays for the Show for time after the last arrival, then fades out as one.
-L.FADE_IN, L.FADE_OUT, L.SLIDE, L.EASE = 0.25, 0.2, 16, 14
+-- While auto looting, each item fades in where it lands as it arrives, and the window grows or shrinks to fit. The list
+-- stays for the Show for time after the last arrival (and while pointed at), then fades out as one. All of it runs on
+-- the shared tween driver (Settings/Widgets.lua), which works only while something moves; with "Animate previews" off
+-- it all happens at once.
+L.FADE_IN, L.FADE_OUT, L.GROW = 0.25, 0.2, 0.18
 
 -- What one of an item sells for at a vendor: the sample's own price, or the game's (nil until it has the item's
 -- details).
 local function VendorPrice(item)
     if item.price then return item.price end
-    local get = C_Item and C_Item.GetItemInfo or GetItemInfo
-    if not (item.link and get) then return nil end
-    local price = select(11, get(item.link))
+    if not item.link then return nil end
+    local price = select(11, C_Item.GetItemInfo(item.link))
     if ns.IsSecret(price) or type(price) ~= "number" then return nil end
     return price
 end
@@ -1195,7 +1244,7 @@ function L:Notify(item)
         notice.value = notice.value + value
     else
         notice = { key = key, icon = item.icon, name = item.name, quantity = item.quantity or 1,
-            quality = item.quality, quest = item.quest, link = not junk and item.link or nil, owned = item.owned, arrived = now,
+            quality = item.quality, quest = item.quest, link = not junk and item.link or nil, owned = item.owned,
             value = value }
         -- New items join at the edge the list grows toward; when it's full, the oldest (at the other edge) makes room.
         if p.growUp then table.insert(self.notices, 1, notice) else self.notices[#self.notices + 1] = notice end
@@ -1224,104 +1273,148 @@ function L:QueueNotices()
     self.flushNotices = self.flushNotices or function()
         self.noticesQueued = nil
         -- Looting by hand may have taken over the window meanwhile.
-        if self:IsEnabled() and not LOOTING[self.mode] then self:ShowNotices() end
+        if self:WindowOn() and not LOOTING[self.mode] then self:ShowNotices() end
     end
     C_Timer.After(0, self.flushNotices)
 end
 
+local function HeightStep(f, height) f:SetHeight(height) end
+
+-- Puts each row where its notice belongs, measured from the window's fixed edge (the top when it grows down, the
+-- bottom when it grows up), so only the far edge moves as the window grows. Nothing slides: a notice that has just
+-- arrived fades in where it lands, one after another when several came at once; the others are simply there.
+function L:PlaceNotices(f, p)
+    local up, n, rowHeight = p.growUp, #self.notices, p.iconSize + p.spacing
+    local bottom = (f.footer:IsShown() and f.footer:GetHeight() + f.extra or 0) + f.edge
+    local arriving = 0
+    for i, notice in ipairs(self.notices) do
+        local row = f.rows[i]
+        local y = up and (bottom + (n - i) * rowHeight) or (f.edge + (i - 1) * rowHeight)
+        if row.animY ~= y or row.animUp ~= up then
+            row.animY, row.animUp = y, up
+            row:ClearAllPoints()
+            if up then
+                row:SetPoint("BOTTOMLEFT", 0, y); row:SetPoint("BOTTOMRIGHT", 0, y)
+            else
+                row:SetPoint("TOPLEFT", 0, -y); row:SetPoint("TOPRIGHT", 0, -y)
+            end
+        end
+        if not notice.shown then
+            notice.shown = true
+            Widgets.Arrive(row, arriving * 0.06, L.FADE_IN)
+            arriving = arriving + 1
+        elseif row.notice ~= notice then
+            -- Another notice moved onto this row (a new one came in above it): it's shown as it was.
+            Widgets.CancelTween(row, "fade", false)
+            row:SetAlpha(1)
+        end
+        row.notice = notice
+    end
+end
+
 function L:ShowNotices()
     local f = self:Window()
+    local p = self.db.profile
     -- The money line's table is used again: Layout only reads it.
     local money = self.noticeMoney > 0 and (self.noticeLine or {}) or nil
     if money then money.amount, self.noticeLine = self.noticeMoney, money end
     if #self.notices == 0 and not money then return f:Hide() end
     local appearing = not (f:IsShown() and self.mode == "notices")
     self.mode = "notices"
-    -- Animated every frame only while it lists them. Already listing them (only this lists them), the window is set as
-    -- it needs.
     if appearing then
-        self.animate = self.animate or function() if self.mode == "notices" then self:AnimateNotices() end end
-        f:SetScript("OnUpdate", self.animate)
-        f:EnableMouse(false)
+        -- The window takes the mouse only when pointing at it holds the list (its rows decide for themselves).
+        f:EnableMouse(NoticeMouse(p))
+        for _, row in ipairs(f.rows) do row.notice = nil end
     end
     self:CloseOnEscape(false)
     -- Placed (and scaled) first: the border is laid out on whole pixels at the window's scale.
     if appearing then self:Place(false) end
-    -- Its rows are placed by the animation, below, unless that waits for the list to be drawn again.
-    self:Layout(f, self.notices, false, self.db.profile, money, nil, not self.noticesQueued)
-    f.settled = nil
-    if appearing then
-        f.opened, f.animated, f.shownHeight = GetTime(), nil, f.targetHeight
-        for _, notice in ipairs(self.notices) do notice.y = nil end
-        f:Show()
+    f.rollInstant = appearing
+    local from = not appearing and f:GetHeight()
+    self:Layout(f, self.notices, false, p, money, nil, true)
+    if appearing then f:Show() end
+    self:PlaceNotices(f, p)
+    local to = f.targetHeight
+    if from and from ~= to and Widgets.Animates() then
+        -- Already up: it grows (or shrinks) to fit, from the height it had.
+        f:SetHeight(from)
+        Widgets.Tween(f, "height", from, to, L.GROW, HeightStep)
     end
+    if appearing then
+        -- With a background (and so its border), the window fades in as it appears; without one only its rows do.
+        if p.noticeAlpha > 0 and Widgets.Animates() then
+            FadeStep(f, 0)
+            Widgets.Tween(f, "fade", 0, 1, L.FADE_IN, FadeStep)
+        else
+            WindowAlpha(f, 1)
+        end
+    elseif self.noticeFading then
+        -- Something new came in as it faded out: it's back, and stays its time again.
+        WindowAlpha(f, 1)
+    end
+    self.noticeFading = false
     self:WatchBags()
-    self:AnimateNotices()
+    self:ArmNoticeExpiry()
+end
+
+-- Whether the pointer holds the list: on the window or a row of it, when pointing at it holds the list. Asked as the
+-- pointer comes and goes (OnEnter, OnLeave), never every frame. Let go, the list stays a moment longer, then fades.
+function L:NoticePointer()
+    local f = self.window
+    local held = NoticeMouse(self.db.profile) and f:IsMouseOver() or false
+    if held == (self.noticeHeld or false) then return end
+    self.noticeHeld = held
+    if held then
+        -- Caught as it faded out: it's back.
+        if self.noticeFading then
+            self.noticeFading = false
+            WindowAlpha(f, 1)
+        end
+        return
+    end
+    self.noticeUntil = math.max(self.noticeUntil or 0, GetTime() + L.FADE_OUT + 0.5)
+    self:ArmNoticeExpiry()
+end
+
+-- One check, when the list's time is up, whether it fades out now: never more than one waits, and it waits again for
+-- what's left when new loot (or the pointer) gave the list more time meanwhile.
+function L:ArmNoticeExpiry()
+    if self.expiryArmed then return end
+    self.expiryArmed = true
+    self.noticeExpire = self.noticeExpire or function()
+        self.expiryArmed = false
+        if self.mode ~= "notices" or self.noticeHeld or self.noticeFading then return end
+        local left = (self.noticeUntil or 0) - L.FADE_OUT - GetTime()
+        if left > 0.01 then return self:ArmNoticeExpiry() end
+        self:FadeOutNotices()
+    end
+    C_Timer.After(math.max(0, (self.noticeUntil or 0) - L.FADE_OUT - GetTime()), self.noticeExpire)
+end
+
+local function FadedOut()
+    if L.noticeFading and L.mode == "notices" then L:HideWindow() end
+end
+
+-- The list's time is up: it fades out as one, then hides.
+function L:FadeOutNotices()
+    local f = self.window
+    self.noticeFading = true
+    Widgets.Tween(f, "fade", f.shownAlpha or 1, 0, Widgets.Animates() and L.FADE_OUT or 0, FadeStep, FadedOut)
 end
 
 -- Combat started or ended while the auto loot list is up: its rows take the mouse, or let it through, from now on.
 function L:NoticeRowsMouse()
     local f, mouse = self.window, NoticeMouse(self.db.profile)
     if not (f and f:IsShown()) then return end
+    f:EnableMouse(mouse)
     for _, row in ipairs(f.rows) do
         if row:IsShown() then
             if not mouse and row.hovered then row:GetScript("OnLeave")(row) end
             row:EnableMouse(mouse and row.item ~= nil and row.item.link ~= nil)
         end
     end
-end
-
--- One frame of the notices' animation (the window's OnUpdate while it lists them). Positions are measured from the
--- window's fixed edge, the top when it grows down and the bottom when it grows up, so only the far edge moves.
-function L:AnimateNotices()
-    -- The list changed and is redrawn next frame; until then the rows don't match it.
-    if self.noticesQueued then return end
-    local f, p = self.window, self.db.profile
-    local now = GetTime()
-    local elapsed = math.min(0.1, now - (f.animated or now))
-    f.animated = now
-    -- Pointed at (when chosen), it stays; otherwise the whole window fades out once its time is nearly up. With a
-    -- background (and so its border), the window also fades in as it appears.
-    if NoticeMouse(p) and f:IsMouseOver() then self.noticeUntil = math.max(self.noticeUntil or 0, now + L.FADE_OUT + 0.5) end
-    local left = (self.noticeUntil or 0) - now
-    if left <= 0 then return f:Hide() end
-    local alpha = math.min(1, left / L.FADE_OUT)
-    if p.noticeAlpha > 0 then alpha = math.min(alpha, (now - (f.opened or now)) / L.FADE_IN) end
-    WindowAlpha(f, alpha)
-    -- Once everything is in place (f.settled, until the list is drawn again), frames pass without measuring or
-    -- placing anything.
-    if f.settled then return end
-    local ease = 1 - math.exp(-L.EASE * elapsed)
-    local shownHeight = f.shownHeight or f.targetHeight
-    shownHeight = shownHeight + (f.targetHeight - shownHeight) * ease
-    if math.abs(shownHeight - f.targetHeight) < 0.5 then shownHeight = f.targetHeight end
-    if shownHeight ~= f.shownHeight or f:GetHeight() ~= shownHeight then f:SetHeight(shownHeight) end
-    f.shownHeight = shownHeight
-    local settled = shownHeight == f.targetHeight
-    local up, n, rowHeight = p.growUp, #self.notices, p.iconSize + p.spacing
-    local bottom = (f.footer:IsShown() and f.footer:GetHeight() + f.extra or 0) + f.edge
-    for i, notice in ipairs(self.notices) do
-        local row = f.rows[i]
-        if not row then break end
-        local target = up and (bottom + (n - i) * rowHeight) or (f.edge + (i - 1) * rowHeight)
-        notice.y = notice.y and (notice.y + (target - notice.y) * ease) or target
-        if math.abs(notice.y - target) < 0.5 then notice.y = target end
-        -- Fades up while sliding the last few units into place.
-        local shown = math.min(1, (now - notice.arrived) / L.FADE_IN)
-        local slide = (1 - shown) ^ 2 * L.SLIDE
-        if row.animX ~= slide or row.animY ~= notice.y or row.animUp ~= up then
-            row.animX, row.animY, row.animUp = slide, notice.y, up
-            row:ClearAllPoints()
-            if up then
-                row:SetPoint("BOTTOMLEFT", slide, notice.y); row:SetPoint("BOTTOMRIGHT", slide, notice.y)
-            else
-                row:SetPoint("TOPLEFT", slide, -notice.y); row:SetPoint("TOPRIGHT", slide, -notice.y)
-            end
-        end
-        if row.animAlpha ~= shown then row.animAlpha = shown; row:SetAlpha(shown) end
-        if shown < 1 or notice.y ~= target then settled = false end
-    end
-    f.settled = settled
+    -- Click-through now: the pointer no longer holds the list.
+    self:NoticePointer()
 end
 
 -- Show background once covered both the loot to take and the auto loot list. Turned off, the list keeps none; the
@@ -1363,7 +1456,7 @@ end
 -- Bag changes are listened to only while the window shows how many of each item you have (see L:RefreshOwned).
 function L:WatchBags()
     local f = self.window
-    local watch = self.db.profile.ownedCount and f ~= nil and f:IsShown() and self:IsEnabled() or false
+    local watch = self.db.profile.ownedCount and f ~= nil and f:IsShown() and self:WindowOn() or false
     if watch == (self.watchingBags or false) then return end
     self.watchingBags = watch
     if watch then self.events:RegisterEvent("BAG_UPDATE_DELAYED") else self.events:UnregisterEvent("BAG_UPDATE_DELAYED") end
@@ -1383,18 +1476,20 @@ local EVENTS = { "LOOT_READY", "LOOT_OPENED", "LOOT_SLOT_CLEARED", "LOOT_SLOT_CH
     "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "PARTY_LOOT_METHOD_CHANGED", "GROUP_ROSTER_UPDATE" }
 -- Listened to only while a loot session lasts: away from loot, money changes with every sale and repair, and errors
 -- arrive with every ability that isn't ready.
-local SESSION_EVENTS = { "PLAYER_MONEY", "UI_ERROR_MESSAGE", "CHAT_MSG_LOOT" }
+local SESSION_EVENTS = { "PLAYER_MONEY", "UI_ERROR_MESSAGE" }
+-- The list of what you picked up is the only thing the chat line feeds, so it's only listened to while that's on.
+local NOTIFY_EVENT = "CHAT_MSG_LOOT"
 local LOOT_SELF = (LOOT_ITEM_SELF or "You receive loot: %s."):match("^(.-)%%s")
 local QUEST_CLASS = Enum and Enum.ItemClass and Enum.ItemClass.Questitem or 12
-local GetInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
-local GetIcon = C_Item and C_Item.GetItemIconByID or GetItemIcon
+local GetInfo = C_Item.GetItemInfo
+local GetIcon = C_Item.GetItemIconByID
 
 -- Which window loots: the game's own while this module is off, and while you're the master looter (the game's master
 -- loot menus are built on its window and read the item you clicked from it), else this one. Loot the game's window is
 -- showing stays there until it closes, and this one takes over then (L.takeOver): taken from under it, that window
 -- would lose track of its loot and come back empty after Edit Mode.
 function L:SyncLootFrame()
-    local mine = self:IsEnabled() and not MasterLooter()
+    local mine = self:WindowOn() and not MasterLooter()
     if mine and LootFrame then
         -- Open, or still fading out after closing (WoW Forever's window animates away, then closes whatever loot is
         -- open as it hides): it keeps looting until it's hidden, and its OnHide hands over.
@@ -1420,7 +1515,7 @@ function L:WatchLootFrameHide()
     if self.lootFrameHooked then return end
     self.lootFrameHooked = true
     LootFrame:HookScript("OnHide", function()
-        if self.takeOver then C_Timer.After(0, function() if self.takeOver and self:IsEnabled() then self:SyncLootFrame() end end) end
+        if self.takeOver then C_Timer.After(0, function() if self.takeOver and self:WindowOn() then self:SyncLootFrame() end end) end
     end)
 end
 
@@ -1448,6 +1543,7 @@ function L:Start(auto)
     self.session = { open = true, auto = auto, money = money }
     wipe(self.slots)
     for _, event in ipairs(SESSION_EVENTS) do self.events:RegisterEvent(event) end
+    if self.db.profile.notify then self.events:RegisterEvent(NOTIFY_EVENT) end
 end
 
 function L:EndSession()
@@ -1455,10 +1551,12 @@ function L:EndSession()
     wipe(self.slotNotified)
     wipe(self.chatNotified)
     for _, event in ipairs(SESSION_EVENTS) do self.events:UnregisterEvent(event) end
+    self.events:UnregisterEvent(NOTIFY_EVENT)
 end
 
 -- Fallback when an auto-looted item arrives in chat without LOOT_SLOT_CLEARED (or before its slot was captured).
 function L:NotifyFromChat(message)
+    if not self.db.profile.notify then return end
     if not LOOT_SELF or ns.IsSecret(message) or type(message) ~= "string" then return end
     if message:find(LOOT_SELF, 1, true) ~= 1 then return end
     local link = message:match("(|c.-|Hitem:.-|h|r)") or message:match("(|Hitem:.-|h%[.-%]|h)")
@@ -1474,26 +1572,16 @@ function L:NotifyFromChat(message)
         if quantity <= 0 then return end
     end
     self.chatNotified[id] = (self.chatNotified[id] or 0) + quantity
-    local name, quality, icon, price, classID
-    if GetInfo then
-        local n, _, q, _, _, _, _, _, _, ic, pr, cid = GetInfo(link)
-        name, quality, icon, price, classID = n, q, ic, pr, cid
-    end
+    local name, _, quality, _, _, _, _, _, _, icon, price, classID = GetInfo(link)
     if not name then name = link:match("%[(.-)%]") end
-    if not icon then icon = GetIcon and GetIcon(id) or 134400 end
-    if not quality then
-        local getQuality = C_Item and C_Item.GetItemQualityByID
-        quality = getQuality and getQuality(id) or 1
-    end
-    self:Notify({
-        icon = icon,
-        name = name,
-        quantity = quantity,
-        quality = quality,
-        quest = classID == QUEST_CLASS,
-        link = link,
-        price = type(price) == "number" and price or nil,
-    })
+    if not icon then icon = GetIcon(id) or 134400 end
+    if not quality then quality = C_Item.GetItemQualityByID(id) or 1 end
+    -- One table, filled again each time: Notify copies what it needs into its own notice and keeps no reference.
+    local notice = self.chatNotice
+    notice.icon, notice.name, notice.quantity, notice.quality = icon, name, quantity, quality
+    notice.quest, notice.link = classID == QUEST_CLASS, link
+    notice.price = type(price) == "number" and price or nil
+    self:Notify(notice)
 end
 
 -- While auto looting, what's still there once looting stalls or fails (bags full, items being rolled on) is shown
@@ -1552,7 +1640,9 @@ function L:OnEvent(event, arg, message)
         -- A slot cleared while the manual window isn't even open was taken automatically.
         if session and not LOOTING[self.mode] then
             session.auto = true
-            if item and not item.locked and not item.coin then
+            -- The counting against the chat fallback is only for the list of what you picked up: with that off,
+            -- a cleared slot reads nothing out of the item's link.
+            if item and not item.locked and not item.coin and self.db.profile.notify then
                 local id = item.link and tonumber(item.link:match("item:(%d+)"))
                 local qty = item.quantity or 1
                 local seen = id and self.chatNotified[id] or 0
@@ -1577,7 +1667,7 @@ function L:OnEvent(event, arg, message)
         if session and session.auto and not LOOTING[self.mode] then self:NotifyFromChat(arg) end
     elseif event == "LOOT_CLOSED" then
         -- The game's window has closed the loot it kept (see SyncLootFrame): this one takes over once it has.
-        if self.takeOver then C_Timer.After(0, function() if self.takeOver and self:IsEnabled() then self:SyncLootFrame() end end) end
+        if self.takeOver then C_Timer.After(0, function() if self.takeOver and self:WindowOn() then self:SyncLootFrame() end end) end
         local session = self.session
         if session then session.open = false end
         if LOOTING[self.mode] then self:HideWindow() end
@@ -1612,6 +1702,32 @@ function L:OnEvent(event, arg, message)
 end
 
 ns.Listen(L, EVENTS, L.OnEvent)
+-- The window listens only while it's on: with "Replace Loot Window" off the tweak only moves the rolls (L.Rolls).
+local listen, unlisten = L.OnEnable, L.OnDisable
+function L:WindowOn() return self.windowOn == true end
+function L:SetWindow(on)
+    on = on and true or false
+    if on == self:WindowOn() then return end
+    self.windowOn = on
+    if on then listen(self) else unlisten(self) end
+end
+function L:OnEnable()
+    self.Fast:SetActive(self.db.profile.fastLoot)
+    self:SetWindow(self.db.profile.window)
+    self.Rolls:Update()
+end
+function L:OnDisable()
+    self.Fast:SetActive(false)
+    self:SetWindow(false)
+    self.Rolls:Update()
+end
+function L:ProfileChanged()
+    self.Fast:SetActive(self:IsEnabled() and self.db.profile.fastLoot)
+    self:SetWindow(self:IsEnabled() and self.db.profile.window)
+    self:Refresh()
+    self.Rolls:Update()
+end
+
 function L:OnListen()
     self:MigrateLook()
     self:SyncLootFrame()
@@ -1636,7 +1752,7 @@ end
 ---------------------------------------------------------------------------
 -- Edit Mode: the sample shows while Edit Mode is open, to drag where the window opens and notices appear.
 ---------------------------------------------------------------------------
-function L:EditFrame() return self:Window() end
+function L:EditFrame() return self:WindowOn() and self:Window() or nil end
 
 function L:GetPosition()
     local f = self.window
@@ -1718,11 +1834,9 @@ L.info.livePreview = function(frame, width, height)
     if not v then
         v = { take = L:BuildWindow(frame), list = L:BuildWindow(frame) }
         frame.hstLoot = v
-        for _, f in ipairs({ v.take, v.list }) do
-            -- Samples: nothing to take or close.
-            f.close:EnableMouse(false)
-            f.takeAll:EnableMouse(false)
-        end
+        -- Samples: nothing to take or close.
+        v.take.close:EnableMouse(false); v.take.takeAll:EnableMouse(false)
+        v.list.close:EnableMouse(false); v.list.takeAll:EnableMouse(false)
         v.takeCaption = W.Text(frame, "GameFontDisableSmall", W.C.muted, "CENTER")
         v.takeCaption:SetText("Looting by hand")
         v.listCaption = W.Text(frame, "GameFontDisableSmall", W.C.muted, "CENTER")
@@ -1741,7 +1855,7 @@ L.info.livePreview = function(frame, width, height)
     if listed then L:Layout(v.list, notices, false, p, money) end
     v.list:SetShown(listed)
     v.off:SetShown(not listed)
-    v.off:SetText(p.notify and "Nothing at this quality or above" or "List what you pick up is off")
+    v.off:SetText(p.notify and "Nothing at this quality or above" or "Show Auto-Loot List is off")
     v.listCaption:SetText(p.noticeAlpha > 0 and "While auto looting" or "While auto looting (no background)")
     -- Side by side or one above the other, whichever fits them larger.
     local tw, th = v.take:GetWidth(), v.take:GetHeight()
@@ -1785,3 +1899,183 @@ L.info.livePreview = function(frame, width, height)
         v.off:SetPoint("TOP", frame, "TOP", 0, -(y + captions + 8))
     end
 end
+
+---------------------------------------------------------------------------
+-- Loot Rolls: the group loot roll frames (Need, Greed and Pass) where you place them in Edit Mode, at the size you
+-- choose. The game stacks them in the column of frames above your action bars and puts them back there whenever that
+-- column is laid out; they're moved to your place right after each time. Their column keeps their room.
+-- A holder frame at your position, as big as a roll at the chosen size, is what the rolls' container is fastened to
+-- (its first roll in the middle of the holder). In Edit Mode the holder shows a sample to drag.
+---------------------------------------------------------------------------
+local R = { info = { name = "Loot Rolls" }, DEFAULT_Y = -140, WIDTH = 277, HEIGHT = 67 }
+L.Rolls = R
+-- Edit Mode's right-click opens the Loot Window's settings.
+function R:GetName() return "LootWindow" end
+function R:IsEnabled() return L:IsEnabled() and L.db.profile.rolls end
+
+-- A roll frame drawn for the sample: the game's loot toast art, an item, and the Need, Greed and Pass buttons.
+local function SampleRoll(parent)
+    local f = CreateFrame("Frame", nil, parent)
+    f:SetSize(277, 67)
+    local bg = f:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints()
+    bg:SetTexture("Interface\\LootFrame\\LootToast")
+    bg:SetTexCoord(0.28222656, 0.55273438, 0.30859375, 0.57031250)
+    local border = f:CreateTexture(nil, "BORDER")
+    border:SetSize(286, 76)
+    border:SetPoint("CENTER")
+    border:SetTexture("Interface\\LootFrame\\LootToast")
+    border:SetTexCoord(0.00097656, 0.28027344, 0.43750000, 0.73437500)
+    local icon = f:CreateTexture(nil, "ARTWORK")
+    icon:SetSize(34, 34)
+    icon:SetPoint("TOPLEFT", 10, -11)
+    icon:SetTexture("Interface\\Icons\\INV_Misc_Gem_Pearl_03")
+    local name = f:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+    name:SetSize(125, 30)
+    name:SetPoint("TOPLEFT", 60, -15)
+    name:SetJustifyH("LEFT")
+    name:SetText("|cff0070ddShimmering Pearl|r")
+    for i, art in ipairs({ "UI-GroupLoot-Dice-Up", "UI-GroupLoot-Coin-Up", "UI-GroupLoot-Pass-Up" }) do
+        local button = f:CreateTexture(nil, "ARTWORK")
+        button:SetSize(28, 28)
+        button:SetPoint("LEFT", name, "RIGHT", 2 + (i - 1) * 27, 0)
+        button:SetTexture("Interface\\Buttons\\" .. art)
+    end
+    return f
+end
+
+function R:Holder()
+    if self.holder then return self.holder end
+    local h = CreateFrame("Frame", "HastesSuperTweaksLootRolls", UIParent)
+    h:SetFrameStrata("DIALOG")
+    h.sample = SampleRoll(h)
+    h.sample:SetPoint("CENTER")
+    h:Hide()
+    self.holder = h
+    return h
+end
+
+function R:Position()
+    local p = L.db.profile
+    if p.rollX then return p.rollX, p.rollY end
+    return 0, self.DEFAULT_Y
+end
+
+-- Sizes the roll frames: the game's four, and whatever else it shows in their place (bonus rolls).
+local function ScaleRoll(roll, scale)
+    if roll.SetScale and roll:GetScale() ~= scale then roll:SetScale(scale) end
+end
+local ROLL_NAMES = { "GroupLootFrame1", "GroupLootFrame2", "GroupLootFrame3", "GroupLootFrame4" }
+local function ScaleRolls(container, scale)
+    for i = 1, #ROLL_NAMES do
+        local roll = _G[ROLL_NAMES[i]]
+        if roll then ScaleRoll(roll, scale) end
+    end
+    if container.rollFrames then
+        for _, roll in pairs(container.rollFrames) do ScaleRoll(roll, scale) end
+    end
+end
+
+-- Fastens the rolls to the holder (once placed) and gives them their size. The game places each roll a step
+-- (reservedSize) above the one before, measured in the roll's own size, starting half a step up from the bottom of
+-- the container; the container's bottom goes that far below the holder's middle, in the container's own size.
+function R:Place()
+    local container = GroupLootContainer
+    if not (container and self:IsEnabled()) then return end
+    local p = L.db.profile
+    if p.rollScale ~= 1 or self.scaled then
+        self.scaled = p.rollScale ~= 1
+        ScaleRolls(container, p.rollScale)
+    end
+    if not p.rollX then return end
+    local h = self:Holder()
+    local half = (container.reservedSize or 100) / 2 * p.rollScale * UIParent:GetEffectiveScale() / container:GetEffectiveScale()
+    container:ClearAllPoints()
+    container:SetPoint("BOTTOM", h, "CENTER", 0, -half)
+end
+
+-- The game laid the rolls out again (a roll came or went, or the column of frames they're in): they're moved back
+-- to your place right after. Hooked the first time the rolls are moved; hooks can't be removed, so each checks the
+-- setting. Neither the rolls nor their container is protected, so this works in combat. Rolls already up when the
+-- place is reset (or this is turned off) go back to the game's place with the next roll.
+function R:Hook()
+    local container = GroupLootContainer
+    if self.hooked or not (container and GroupLootContainer_Update) then return end
+    self.hooked = true
+    local function place() if R:IsEnabled() then R:Place() end end
+    hooksecurefunc("GroupLootContainer_Update", place)
+    local column = container.layoutParent
+    if column and column.Layout then hooksecurefunc(column, "Layout", place) end
+end
+
+-- Profile changes reach this while it's off too; the holder and hooks are made once it's first turned on.
+function R:Apply()
+    if not (self.holder or self:IsEnabled()) then return end
+    local h, scale = self:Holder(), L.db.profile.rollScale
+    local x, y = self:Position()
+    h:SetSize(self.WIDTH * scale, self.HEIGHT * scale)
+    h.sample:SetScale(scale)
+    h:ClearAllPoints()
+    h:SetPoint("CENTER", UIParent, "CENTER", x, y)
+    self:Hook()
+    self:Place()
+    self:ApplyEditMode()
+end
+
+-- The tweak or its "Move Loot Rolls" setting turned on or off, or a roll setting changed.
+function R:Update()
+    local on = self:IsEnabled() and true or false
+    if not on and self.scaled and GroupLootContainer then
+        self.scaled = nil
+        ScaleRolls(GroupLootContainer, 1)
+    end
+    self:Apply()
+    if on then self:UpdateEditMode() else self:UpdateEditMode(false) end
+end
+
+-- Edit Mode: the holder shows its sample while Edit Mode is open.
+function R:EditFrame() return self:Holder() end
+function R:GetPosition() return self:Position() end
+function R:SetPosition(x, y) local p = L.db.profile; p.rollX, p.rollY = math.floor(x + 0.5), math.floor(y + 0.5) end
+function R:EditSize() local scale = L.db.profile.rollScale; return self.WIDTH * scale, self.HEIGHT * scale end
+function R:EditPlace(x, y)
+    local h = self:Holder()
+    h:ClearAllPoints()
+    h:SetPoint("CENTER", UIParent, "CENTER", x, y)
+end
+function R:ApplyEditMode()
+    self:Holder():SetShown(self.editMode and self:IsEnabled() or false)
+    if self.editMode then self:Place() end
+end
+ns.EditMode.Add(R)
+
+-- Movable Loot Rolls was its own tweak: its on/off and every profile's place and size come here. Players who had it on
+-- with the Loot Window off keep the game's loot window.
+ns.Retire("LootRolls", {
+    into = "LootWindow", enabledByDefault = false,
+    defaults = { x = false, y = false, scale = 1 },
+    adopt = function(read, write, wasOn, _, hostWasOn)
+        if wasOn then write.rolls = true end
+        if read("x") then write.rollX, write.rollY = read("x"), read("y") end
+        if read("scale") ~= 1 then write.rollScale = read("scale") end
+        if wasOn and not hostWasOn then write.window = false; write.fastLoot = false end
+    end,
+})
+-- Fast Loot, folded in.
+ns.Retire("FastLoot", {
+    into = "LootWindow", enabledByDefault = false,
+    defaults = { soloBind = false, rollBind = false, speed = "MODERATE" },
+    adopt = function(read, write, wasOn, _, hostWasOn)
+        if wasOn then
+            write.fastLoot = true
+            if read("soloBind") then write.soloBind = true end
+            if read("rollBind") then write.rollBind = true end
+            if read("speed") ~= "MODERATE" then write.fastSpeed = read("speed") end
+            if not hostWasOn then write.window = false end
+        elseif hostWasOn then
+            write.fastLoot = false
+        end
+    end,
+})
+-- /hst rolls opened Movable Loot Rolls' settings.
+HST.commands.rolls = function() HST:OpenSettings("LootWindow") end

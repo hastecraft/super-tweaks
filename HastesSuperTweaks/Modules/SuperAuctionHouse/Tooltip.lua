@@ -7,14 +7,12 @@ local T = {}
 S.Tooltip = T
 
 local IsSecret, Money = ns.IsSecret, ns.Money
-local ItemInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
 local IsShiftKeyDown = IsShiftKeyDown
 local match, find, gmatch = string.match, string.find, string.gmatch
 local floor, abs = math.floor, math.abs
 local LABEL_R, LABEL_G, LABEL_B = 0.62, 0.74, 0.86
 local RECIPE_CLASS = Enum.ItemClass and Enum.ItemClass.Recipe or 9
 local USE_PREFIX = ITEM_SPELL_TRIGGER_ONUSE or "Use:"
-local AH_CUT = 0.95
 -- A price under its usual one and one over it, colored as the window colors them: cheaper is a buyer's gain (K.GAIN),
 -- dearer a loss (K.LOSS). This file loads before the window's colors do.
 local UNDER, OVER = "|cff66d17a", "|cfff26b66"
@@ -22,6 +20,7 @@ local UNDER, OVER = "|cff66d17a", "|cfff26b66"
 local defaults = S.defaults.profile
 defaults.tipTrend, defaults.tipDetail, defaults.tipOnSale = true, true, true
 defaults.tipBest, defaults.tipPosted = false, false
+defaults.tipSaleRate = true
 
 -- Built lines by item: label and text in pairs. Cleared when prices or settings change. `built` holds the lines most
 -- tooltips show, by link or item ID. Every other kind has a table of its own in `others`, made when first needed: a
@@ -125,7 +124,7 @@ end
 
 -- What disenchanting the item is worth at saved prices, or nil when it can't be disenchanted or a material has no price.
 function T.DisenchantValue(link)
-    local _, _, quality, _, _, _, _, _, _, _, _, classID = ItemInfo(link)
+    local _, _, quality, _, _, _, _, _, _, _, _, classID = C_Item.GetItemInfo(link)
     if not quality or (classID ~= 2 and classID ~= 4) then return nil end
     local level = C_Item.GetDetailedItemLevelInfo(link)
     if not level then return nil end
@@ -157,7 +156,10 @@ end
 local function HasUsual(key)
     local realm = S.Prices.Realm()
     local history = realm and realm.h[key]
-    return history ~= nil and find(history, ";", 1, true) ~= nil
+    if history ~= nil and find(history, ";", 1, true) ~= nil then return true end
+    local C = S.Compat
+    local tsm = C and C.TSMData(key)
+    return tsm ~= nil and (tsm.market ~= nil or tsm.historical ~= nil or tsm.regionMarket ~= nil)
 end
 
 -- How far a price is from its usual one, colored: "+12%", "-30%".
@@ -175,12 +177,14 @@ end
 
 -- One line for where the item brings the most: a vendor, the auction house after its cut, or disenchanting. Left out
 -- when only one of them is known: there's nothing to choose between.
-local function AddBest(lines, vendor, auction, disenchant, multiplier, suffix)
+local function AddBest(lines, vendor, auction, disenchant, multiplier, suffix, fromTSM)
     local best, where, known = 0, nil, 0
     if vendor and vendor > 0 then best, where, known = vendor, "Vendor ", 1 end
     if auction then
         known = known + 1
-        if auction > best then best, where = auction, "Auction " end
+        -- Named for where the price came from, as the auction line above is: one tooltip saying both "Auction
+        -- (TSM)" and "Auction" for one number reads like two different prices.
+        if auction > best then best, where = auction, fromTSM and "Auction (TSM) " or "Auction " end
     end
     if disenchant then
         known = known + 1
@@ -193,15 +197,17 @@ end
 
 -- What a recipe makes, under its own name. Returns true while the game hasn't loaded that item yet.
 local function AddMade(lines, made)
-    local name, _, _, _, _, _, _, _, _, _, _, _, _, bind = ItemInfo(made)
+    local name, _, _, _, _, _, _, _, _, _, _, _, _, bind = C_Item.GetItemInfo(made)
     if not name then return true end
     local key = S.Prices.KeyForLink(made)
+    local here = key and S.Prices.LocalGet(key)
     local price = key and S.Prices.Get(key)
+    local label = (price and price ~= here) and ("Auction (TSM), " .. name) or ("Auction, " .. name)
     if price then
-        lines[#lines + 1] = "Auction, " .. name
+        lines[#lines + 1] = label
         lines[#lines + 1] = Money(price)
     elseif bind ~= 1 and bind ~= 4 then
-        lines[#lines + 1] = "Auction, " .. name
+        lines[#lines + 1] = label
         lines[#lines + 1] = "Unknown"
     end
     return false
@@ -267,7 +273,11 @@ local function Build(itemID, link, count, stack, made, data, detail, own)
     local multiplier = stack and count > 1 and count or 1
     local suffix = multiplier > 1 and (" x" .. count) or ""
     local key = link and S.Prices.KeyForLink(link) or itemID
+    -- Prices.Get answers from TSM first in TSM mode, and from what's saved here first otherwise.
+    local localPrice = key and S.Prices.LocalGet(key)
     local price = key and S.Prices.Get(key)
+    local fromTSM = price ~= nil and price ~= localPrice
+    local tsm = key and S.Compat.TSMData(key) or nil
     local best = detail or p.tipBest
     local auction = detail or p.tipAuction
     -- The item's details, asked for once, and only when a line needs them.
@@ -275,7 +285,7 @@ local function Build(itemID, link, count, stack, made, data, detail, own)
     local name, vendor, bind
     if best or detail or p.tipVendor or (auction and not price) then
         local _
-        name, _, _, _, _, _, _, _, _, _, vendor, _, _, bind = ItemInfo(link or itemID)
+        name, _, _, _, _, _, _, _, _, _, vendor, _, _, bind = C_Item.GetItemInfo(link or itemID)
         loading = name == nil
     end
     if vendor and vendor > 0 and (detail or p.tipVendor) then
@@ -284,7 +294,8 @@ local function Build(itemID, link, count, stack, made, data, detail, own)
     end
     if auction then
         -- A recipe that makes an item has two prices: its own, and the item's.
-        local label = made and "Auction, recipe" or "Auction"
+        local label = made and (fromTSM and "Auction (TSM), recipe" or "Auction, recipe")
+            or (fromTSM and "Auction (TSM)" or "Auction")
         if price then
             local text = Money(price * multiplier)
             -- With every line shown, the change has a line of its own.
@@ -299,6 +310,24 @@ local function Build(itemID, link, count, stack, made, data, detail, own)
             lines[#lines + 1] = "Unknown"
         end
         if made and AddMade(lines, made) then loading = true end
+    end
+    if tsm and (detail or p.tipSaleRate) then
+        -- Not when "Usual" below is that very number: with little history of your own, the usual price is the
+        -- app's market price, and the two lines would say the same thing twice.
+        local usualIsMarket = HasUsual(key) and S.Prices.Usual(key) == tsm.market
+        if detail and tsm.market and tsm.market ~= price and not usualIsMarket then
+            lines[#lines + 1] = "TSM Market" .. suffix
+            lines[#lines + 1] = Money(tsm.market * multiplier)
+        end
+        if detail and tsm.regionSale then
+            lines[#lines + 1] = "TSM Region Sale" .. suffix
+            lines[#lines + 1] = Money(tsm.regionSale * multiplier)
+        end
+        local rateText = S.Compat.FormatSaleRate(tsm)
+        if rateText then
+            lines[#lines + 1] = "Sale Rate"
+            lines[#lines + 1] = rateText
+        end
     end
     if recipe and materials then
         local cost, priced, total = Materials(tipLines)
@@ -346,10 +375,10 @@ local function Build(itemID, link, count, stack, made, data, detail, own)
         -- At auction it has to be yours to sell: an item that binds when picked up never is, and one that's bound to
         -- you isn't any more.
         local sellable = price and name and bind ~= 1 and bind ~= 4 and not (own and Bound(own))
-        AddBest(lines, vendor, sellable and floor(price * AH_CUT) or nil, disenchant, multiplier, suffix)
+        AddBest(lines, vendor, sellable and floor(price * S.AH_NET) or nil, disenchant, multiplier, suffix, fromTSM)
     end
     if detail or p.tipPosted then
-        local last = S.Selling and S.Selling.LastPost and S.Selling.LastPost(key)
+        local last = S.Selling.LastPost(key)
         local posted = last and last.p
         if posted then
             lines[#lines + 1] = "You posted at" .. suffix
@@ -357,7 +386,7 @@ local function Build(itemID, link, count, stack, made, data, detail, own)
         end
     end
     if detail or p.tipOnSale then
-        local selling = S.Owned and S.Owned.Count and S.Owned.Count(itemID)
+        local selling = S.Owned.Count(itemID)
         if selling and selling > 0 then
             lines[#lines + 1] = "Your auctions"
             lines[#lines + 1] = selling .. " on sale"
@@ -551,17 +580,20 @@ function T.Install()
     end
     if InboxFrameItem_OnEnter then hooksecurefunc("InboxFrameItem_OnEnter", MailTooltip) end
     -- What you have on sale and what you last posted at change as you post, sell and cancel.
-    if S.Owned and S.Owned.Listen then S.Owned.Listen("tooltip", T.Forget) end
+    S.Owned.Listen("tooltip", T.Forget)
 end
 
 S.Extend(function(args, option, profile)
     local lines = args.tooltips.args.lines.args
-    lines.tipTrend = option("toggle", "tipTrend", "Change from the usual price", 1.5,
-        { desc = "Shown beside the auction price when it's 10% or more.",
+    lines.tipTrend = option("toggle", "tipTrend", "Price Change (%)", 1.5,
+        { desc = "Percentage change from the usual price, shown beside the auction price when it's 10% or more.",
           disabled = function() return not profile().tipAuction end })
-    lines.tipBest = option("toggle", "tipBest", "Best of vendor, auction and disenchant", 6.2,
-        { desc = "The auction price counts after the 5% cut." })
-    lines.tipPosted = option("toggle", "tipPosted", "What you last posted it at", 6.6)
-    lines.tipOnSale = option("toggle", "tipOnSale", "How many you have on sale", 6.7)
-    lines.tipDetail = option("toggle", "tipDetail", "Every line while holding Shift", 8)
+    lines.tipBest = option("toggle", "tipBest", "Best Source Value", 6.2,
+        { desc = "Shows the best value among vendor, auction (after the 5% cut), and disenchant." })
+    lines.tipPosted = option("toggle", "tipPosted", "Last Posted Price", 6.6,
+        { desc = "Shows the price you last posted this item at." })
+    lines.tipOnSale = option("toggle", "tipOnSale", "Active Auctions", 6.7,
+        { desc = "Shows how many of this item you currently have listed on the auction house." })
+    lines.tipDetail = option("toggle", "tipDetail", "Full Info on Shift", 8,
+        { desc = "Shows all tooltip price lines while holding Shift." })
 end)

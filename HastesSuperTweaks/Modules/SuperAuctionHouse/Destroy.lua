@@ -11,25 +11,18 @@
 local ADDON, ns = ...
 local S = ns.SuperAuctionHouse
 local De = {}
-S.Destroy = De
 
 local W = ns.Widgets
 local K = S.Kit
 local IsSecret = ns.IsSecret
-local ItemInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
 local floor, max = math.floor, math.max
 local DISENCHANT = 13262 -- the Disenchant spell
-local AH_CUT = 0.95
 
 S.defaults.profile.destroyBound = false
 S.defaults.profile.destroyEpic = false
 
 -- Whether this character can disenchant.
-local function Knows()
-    if C_SpellBook and C_SpellBook.IsSpellKnown then return C_SpellBook.IsSpellKnown(DISENCHANT) == true end
-    if IsPlayerSpell then return IsPlayerSpell(DISENCHANT) == true end
-    return IsSpellKnown ~= nil and IsSpellKnown(DISENCHANT) == true
-end
+local function Knows() return C_SpellBook.IsSpellKnown(DISENCHANT) == true end
 
 ---------------------------------------------------------------------------
 -- What's worth disenchanting
@@ -61,9 +54,9 @@ local function Scan()
                     and (p.destroyBound or not info.isBound) and not skipped[link] then
                     local value = Value(link)
                     if value and not (InSet and InSet(bag, slot)) and not (sale and sale:Kept(info.itemID)) then
-                        local name, _, _, _, _, _, _, _, _, _, vendor = ItemInfo(link)
+                        local name, _, _, _, _, _, _, _, _, _, vendor = C_Item.GetItemInfo(link)
                         local auction = not info.isBound and PriceFor(link) or nil
-                        auction = auction and floor(auction * AH_CUT) or nil
+                        auction = auction and floor(auction * S.AH_NET) or nil
                         local other = max(vendor or 0, auction or 0)
                         if name and value > other then
                             found[#found + 1] = { bag = bag, slot = slot, link = link, itemID = info.itemID, name = name,
@@ -125,7 +118,16 @@ local function BuildPanel()
     panel = CreateFrame("Frame", "HSTSuperAHDestroy", UIParent)
     panel:SetSize(300, 86)
     panel:SetFrameStrata("HIGH")
+    panel:SetToplevel(true)
+    panel:SetScale(W.MainScale())
     panel:SetClampedToScreen(true)
+    table.insert(UISpecialFrames, "HSTSuperAHDestroy")
+    W.OnMainScale(function()
+        if panel and not InCombatLockdown() then panel:SetScale(W.MainScale()) end
+    end)
+    ns.OnMoneyStyle(function()
+        if panel and panel:IsShown() and not InCombatLockdown() then Aim() end
+    end)
     panel:SetMovable(true)
     panel:EnableMouse(true)
     panel:RegisterForDrag("LeftButton")
@@ -192,6 +194,13 @@ local function BuildPanel()
         if event == "PLAYER_REGEN_DISABLED" then return Close() end
         Refresh()
     end)
+    -- Escape hides it through UISpecialFrames without going through Close, which would leave it reading the bags on
+    -- every bag change while hidden.
+    panel:SetScript("OnHide", function(self)
+        if self:IsShown() then return end
+        self:UnregisterAllEvents()
+        wipe(skipped)
+    end)
     panel:Hide()
 end
 
@@ -200,6 +209,7 @@ function De.Open()
     if InCombatLockdown() then return S.Window.Status("Can't disenchant during combat.") end
     if not Knows() then return S.Window.Status("This character can't disenchant.") end
     if not panel then BuildPanel() end
+    panel:SetScale(W.MainScale())
     panel:RegisterEvent("BAG_UPDATE_DELAYED")
     panel:RegisterEvent("PLAYER_REGEN_DISABLED")
     aimed = false
@@ -231,9 +241,9 @@ end
 local function Build(frame)
     view.frame = frame
     local top = CreateFrame("Frame", nil, frame)
-    top:SetPoint("TOPLEFT", 14, -2)
-    top:SetPoint("TOPRIGHT", -14, -2)
-    top:SetHeight(24)
+    top:SetPoint("TOPLEFT", 16, -12)
+    top:SetPoint("TOPRIGHT", -16, -12)
+    top:SetHeight(K.CONTROL_H)
     view.open = K.Button(top, "Disenchant these", "primary")
     view.open:Fit(130)
     view.open:SetPoint("LEFT")
@@ -270,8 +280,8 @@ local function Build(frame)
         end,
         onEnter = function(e, row) K.ItemTip(row, e.link) end,
     })
-    view.table:SetPoint("TOPLEFT", 12, -34)
-    view.table:SetPoint("BOTTOMRIGHT", -12, 10)
+    view.table:SetPoint("TOPLEFT", 16, -48)
+    view.table:SetPoint("BOTTOMRIGHT", -16, 16)
     view.table:SortBy("gain", true)
     S.Prices.Listen("destroy", function()
         if frame:IsVisible() and not De.IsOpen() then Refresh() end
@@ -288,5 +298,5 @@ S.AddView("crafting", { key = "destroy", name = "Disenchant", order = 3, build =
     hide = function() K.HideItemTip() end })
 
 S.WhenOff(function()
-    if panel and panel:IsShown() and not InCombatLockdown() then Close() end
+    if panel and not InCombatLockdown() then Close() end
 end)

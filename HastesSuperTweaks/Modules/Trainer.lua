@@ -16,7 +16,7 @@ local T = HST:NewFeature("TrainAll", {
 ns.TrainAll = T
 
 ns.Configure(T, { button = true, levelUp = true }, function(m)
-    local function profile() return m.db.profile end
+    local profile = ns.OptionsFor(m)
     return ns.OnePage(m.info.name, "settings", "Settings", {
         button = ns.Option(profile, "toggle", "button", "Train All button", 1,
             { desc = "Learns everything you can afford, out of combat." }, function() m:UpdateButton() end),
@@ -168,7 +168,7 @@ end
 function T:CreateButton()
     local frame, train = ClassTrainerFrame, ClassTrainerTrainButton
     if self.button or not (frame and train) then return end
-    local magic = C_XMLUtil and C_XMLUtil.GetTemplateInfo and C_XMLUtil.GetTemplateInfo("MagicButtonTemplate")
+    local magic = C_XMLUtil.GetTemplateInfo("MagicButtonTemplate")
     local b = CreateFrame("Button", "HastesSuperTweaksTrainAll", frame, magic and "MagicButtonTemplate" or "UIPanelButtonTemplate")
     b:SetSize(90, 22)
     b:SetText("Train All")

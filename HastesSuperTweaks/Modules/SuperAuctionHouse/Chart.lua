@@ -13,17 +13,6 @@ local P
 -- Gains and losses, the same in every theme.
 K.GAIN, K.LOSS = { 0.40, 0.82, 0.48 }, { 0.95, 0.42, 0.40 }
 
--- Money for where there's little room (a chart's axis, a card): its two biggest coins, as letters.
-local LETTER_G, LETTER_S, LETTER_C = "|cffffd700g|r", "|cffc7c7cfs|r", "|cffeda55fc|r"
-function K.ShortMoney(copper)
-    copper = floor(abs(copper or 0) + 0.5)
-    local gold, silver, rest = floor(copper / 10000), floor(copper / 100) % 100, copper % 100
-    if gold >= 100 then return (BreakUpLargeNumbers and BreakUpLargeNumbers(gold) or gold) .. LETTER_G end
-    if gold > 0 then return gold .. LETTER_G .. (silver > 0 and (" " .. silver .. LETTER_S) or "") end
-    if silver > 0 then return silver .. LETTER_S .. (rest > 0 and (" " .. rest .. LETTER_C) or "") end
-    return rest .. LETTER_C
-end
-
 -- A change as a percentage with its sign: "+12%", "-30%".
 function K.Percent(change)
     local percent = floor(abs(change) * 100 + 0.5)
@@ -115,7 +104,7 @@ end
 --            kind: "line", "steps" (flat to each point, then up or down), "bars" (from zero), "area" (shaded under
 --            the values), "band" (shaded between the point's lo and hi fields)
 --            name: shown in the tooltip and the legend; axis = "right" gives the series a scale of its own
---   format   text for a value (K.ShortMoney unless given); a series' own format wins
+--   format   text for a value (K.Money unless given); a series' own format wins
 --   label    function(point, index) for the text under the plot's ends and the tooltip's title
 --   tip      function(point, index, tooltip) to fill the tooltip itself; return true once it has
 --   xKey     the points' field holding their place left to right as a number (they're evenly spaced without one);
@@ -367,7 +356,7 @@ function Chart:Draw()
         self.xlo, self.xhi, self.slots = xlo, xhi, false
     end
     -- The values up the side decide how much room they take.
-    local format = spec.format or K.ShortMoney
+    local format = spec.format or K.Money
     local grid = max(2, spec.grid or 3)
     local left = spec.padLeft or 6
     local labeled = spec.yLabels ~= false
@@ -495,7 +484,7 @@ local function ShowHover(self, index)
     if not (spec.tip and spec.tip(point, index, tip)) then
         local title = spec.label and spec.label(point, index)
         if title and title ~= "" then tip:SetText(title, 1, 1, 1) end
-        local format = spec.format or K.ShortMoney
+        local format = spec.format or K.Money
         local body = P.body
         for _, s in ipairs(spec.series) do
             local v = s.name and s.key and point[s.key]
@@ -533,7 +522,7 @@ function K.Chart(parent, spec)
     c.marks = { used = 0, line = true, layer = "ARTWORK", sub = 3 }
     c.rules, c.yLabels, c.xLabels, c.markLabels, c.dots, c.legend = {}, {}, {}, {}, {}, {}
     c.stale = true
-    c.none = K.Text(c, "GameFontDisableSmall", P.muted, "CENTER")
+    c.none = K.Text(c, "note", P.muted, "CENTER")
     c.none:SetPoint("CENTER")
     c.none:SetText(spec.empty or "Nothing to show yet")
     c.none:Hide()

@@ -1012,6 +1012,7 @@ local function AppendNotes(dst, src)
     return dst
 end
 
+-- A series' entries as one release, in the newest one's version and date.
 local function MergeSeries(notes, first, last)
     if first == last then return notes[first] end
     local head = notes[first]
@@ -1040,19 +1041,37 @@ function HST:MarkNotesSeen()
     if latest then self.db.global.notesSeen = MinorSeries(latest.version) end
 end
 
--- The patch notes page, built the first time the settings window shows it: one "release" per X.Y minor series (patch
--- releases folded in), drawn by Settings/Panel.lua, which puts the New Patch Dot switch in the page's header.
-function HST:PatchNotesOptions()
-    if self.patchNotesOptions then return self.patchNotesOptions end
-    local args, notes, n = {}, self.patchNotes, #self.patchNotes
-    local i, order = 1, 0
+-- The releases the patch notes page shows, newest first: one per X.Y minor series, patch releases folded in. Made the
+-- first time something asks for them.
+function HST:PatchNoteReleases()
+    if self.patchNoteReleases then return self.patchNoteReleases end
+    local releases, notes, n = {}, self.patchNotes, #self.patchNotes
+    local i = 1
     while i <= n do
         local series, last = MinorSeries(notes[i].version), i
         while last < n and MinorSeries(notes[last + 1].version) == series do last = last + 1 end
-        order = order + 1
-        args["v" .. order] = { type = "release", order = order, index = order, release = MergeSeries(notes, i, last) }
+        releases[#releases + 1] = MergeSeries(notes, i, last)
         i = last + 1
     end
-    self.patchNotesOptions = { type = "group", name = "Patch Notes", args = args }
+    self.patchNoteReleases = releases
+    return releases
+end
+
+-- How many of those releases, from the newest, came out since this account last opened the notes (only the newest, for
+-- one that never has).
+function HST:UnseenReleases()
+    if not self:HasUnseenNotes() then return 0 end
+    local seen = MinorSeries(self.db.global.notesSeen)
+    for i, release in ipairs(self:PatchNoteReleases()) do
+        if MinorSeries(release.version) == seen then return i - 1 end
+    end
+    return 1
+end
+
+-- The patch notes page: one block (Settings/Panel.lua's Build.notes) showing a release at a time, with a rail of them
+-- beside it; the panel puts the New Patch Dot switch in the page's header.
+function HST:PatchNotesOptions()
+    if self.patchNotesOptions then return self.patchNotesOptions end
+    self.patchNotesOptions = { type = "group", name = "Patch Notes", args = { notes = { type = "notes", order = 1 } } }
     return self.patchNotesOptions
 end

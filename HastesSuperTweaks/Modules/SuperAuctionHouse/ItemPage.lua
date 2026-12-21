@@ -20,8 +20,8 @@ local DAY = 86400
 local QUESTION_MARK = 134400
 local SMALL_CHANGE = 0.05 -- a price this close to its usual one is neither cheap nor dear, as on the Shopping tab
 local NEAR_DAYS = 3 -- a sale or purchase is drawn on the nearest day with prices, if one is this close
-local CARD_GAP = 8
-local BOTTOM_HEIGHT, OWN_WIDTH = 176, 440
+local CARD_GAP = 12
+local BOTTOM_HEIGHT, OWN_WIDTH = 200, 440
 local NARROW = 470 -- a table of the days narrower than this leaves a column out
 local RANGES = { { "7", "7 days" }, { "14", "14 days" }, { "30", "30 days" }, { "all", "All" } }
 local RANGE_DAYS = { ["7"] = 7, ["14"] = 14, ["30"] = 30 }
@@ -55,7 +55,8 @@ function I.KeyOf(item)
     if itemKey.itemSuffix and itemKey.itemSuffix ~= 0 then return S.Prices.SuffixKey(itemKey.itemID, itemKey.itemSuffix) end
     if itemKey.itemLevel and itemKey.itemLevel >= S.Prices.GEAR_LEVEL then
         local key = "g:" .. itemKey.itemID .. ":" .. itemKey.itemLevel
-        if S.Prices.Get(key) then return key end
+        -- A price seen at this auction house for exactly this item level; TSM's snapshot knows only the plain item.
+        if S.Prices.LocalGet(key) then return key end
     end
     return itemKey.itemID
 end
@@ -186,7 +187,7 @@ local function DayColumns()
               return list ~= nil and (list:GetWidth() or 0) < NARROW
           end },
         { key = "typical", title = "Typical", fill = 1, justify = "RIGHT", money = function(e) return e.typical end },
-        { key = "available", title = "Available", width = 90, justify = "RIGHT",
+        { key = "available", title = "Avail", width = 76, justify = "RIGHT",
           text = function(e) return FormatLargeNumber(e.available) end,
           bar = function(e) return mostAvailable > 0 and e.available / mostAvailable or 0 end },
     }
@@ -197,7 +198,7 @@ local function OwnColumns()
         { key = "name", title = "", fill = 1, noSort = true },
         { key = "count", title = "Auctions", width = 58, justify = "RIGHT", noSort = true,
           text = function(e) return e.count or "" end },
-        { key = "quantity", title = "Quantity", width = 58, justify = "RIGHT", noSort = true },
+        { key = "quantity", title = "Qty", width = 56, justify = "RIGHT", noSort = true },
         { key = "gold", title = "Gold", width = 118, justify = "RIGHT", noSort = true, signed = true,
           money = function(e) return e.gold ~= 0 and e.gold or nil end,
           color = function(e) return e.gold > 0 and K.GAIN or e.gold < 0 and K.LOSS or P.text end },
@@ -215,17 +216,22 @@ local function FillCards(key)
     local newest = days[1]
 
     if price then page.lowest:SetMoney(price) else page.lowest:SetText("None") end
-    page.lowest:SetNote(newest and newest.typical and ("Typical " .. K.ShortMoney(newest.typical)) or "")
+    page.lowest:SetNote(newest and newest.typical and ("Typical " .. K.Money(newest.typical)) or "")
     page.lowest:SetSpark(Prices.Series(key))
 
-    if usual then
+    if usual and newest then
         local low, high = newest.low, newest.low
         for i = 2, count do
             local value = days[i].low
             if value < low then low = value elseif value > high then high = value end
         end
         page.usual:SetMoney(usual)
-        page.usual:SetNote("From " .. K.ShortMoney(low) .. " to " .. K.ShortMoney(high))
+        page.usual:SetNote("From " .. K.Money(low) .. " to " .. K.Money(high))
+    elseif usual then
+        -- A usual price with nothing saved here came from another addon's prices (Prices.Usual falls back to TSM),
+        -- so there are no days of our own to give it a range.
+        page.usual:SetMoney(usual)
+        page.usual:SetNote("From another addon's prices")
     else
         page.usual:SetText("None yet")
         page.usual:SetNote(count > 0 and "Needs two days of prices" or "")
@@ -235,7 +241,7 @@ local function FillCards(key)
         local gap = price - usual
         page.change:SetText(K.Percent(change))
         W.Paint(page.change.value, change <= -SMALL_CHANGE and K.GAIN or change >= SMALL_CHANGE and K.LOSS or P.bright)
-        page.change:SetNote(gap ~= 0 and (K.ShortMoney(gap) .. (gap < 0 and " less" or " more")) or "")
+        page.change:SetNote(gap ~= 0 and (K.Money(gap) .. (gap < 0 and " less" or " more")) or "")
     else
         page.change:SetText("None yet")
         W.Paint(page.change.value, P.bright)
@@ -269,6 +275,28 @@ local function FillRange()
     page.days:SetEntries(points)
 end
 
+local syncingAlerts = false
+local function SyncWatchBar()
+    if not (page and page.watchBar and shown) then return end
+    local entry = S.Watch.Get(shown.key)
+    local on = entry ~= nil
+    page.watchBar:SetShown(on)
+    page.chartPanel:ClearAllPoints()
+    page.chartPanel:SetPoint("TOPLEFT", on and page.watchBar or page.cards, "BOTTOMLEFT", 0, -10)
+    page.chartPanel:SetPoint("BOTTOMRIGHT", page.bottomPanel, "TOPRIGHT", 0, 12)
+    if on then
+        syncingAlerts = true
+        page.alertBelow:SetValue(entry.below or 0)
+        page.alertAbove:SetValue(entry.above or 0)
+        syncingAlerts = false
+    end
+end
+
+local function SaveAlerts()
+    if syncingAlerts or not shown then return end
+    S.Watch.SetAlert(shown.key, page.alertBelow:GetValue(), page.alertAbove:GetValue())
+end
+
 local filledFrom -- the saved history the page was last filled from
 local function Fill()
     local Prices = S.Prices
@@ -286,6 +314,7 @@ local function Fill()
     page.search:SetDisabled(not named)
     page.add:SetDisabled(not named)
     page.watch:SetText(S.Watch.Has(key) and "Stop watching" or "Watch")
+    SyncWatchBar()
     FillCards(key)
 
     local records = S.History.ItemRecords(shown.itemID, named and name or nil)
@@ -297,7 +326,9 @@ local function Fill()
     for i = 1, #days do
         if days[i].available > mostAvailable then mostAvailable = days[i].available end
     end
-    usualMark.y = Prices.Usual(key)
+    local fmv = Prices.FMV(key)
+    usualMark.y = fmv or Prices.Usual(key)
+    usualMark.text = "Usual"
     page.chart.spec.series = traded and seriesTraded or series
     FillRange()
 end
@@ -322,19 +353,10 @@ local function ToggleWatch()
     S.Watch.Toggle(key, name ~= "" and name or nil)
     K.Toast(watched and "No longer watched" or "Watching " .. (name ~= "" and name or "this item"))
     page.watch:SetText(S.Watch.Has(key) and "Stop watching" or "Watch")
+    SyncWatchBar()
 end
 
 -- As the rows' right-click menu does it (Parts.lua).
-local function NewListWith(name)
-    K.Dialog({ title = "New list", input = "List name", confirm = "Create", confirmDisabled = true,
-        onInput = function(text, dialog) dialog.ok:SetDisabled(text:match("^%s*$") ~= nil) end,
-        onConfirm = function(_, text)
-            local list = S.Lists.Create(ns.Trim(text))
-            S.Lists.AddItem(list, name)
-            K.Toast("Added to " .. list.name)
-        end })
-end
-
 local function AddMenu(button)
     local name = shown.name
     K.Menu(button, function(root)
@@ -346,7 +368,7 @@ local function AddMenu(button)
                 end)
             end
         end
-        root:CreateButton("New list", function() NewListWith(name) end)
+        root:CreateButton("New list", function() K.NewListWith(name) end)
     end)
 end
 
@@ -388,6 +410,10 @@ end
 -- The window closed with the page up: the tab under it is the one that's up when the window next opens.
 local function PageHidden(self)
     if closing then return end
+    -- Hiding the whole UI (a cinematic with saved prices up, where the window stays open) fires this with the
+    -- window still shown. The page's own flag is no help, since closing the window hides it the same way.
+    local frame = S.Window.frame
+    if frame and frame:IsShown() then return end
     local Win = S.Window
     local key = under
     under = nil
@@ -406,35 +432,39 @@ end
 ---------------------------------------------------------------------------
 local function Card(parent, title, spark)
     local card = K.Card(parent, title, nil, 72)
-    -- The line under the figure, along the card's bottom.
+    -- The line under the figure, along the card's bottom (aligned to K.Card's 16px inset).
     card.note:ClearAllPoints()
-    card.note:SetPoint("BOTTOMLEFT", 12, 9)
-    card.note:SetPoint("BOTTOMRIGHT", -12, 9)
+    card.note:SetPoint("BOTTOMLEFT", 16, 10)
+    card.note:SetPoint("BOTTOMRIGHT", -16, 10)
     if spark then
         -- At the bottom right, where a long price doesn't reach.
         card:SetSpark(nil)
         card.spark:ClearAllPoints()
-        card.spark:SetPoint("BOTTOMRIGHT", -12, 10)
+        card.spark:SetPoint("BOTTOMRIGHT", -16, 10)
     end
     return card
 end
 
-local function PlaceCards(row, width)
-    local count = #row.cards
-    local each = (width - (count - 1) * CARD_GAP) / count
+-- Lays a row of cards out side by side across its width, as its OnSizeChanged script (History.lua's too): row.cards,
+-- row.gap between them, and row.onSpark(card, sparkWidth) for each card with a line, shorter on a narrow card.
+function I.PlaceCards(row, width)
+    local count, gap = #row.cards, row.gap
+    local each = (width - (count - 1) * gap) / count
     for i, card in ipairs(row.cards) do
         card:ClearAllPoints()
-        card:SetPoint("TOPLEFT", row, "TOPLEFT", (i - 1) * (each + CARD_GAP), 0)
+        card:SetPoint("TOPLEFT", row, "TOPLEFT", (i - 1) * (each + gap), 0)
         card:SetPoint("BOTTOM", row, "BOTTOM")
         card:SetWidth(each)
         if card.spark then
-            -- A narrow card's line is shorter, and its note stops before it.
             local sparkWidth = each >= 190 and 64 or 40
             card.spark:Resize(sparkWidth, 18)
-            card.note:SetPoint("BOTTOMRIGHT", -(sparkWidth + 18), 9)
+            row.onSpark(card, sparkWidth)
         end
     end
 end
+
+-- A card's note stops before its line.
+local function FitNote(card, sparkWidth) card.note:SetPoint("BOTTOMRIGHT", -(sparkWidth + 22), 10) end
 
 local function Build()
     P = K.Palette()
@@ -454,16 +484,12 @@ local function Build()
 
     -- Along the top: the way back, the item, and what can be done with it.
     local back = K.Button(page, "Back")
-    back:SetWidth(70)
-    back:SetPoint("TOPLEFT", 10, -10)
+    back:Fit(70)
+    back:SetPoint("TOPLEFT", 16, -16)
     back:SetScript("OnClick", I.Close)
     page.back = back
-    local icon = CreateFrame("Frame", nil, page)
-    icon:SetSize(24, 24)
+    local icon = K.Icon(page, K.CONTROL_H)
     icon:SetPoint("LEFT", back, "RIGHT", 10, 0)
-    icon.texture = icon:CreateTexture(nil, "ARTWORK")
-    icon.texture:SetAllPoints()
-    icon.texture:SetTexCoord(0.07, 0.93, 0.07, 0.93)
     icon:EnableMouse(true)
     icon:SetScript("OnEnter", function(self)
         local link = TipLink()
@@ -473,74 +499,116 @@ local function Build()
     page.icon = icon
     page.search = K.Button(page, "Search for it", "primary")
     page.search:Fit(96)
-    page.search:SetPoint("TOPRIGHT", -10, -10)
+    page.search:SetPoint("TOPRIGHT", -16, -16)
     page.search:SetScript("OnClick", function() S.Shopping.SearchExact(shown.name) end)
     -- Wide enough for either of its names.
     page.watch = K.Button(page, "Stop watching")
     page.watch:Fit(96)
-    page.watch:SetPoint("RIGHT", page.search, "LEFT", -6, 0)
+    page.watch:SetPoint("RIGHT", page.search, "LEFT", -8, 0)
     page.watch:SetScript("OnClick", ToggleWatch)
     page.add = K.Button(page, "Add to list")
     page.add:Fit(86)
-    page.add:SetPoint("RIGHT", page.watch, "LEFT", -6, 0)
+    page.add:SetPoint("RIGHT", page.watch, "LEFT", -8, 0)
     page.add:SetScript("OnClick", AddMenu)
-    page.name = K.Text(page, "GameFontNormalLarge", P.bright)
+    page.why = K.Button(page, "Why?", "ghost")
+    page.why:Fit(52, 14)
+    page.why:SetPoint("RIGHT", page.add, "LEFT", -4, 0)
+    page.why.tipTitle = "How this price was worked out"
+    page.why.tipText = "Shows the usual price and its range, the days of prices it comes from, how old they are, and how far off past estimates were."
+    page.why:SetScript("OnClick", function(self)
+        if shown then K.ShowProvenance(self, shown.key, shown.name, { source = "Saved price history" }) end
+    end)
+    page.name = K.Text(page, "title", P.bright)
     page.name:SetPoint("LEFT", icon, "RIGHT", 8, 0)
-    page.name:SetPoint("RIGHT", page.add, "LEFT", -12, 0)
+    page.name:SetPoint("RIGHT", page.why, "LEFT", -12, 0)
     page.name:SetWordWrap(false)
 
     local cards = CreateFrame("Frame", nil, page)
-    cards:SetPoint("TOPLEFT", back, "BOTTOMLEFT", 0, -10)
-    cards:SetPoint("RIGHT", -10, 0)
+    cards:SetPoint("TOPLEFT", back, "BOTTOMLEFT", 0, -12)
+    cards:SetPoint("RIGHT", -16, 0)
     cards:SetHeight(72)
+    page.cards = cards
     page.lowest = Card(cards, "Lowest", true)
     page.usual = Card(cards, "Usual")
     page.change = Card(cards, "Vs usual")
     page.available = Card(cards, "Available")
     page.seen = Card(cards, "Last seen")
     cards.cards = { page.lowest, page.usual, page.change, page.available, page.seen }
-    cards:SetScript("OnSizeChanged", PlaceCards)
+    cards.gap, cards.onSpark = CARD_GAP, FitNote
+    cards:SetScript("OnSizeChanged", I.PlaceCards)
+
+    -- Watch alert targets, shown while this item is watched.
+    local watchBar = CreateFrame("Frame", nil, page)
+    watchBar:SetPoint("TOPLEFT", cards, "BOTTOMLEFT", 0, -8)
+    watchBar:SetPoint("TOPRIGHT", cards, "BOTTOMRIGHT", 0, -8)
+    watchBar:SetHeight(38)
+    K.Box(watchBar, P.raised, P.clear, { radius = 6 })
+    local alertLbl = K.Text(watchBar, "micro", P.muted)
+    alertLbl:SetPoint("LEFT", 12, 0)
+    alertLbl:SetText("WATCH ALERTS")
+    local underLbl = K.Text(watchBar, "note", P.muted)
+    underLbl:SetPoint("LEFT", alertLbl, "RIGHT", 16, 0)
+    underLbl:SetText("At or under")
+    page.alertBelow = K.MoneyInput(watchBar, SaveAlerts)
+    page.alertBelow:SetPoint("LEFT", underLbl, "RIGHT", 8, 0)
+    local overLbl = K.Text(watchBar, "note", P.muted)
+    overLbl:SetPoint("LEFT", page.alertBelow, "RIGHT", 16, 0)
+    overLbl:SetText("At or over")
+    page.alertAbove = K.MoneyInput(watchBar, SaveAlerts)
+    page.alertAbove:SetPoint("LEFT", overLbl, "RIGHT", 8, 0)
+    local clearAlerts = K.Button(watchBar, "Clear", "ghost")
+    clearAlerts:Fit(54, 16)
+    clearAlerts:SetPoint("RIGHT", -8, 0)
+    clearAlerts:SetScript("OnClick", function()
+        page.alertBelow:SetValue(0)
+        page.alertAbove:SetValue(0)
+        SaveAlerts()
+    end)
+    watchBar:Hide()
+    page.watchBar = watchBar
 
     -- Along the bottom: the days one by one, and beside them what you've done with the item.
     local bottom = CreateFrame("Frame", nil, page)
-    bottom:SetPoint("BOTTOMLEFT", 10, 10)
-    bottom:SetPoint("BOTTOMRIGHT", -10, 10)
+    bottom:SetPoint("BOTTOMLEFT", 16, 16)
+    bottom:SetPoint("BOTTOMRIGHT", -16, 16)
     bottom:SetHeight(BOTTOM_HEIGHT)
+    page.bottomPanel = bottom
     local own = CreateFrame("Frame", nil, bottom)
     own:SetPoint("TOPRIGHT")
     own:SetPoint("BOTTOMRIGHT")
     own:SetWidth(OWN_WIDTH)
-    K.Box(own, P.card, P.border)
-    local ownTitle = K.Text(own, "GameFontHighlightSmall", P.muted)
+    K.Box(own, P.raised, P.clear, { radius = 6 })
+    local ownTitle = K.Text(own, "micro", P.muted)
     ownTitle:SetPoint("TOPLEFT", 12, -10)
-    ownTitle:SetText("Your history")
+    ownTitle:SetText("YOUR HISTORY")
     page.showHistory = K.Button(own, "Show in History", "ghost")
     page.showHistory:SetHeight(20)
     page.showHistory:Fit(60)
-    page.showHistory:SetPoint("TOPRIGHT", -6, -5)
+    page.showHistory:SetPoint("TOPRIGHT", -8, -6)
     page.showHistory:SetScript("OnClick", function()
         local name = shown.name
         S.Window.Select("history")
         S.History.Search(name)
     end)
-    page.own = K.Table(own, { rowHeight = 19, empty = NO_OWN, columns = OwnColumns() })
-    page.own:SetPoint("TOPLEFT", 6, -28)
-    page.own:SetPoint("BOTTOMRIGHT", -2, 4)
+    page.own = K.Table(own, { id = "itemOwn", rowHeight = 24, empty = NO_OWN, columns = OwnColumns() })
+    page.own:SetPoint("TOPLEFT", 12, -32)
+    page.own:SetPoint("BOTTOMRIGHT", -8, 8)
     local dayPanel = CreateFrame("Frame", nil, bottom)
     dayPanel:SetPoint("TOPLEFT")
-    dayPanel:SetPoint("BOTTOMRIGHT", own, "BOTTOMLEFT", -8, 0)
-    K.Box(dayPanel, P.card, P.border)
-    page.days = K.Table(dayPanel, { rowHeight = 20, empty = NO_PRICES, columns = DayColumns() })
-    page.days:SetPoint("TOPLEFT", 6, -4)
-    page.days:SetPoint("BOTTOMRIGHT", -2, 4)
+    dayPanel:SetPoint("BOTTOMRIGHT", own, "BOTTOMLEFT", -12, 0)
+    K.Box(dayPanel, P.raised, P.clear, { radius = 6 })
+    page.days = K.Table(dayPanel, { id = "itemDays", rowHeight = 24, empty = NO_PRICES, columns = DayColumns() })
+    page.days:SetPoint("TOPLEFT", 12, -8)
+    page.days:SetPoint("BOTTOMRIGHT", -8, 8)
     page.days:SortBy("day", true)
 
     -- Between them, the chart: the day's lowest price as a line over the range it moved in, how many were on sale as
     -- bars against a scale of their own, and what you sold and bought for.
     local panel = CreateFrame("Frame", nil, page)
-    panel:SetPoint("TOPLEFT", cards, "BOTTOMLEFT", 0, -8)
-    panel:SetPoint("BOTTOMRIGHT", bottom, "TOPRIGHT", 0, 8)
-    K.Box(panel, P.card, P.border)
+    panel:SetPoint("TOPLEFT", cards, "BOTTOMLEFT", 0, -12)
+    panel:SetPoint("BOTTOMRIGHT", bottom, "TOPRIGHT", 0, 12)
+    K.Box(panel, P.raised, P.clear, { radius = 6 })
+    page.chartPanel = panel
     series = {
         { key = "available", kind = "bars", axis = "right", name = "Available", format = FormatLargeNumber,
           color = K.Faded(P.accent, 0.3) },

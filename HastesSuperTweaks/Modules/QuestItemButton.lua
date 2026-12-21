@@ -28,8 +28,8 @@ local Followed = C_SuperTrack and C_SuperTrack.GetSuperTrackedQuestID
 local DistanceSq = QL and QL.GetDistanceSqToQuest
 local WatchType = QL and QL.GetQuestWatchType
 local CanUseOn = C_QuestItemUse and C_QuestItemUse.CanUseQuestItemOnObject
-local ItemCount = C_Item and C_Item.GetItemCount or GetItemCount
-local ItemInfoInstant = C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
+local ItemCount = C_Item.GetItemCount
+local ItemInfoInstant = C_Item.GetItemInfoInstant
 -- Classic Era's quest log has no item for a quest (its tracker shows none).
 if not (SpecialItem and QL and QL.GetLogIndexForQuestID and QL.GetQuestIDForLogIndex and QL.GetNumQuestLogEntries) then
     Q.info.unavailable = "This client's quest log doesn't say which item a quest uses."
@@ -231,7 +231,7 @@ Q.refresh = function() Q:Refresh() end
 -- The button: a secure item button of this addon's own, made the first time a quest has an item.
 ---------------------------------------------------------------------------
 local function ItemID(link)
-    local id = ItemInfoInstant and ItemInfoInstant(link)
+    local id = ItemInfoInstant(link)
     if type(id) == "number" then return id end
     return tonumber(link:match("item:(%d+)"))
 end
@@ -406,7 +406,7 @@ end
 -- Charges count, as on action buttons; the icon greys out with none left.
 function Q:UpdateCount()
     local b = self.button
-    local count = ItemCount and ItemCount(self.itemID, false, true)
+    local count = ItemCount(self.itemID, false, true)
     if not IsSecret(count) and type(count) == "number" and count ~= b.shownCount then
         b.shownCount = count
         b.count:SetText(count > 1 and count or "")
@@ -590,20 +590,18 @@ ns.EditMode.Add(Q)
 -- Settings
 ---------------------------------------------------------------------------
 function Q:BuildOptions()
-    local function profile() return self.db.profile end
     local function apply() self:Apply() end
+    local profile, option = ns.OptionsFor(self, apply)
     return ns.OnePage(self.info.name, "button", "Settings", {
         help = { type = "description", order = 0, name = "Set its key in the game's Key Bindings, under "
             .. HST.title .. "." },
-        size = ns.Option(profile, "range", "size", "Size", 1, { min = 24, max = 64, step = 1 }, apply),
-        glow = ns.Option(profile, "toggle", "glow", "Glow on the right target", 2, {
-            desc = "Glows while your target is one the item works on, and in range." }, apply),
-        reset = { type = "execute", name = "Reset position", order = 3,
-            desc = "Puts the button back beside the middle of your screen.",
-            func = function()
-                local p = profile()
-                p.x, p.y = defaults.x, defaults.y
-                apply()
-            end },
+        size = option("range", "size", "Size", 1, { min = 24, max = 64, step = 1 }),
+        glow = option("toggle", "glow", "Target Glow", 2, {
+            desc = "Glows while your target is one the item works on, and in range." }),
+        reset = ns.ResetPositionOption(3, function()
+            local p = profile()
+            p.x, p.y = defaults.x, defaults.y
+            apply()
+        end, "Puts the button back beside the middle of your screen."),
     })
 end

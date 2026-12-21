@@ -14,17 +14,17 @@ local Q = HST:NewFeature("QuestRewards", {
 })
 ns.QuestRewards = Q
 ns.Configure(Q, { auction = false }, function(m)
-    local function profile() return m.db.profile end
+    local _, option = ns.OptionsFor(m, function() if m:IsEnabled() then m:Update() end end)
     return { name = m.info.name, type = "group", args = {
         general = { type = "group", name = "Settings", order = 1, args = {
-            auction = ns.Option(profile, "toggle", "auction", "Mark the one worth most at auction", 1,
-                { desc = "Needs Super Auction House on.", disabled = ns.AuctionPricesOff },
-                function() if m:IsEnabled() then m:Update() end end),
+            auction = option("toggle", "auction", "Use Auction Value", 1,
+                { desc = "Also marks a reward that sells for more at auction than to a vendor. Needs Super Auction House on.",
+                  disabled = ns.AuctionPricesOff }),
         } },
     } }
 end)
 
-local ItemInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
+local ItemInfo = C_Item.GetItemInfo
 local COIN = "Interface\\MoneyFrame\\UI-GoldIcon"
 local AH_CUT = 0.95
 

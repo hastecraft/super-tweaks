@@ -1,4 +1,4 @@
-"""Builds Windfury Sound's lightsaber swing (HastesSuperTweaks/Sounds/Lightsaber.ogg) from scratch: a humming
+"""Builds Aura Sounds' extra attack lightsaber swing (HastesSuperTweaks/Sounds/Lightsaber.ogg) from scratch: a humming
 sawtooth that rises in pitch and brightness as it swings past, with a rasp and a rush of air on top. Made here, not
 taken from anywhere, so it ships under the addon's license. Needs numpy and ffmpeg (with libvorbis) on PATH.
 

@@ -1,4 +1,4 @@
--- Automation: quests, NPC chat, summons, resurrection, battleground release, selling junk and repairs.
+-- Automation: quests, NPC chat, summons, resurrection, vendor sales (shared) and repairs.
 -- Holding Shift skips any of them for that moment.
 -- SPDX-License-Identifier: MPL-2.0
 local ADDON, ns = ...
@@ -9,11 +9,8 @@ local IsSecret, Listen = ns.IsSecret, ns.Listen
 local function Settings(module, defaults, args)
     ns.Configure(module, defaults, function(m) return ns.OnePage(m.info.name, "settings", "Settings", args(m)) end)
 end
-local function Toggle(module, key, name, order, desc)
-    return ns.Option(function() return module.db.profile end, "toggle", key, name, order, { desc = desc })
-end
-local function Range(module, key, name, order, low, high, step, desc)
-    return ns.Option(function() return module.db.profile end, "range", key, name, order, { desc = desc, min = low, max = high, step = step })
+local function Toggle(module, key, name, order, desc, extra)
+    return ns.Option(function() return module.db.profile end, "toggle", key, name, order, ns.With({ desc = desc }, extra))
 end
 
 local Money = ns.Money
@@ -31,18 +28,22 @@ local function Countdown(frame, popup, seconds)
 end
 
 ---------------------------------------------------------------------------
--- Auto Accept & Turn In Quests
+-- Quest & NPC Automation (Auto Accept & Turn In Quests + Skip NPC Chat)
 ---------------------------------------------------------------------------
 local Q = HST:NewFeature("AutoQuests", {
-    name = "Auto Accept & Turn In Quests", category = "quests", order = 1, enabledByDefault = false,
-    summary = "Accepts and turns in quests for you.", examples = { "accept", "turnIn" },
-    description = "Accepts quests and turns them in for you when you talk to quest givers. Hold Shift to do it yourself.",
+    name = "Quest & NPC Automation", category = "quests", order = 1, enabledByDefault = false, command = "quests",
+    summary = "Accepts and turns in quests, and skips NPC chat straight to services.",
+    examples = { "accept", "turnIn", "skipGossip" },
+    description = "Accepts quests, turns them in, and skips NPC chat straight to flight maps, banks, vendors and "
+        .. "trainers when that's all an NPC offers. Hold Shift to do it yourself.",
 })
 ns.AutoQuests = Q
-Settings(Q, { accept = true, turnIn = true }, function(m) return {
+Settings(Q, { accept = true, turnIn = true, skipGossip = true }, function(m) return {
     accept = Toggle(m, "accept", "Accept quests", 1, "Picks up new quests, except repeatable ones."),
     turnIn = Toggle(m, "turnIn", "Turn in quests", 2,
         "Hands in finished quests, except ones with a choice of rewards, a gold cost, or that repeat."),
+    skipGossip = Toggle(m, "skipGossip", "Skip NPC chat", 3,
+        "Opens flight maps, bank, vendor and trainer windows right away when that's all an NPC has to offer."),
 } end)
 
 Q.info.pagePreview = false -- its preview shows in the tweak list, not on its settings page
@@ -77,19 +78,17 @@ function Q.info.preview(frame)
     local p = Q.db.profile
     frame.hstDone[1]:SetShown(p.accept)
     frame.hstDone[2]:SetShown(p.turnIn)
-    -- One quest after the other: picked up, then handed in.
     W.Loop(frame, 4, function(t)
         for i, done in ipairs(frame.hstDone) do done:SetAlpha(W.Window(t, 0.4 + i * 0.6, 3.8, 0.2)) end
     end)
 end
 
--- Auto-Decline Shared Quests is on: quests from group members it doesn't let through are left alone.
+-- Auto-Decline's Shared Quests is on: quests from group members it doesn't let through are left alone.
 local function SharesBlocked()
-    local block = ns.BlockSharedQuests
-    return block ~= nil and block:IsEnabled()
+    local block = ns.AutoDecline
+    return block ~= nil and block:BlocksSharedQuests()
 end
--- The open quest was shared by a party member that Auto-Decline Shared Quests will decline.
-local function BlockedShare() return SharesBlocked() and ns.BlockSharedQuests:ShouldDecline() end
+local function BlockedShare() return SharesBlocked() and ns.AutoDecline:ShouldDeclineSharedQuest() end
 
 -- Repeatable quests (reputation and cloth turn-ins, dailies) are left to you. questID nil or 0 is unknown.
 local function Repeatable(questID)
@@ -105,10 +104,6 @@ local function QuestLogFull()
     return (quests or 0) >= MAX_QUESTS
 end
 
--- Whether the quest open in the quest frame may be accepted ("accept") or handed in ("turnIn") for you now.
--- Checked right before every accept, hand-in and reward, however the dialog was reached (Shift just before): the
--- settings are read at that moment, and repeatable quests, quests that cost gold, quests that flag you for PvP (the
--- game asks first) and shares being declined are left alone.
 function Q:Eligible(action)
     local p = self.db.profile
     if Repeatable(GetQuestID and GetQuestID()) then return false end
@@ -116,12 +111,25 @@ function Q:Eligible(action)
     return p.turnIn and (GetQuestMoneyToGet() or 0) == 0
 end
 
--- Gossip options with colored or bracketed text are special choices (skip ahead, start an event); leave those NPCs alone.
 local function SpecialGossip()
     for _, option in ipairs(C_GossipInfo.GetOptions() or {}) do
         local name = option.name
         if not IsSecret(name) and name and (name:find("|c", 1, true) or name:find("|C", 1, true) or name:find("<", 1, true)) then return true end
     end
+end
+
+-- Service icons (Interface\GossipFrame): banker, battlemaster, guild charters, tabards, flight master, trainer, vendor.
+Q.serviceIcons = { [132050] = true, [132051] = true, [132055] = true, [132056] = true, [132057] = true, [132058] = true, [132060] = true }
+Q.serviceNames = { Banker = true, BattleMaster = true, Petition = true, Tabard = true, Taxi = true, Trainer = true, Vendor = true }
+
+function Q:IsService(option)
+    local icon = option.overrideIconID or option.icon
+    if type(icon) == "number" then return self.serviceIcons[icon] == true end
+    if type(icon) == "string" then
+        local kind = icon:match("GossipFrame[\\/](%a+)GossipIcon")
+        return kind ~= nil and self.serviceNames[kind] == true
+    end
+    return false
 end
 
 Listen(Q, { "QUEST_DETAIL", "QUEST_ACCEPT_CONFIRM", "QUEST_PROGRESS", "QUEST_COMPLETE", "QUEST_GREETING", "GOSSIP_SHOW" }, function(self, event, ...)
@@ -131,8 +139,6 @@ Listen(Q, { "QUEST_DETAIL", "QUEST_ACCEPT_CONFIRM", "QUEST_PROGRESS", "QUEST_COM
         if not self:Eligible("accept") then return end
         if QuestGetAutoAccept and QuestGetAutoAccept() then CloseQuest() else AcceptQuest() end
     elseif event == "QUEST_ACCEPT_CONFIRM" then
-        -- An escort quest a party member started; Auto-Decline Shared Quests decides whose are welcome. As with the
-        -- game's own prompt, not while you're dead or your quest log is full.
         local starter, _, questID = ...
         if p.accept and not Repeatable(questID) and not (SharesBlocked() and not ns.IsTrusted(starter))
             and not QuestLogFull() and not UnitIsDeadOrGhost("player") then
@@ -141,7 +147,6 @@ Listen(Q, { "QUEST_DETAIL", "QUEST_ACCEPT_CONFIRM", "QUEST_PROGRESS", "QUEST_COM
     elseif event == "QUEST_PROGRESS" then
         if IsQuestCompletable() and self:Eligible("turnIn") then CompleteQuest() end
     elseif event == "QUEST_COMPLETE" then
-        -- A choice of rewards is left to you.
         local choices = GetNumQuestChoices() or 0
         if choices <= 1 and self:Eligible("turnIn") then GetQuestReward(choices) end
     elseif event == "QUEST_GREETING" then
@@ -158,159 +163,101 @@ Listen(Q, { "QUEST_DETAIL", "QUEST_ACCEPT_CONFIRM", "QUEST_PROGRESS", "QUEST_COM
             end
         end
     elseif event == "GOSSIP_SHOW" then
-        if SpecialGossip() then return end
-        if p.turnIn then
-            for _, quest in ipairs(C_GossipInfo.GetActiveQuests() or {}) do
-                if quest.isComplete and not quest.repeatable and quest.questID then return C_GossipInfo.SelectActiveQuest(quest.questID) end
+        if not SpecialGossip() then
+            if p.turnIn then
+                for _, quest in ipairs(C_GossipInfo.GetActiveQuests() or {}) do
+                    if quest.isComplete and not quest.repeatable and quest.questID then return C_GossipInfo.SelectActiveQuest(quest.questID) end
+                end
+            end
+            if p.accept then
+                for _, quest in ipairs(C_GossipInfo.GetAvailableQuests() or {}) do
+                    if not quest.repeatable and quest.questID then return C_GossipInfo.SelectAvailableQuest(quest.questID) end
+                end
             end
         end
-        if p.accept then
-            for _, quest in ipairs(C_GossipInfo.GetAvailableQuests() or {}) do
-                if not quest.repeatable and quest.questID then return C_GossipInfo.SelectAvailableQuest(quest.questID) end
+        if p.skipGossip then
+            local options = C_GossipInfo.GetOptions() or {}
+            if #options == 1 and C_GossipInfo.GetNumAvailableQuests() == 0 and C_GossipInfo.GetNumActiveQuests() == 0 then
+                local option = options[1]
+                local forced = C_GossipInfo.ForceGossip()
+                if not (option.selectOptionWhenOnlyOption and not forced) and option.gossipOptionID and self:IsService(option) then
+                    C_GossipInfo.SelectOption(option.gossipOptionID)
+                end
             end
         end
     end
 end)
 
----------------------------------------------------------------------------
--- Skip NPC Chat
----------------------------------------------------------------------------
-local G = HST:NewFeature("AutoGossip", {
-    name = "Skip NPC Chat", category = "quests", order = 2, enabledByDefault = false,
-    summary = "Skips NPC chat straight to flights, vendors and trainers.",
-    description = "Opens flight maps, bank, vendor and trainer windows right away when that's all an NPC has to offer. Hold Shift to see the chat.",
+-- Skip NPC Chat, folded in.
+ns.Retire("AutoGossip", {
+    into = "AutoQuests", enabledByDefault = false,
+    adopt = function(_, write, wasOn, _, hostWasOn)
+        if wasOn then
+            write.skipGossip = true
+            if not hostWasOn then write.accept, write.turnIn = false, false end
+        elseif hostWasOn then
+            write.skipGossip = false
+        end
+    end,
 })
-ns.AutoGossip = G
-
--- Settings preview: a flight master's chat skipped, straight to the flight map.
-function G.info.preview(frame)
-    local W = ns.Widgets
-    local v = frame.hstSkip
-    if not v then
-        v = { route = {} }
-        frame.hstSkip = v
-        -- The chat, an arrow, and the map it skips to.
-        local row = CreateFrame("Frame", nil, frame)
-        row:SetSize(212, 62)
-        v.chat = W.Panel(row, 94, 62)
-        v.chat:SetPoint("LEFT")
-        local npc = W.Text(v.chat, "GameFontNormalSmall")
-        npc:SetPoint("TOPLEFT", 7, -7)
-        npc:SetWidth(82)
-        npc:SetWordWrap(false)
-        npc:SetText("Thor")
-        local icon = W.Icon(v.chat, "Interface\\GossipFrame\\TaxiGossipIcon", 14)
-        icon:SetPoint("TOPLEFT", 7, -24)
-        local option = W.Text(v.chat, "GameFontHighlightSmall")
-        option:SetPoint("TOPLEFT", icon, "TOPRIGHT", 3, 0)
-        option:SetWidth(66)
-        option:SetText("Show me where I can fly.")
-        v.pick = W.Fill(v.chat, { 1, 0.82, 0, 0.2 }, "ARTWORK", -1)
-        v.pick:SetPoint("TOPLEFT", icon, "TOPLEFT", -3, 2)
-        v.pick:SetPoint("BOTTOMRIGHT", option, "BOTTOMRIGHT", 3, -2)
-        v.arrow = W.Icon(row, "Interface\\Buttons\\UI-SpellbookIcon-NextPage-Up", 22)
-        v.arrow:SetPoint("CENTER")
-        v.map = W.Panel(row, 94, 62)
-        v.map:SetPoint("RIGHT")
-        local land = v.map:CreateTexture(nil, "ARTWORK")
-        W.Inside(land, v.map)
-        land:SetColorTexture(1, 1, 1, 1)
-        land:SetGradient("VERTICAL", CreateColor(0.13, 0.19, 0.10, 1), CreateColor(0.29, 0.31, 0.19, 1))
-        -- Flight points (x, y, kind); the dotted route runs through the first three.
-        local nodes = { { 18, -44, "Green" }, { 46, -30, "White" }, { 76, -15, "Yellow" }, { 72, -47, "White" }, { 22, -15, "White" } }
-        for i = 1, 2 do
-            local a, b = nodes[i], nodes[i + 1]
-            local steps = math.floor(math.sqrt((b[1] - a[1]) ^ 2 + (b[2] - a[2]) ^ 2) / 4)
-            for s = 1, steps - 1 do
-                local dot = W.Fill(v.map, { 1, 0.85, 0.35, 0.9 }, "ARTWORK", 1)
-                dot:SetSize(2, 2)
-                dot:SetPoint("CENTER", v.map, "TOPLEFT", a[1] + (b[1] - a[1]) * s / steps, a[2] + (b[2] - a[2]) * s / steps)
-                v.route[#v.route + 1] = dot
-            end
-        end
-        for _, node in ipairs(nodes) do
-            W.Icon(v.map, "Interface\\TaxiFrame\\UI-Taxi-Icon-" .. node[3], 14, "OVERLAY"):SetPoint("CENTER", v.map, "TOPLEFT", node[1], node[2])
-        end
-        W.Column(frame, { row })
-    end
-    -- The flight option is picked for you, the chat gives way to the map, and the route draws itself across it.
-    local shownDots
-    W.Loop(frame, 5, function(t)
-        local out, skipped = 1 - W.Ease(t, 4.3, 4.6), W.Ease(t, 1.1, 1.4)
-        v.chat:SetAlpha(W.Ease(t, 0, 0.25) * (1 - 0.55 * skipped) * out)
-        v.pick:SetAlpha(W.Ease(t, 0.5, 0.7) * (1 - skipped))
-        v.arrow:SetAlpha((0.3 + 0.7 * W.Ease(t, 0.9, 1.2)) * out)
-        v.map:SetAlpha(W.Ease(t, 1.1, 1.4) * out)
-        local drawn = math.floor(W.Ease(t, 1.5, 2.3) * #v.route)
-        if drawn ~= shownDots then
-            shownDots = drawn
-            for i, dot in ipairs(v.route) do dot:SetShown(i <= drawn) end
-        end
-    end)
-end
--- Service icons (Interface\GossipFrame): banker, battlemaster, guild charters, tabards, flight master, trainer, vendor.
--- Talk, healer (spirit resurrection), innkeeper and talent-unlearning options are never chosen for you.
-G.serviceIcons = { [132050] = true, [132051] = true, [132055] = true, [132056] = true, [132057] = true, [132058] = true, [132060] = true }
-G.serviceNames = { Banker = true, BattleMaster = true, Petition = true, Tabard = true, Taxi = true, Trainer = true, Vendor = true }
-
-function G:IsService(option)
-    local icon = option.overrideIconID or option.icon -- the icon the game shows
-    if type(icon) == "number" then return self.serviceIcons[icon] == true end
-    if type(icon) == "string" then
-        local kind = icon:match("GossipFrame[\\/](%a+)GossipIcon")
-        return kind ~= nil and self.serviceNames[kind] == true
-    end
-    return false
-end
-
-Listen(G, { "GOSSIP_SHOW" }, function(self)
-    if IsShiftKeyDown() then return end
-    local options = C_GossipInfo.GetOptions() or {}
-    if #options ~= 1 or C_GossipInfo.GetNumAvailableQuests() > 0 or C_GossipInfo.GetNumActiveQuests() > 0 then return end
-    local option = options[1]
-    -- The game picks an option it marks as the only choice itself, unless it wants the chat seen.
-    local forced = C_GossipInfo.ForceGossip and C_GossipInfo.ForceGossip()
-    if option.selectOptionWhenOnlyOption and not forced then return end
-    if option.gossipOptionID and self:IsService(option) then C_GossipInfo.SelectOption(option.gossipOptionID) end
-end)
 
 ---------------------------------------------------------------------------
--- Auto Accept Summons
+-- Auto-Accept (Summons + Resurrection)
 ---------------------------------------------------------------------------
-local S = HST:NewFeature("AutoSummon", {
-    name = "Auto Accept Summons", category = "accept", order = 1, enabledByDefault = false,
-    summary = "Accepts summons after a short countdown.", examples = { "delay", "anyone", { "friends", "Accept from friends" }, { "guild", "Accept from guild members" } },
-    description = "Accepts summons from warlocks and meeting stones after a short countdown, once you're out of combat. "
-        .. "You can limit it to friends, guildmates or community members.",
+local S = HST:NewFeature("AutoAccept", {
+    name = "Auto-Accept", category = "social", order = 4, enabledByDefault = false, command = "accept",
+    summary = "Accepts summons and resurrections from other players.",
+    examples = { "summons", "delay", "resurrect", "notInCombat" },
+    description = "Accepts summons from warlocks and meeting stones after a short countdown (once out of combat) "
+        .. "and accepts resurrections as soon as the game allows. Hold Shift to answer yourself.",
+    pagePreview = false,
 })
-ns.AutoSummon = S
+ns.AutoAccept = S
 
-S.info.pagePreview = false -- its preview shows in the tweak list, not on its settings page
-
--- Settings preview: the summon popup, accepted when the countdown runs out.
 function S.info.preview(frame)
     local W = ns.Widgets
     if not frame.hstPopup then
-        frame.hstPopup = W.Popup(frame, { icon = "Interface\\Icons\\Spell_Shadow_Twilight", text = "Zaltor wants to summon you to Stormwind.",
-            buttons = { "Accept", "Decline" }, pick = 1, accept = true })
+        frame.hstPopup = W.Popup(frame, { icon = "Interface\\Icons\\Spell_Shadow_Twilight",
+            text = "Zaltor wants to summon you to Stormwind.", buttons = { "Accept", "Decline" }, pick = 1, accept = true })
     end
     Countdown(frame, frame.hstPopup, S.db.profile.delay)
     W.Column(frame, { frame.hstPopup })
 end
-Settings(S, { delay = 5, anyone = true, friends = false, guild = false, communities = false }, function(m)
-    local function chosen() return m.db.profile.anyone end
-    return {
-        delay = Range(m, "delay", "Countdown (seconds)", 1, 0, 30, 1, "Decline or hold Shift to stay."),
-        anyone = Toggle(m, "anyone", "Accept from anyone", 2, "Turn off to accept only from the people chosen below."),
-        friends = ns.With(Toggle(m, "friends", "Friends", 3, "Including Battle.net friends."), { disabled = chosen }),
-        guild = ns.With(Toggle(m, "guild", "Guild members", 4), { disabled = chosen }),
-        communities = ns.With(Toggle(m, "communities", "Community members", 5), { disabled = chosen }),
-    }
-end)
 
--- Whether to accept a summon from this player. One the game warns about with a dialog of its own (out of the starting
--- area, into a scenario) is left for you to answer.
-function S:Accepts(who)
+ns.Configure(S, {
+    summons = true, delay = 5, anyone = true, friends = false, guild = false, communities = false,
+    resurrect = true, notInCombat = true,
+}, function(m)
+    local function apply() m:Apply() end
+    local _, option = ns.OptionsFor(m, apply)
+    local function noSummons() return not m.db.profile.summons end
+    local function chosen() return noSummons() or m.db.profile.anyone end
+    local function noRes() return not m.db.profile.resurrect end
+    return { name = m.info.name, type = "group", args = {
+        general = { type = "group", name = "General", order = 1, args = {
+            summons = ns.Section("Summons", 1, {
+                summons = option("toggle", "summons", "Accept Summons", 1,
+                    { desc = "Accepts summons from warlocks and meeting stones after a short countdown." }),
+                delay = option("range", "delay", "Countdown (seconds)", 2, { min = 0, max = 30, step = 1,
+                    desc = "Decline or hold Shift to stay.", disabled = noSummons }),
+                anyone = option("toggle", "anyone", "Accept Any Summon", 3, { disabled = noSummons,
+                    desc = "Accept summons from anyone. Turn off to accept only from the people chosen below." }),
+                friends = option("toggle", "friends", "Friends", 4,
+                    { desc = "Including Battle.net friends.", disabled = chosen }),
+                guild = option("toggle", "guild", "Guild Members", 5, { disabled = chosen }),
+                communities = option("toggle", "communities", "Community Members", 6, { disabled = chosen }),
+            }),
+            resurrect = ns.Section("Resurrection", 2, {
+                resurrect = option("toggle", "resurrect", "Accept Resurrection", 1,
+                    { desc = "Accepts resurrections from other players as soon as the game allows. Hold Shift to answer yourself." }),
+                notInCombat = option("toggle", "notInCombat", "Skip While They Fight", 2, { disabled = noRes,
+                    desc = "A resurrection from someone still fighting is left for you to accept. The game only shows combat for group members." }),
+            }),
+        } },
+    } }
+end, "Apply")
+
+function S:AcceptsSummon(who)
     local info = C_SummonInfo
     if info.IsSummonSkippingStartExperience and info.IsSummonSkippingStartExperience() then return false end
     if info.GetSummonReason and Enum.SummonReason and info.GetSummonReason() == Enum.SummonReason.Scenario then return false end
@@ -318,263 +265,109 @@ function S:Accepts(who)
     return p.anyone or ns.IsFrom(who, nil, p.friends, p.guild, p.communities)
 end
 
--- Counts down to accepting the open summon (number `summon`). In combat it waits for combat to end, listening for
--- that only while a summon waits; the summon stays open that long, so it's counted down then.
 function S:Countdown(summon)
     if UnitAffectingCombat("player") then return self.events:RegisterEvent("PLAYER_REGEN_ENABLED") end
     local who, where = C_SummonInfo.GetSummonConfirmSummoner(), C_SummonInfo.GetSummonConfirmAreaName()
-    if not self:Accepts(who) then return end
+    if not self:AcceptsSummon(who) then return end
     local delay = self.db.profile.delay
     if delay > 0 then
         HST:Print(string.format("Accepting the summon from %s to %s in %d seconds. Decline it or hold Shift to stay.", who or "someone", where or "somewhere", delay))
     end
-    C_Timer.After(delay, function() self:Confirm(summon, who, where) end)
+    C_Timer.After(delay, function() self:ConfirmSummon(summon, who, where) end)
 end
 
--- Accepts the counted-down summon once the game allows it: its dialog's Accept is off in combat (which is waited for)
--- and while you can't teleport (falling, say), which is looked at again every RETRY seconds.
 S.RETRY = 0.5
-function S:Confirm(summon, who, where)
-    if summon ~= self.summons or not self:IsEnabled() or IsShiftKeyDown() then return end
+function S:ConfirmSummon(summon, who, where)
+    if summon ~= self.summons or not (self:IsEnabled() and self.db.profile.summons) or IsShiftKeyDown() then return end
     if UnitAffectingCombat("player") then return self.events:RegisterEvent("PLAYER_REGEN_ENABLED") end
-    -- Still the same summon, not declined or expired, and still from someone the current settings accept.
     if (C_SummonInfo.GetSummonConfirmTimeLeft() or 0) <= 0 or C_SummonInfo.GetSummonConfirmSummoner() ~= who
-        or C_SummonInfo.GetSummonConfirmAreaName() ~= where or not self:Accepts(who) then return end
+        or C_SummonInfo.GetSummonConfirmAreaName() ~= where or not self:AcceptsSummon(who) then return end
     if PlayerCanTeleport and not PlayerCanTeleport() then
-        return C_Timer.After(self.RETRY, function() self:Confirm(summon, who, where) end)
+        return C_Timer.After(self.RETRY, function() self:ConfirmSummon(summon, who, where) end)
     end
     C_SummonInfo.ConfirmSummon()
     if HideSummonConfirmationDialogs then HideSummonConfirmationDialogs() else StaticPopup_Hide("CONFIRM_SUMMON") end
 end
 
-Listen(S, { "CONFIRM_SUMMON", "CANCEL_SUMMON" }, function(self, event)
-    self.events:UnregisterEvent("PLAYER_REGEN_ENABLED")
-    if event == "PLAYER_REGEN_ENABLED" then
-        -- The summon that came, or whose countdown ran out, in combat: still open, it's counted down now.
-        if (C_SummonInfo.GetSummonConfirmTimeLeft() or 0) > 0 then self:Countdown(self.summons) end
-        return
-    end
-    -- Every summon (or its cancellation) voids the countdown before it, even when this one isn't accepted: an
-    -- older countdown must never accept a newer summon, such as a declined one sent again by the same warlock.
-    self.summons = (self.summons or 0) + 1
-    if event == "CONFIRM_SUMMON" then self:Countdown(self.summons) end
-end)
--- Turned off (or on again) mid-countdown: that countdown is void.
-function S:OnUnlisten() self.summons = (self.summons or 0) + 1 end
-
----------------------------------------------------------------------------
--- Auto Accept Resurrection
----------------------------------------------------------------------------
-local R = HST:NewFeature("AutoResurrect", {
-    name = "Auto Accept Resurrection", category = "accept", order = 2, enabledByDefault = false,
-    summary = "Accepts resurrections from other players.", examples = { "notInCombat" },
-    description = "Accepts resurrections from other players as soon as the game allows. Hold Shift to answer them yourself.",
-})
-ns.AutoResurrect = R
-
-R.info.pagePreview = false -- its preview shows in the tweak list, not on its settings page
-
--- Settings preview: the resurrection popup, accepted right away.
-function R.info.preview(frame)
-    local W = ns.Widgets
-    if frame.hstPopup then return end
-    frame.hstPopup = W.Popup(frame, { icon = "Interface\\Icons\\Spell_Holy_Resurrection", text = "Elunara wants to resurrect you.",
-        buttons = { "Accept", "Decline" }, pick = 1, accept = true })
-    W.Column(frame, { frame.hstPopup })
-end
-Settings(R, { notInCombat = true }, function(m) return {
-    notInCombat = Toggle(m, "notInCombat", "Not while they're in combat", 1,
-        "When a group member resurrects you mid-fight, you accept it yourself. The game only shows combat for group members."),
-} end)
-
--- Whether someone offers you a resurrection: the game names them (nil or "" for nobody).
 local function ResurrectionOffered()
     if not ResurrectGetOfferer then return false end
     local offerer = ResurrectGetOfferer()
     return IsSecret(offerer) or (offerer ~= nil and offerer ~= "")
 end
 
--- Accepts the resurrection offered (request number `request`) as the game's own popup allows: never on Hardcore realms,
--- which don't offer one, and only once the corpse recovery delay is over (the popup's Accept is off until then). After
--- that wait Shift, the combat setting and the offer itself are checked again. Each request voids the one before it.
-R.MARGIN = 0.2
-function R:Accept(request, name)
-    if request ~= self.request or not self:IsEnabled() or IsShiftKeyDown() then return end
+S.MARGIN = 0.2
+function S:AcceptResurrect(request, name)
+    if request ~= self.request or not (self:IsEnabled() and self.db.profile.resurrect) or IsShiftKeyDown() then return end
     if self.db.profile.notInCombat and name and UnitAffectingCombat(name) then return end
-    if ResurrectGetOfferer and not ResurrectionOffered() then return end -- declined, or it expired
-    local wait = GetCorpseRecoveryDelay and GetCorpseRecoveryDelay() or 0
-    if wait > 0 then return C_Timer.After(wait + self.MARGIN, function() self:Accept(request, name) end) end
+    if ResurrectGetOfferer and not ResurrectionOffered() then return end
+    local wait = GetCorpseRecoveryDelay()
+    if wait > 0 then return C_Timer.After(wait + self.MARGIN, function() self:AcceptResurrect(request, name) end) end
     AcceptResurrect()
     for _, popup in ipairs({ "RESURRECT", "RESURRECT_NO_SICKNESS", "RESURRECT_NO_TIMER" }) do StaticPopup_Hide(popup) end
 end
 
-Listen(R, { "RESURRECT_REQUEST" }, function(self, _, name)
-    self.request = (self.request or 0) + 1
-    if C_GameRules and C_GameRules.IsHardcoreActive and C_GameRules.IsHardcoreActive() then return end
-    self:Accept(self.request, name)
-end)
-function R:OnUnlisten() self.request = (self.request or 0) + 1 end
+local function OnAcceptEvent(_, event, name)
+    if event == "PLAYER_REGEN_ENABLED" then
+        S.events:UnregisterEvent("PLAYER_REGEN_ENABLED")
+        if S.db.profile.summons and (C_SummonInfo.GetSummonConfirmTimeLeft() or 0) > 0 then S:Countdown(S.summons) end
+    elseif event == "CONFIRM_SUMMON" or event == "CANCEL_SUMMON" then
+        S.events:UnregisterEvent("PLAYER_REGEN_ENABLED")
+        S.summons = (S.summons or 0) + 1
+        if event == "CONFIRM_SUMMON" and S.db.profile.summons then S:Countdown(S.summons) end
+    elseif event == "RESURRECT_REQUEST" then
+        S.request = (S.request or 0) + 1
+        if S.db.profile.resurrect and not C_GameRules.IsHardcoreActive() then S:AcceptResurrect(S.request, name) end
+    end
+end
 
----------------------------------------------------------------------------
--- Auto Release in Battlegrounds
----------------------------------------------------------------------------
-local P = HST:NewFeature("AutoReleasePvP", {
-    name = "Auto Release in Battlegrounds", category = "pvp", order = 3, enabledByDefault = false,
-    summary = "Releases your spirit when you die in a battleground.", examples = { { "delay", "Release delay" }, "skipAlterac" },
-    description = "Releases your spirit as soon as you die in a battleground. Hold Shift to stay.",
+function S:Apply()
+    if not (self.events or self:IsEnabled()) then return end
+    local f = self.events
+    if f then
+        f:UnregisterAllEvents()
+    else
+        f = CreateFrame("Frame")
+        self.events = f
+        f:SetScript("OnEvent", OnAcceptEvent)
+    end
+    local on, p = self:IsEnabled(), self.db.profile
+    if not (on and p.summons) then self.summons = (self.summons or 0) + 1 end
+    if not (on and p.resurrect) then self.request = (self.request or 0) + 1 end
+    if not on then return end
+    if p.summons then
+        pcall(f.RegisterEvent, f, "CONFIRM_SUMMON")
+        pcall(f.RegisterEvent, f, "CANCEL_SUMMON")
+    end
+    if p.resurrect then pcall(f.RegisterEvent, f, "RESURRECT_REQUEST") end
+end
+
+function S:OnEnable() self:Apply() end
+function S:OnDisable() self:Apply() end
+
+-- Retire AutoSummon and AutoResurrect into AutoAccept.
+ns.Retire("AutoSummon", {
+    into = "AutoAccept", enabledByDefault = false,
+    defaults = { delay = 5, anyone = true, friends = false, guild = false, communities = false },
+    adopt = function(read, write, wasOn, _, hostWasOn)
+        if not wasOn then return end
+        write.summons = true
+        if not hostWasOn then write.resurrect = false end
+        for _, k in ipairs({ "delay", "anyone", "friends", "guild", "communities" }) do
+            local v = read(k)
+            if v ~= S.defaults.profile[k] then write[k] = v end
+        end
+    end,
 })
-ns.AutoReleasePvP = P
-
-P.info.pagePreview = false -- its preview shows in the tweak list, not on its settings page
-
--- Settings preview: the death popup, released after the delay.
-function P.info.preview(frame)
-    local W = ns.Widgets
-    if not frame.hstPopup then
-        frame.hstPopup = W.Popup(frame, { icon = "Interface\\Icons\\INV_BannerPVP_02", text = "You died in Warsong Gulch.",
-            buttons = { "Release Spirit" }, pick = 1, accept = true })
-    end
-    Countdown(frame, frame.hstPopup, P.db.profile.delay)
-    W.Column(frame, { frame.hstPopup })
-end
-P.ALTERAC_VALLEY = 30
-Settings(P, { delay = 0, skipAlterac = false }, function(m) return {
-    delay = Range(m, "delay", "Delay (seconds)", 1, 0, 5, 0.5, "Hold Shift during the countdown to stay."),
-    skipAlterac = Toggle(m, "skipAlterac", "Not in Alterac Valley", 2, "Graveyards there can be far away."),
-} end)
-
--- True when you can come back without releasing (soulstone, Reincarnation). Like the game's own death popup, only
--- options you can use right now count: one on cooldown doesn't keep you from releasing.
-local function CanSelfResurrect()
-    if C_DeathInfo and C_DeathInfo.GetSelfResurrectOptions then
-        for _, option in ipairs(C_DeathInfo.GetSelfResurrectOptions() or {}) do
-            if option.canUse then return true end
-        end
-    end
-    return false
-end
-
--- Whether to release now: in a battleground (not Alterac Valley when skipped), with no way back but releasing.
-function P:ShouldRelease()
-    local _, kind = IsInInstance()
-    if kind ~= "pvp" or CanSelfResurrect() then return false end
-    return not (self.db.profile.skipAlterac and select(8, GetInstanceInfo()) == self.ALTERAC_VALLEY)
-end
-
--- True while the game won't let you release yet, as its death popup decides: while falling, while an encounter holds
--- it back, or under an effect that prevents it.
-local function ReleaseHeld()
-    if IsFalling and IsFalling() and not (IsOutOfBounds and IsOutOfBounds()) then return true end
-    local encounter = C_InstanceEncounter and C_InstanceEncounter.IsEncounterSuppressingRelease
-    if encounter and encounter() then return true end
-    return HasNoReleaseAura ~= nil and HasNoReleaseAura() == true
-end
--- RETRY: how often to look again while the game holds the release back. The game can also turn a release down
--- without a word (asked too soon after dying, or before it counts you as dead): CONFIRM seconds after each try, one
--- that didn't make you a ghost is tried again, up to TRIES times.
-P.RETRY, P.CONFIRM, P.TRIES = 0.25, 1, 8
-
--- One callback for every wait, so a death makes no garbage. Only the last wait due acts: one left from an earlier
--- death just runs out, and the death now is checked when the last one does.
-local function Due()
-    P.waiting = P.waiting - 1
-    if P.waiting == 0 then P:Release() end
-end
-function P:Wait(seconds)
-    self.waiting = (self.waiting or 0) + 1
-    C_Timer.After(seconds, Due)
-end
-
--- Releases for this death once the game allows it, unless it's over, Shift is held, the settings changed, a soulstone
--- became usable or someone offers a resurrection.
-function P:Release()
-    if not self.dead or not self:IsEnabled() or IsShiftKeyDown() or UnitIsGhost("player") or not self:ShouldRelease()
-        or ResurrectionOffered() then return end
-    if ReleaseHeld() then return self:Wait(self.RETRY) end
-    if self.tries >= self.TRIES then return end
-    self.tries = self.tries + 1
-    if UnitIsDead("player") then RepopMe() end
-    self:Wait(self.CONFIRM)
-end
-
--- Each death has its own countdown; coming back to life, zoning or turning the module off ends it. When it runs out
--- everything is checked again, since a soulstone or the settings may have changed meanwhile. Arriving dead (a reload
--- while dead) counts as a death.
-Listen(P, { "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "PLAYER_ENTERING_WORLD" }, function(self, event)
-    local dead = event == "PLAYER_DEAD"
-        or event == "PLAYER_ENTERING_WORLD" and UnitIsDead("player") and not UnitIsGhost("player")
-    self.dead, self.tries = dead and self:ShouldRelease(), 0
-    if self.dead then self:Wait(self.db.profile.delay) end
-end)
-function P:OnUnlisten() self.dead = false end
-
----------------------------------------------------------------------------
--- Sell Junk Automatically
----------------------------------------------------------------------------
-local J = HST:NewFeature("SellJunk", {
-    name = "Sell Junk Automatically", category = "loot", order = 4, enabledByDefault = false,
-    summary = "Sells your grey items at vendors.", examples = { "summary", "keepGear" },
-    description = "Sells your grey items whenever you visit a vendor. Those a quest needs or an equipment set holds "
-        .. "stay. Hold Shift to skip.",
+ns.Retire("AutoResurrect", {
+    into = "AutoAccept", enabledByDefault = false,
+    defaults = { notInCombat = true },
+    adopt = function(read, write, wasOn, _, hostWasOn)
+        if not wasOn then return end
+        write.resurrect = true
+        if not hostWasOn then write.summons = false end
+        if not read("notInCombat") then write.notInCombat = false end
+    end,
 })
-ns.SellJunk = J
-Settings(J,{ summary = true, keepGear = false, skipConfirm = false, auction = false, auctionGain = 10 }, function(m)
-    local auction, auctionGain = ns.VendorSale.AuctionOptions(function() return m.db.profile end, 3)
-    return {
-        summary = Toggle(m, "summary", "Say what was sold", 1),
-        keepGear = Toggle(m, "keepGear", "Keep grey weapons and armor", 2),
-        auction = auction,
-        auctionGain = auctionGain,
-        skipConfirm = Toggle(m, "skipConfirm", "Sell All Junk without asking", 5,
-            "The vendor's own Sell All Junk button sells right away, without asking you to confirm. It still asks "
-                .. "when it would sell an item Sell Junk keeps."),
-    }
-end)
-
-J.info.pagePreview = false -- its preview shows in the tweak list, not on its settings page
-
--- Settings preview: a backpack whose grey items sell one by one, then the chat summary.
--- Items: icon, and for grey ones the sell price and whether it's gear.
-local BACKPACK = {
-    { "INV_Fabric_Linen_01" }, { "INV_Misc_Bone_HumanSkull_01", 1245 }, { "INV_Potion_51" }, { "INV_Misc_Pelt_Wolf_Ruin_02", 530 },
-    { "INV_Ore_Copper_01" }, { "INV_Sword_04", 1520, true }, { "INV_Drink_07" }, { "INV_Misc_Bone_09", 325 }, { "INV_Misc_Flower_02" },
-    {}, {}, {},
-}
-function J.info.preview(frame)
-    local W = ns.Widgets
-    local v = frame.hstBag
-    if not v then
-        v = { icons = {} }
-        frame.hstBag = v
-        local bag = W.Panel(frame, 160, 68)
-        v.bag = bag
-        local title = W.Text(bag, "GameFontNormalSmall")
-        title:SetPoint("TOPLEFT", 8, -6)
-        title:SetText("Backpack")
-        for i, item in ipairs(BACKPACK) do
-            local slot = W.Slot(bag, item[1] and "Interface\\Icons\\" .. item[1], 20)
-            slot:SetPoint("TOPLEFT", 13 + (i - 1) % 6 * 23, -20 - math.floor((i - 1) / 6) * 23)
-            if item[2] then slot.icon:SetDesaturated(true) end
-            v.icons[i] = slot.icon
-        end
-        v.line = W.ChatLine(frame, "")
-    end
-    local p, sold, total = J.db.profile, {}, 0
-    for i, item in ipairs(BACKPACK) do
-        if item[2] and not (item[3] and p.keepGear) then
-            sold[#sold + 1] = v.icons[i]
-            total = total + item[2]
-        end
-    end
-    v.line:SetText(W.Chat(string.format("Sold %d junk %s for %s.", #sold, #sold == 1 and "item" or "items", Money(total))))
-    W.Column(frame, { v.bag, 10, v.line })
-    for _, icon in pairs(v.icons) do icon:SetAlpha(1) end
-    local finish = 0.6 + #sold * 0.4
-    W.Loop(frame, finish + 2.5, function(t)
-        for i, icon in ipairs(sold) do icon:SetAlpha(math.max(0, math.min(1, (0.6 + i * 0.4 - t) / 0.2))) end
-        v.line:SetShown(p.summary and t > finish + 0.2)
-    end, finish + 1)
-end
 
 ---------------------------------------------------------------------------
 -- Selling at vendors, shared by Sell Junk and Sell Clutter: one sale per vendor visit sells what every selling module
@@ -608,7 +401,7 @@ end
 -- Every selling module listens for the vendor opening; the first of them that's on starts the sale.
 function Sale:Leads(seller)
     for _, other in ipairs(self.sellers) do
-        if other:IsEnabled() then return other == seller end
+        if other:IsEnabled() then return other == seller or other.host == seller end
     end
     return false
 end
@@ -626,7 +419,7 @@ end
 -- Shared item-instance protections. Scans check bag exclusion once per bag; actions check it again below.
 function Sale:SlotAllowed(info, bag, slot)
     if not (info and info.itemID) or info.isLocked or info.hasNoValue or self:Kept(info.itemID) then return false end
-    local quest = C_Container.GetContainerItemQuestInfo and C_Container.GetContainerItemQuestInfo(bag, slot)
+    local quest = C_Container.GetContainerItemQuestInfo(bag, slot)
     return not (quest and (quest.isQuestItem or quest.questID))
 end
 
@@ -690,9 +483,10 @@ end
 -- The two settings a seller offers for it, greyed out while Super Auction House is off.
 function Sale.AuctionOptions(profile, order)
     local off = ns.AuctionPricesOff
-    return ns.Option(profile, "toggle", "auction", "Keep items worth more at auction", order,
-            { desc = "Needs Super Auction House on.", disabled = off }),
-        ns.Option(profile, "range", "auctionGain", "By at least (silver)", order + 1, { min = 1, max = 500, step = 1,
+    return ns.Option(profile, "toggle", "auction", "Keep AH-Valuable", order,
+            { desc = "Keeps items worth more at auction than to a vendor. Needs Super Auction House on.", disabled = off }),
+        ns.Option(profile, "range", "auctionGain", "Min AH Gain (silver)", order + 1, { min = 1, max = 500, step = 1,
+            desc = "Minimum extra value over vendor price (in silver) to keep an item for auction.",
             disabled = function() return off() or not profile().auction end })
 end
 
@@ -748,12 +542,7 @@ end
 
 -- True while you're talking to a vendor. Selling uses the item, which anywhere else would equip or consume it.
 local function AtMerchant()
-    local kinds = Enum and Enum.PlayerInteractionType
-    if C_PlayerInteractionManager and C_PlayerInteractionManager.IsInteractingWithNpcOfType and kinds and kinds.Merchant then
-        return C_PlayerInteractionManager.IsInteractingWithNpcOfType(kinds.Merchant) == true
-    end
-    if MerchantFrame then return MerchantFrame:IsShown() == true end
-    return true -- no way to ask: the visit's MERCHANT_CLOSED still ends selling
+    return C_PlayerInteractionManager.IsInteractingWithNpcOfType(Enum.PlayerInteractionType.Merchant) == true
 end
 
 -- Sells one item per step. Each vendor visit has its own number: closing the vendor, a new visit or turning the last
@@ -811,6 +600,11 @@ end
 -- The vendor closed.
 function Sale:Close() self.visit, self.told = (self.visit or 0) + 1, nil end
 
+-- What a sale says when quests under a collapsed header keep items back. Sell Junk and Sell Clutter both hold back for
+-- it and share this text, so TellOnce says it once a visit rather than once for each.
+Sale.HIDDEN = "Junk and clutter are kept while quests are under collapsed headers in your quest log, since what they "
+    .. "need can't be read. Expand the headers to sell them."
+
 -- Prints a notice once per vendor visit, however many scans (the sale's, a repair short of gold) come to it.
 function Sale:TellOnce(text)
     self.told = self.told or {}
@@ -854,11 +648,15 @@ function Sale:Confirm(list, checks)
     end
 end
 
--- Listens for vendor visits on behalf of a selling module: the first of them that's on starts the sale; Shift skips it.
+-- Registers a seller with VendorSale without its own event frame (used for Sell Junk inside Auto-Sell so greys sell
+-- before clutter in one visit).
+function Sale:AddSeller(seller)
+    self.sellers[#self.sellers + 1] = seller
+end
+
+-- Listens for vendor visits on behalf of a selling host module: opens the sale when any of its sellers is on; Shift skips.
 function Sale:Listen(seller)
     self.sellers[#self.sellers + 1] = seller
-    -- A seller's facts are read anew for each sale and are a few seconds old at most otherwise, so what changes them
-    -- (quests, skills, bags) isn't listened for.
     Listen(seller, { "MERCHANT_SHOW", "MERCHANT_CLOSED" }, function(module, event)
         if event == "MERCHANT_CLOSED" then self:Close()
         elseif event == "MERCHANT_SHOW" then
@@ -867,84 +665,6 @@ function Sale:Listen(seller)
         end
     end)
     function seller:OnUnlisten() Sale:Left() end
-end
-
--- Grey items, keeping grey weapons and armor when asked (the sale has checked the slot: see Sale:SlotAllowed), what's
--- worth more at auction when asked (see Sale:WorthMoreAtAuction), and what Sell Clutter keeps whether it's on or not:
--- items in an equipment set, named by a quest in your log, or that a RestedXP guide needs. Its facts are read once a
--- grey item would sell: fresh for each scan of the bags, or as Sell Clutter read them for that scan when it's on.
--- While your quests are still loading (right after logging in), what they need can't be told: grey items stay, and the
--- scan waits for the quests as Sell Clutter's does.
-local GetInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
-local IsEquippable = C_Item and C_Item.IsEquippableItem or IsEquippableItem
-function J:PrepareSale()
-    self.freshFacts, self.saleWaiting = true, nil
-    return true
-end
-J.KEPT = "Kept %d junk %s worth %s at auction: %s"
-function J:SalePrice(info)
-    local itemID = info.itemID
-    if info.quality ~= 0 or self.db.profile.keepGear and IsEquippable and IsEquippable(itemID) then return nil end
-    local name, _, _, _, _, _, _, _, _, _, price = GetInfo(itemID)
-    if not name or (price or 0) <= 0 then return nil end
-    if not info.isBound and Sale:WorthMoreAtAuction(self, itemID, info.stackCount or 1, price) then return nil end
-    local clutter = ns.SellClutter
-    if clutter then
-        local ctx
-        if self.freshFacts and not clutter:IsEnabled() then
-            ctx = select(2, clutter:PrepareSale()) -- fresh facts, and the quests the game hasn't loaded asked for
-        else
-            ctx = clutter:Context()
-        end
-        self.freshFacts = nil
-        if not ctx.complete then
-            self.saleWaiting = true
-            return nil
-        end
-        if ctx.sets[itemID] or clutter:QuestNeeds(itemID, name, ctx) then return nil end
-    end
-    return price
-end
-function J:Sold(sold)
-    if not self.db.profile.summary then return end
-    local total = 0
-    for _, sale in ipairs(sold) do total = total + sale.total end
-    HST:Print(string.format("Sold %d junk %s for %s.", #sold, #sold == 1 and "item" or "items", Money(total)))
-end
-Sale:Listen(J)
-
--- Sell All Junk without asking: the vendor's Sell All Junk button shows the game's confirmation, which is answered
--- the moment it shows (before it's ever drawn). Hooks can't be removed; this one checks the module and the setting.
-local function IsJunkConfirmation(dialog)
-    local data = dialog.which == "GENERIC_CONFIRMATION" and dialog.data
-    return type(data) == "table" and (data.callback == MerchantFrame_OnSellAllJunkButtonConfirmed
-        or (SELL_ALL_JUNK_ITEMS_POPUP ~= nil and data.text == SELL_ALL_JUNK_ITEMS_POPUP))
-end
--- Whether the game's Sell All Junk would sell a grey item Sell Junk keeps (a Never sell item, grey gear when kept): its
--- confirmation is then left up. Bags the game leaves out of junk sales don't count.
-local function KeepsJunk()
-    for bag = 0, Sale.LastBag() do
-        if not Sale.Excluded(bag) then
-            for slot = 1, C_Container.GetContainerNumSlots(bag) do
-                local info = C_Container.GetContainerItemInfo(bag, slot)
-                if info and info.quality == 0 and not info.hasNoValue and not Sale:Price(J, info, bag, slot) then return true end
-            end
-        end
-    end
-    return false
-end
-function J:OnListen()
-    if self.sellAllHooked or not (MerchantFrame_OnSellAllJunkButtonClicked and StaticPopup_ForEachShownDialog
-        and C_MerchantFrame and C_MerchantFrame.SellAllJunkItems) then return end
-    self.sellAllHooked = true
-    hooksecurefunc("MerchantFrame_OnSellAllJunkButtonClicked", function()
-        if not (J:IsEnabled() and J.db.profile.skipConfirm) then return end
-        local shown
-        StaticPopup_ForEachShownDialog(function(dialog) if IsJunkConfirmation(dialog) then shown = dialog end end)
-        if not shown or KeepsJunk() then return end
-        StaticPopup_Hide("GENERIC_CONFIRMATION", shown.data)
-        C_MerchantFrame.SellAllJunkItems()
-    end)
 end
 
 ---------------------------------------------------------------------------
@@ -957,9 +677,9 @@ local A = HST:NewFeature("AutoRepair", {
 })
 ns.AutoRepair = A
 Settings(A, { guildFunds = false, summary = true }, function(m) return {
-    guildFunds = Toggle(m, "guildFunds", "Use guild funds", 1,
+    guildFunds = Toggle(m, "guildFunds", "Use Guild Funds", 1,
         "Pays from the guild bank when your rank allows it, and from your gold for the rest."),
-    summary = Toggle(m, "summary", "Say what it cost", 2),
+    summary = Toggle(m, "summary", "Chat Summary", 2, "Prints a chat summary of the repair cost."),
 } end)
 
 A.info.pagePreview = false -- its preview shows in the tweak list, not on its settings page

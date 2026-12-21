@@ -48,7 +48,10 @@ def main():
     print(f'== luacheck (base {ref} at {base[:7]})', flush=True)
     luacheck, docker = shutil.which('luacheck'), shutil.which('docker')
     if luacheck:
-        if subprocess.run([luacheck, '.', '--formatter', 'plain'], cwd=PROJECT).returncode != 0:
+        # Only the addon's folder, as CI and the Docker path below check it: a working checkout holds backups (old
+        # copies with their own libraries) that a fresh clone doesn't, and those would fail the run for nothing.
+        if subprocess.run([luacheck, '--no-cache', 'HastesSuperTweaks', '--formatter', 'plain'],
+                          cwd=PROJECT).returncode != 0:
             failed.append('luacheck')
     elif docker and subprocess.run([docker, 'info'], capture_output=True).returncode == 0:
         # As CI runs it (.github/workflows/ci.yml): the same image, reading the checkout, with no network. Only the

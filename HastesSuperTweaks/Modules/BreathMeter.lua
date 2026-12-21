@@ -26,7 +26,7 @@ ns.Configure(B, defaults, function(m) return m:BuildOptions() end, "Apply")
 
 -- Each bar's color setting; any other timer the game adds gets breath's.
 local COLOR_KEYS = { BREATH = "breathColor", EXHAUSTION = "fatigueColor", FEIGNDEATH = "feignColor", DEATH = "fatigueColor" }
-local LABELS = { BREATH = BREATH_LABEL or "Breath", EXHAUSTION = EXHAUSTION_LABEL or "Fatigue",
+local LABELS = { BREATH = BREATH_LABEL, EXHAUSTION = EXHAUSTION_LABEL,
     FEIGNDEATH = "Feign Death", DEATH = "Death" }
 -- The game's own bars, and the events they show from (PLAYER_ENTERING_WORLD shows bars already running).
 local GAME_EVENTS = { "MIRROR_TIMER_START", "MIRROR_TIMER_STOP", "MIRROR_TIMER_PAUSE", "PLAYER_ENTERING_WORLD" }
@@ -39,42 +39,12 @@ local function IsPaused(paused) return paused == true or (type(paused) == "numbe
 -- sampleStart }.
 local timers = {}
 
-local function Flags(p) return ns.OutlineFlags(p.outline) end
-
 ---------------------------------------------------------------------------
--- Bars
+-- Bars (ns.TimerBar)
 ---------------------------------------------------------------------------
-local function CreateBar(parent)
-    local bar = CreateFrame("StatusBar", nil, parent)
-    bar.bg = bar:CreateTexture(nil, "BACKGROUND")
-    bar.bg:SetAllPoints()
-    bar.bg:SetTexture(ns.WHITE)
-    bar.edges = ns.CreateEdges(bar, "OVERLAY")
-    bar.label = bar:CreateFontString(nil, "OVERLAY")
-    bar.label:SetPoint("LEFT", 5, 0)
-    bar.label:SetJustifyH("LEFT")
-    bar.time = bar:CreateFontString(nil, "OVERLAY")
-    bar.time:SetPoint("RIGHT", -5, 0)
-    bar.time:SetJustifyH("RIGHT")
-    for _, text in ipairs({ bar.label, bar.time }) do text:SetShadowColor(0, 0, 0, 1) end
-    return bar
-end
-
 -- Gives a bar the look the settings choose.
 local function Style(bar, p, font, flags)
-    bar:SetSize(p.width, p.height)
-    bar:SetStatusBarTexture(ns.Media("statusbar", p.texture))
-    bar.bg:SetVertexColor(unpack(p.backgroundColor))
-    bar.edges:Layout(bar, p.border, true)
-    bar.edges:SetColor(unpack(p.borderColor))
-    bar.edges:SetShown(p.border > 0)
-    local shadow = flags == "" and 1 or 0
-    for _, text in ipairs({ bar.label, bar.time }) do
-        ns.SetFont(text, font, p.fontSize, flags)
-        text:SetShadowOffset(shadow, -shadow)
-        text:SetTextColor(unpack(p.textColor))
-    end
-    bar.time:SetShown(p.showTime)
+    ns.StyleTimerBar(bar, p, font, flags)
     bar.shownColor, bar.shownKey = nil, nil
 end
 
@@ -105,7 +75,7 @@ end
 local function Value(timer, now)
     if timer.sampleStart then return max(0, timer.max - (now - timer.sampleStart) * 1000) end
     if timer.startedAt == now then return timer.value end
-    local value = GetMirrorTimerProgress and GetMirrorTimerProgress(timer.name)
+    local value = GetMirrorTimerProgress(timer.name)
     if type(value) ~= "number" then return timer.value end
     timer.value = value
     return value
@@ -124,7 +94,7 @@ function B:Draw(timer, now)
     if not warning then timer.armed = true end
     if warning and timer.armed and not timer.warned then
         timer.warned = true
-        if p.warnSound and SOUNDKIT and SOUNDKIT.RAID_WARNING then PlaySound(SOUNDKIT.RAID_WARNING, "Master") end
+        if p.warnSound then ns.RaidWarningSound() end
     end
     local alpha = warning and p.warnPulse and 0.55 + 0.45 * abs(cos(now * 4)) or 1
     if bar.shownAlpha ~= alpha then bar.shownAlpha = alpha; bar:SetAlpha(alpha) end
@@ -179,7 +149,7 @@ function B:CreateFrame()
             if timer.sampleStart and now - timer.sampleStart >= B.SAMPLE_SECONDS then self:Stop(timer.name) end
         end
     end
-    self.sampleBar = CreateBar(f)
+    self.sampleBar = ns.TimerBar(f)
     self.sampleBar:SetMinMaxValues(0, 1)
     self.sampleBar:SetValue(0.7)
     self.sampleBar:Hide()
@@ -193,7 +163,7 @@ function B:Apply()
     f:SetSize(p.width, p.height)
     f:ClearAllPoints()
     f:SetPoint("CENTER", UIParent, "CENTER", p.x, p.y)
-    local font, flags = ns.Media("font", p.font), Flags(p)
+    local font, flags = ns.Media("font", p.font), ns.OutlineFlags(p.outline)
     for _, bar in ipairs(self.pool) do Style(bar, p, font, flags) end
     for _, timer in ipairs(timers) do Style(timer.bar, p, font, flags) end
     Style(self.sampleBar, p, font, flags)
@@ -220,12 +190,11 @@ function B:Start(name, value, maxValue, scale, paused, label)
     if not self.frame then self:CreateFrame() end
     local timer = Find(name)
     if not timer then
-        local p = self.db.profile
         -- Bars kept from earlier timers have their look already (see Apply).
         local bar = table.remove(self.pool)
         if not bar then
-            bar = CreateBar(self.frame)
-            Style(bar, p, ns.Media("font", p.font), Flags(p))
+            bar = ns.TimerBar(self.frame)
+            Style(bar, self.db.profile)
         end
         timer = { name = name, bar = bar }
         timers[#timers + 1] = timer
@@ -269,7 +238,7 @@ function B:ReadTimers()
         -- one would otherwise never show.
         local name, value, maxValue, scale, paused, label = GetMirrorTimerInfo(i)
         if name and name ~= "UNKNOWN" then
-            local progress = GetMirrorTimerProgress and GetMirrorTimerProgress(name)
+            local progress = GetMirrorTimerProgress(name)
             if type(progress) == "number" and progress > 0 then value = progress end
             self:Start(name, value, maxValue, scale, paused, label)
         end
@@ -381,11 +350,11 @@ function B.info.preview(frame)
         v = { box = CreateFrame("Frame", nil, frame) }
         frame.hstBreath = v
         v.box:SetPoint("CENTER")
-        v.breath, v.other = CreateBar(v.box), CreateBar(v.box)
+        v.breath, v.other = ns.TimerBar(v.box), ns.TimerBar(v.box)
         v.breath:SetMinMaxValues(0, 1)
         v.other:SetMinMaxValues(0, 1)
     end
-    local font, flags = ns.Media("font", p.font), Flags(p)
+    local font, flags = ns.Media("font", p.font), ns.OutlineFlags(p.outline)
     -- As wide as the preview allows; both bars and the space between them, smaller only to fit its height.
     local width, step = min(p.width, 240), p.height + p.gap
     local tall = step + p.height + p.border * 2
@@ -438,29 +407,29 @@ end
 -- Settings
 ---------------------------------------------------------------------------
 function B:BuildOptions()
-    local function profile() return B.db.profile end
     local function apply() B:Apply() end
-    local function option(kind, key, name, order, extra) return ns.Option(profile, kind, key, name, order, extra, apply) end
+    local profile, option = ns.OptionsFor(B, apply)
     local outlines = ns.OutlineChoices("Drop shadow")
     local function noWarning() return B.db.profile.warnAt == 0 end
     return { name = B.info.name, type = "group", args = {
         general = { type = "group", name = "General", order = 1, args = {
             main = ns.Section("Breath meter", 1, {
-                hideBlizzard = option("toggle", "hideBlizzard", "Replace the game's bars", 1),
+                hideBlizzard = option("toggle", "hideBlizzard", "Replace the game's bars", 1, {
+                    desc = "Hides the game's built-in breath and fatigue bars." }),
                 showTime = option("toggle", "showTime", "Seconds left", 2, {
                     desc = "Shows tenths for the last ten seconds." }),
                 hideRefill = option("toggle", "hideRefill", "Hide while refilling", 3, {
-                    desc = "Hides the bar as soon as you surface." }),
+                    desc = "Hides the bar as soon as you surface and breath begins refilling." }),
                 sample = { type = "execute", name = "Play sample", order = 4,
                     desc = "Runs a breath bar down for " .. B.SAMPLE_SECONDS .. " seconds.",
                     func = function() B:PlaySample() end },
             }),
             warning = ns.Section("Running out", 2, {
-                warnAt = option("range", "warnAt", "Warn at (seconds left)", 1, { min = 0, max = 30, step = 1,
-                    desc = "0 turns the warning off." }),
+                warnAt = option("range", "warnAt", "Warn Under (sec)", 1, { min = 0, max = 30, step = 1,
+                    desc = "Seconds left when the warning starts. 0 turns the warning off." }),
                 warnColor = option("color", "warnColor", "Warning color", 2, { disabled = noWarning }),
                 warnPulse = option("toggle", "warnPulse", "Pulse", 3, { disabled = noWarning }),
-                warnSound = option("toggle", "warnSound", "Play a sound", 4,
+                warnSound = option("toggle", "warnSound", "Sound Alert", 4,
                     { desc = "The raid warning sound.", disabled = noWarning }),
             }),
             colors = ns.Section("Colors", 3, {
@@ -470,23 +439,14 @@ function B:BuildOptions()
             }),
         } },
         look = { type = "group", name = "Look", order = 2, args = {
-            bar = ns.Section("Bar", 1, {
-                width = option("range", "width", "Width", 1, { min = 80, max = 600, step = 1 }),
-                height = option("range", "height", "Height", 2, { min = 6, max = 60, step = 1 }),
-                gap = option("range", "gap", "Space between bars", 3, { min = 0, max = 30, step = 1 }),
-                texture = ns.MediaOption(profile, "statusbar", "texture", "Texture", 4, nil, apply),
-                border = option("range", "border", "Border", 5, { min = 0, max = 4, step = 1 }),
-                borderColor = option("color", "borderColor", "Border color", 6,
-                    { disabled = function() return B.db.profile.border == 0 end }),
-                backgroundColor = option("color", "backgroundColor", "Background", 7),
-                reset = { type = "execute", name = "Reset position", order = 8,
-                    desc = "Moves the meter back to where the game's breath bar sits.",
-                    func = function()
-                        local p = B.db.profile
-                        p.x, p.y = defaults.x, defaults.y
-                        apply()
-                    end },
-            }),
+            bar = ns.Section("Bar", 1, ns.With(ns.BarLookOptions(option, profile, apply), {
+                gap = option("range", "gap", "Bar Spacing", 2.5, { min = 0, max = 30, step = 1 }),
+                reset = ns.ResetPositionOption(8, function()
+                    local p = B.db.profile
+                    p.x, p.y = defaults.x, defaults.y
+                    apply()
+                end, "Moves the meter back to where the game's breath bar sits."),
+            })),
             text = ns.Section("Text", 2, {
                 font = ns.MediaOption(profile, "font", "font", "Font", 1, nil, apply),
                 fontSize = option("range", "fontSize", "Size", 2, { min = 6, max = 32, step = 1 }),

@@ -34,8 +34,8 @@ A.NEW, A.SOURCE, A.ALT, A.WAITING = NEW, SOURCE, ALT, WAITING
 -- while this tweak is on: its events say when your collection changes.
 ---------------------------------------------------------------------------
 local CACHE_SIZE = 1000
-local IsCached = C_Item and C_Item.IsItemDataCachedByID
-local RequestItem = C_Item and C_Item.RequestLoadItemDataByID
+local IsCached = C_Item.IsItemDataCachedByID
+local RequestItem = C_Item.RequestLoadItemDataByID
 -- The source each item link (or item ID) gives, or false when it has no look to collect. That never changes. WAITING
 -- (not kept) while the game hasn't loaded the item yet; it's asked for.
 local sources, sourceCount = {}, 0
@@ -47,8 +47,8 @@ local function SourceOf(item)
         local _, id = TC.GetItemInfo(item)
         if type(id) == "number" and id > 0 then
             source = id
-        elseif IsCached and not IsCached(item) then
-            if RequestItem then RequestItem(item) end
+        elseif not IsCached(item) then
+            RequestItem(item)
             return WAITING
         end
     end
@@ -191,11 +191,9 @@ end
 -- Bags: every bag frame, combined or not, draws its items with UpdateItems (Blizzard_UIPanels_Game ContainerFrame.lua),
 -- as your bags change; the marks follow, with one link read per slot.
 ---------------------------------------------------------------------------
-local GetLink = C_Container and C_Container.GetContainerItemLink
 local bags = {} -- the bag frames hooked (frame -> true)
 
 local function MarkBag(frame)
-    if not A:IsEnabled() then return end
     if A.db.profile.bags then
         for button, link in pairs(ns.SlotLinks(frame, A)) do A:Mark(button, link or nil, "bags") end
         return
@@ -203,12 +201,6 @@ local function MarkBag(frame)
     for _, button in frame:EnumerateValidItems() do
         if marks[button] then A:Mark(button, nil, "bags") end
     end
-end
-
-local function HookBag(frame)
-    if not (frame and frame.UpdateItems and frame.EnumerateValidItems and GetLink) or bags[frame] then return end
-    hooksecurefunc(frame, "UpdateItems", MarkBag)
-    bags[frame] = true
 end
 
 ---------------------------------------------------------------------------
@@ -221,10 +213,10 @@ function A:MarkVendor(buyback)
     if not self:IsEnabled() then return end
     if not vendorButtons then
         vendorButtons = {}
-        for i = 1, BUYBACK_ITEMS_PER_PAGE or 12 do vendorButtons[i] = _G["MerchantItem" .. i .. "ItemButton"] or false end
+        for i = 1, BUYBACK_ITEMS_PER_PAGE do vendorButtons[i] = _G["MerchantItem" .. i .. "ItemButton"] or false end
     end
     local on = self.db.profile.vendors
-    local perPage = buyback and (BUYBACK_ITEMS_PER_PAGE or 12) or (MERCHANT_ITEMS_PER_PAGE or 10)
+    local perPage = buyback and BUYBACK_ITEMS_PER_PAGE or MERCHANT_ITEMS_PER_PAGE
     local count = on and (buyback and GetNumBuybackItems() or GetMerchantNumItems()) or 0
     local first = buyback and 0 or ((MerchantFrame.page or 1) - 1) * perPage
     for i = 1, perPage do
@@ -280,7 +272,7 @@ local function OnTooltip(tip, data)
         link = not IsSecret(guid) and guid and GetLinkByGUID and GetLinkByGUID(guid) or id
     end
     local state = A:State(link)
-    -- Only the looks "Which looks" asks for, as with the marks (see A:Wanted).
+    -- Only the looks the "Appearances" section asks for, as with the marks (see A:Wanted).
     local p = A.db.profile
     if state == SOURCE and not p.sources or state == ALT and not p.alts then return end
     local line = A.LINES[state]
@@ -292,9 +284,7 @@ end
 function A:Hook()
     if self.hooked then return end
     self.hooked = true
-    local frames = ContainerFrameContainer and ContainerFrameContainer.ContainerFrames
-    for _, frame in ipairs(frames or {}) do HookBag(frame) end
-    HookBag(ContainerFrameCombinedBags)
+    bags = ns.HookBags(self, MarkBag)
     if MerchantFrame_UpdateMerchantInfo then hooksecurefunc("MerchantFrame_UpdateMerchantInfo", function() A:MarkVendor(false) end) end
     if MerchantFrame_UpdateBuybackInfo then hooksecurefunc("MerchantFrame_UpdateBuybackInfo", function() A:MarkVendor(true) end) end
     if TooltipDataProcessor and Enum and Enum.TooltipDataType then
@@ -317,7 +307,7 @@ end
 -- game is asked for the item's details too.
 local WAIT_EVENTS = { "GET_ITEM_INFO_RECEIVED", "TRANSMOG_SOURCE_COLLECTABILITY_UPDATE" }
 function A:Wait(item)
-    if RequestItem then RequestItem(item) end
+    RequestItem(item)
     if self.waiting then return end
     self.waiting = true
     for _, event in ipairs(WAIT_EVENTS) do pcall(self.events.RegisterEvent, self.events, event) end
@@ -352,26 +342,25 @@ end
 A.DEFAULTS = { mark = "HANGER", bags = true, vendors = true, loot = true, tooltip = true, sources = false, alts = false }
 
 ns.Configure(A, A.DEFAULTS, function(m)
-    local function profile() return m.db.profile end
+    local _, option = ns.OptionsFor(m, function() m:Refresh() end)
     local function toggle(key, name, order, desc, extra)
-        return ns.Option(profile, "toggle", key, name, order, ns.With({ desc = desc }, extra), function() m:Refresh() end)
+        return option("toggle", key, name, order, ns.With({ desc = desc }, extra))
     end
-    local function noLootWindow() return not (ns.LootWindow and ns.LootWindow:IsEnabled()) end
+    local function noLootWindow() return not (ns.LootWindow and ns.LootWindow:WindowOn()) end
     return { name = m.info.name, type = "group", args = {
         general = { type = "group", name = "General", order = 1, args = {
-            marks = ns.Section("Mark gear", 1, {
-                mark = ns.Option(profile, "select", "mark", "Mark", 1, { values = m.MARK_NAMES, sorting = m.MARK_ORDER },
-                    function() m:Refresh() end),
-                bags = toggle("bags", "In your bags", 2, "The game's bags. Bag addons that replace them draw their own."),
-                vendors = toggle("vendors", "At vendors", 3, "What a vendor sells, and what you can buy back."),
-                loot = toggle("loot", "In the Loot Window", 4, "Needs Loot Window on.", { disabled = noLootWindow }),
-                tooltip = toggle("tooltip", "In item tooltips", 5,
+            marks = ns.Section("Mark Gear", 1, {
+                mark = option("select", "mark", "Mark", 1, { values = m.MARK_NAMES, sorting = m.MARK_ORDER }),
+                bags = toggle("bags", "Bag Icons", 2, "The game's bags. Bag addons that replace them draw their own."),
+                vendors = toggle("vendors", "Vendor Icons", 3, "What a vendor sells, and what you can buy back."),
+                loot = toggle("loot", "Loot Window Icons", 4, "Needs Loot Window on.", { disabled = noLootWindow }),
+                tooltip = toggle("tooltip", "Item Tooltips", 5,
                     "Adds a line: New appearance, New source (look already known) or An alt can learn this."),
             }),
-            looks = ns.Section("Which looks", 2, {
-                sources = toggle("sources", "New sources of looks you have", 1,
+            looks = ns.Section("Appearances", 2, {
+                sources = toggle("sources", "Other Known Sources", 1,
                     "A grey mark on gear whose look you already have from another item."),
-                alts = toggle("alts", "Looks only an alt can learn", 2,
+                alts = toggle("alts", "Alt-Only Looks", 2,
                     "A gold mark on gear this character can't learn but another of your characters could, such as plate "
                         .. "on a Mage."),
             }),

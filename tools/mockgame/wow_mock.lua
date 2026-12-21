@@ -81,7 +81,30 @@ function CreateColor(r, g, b, a) return { r = r, g = g, b = b, a = a } end
 tinsert, tremove = table.insert, table.remove
 function wipe(t) for k in pairs(t) do t[k] = nil end; return t end
 function strtrim(s) return (string.gsub(s or "", "^%s*(.-)%s*$", "%1")) end
-RAID_CLASS_COLORS = { WARRIOR = { r = 0.7, g = 0.5, b = 0.3 } }
+RAID_CLASS_COLORS = { WARRIOR = { r = 0.7, g = 0.5, b = 0.3 }, MAGE = { r = 0.25, g = 0.78, b = 0.92 } }
+ITEM_QUALITY_COLORS = { [0] = { r = 0.62, g = 0.62, b = 0.62, hex = '|cff9d9d9d' }, [1] = { r = 1, g = 1, b = 1, hex = '|cffffffff' },
+    [2] = { r = 0.12, g = 1, b = 0, hex = '|cff1eff00' }, [3] = { r = 0, g = 0.44, b = 0.87, hex = '|cff0070dd' },
+    [4] = { r = 0.64, g = 0.21, b = 0.93, hex = '|cffa335ee' } }
+function BreakUpLargeNumbers(n) return tostring(n) end
+-- The game's own strings (GlobalStrings) the addon reads without a fallback.
+COMBAT_TEXT_MISS, COMBAT_TEXT_DODGE, PARRY, EVADE, IMMUNE, DEFLECT, REFLECT, INTERRUPT = "Miss", "Dodge", "Parry", "Evade",
+    "Immune", "Deflect", "Reflect", "Interrupt"
+COMBAT_TEXT_BLOCK, COMBAT_TEXT_ABSORB, RESIST = "Block", "Absorb", "Resist"
+HEALTH_LOW, MANA_LOW, ENTERING_COMBAT, LEAVING_COMBAT = "Low Health", "Low Mana", "+Combat", "-Combat"
+COMBAT_TEXT_COMBO_POINTS, AURA_END, COMBAT_TEXT_HONOR_GAINED = "%d Combo Points", "<%s fades>", "Honor %s"
+FACTION_ALLIANCE, FACTION_HORDE = "Alliance", "Horde"
+DUAL_SPEC_PRIMARY, DUAL_SPEC_SECONDARY = "Primary", "Secondary"
+NUM_BAG_SLOTS, INVSLOT_MAINHAND, INVSLOT_OFFHAND = 4, 16, 17
+-- The game's texture atlases: none are known here, so code that checks for one takes its fallback.
+C_Texture = { GetAtlasInfo = function() return nil end }
+-- API namespaces every client has, for files that keep a function of one at load; fixtures fill them or replace them.
+-- Spells: none have a name here, none can be cast and none waits out a cooldown.
+C_Item, C_Container, C_UnitAuras, C_PartyInfo, C_ChatInfo = { GetItemInfoInstant = function() return nil end }, {}, {}, {}, {}
+-- Speech bubbles: none show.
+C_ChatBubbles = { GetAllChatBubbles = function() return nil end }
+C_Spell = { GetSpellName = function() return nil end, IsSpellUsable = function() return false, false end,
+    GetSpellCooldown = function() return { startTime = 0, duration = 0 } end }
+function CanDualWield() return false end
 state.loadedAddons = { EllesmereUI = true }
 C_AddOns = {
     IsAddOnLoaded = function(name) return state.loadedAddons[name] == true end,
@@ -249,10 +272,18 @@ function methods:UnregisterEvent(event) self.events[event] = nil end
 function methods:UnregisterAllEvents() for event in pairs(self.events) do self.events[event] = nil end end
 function methods:SetOwner(owner) self.owner = owner end
 function methods:IsOwned(owner) return self.owner == owner end
-function methods:SetSize(w, h) assert(w >= 0 and h >= 0); self.w, self.h = w, h end
-function methods:SetWidth(w) self.w = w end
-function methods:SetHeight(h) self.h = h end
 local width, height
+-- The game runs a frame's OnSizeChanged when its size changes: here when a size set on it changes (a size it takes
+-- from its anchors isn't followed). Pixel-exact shapes refit from it, so a window's resize pays for them.
+local function resized(self, w, h)
+    if w == self.w and h == self.h then return end
+    self.w, self.h = w, h
+    local fn = self.scripts and self.scripts.OnSizeChanged
+    if fn then fn(self, width(self), height(self)) end
+end
+function methods:SetSize(w, h) assert(w >= 0 and h >= 0); resized(self, w, h) end
+function methods:SetWidth(w) resized(self, w, self.h) end
+function methods:SetHeight(h) resized(self, self.w, h) end
 function width(self)
     if self.w then return self.w end
     if self.points.TOPLEFT and self.points.BOTTOMRIGHT then return width(self.parent) - 2 * (tonumber(self.points.TOPLEFT[4]) or 0) end
@@ -276,6 +307,7 @@ function methods:ClearAllPoints() self.points = {} end
 function methods:SetPoint(...) local p = {...}; self.points[p[1]] = p end
 function methods:SetAllPoints(parent) self.allPoints = parent end
 function methods:GetCenter() return 960, 540 end
+function methods:GetTop() return 600 end
 function methods:EnableMouse(value) self.mouse = value end
 function methods:IsMouseEnabled() return self.mouse == true end
 function methods:IsMouseOver() return self.mouseOver == true end
@@ -351,7 +383,7 @@ for _, method in ipairs({ 'SetWordWrap', 'SetNonSpaceWrap', 'SetJustifyV', 'SetB
     'EnableKeyboard', 'SetToplevel', 'SetHorizTile', 'SetVertTile', 'SetGradient', 'SetVertexOffset',
     'SetMask', 'AddMaskTexture', 'SetFlattensRenderLayers', 'Raise', 'Lower', 'SetMotionScriptsWhileDisabled',
     'EnableMouseWheel', 'SetNormalFontObject', 'SetHighlightFontObject', 'SetDisabledFontObject', 'SetSpacing',
-    'SetRotation', 'UpdateScrollChildRect', 'StartSizing', 'SetDontSavePosition', 'HighlightText', 'SetSnapToPixelGrid',
+    'SetRotation', 'UpdateScrollChildRect', 'StartSizing', 'SetMaxLines', 'SetUserPlaced', 'SetDontSavePosition', 'HighlightText', 'SetSnapToPixelGrid',
     -- Cooldown frames (Campfire Helper's ring).
     'SetDrawEdge', 'SetDrawBling', 'SetHideCountdownNumbers', 'SetSwipeTexture', 'SetSwipeColor', 'SetCooldown', 'Pause',
     'Resume', 'SetReverse', 'SetMouseMotionEnabled', 'SetMouseClickEnabled',
@@ -395,14 +427,15 @@ function ui:Click(button) if self.scripts.OnClick and enabled(self) then CallIn(
 local animation = { SetFromAlpha = noop, SetToAlpha = noop, SetDuration = noop, SetSmoothing = noop,
     SetDegrees = noop, SetOrigin = noop, SetScaleFrom = noop, SetScaleTo = noop, SetOffset = noop, SetOrder = noop,
     SetFlipBookRows = noop, SetFlipBookColumns = noop, SetFlipBookFrames = noop, SetFlipBookFrameWidth = noop,
-    SetFlipBookFrameHeight = noop }
+    SetFlipBookFrameHeight = noop, SetStartDelay = noop, SetEndDelay = noop }
 animation.__index = animation
-local animationGroup = { SetLooping = noop }
+local animationGroup = { SetLooping = noop, SetToFinalAlpha = noop }
 animationGroup.__index = animationGroup
 function animationGroup:CreateAnimation(kind) return setmetatable({ kind = kind }, animation) end
 function animationGroup:Play() self.playing = true end
 function animationGroup:Stop() self.playing = false end
 function animationGroup:IsPlaying() return self.playing == true end
+function animationGroup:SetScript(name, fn) self[name] = fn end
 function ui:CreateAnimationGroup() return setmetatable({ playing = false }, animationGroup) end
 -- MinimalSliderWithSteppersTemplate
 local slider = {}

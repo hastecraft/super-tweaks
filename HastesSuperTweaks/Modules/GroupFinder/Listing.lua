@@ -506,14 +506,7 @@ end
 function L.Build(frame)
     K, P = Win.K, Win.P
     page = frame
-    local toolbar = CreateFrame("Frame", nil, page)
-    toolbar:SetPoint("TOPLEFT")
-    toolbar:SetPoint("TOPRIGHT")
-    toolbar:SetHeight(TOOLBAR)
-    local rule = W.Fill(toolbar, P.divider, "ARTWORK")
-    rule:SetPoint("BOTTOMLEFT")
-    rule:SetPoint("BOTTOMRIGHT")
-    W.Line(rule)
+    local toolbar = G.Toolbar(page, TOOLBAR)
     L.categories = Win.CategoryPills(toolbar, function(key)
         Profile().listCategory = key
         category = key
@@ -527,7 +520,7 @@ function L.Build(frame)
         p.allLevels = not p.allLevels
         L.levels:SetOn(p.allLevels)
         LayoutRows()
-    end)
+    end, true)
     L.levels:SetPoint("RIGHT", -(SIDE + 12), 0)
 
     area = W.ScrollArea(page)

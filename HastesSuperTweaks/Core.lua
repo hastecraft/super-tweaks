@@ -6,12 +6,11 @@ _G.HastesSuperTweaks = HST
 ns.HST = HST
 HST.title = "Haste's Super Tweaks"
 HST.LSM = LibStub("LibSharedMedia-3.0")
-local GetMetadata = C_AddOns and C_AddOns.GetAddOnMetadata or GetAddOnMetadata
-HST.version = GetMetadata and GetMetadata(ADDON, "Version") or ""
-local IsLoaded = C_AddOns and C_AddOns.IsAddOnLoaded or IsAddOnLoaded
+HST.version = C_AddOns.GetAddOnMetadata(ADDON, "Version") or ""
+local IsLoaded = C_AddOns.IsAddOnLoaded
 -- Whether another addon is loaded.
-function ns.AddOnLoaded(name) return IsLoaded ~= nil and IsLoaded(name) == true end
-local UNKNOWN_NAME = UNKNOWNOBJECT or "Unknown"
+function ns.AddOnLoaded(name) return IsLoaded(name) == true end
+local UNKNOWN_NAME = UNKNOWNOBJECT
 
 -- Sidebar order of the module categories.
 HST.categories = {
@@ -21,10 +20,8 @@ HST.categories = {
     { key = "gear", name = "Gear & Bags" },
     { key = "loot", name = "Loot & Vendors" },
     { key = "pvp", name = "Dungeons & PvP" },
-    { key = "accept", name = "Accept & Decline" },
-    { key = "social", name = "Chat, Guild & Mail" },
-    { key = "interface", name = "Interface" },
-    { key = "sound", name = "Sound" },
+    { key = "social", name = "Social, Mail & Invites" },
+    { key = "interface", name = "Interface & Sound" },
 }
 -- Module on/off states are account-wide; module settings live in profiles.
 HST.defaults = { global = { modules = { ["*"] = true } } }
@@ -91,10 +88,10 @@ function HST:SetFeatureEnabled(key, enabled, batch)
     if not batch then self:RefreshSettings() end
 end
 
--- Starting points the settings window's welcome card offers: tweaks to turn on (on), or every tweak off (allOff).
+-- Starting points the settings window's cog offers: tweaks to turn on (on), or every tweak off (allOff).
 HST.startingPoints = {
-    { name = "Add the leveling set", tip = "Also turns on the tweaks that save time while leveling:",
-        on = { "AutoQuests", "AutoGossip", "SellJunk", "AutoRepair", "FastLoot", "SpellRanks", "AutoBags" } },
+    { name = "Add Leveling Set", tip = "Also turns on the tweaks that save time while leveling:",
+        on = { "AutoQuests", "SellClutter", "AutoRepair", "LootWindow", "SpellRanks", "BagTweaks" } },
     { name = "Start with all off", allOff = true, confirm = "Turn every tweak off?" },
 }
 
@@ -142,17 +139,61 @@ function HST:CountEnabled()
     return on, total
 end
 
--- The first time this account logs in with the addon, one chat line says what's on and where to choose.
+-- The first time this account logs in with the addon, the setup wizard opens a moment after the world appears. An
+-- account that had the addon before sees what's new in this release instead, once (global.whatsNewSeen holds the
+-- release it saw, HST.whatsNewRelease from Settings/Welcome.lua); a new account starts on this release, so it never
+-- does.
 function HST:Introduce()
     local global = self.db.global
-    if global.introduced then return end
-    global.introduced = true
-    C_Timer.After(5, function()
-        local on, total = self:CountEnabled()
-        local minimap = self:GetModule("MinimapButton", true)
-        self:Print(on .. " of " .. total .. " tweaks are on. Type /hst" .. (minimap and minimap:IsEnabled() and " or click the minimap button" or "")
-            .. " to choose yours.")
-    end)
+    local release = self.whatsNewRelease
+    if not global.introduced then
+        global.whatsNewSeen = release
+        C_Timer.After(2.5, function() self:ShowWelcome(true) end)
+    elseif release and global.whatsNewSeen ~= release then
+        C_Timer.After(2.5, function() self:ShowWhatsNew(true) end)
+    end
+end
+
+-- Opens what's new in this release (Settings/Welcome.lua), at once or, with a fight under way, when it ends. auto: it
+-- opened by itself after the update, which counts as seen once it has shown; should it fail to, one chat line says
+-- where to find it.
+function HST:ShowWhatsNew(auto)
+    auto = auto == true or self.whatsNewDue == "auto"
+    if InCombatLockdown() then
+        if not auto and not self.whatsNewDue then self:Print("What's new opens when you leave combat.") end
+        self.whatsNewDue = auto and "auto" or "replay"
+        self.events:RegisterEvent("PLAYER_REGEN_ENABLED")
+        return
+    end
+    self.whatsNewDue = nil
+    local welcome = ns.Welcome
+    local shown = welcome and securecallfunction(welcome.ShowWhatsNew, welcome, auto)
+    if not auto then return end
+    self.db.global.whatsNewSeen = self.whatsNewRelease
+    if shown then return end
+    self:Print("See what's new in this version with /hst whatsnew.")
+end
+
+-- Opens the setup wizard (Settings/Welcome.lua): at once, or with a fight under way, when it ends. first: this is the
+-- account's first login, which is over once the wizard has shown; should it fail to, one chat line says what's on and
+-- where to choose.
+function HST:ShowWelcome(first)
+    first = first == true or self.welcomeDue == "first"
+    if InCombatLockdown() then
+        if not first and not self.welcomeDue then self:Print("The setup wizard opens when you leave combat.") end
+        self.welcomeDue = first and "first" or "replay"
+        self.events:RegisterEvent("PLAYER_REGEN_ENABLED")
+        return
+    end
+    self.welcomeDue = nil
+    -- An error in the wizard is reported like any other, and doesn't leave a first login without its introduction.
+    local shown = ns.Welcome and securecallfunction(ns.Welcome.Show, ns.Welcome, first)
+    if not first then return end
+    self.db.global.introduced = true
+    if shown then return end
+    local on, total = self:CountEnabled()
+    self:Print(on .. " of " .. total .. " tweaks are on. Type /hst" .. (self:MinimapButtonOn() and " or click the minimap button" or "")
+        .. " to choose yours.")
 end
 
 -- A copy of saved data, tables and all.
@@ -259,8 +300,142 @@ function HST:ListProfiles()
     end
 end
 
+-- Tweaks folded into others. ns.Retire(oldKey, spec) registers one; HST:AdoptRetired() then, once per account, carries
+-- the old tweak's on/off and every profile's settings over to the tweak that took it in, so nobody loses a choice.
+--   spec.into: the key of the tweak that took it in.
+--   spec.defaults: the old tweak's setting defaults (AceDB saves only what differs from them).
+--   spec.enabledByDefault: the old tweak's own default for being on (true unless false).
+--   spec.adopt(read, write, wasOn, profileName, hostWasOn): per profile saved under either tweak. read(key) is the old
+--     value or its default; write is the new tweak's saved profile table (raw: only what differs from its defaults
+--     counts). The new tweak is on afterwards if either was. When the old one was on and the new one off, adopt turns
+--     the new one's own parts off in write, so the player sees what they saw before. With no spec.into,
+--     adopt(read, nil, wasOn) writes where the setting belongs and nothing is turned on.
+-- The old namespace's data is left where it was; global.retired[oldKey] keeps this from running twice.
+local retired = {}
+function ns.Retire(oldKey, spec)
+    spec.key = oldKey
+    retired[#retired + 1] = spec
+end
+
+-- What else an account from before 7.0 keeps: a tweak that was on by default and no longer is, or a feature that moved
+-- to a tweak that stays. ns.CarryOver(fn) registers fn(stored, namespaces, profiles); it runs once for such an account,
+-- before the retired tweaks (one of them may turn on a tweak fn asks about).
+--   stored: the on/off states the player had saved, by tweak (nil: never changed from its default then).
+--   namespaces: every tweak's saved data. profiles: the names of the account's profiles, as keys.
+local carried = {}
+function ns.CarryOver(fn) carried[#carried + 1] = fn end
+
+-- Every profile of the account, as keys. AceDB drops a namespace's profile with nothing saved, so one left at the
+-- defaults is only known from the main database's own lists: its profiles and every character's choice. "Default" is
+-- the one a new character starts on.
+function HST:SavedProfiles()
+    local sv = self.db.sv
+    local names = { Default = true, [self.db:GetCurrentProfile()] = true }
+    for name in pairs(sv.profiles or {}) do names[name] = true end
+    for _, name in pairs(sv.profileKeys or {}) do names[name] = true end
+    for _, namespace in pairs(sv.namespaces) do
+        for name in pairs(namespace.profiles or {}) do names[name] = true end
+    end
+    return names
+end
+
+-- One retired tweak's settings and on/off, carried into the tweak that took it in, in each of the profiles named.
+function HST:AdoptOne(spec, namespaces, names)
+    local global = self.db.global
+    -- Raw: global.modules answers true ("*") for any key nothing saved.
+    local stored = rawget(global.modules, spec.key)
+    local wasOn
+    if stored == nil then wasOn = spec.enabledByDefault ~= false else wasOn = stored == true end
+    if not spec.into then
+        local old = namespaces[spec.key]
+        local saved = old and old.profiles and old.profiles[self.db:GetCurrentProfile()] or {}
+        spec.adopt(function(key)
+            local value = saved[key]
+            if value == nil and spec.defaults then value = spec.defaults[key] end
+            return value
+        end, nil, wasOn)
+        global.modules[spec.key] = nil
+        return
+    end
+    local hostStored = rawget(global.modules, spec.into)
+    local hostWasOn
+    if hostStored == nil then hostWasOn = self.defaults.global.modules[spec.into] ~= false else hostWasOn = hostStored == true end
+    local old = namespaces[spec.key]
+    local profiles = old and old.profiles or {}
+    local host = namespaces[spec.into] or {}
+    namespaces[spec.into] = host
+    host.profiles = host.profiles or {}
+    -- A profile that never touched the old tweak still takes its defaults into the new one.
+    for name in pairs(names) do
+        local saved = profiles[name] or {}
+        local function read(key)
+            local value = saved[key]
+            if value == nil and spec.defaults then value = spec.defaults[key] end
+            return value
+        end
+        host.profiles[name] = host.profiles[name] or {}
+        spec.adopt(read, host.profiles[name], wasOn, name, hostWasOn)
+    end
+    global.modules[spec.into] = wasOn or hostWasOn
+    global.modules[spec.key] = nil
+end
+
+-- A profile string's settings (modules: namespace -> settings) for retired tweaks, carried into the tweaks that took
+-- them in, as AdoptRetired carries saved ones. A string has no on/off, so only the settings come along: with both
+-- tweaks given as off, adopt switches nothing.
+function HST:AdoptRetiredSettings(modules)
+    for _, spec in ipairs(retired) do
+        local saved = spec.into and modules[spec.key]
+        if type(saved) == "table" then
+            local host = type(modules[spec.into]) == "table" and modules[spec.into] or {}
+            modules[spec.into] = host
+            spec.adopt(function(key)
+                local value = saved[key]
+                if value == nil and spec.defaults then value = spec.defaults[key] end
+                return value
+            end, host, false, nil, false)
+            modules[spec.key] = nil
+        end
+    end
+end
+
+-- The on/off states an account had saved before this login, by tweak, or nil for a new account. Any saved data makes it
+-- an old one: AceDB saves only what differs from the defaults, so a tweak the player had but never changed left no trace
+-- of its own. Read before AceDB opens the data, as it fills in the defaults.
+local function StoredStates()
+    local sv = _G.HastesSuperTweaksDB
+    if type(sv) ~= "table" or next(sv) == nil then return nil end
+    local states = {}
+    for key, on in pairs(sv.global and sv.global.modules or states) do states[key] = on end
+    return states
+end
+
+-- stored: see StoredStates. A new account has nothing to carry over: every tweak starts at its default.
+function HST:AdoptRetired(stored)
+    local sv, global = self.db.sv, self.db.global
+    sv.namespaces = sv.namespaces or {}
+    local namespaces = sv.namespaces
+    local names = stored and self:SavedProfiles()
+    if not global.retired then
+        global.retired = {}
+        if stored then
+            -- Accounts from before the welcome message have no mark that they've had one.
+            global.introduced = true
+            for _, fn in ipairs(carried) do fn(stored, namespaces, names) end
+        end
+    end
+    for _, spec in ipairs(retired) do
+        if not global.retired[spec.key] then
+            global.retired[spec.key] = true
+            if stored then self:AdoptOne(spec, namespaces, names) end
+        end
+    end
+end
+
 function HST:OnInitialize()
+    local stored = StoredStates()
     self.db = LibStub("AceDB-3.0"):New("HastesSuperTweaksDB", self.defaults, true)
+    self:AdoptRetired(stored)
     for _, event in ipairs({ "OnProfileShutdown", "OnProfileChanged", "OnProfileCopied", "OnProfileReset", "OnProfileDeleted" }) do
         self.db.RegisterCallback(self, event, "OnProfileEvent")
     end
@@ -355,45 +530,61 @@ function HST:ProfileOptions()
     return self.profileOptions
 end
 
+-- The About page: the addon at a glance (drawn by the settings window: "aboutHero", "aboutPerformance"), the newest
+-- release's headlines, every slash command grouped by its tweak's category, and the credits.
 function HST:AboutOptions()
     if self.aboutOptions then return self.aboutOptions end
-    -- "commands" is drawn by the settings window only (Settings/Panel.lua).
-    local function card(name, order, list)
-        return { type = "group", inline = true, name = name, order = order, args = {
-            list = { type = "commands", order = 1, list = list } } }
-    end
-    self.aboutOptions = { type = "group", name = "About", args = {
-        about = { type = "description", order = 1, fontSize = "medium",
+    local args = {
+        hero = { type = "aboutHero", order = 1,
             name = "Opinionated and highly optimized quality-of-life tweaks for WoW Forever in one neat package." },
-        settings = card("Settings", 2, self:SettingsCommands()),
-        actions = card("Quick actions", 3, {
-            { "/hst clutter list", "What Sell Clutter would sell now" },
-            { "/hst keep <item>", "Never sell an item (again to undo)" },
-            { "/hst sell <item>", "Always sell an item (again to undo)" },
-            { "/hst mail check", "Mail expiring soon on your characters" },
-            { "/hst sort", "Clean up your bags" },
-            { "/hst refresh now", "Refresh the world now, when a refresh is waiting" },
-            { "/hft", "Show or hide the Farm Tracker panel" },
-            { "/hea", "Show or hide the Enemy Alerter panel" },
-        }),
-        xp = card("XP Tracker", 4, {
-            { "/hxp", "Open XP Tracker settings" },
-            { "/hxp show", "Turn the bar on" },
-            { "/hxp hide", "Turn the bar off" },
-            { "/hxp lock", "Lock the bar in place" },
-            { "/hxp unlock", "Unlock the bar to drag it" },
-            { "/hxp center", "Move the bar to the middle" },
-            { "/hxp preview", "Show the bar with sample data" },
-            { "/hxp resetstats", "Restart the XP/hour session" },
-        }),
-        credits = { type = "group", inline = true, name = "Credits", order = 5, args = {
+        performance = { type = "aboutPerformance", order = 3 },
+        credits = { type = "group", inline = true, name = "Credits", order = 100, args = {
             text = { type = "description", order = 1, fontSize = "medium",
                 name = "XP Tracker is inspired by Luxthos and Daemoos's XP WeakAura." },
             contributors = { type = "description", order = 2, fontSize = "medium",
                 name = "Contributors: DenialAdams." },
         } },
-    } }
+    }
+    args.news = self:WhatsNewOptions()
+    for i, group in ipairs(self:CommandGroups()) do
+        group.order = 10 + i
+        args["commands" .. i] = group
+    end
+    self.aboutOptions = { type = "group", name = "About", args = args }
     return self.aboutOptions
+end
+
+-- The About page's "What's new": the newest release's headlines (highlights, then new features, then changes; four at
+-- most, an even count filling the two columns) and a link to all its notes. Read from the patch notes page's own
+-- releases (HST:PatchNoteReleases), so patch releases are folded in as they are there.
+local NEWS_MOST = 4
+function HST:WhatsNewOptions()
+    local release = self:PatchNoteReleases()[1]
+    if not release then return nil end
+    local args, n = {}, 0
+    if release.summary then
+        args.summary = { type = "description", order = 0, fontSize = "medium", name = release.summary }
+    end
+    local function add(list, highlight)
+        for _, note in ipairs(list or {}) do
+            if n == NEWS_MOST then return end
+            n = n + 1
+            args["note" .. n] = { type = "headline", order = n, note = note, highlight = highlight }
+        end
+    end
+    add(release.highlights, true)
+    add(release.new)
+    add(release.changed)
+    add(release.fixed)
+    local counts = {}
+    for _, kind in ipairs(self.patchNoteKinds) do
+        local list = release[kind.key]
+        if list and #list > 0 then counts[#counts + 1] = #list .. " " .. kind.name:lower() end
+    end
+    args.all = { type = "link", order = NEWS_MOST + 1, width = "full", name = "All patch notes",
+        desc = "Version " .. release.version .. (#counts > 0 and (": " .. table.concat(counts, ", ")) or "") .. ".",
+        func = function() self.settingsPanel:ShowNotes() end }
+    return { type = "group", inline = true, name = "What's new in " .. release.version, order = 2, args = args }
 end
 
 -- Graphite's accent: the player's class color, unless that's turned off.
@@ -422,7 +613,8 @@ function HST:GeneralOptions()
                     self.db.global.theme = key ~= ns.Widgets.DEFAULT_THEME and key or nil
                     ns.Widgets.SetTheme(key)
                 end },
-            classAccent = { type = "toggle", order = 2, name = "Accent in your class color",
+            classAccent = { type = "toggle", order = 2, name = "Class Color Accent",
+                desc = "Uses your class color as the accent color in every window this addon has.",
                 hidden = function() return not ns.Widgets.theme.accentable end,
                 get = function() return self.db.global.classAccent ~= false end,
                 set = function(_, on)
@@ -437,7 +629,8 @@ function HST:GeneralOptions()
                     if on then self.db.global.animate = nil else self.db.global.animate = false end
                     ns.Widgets.SetAnimate(on)
                 end },
-            moneyLetters = { type = "toggle", order = 4, name = "Money as letters (1g 1s 1c)",
+            moneyLetters = { type = "toggle", order = 4, name = "Letter Money Format",
+                desc = "Shows money as letters (1g 1s 1c) instead of coin icons.",
                 get = function() return self.db.global.moneyLetters == true end,
                 set = function(_, on)
                     -- Saved only when on.
@@ -457,7 +650,7 @@ function HST:GeneralOptions()
                 func = function() self:UseGlobalTextureEverywhere() end },
         } },
         window = { type = "group", inline = true, name = "Window", order = 2, args = {
-            sounds = { type = "toggle", order = 1, name = "Play click sounds",
+            sounds = { type = "toggle", order = 1, name = "Click Sounds",
                 get = function() return self.db.global.sounds ~= false end,
                 set = function(_, on)
                     -- Saved only when off.
@@ -467,6 +660,10 @@ function HST:GeneralOptions()
             notesDot = { type = "toggle", order = 2, name = "New Patch Dot", desc = HST.NOTES_DOT_TIP,
                 get = function() return self:NotesDotOn() end,
                 set = function(_, on) self:SetNotesDot(on); self:PaintSettingsPip() end },
+            minimapButton = { type = "toggle", order = 2.5, name = "Minimap Button",
+                desc = "A button on the edge of your minimap that opens these settings. Drag it to move it.",
+                get = function() return self:MinimapButtonOn() end,
+                set = function(_, on) self:SetMinimapButton(on) end },
             cpuGraph = { type = "toggle", order = 3, name = "CPU graph",
                 hidden = function() return not self:CanShowCpuGraph() end,
                 get = function() return self.db.global.cpuGraph ~= false end,
@@ -481,7 +678,8 @@ function HST:GeneralOptions()
         } },
         chat = { type = "group", inline = true, name = "Chat", order = 3, args = {
             -- The chat windows open now, in their order; saved only when not the first.
-            chatFrame = { type = "select", order = 1, name = "Show chat messages in",
+            chatFrame = { type = "select", order = 1, name = "Chat Window",
+                desc = "Which chat window receives addon messages.",
                 values = function()
                     local names = {}
                     for i = 1, NUM_CHAT_WINDOWS or 10 do
@@ -505,7 +703,14 @@ function HST:GeneralOptions()
         } },
         start = { type = "group", inline = true, name = "Starting points", order = 4, args = {} },
     } }
-    -- The welcome card's starting points, for after it's put away.
+    -- The setup wizard, which offers these and more, comes first.
+    self.generalOptions.args.start.args.wizard = { type = "execute", order = 0, name = "Setup Wizard",
+        desc = "Replay the interactive first-time setup walkthrough (/hst welcome).",
+        func = function() self:ShowWelcome() end }
+    self.generalOptions.args.start.args.whatsnew = { type = "execute", order = 0.5, name = "What's New",
+        desc = "Replay the tour of what's new in this version (/hst whatsnew).",
+        func = function() self:ShowWhatsNew() end }
+    -- The starting points.
     for i, point in ipairs(self.startingPoints) do
         self.generalOptions.args.start.args["point" .. i] = { type = "execute", order = i, name = point.name,
             desc = function() return self:StartingPointTip(point) end,
@@ -525,13 +730,21 @@ function HST:OnEnable()
     -- The class may not be known yet while addons load.
     self:ApplyAccent()
     ns.RegisterMedia()
+    self:ApplyMinimapButton()
     self.events = CreateFrame("Frame")
     self.events:RegisterEvent("PLAYER_ENTERING_WORLD")
-    self.events:SetScript("OnEvent", function(_, _, initial, reload)
+    self.events:SetScript("OnEvent", function(_, event, initial, reload)
+        -- The fight that kept the setup wizard waiting is over (HST:ShowWelcome).
+        if event == "PLAYER_REGEN_ENABLED" then
+            self.events:UnregisterEvent("PLAYER_REGEN_ENABLED")
+            if self.welcomeDue then return self:ShowWelcome() end
+            if self.whatsNewDue then return self:ShowWhatsNew() end
+            return
+        end
+        self.events:UnregisterEvent("PLAYER_ENTERING_WORLD")
         self:EnsureCharacterKey()
         -- How this session entered the world, for modules turned on later (they missed the event).
         self.worldEntry = { initial = initial and true or false, reload = reload and true or false }
-        self.events:UnregisterAllEvents()
         self:Introduce()
     end)
 end
@@ -546,6 +759,9 @@ end
 -- all. /hxp holds the XP bar's words (HST.xpCommands); on its own it opens the XP Tracker
 -- settings.
 HST.commands, HST.xpCommands = {}, {}
+-- /hst welcome replays the setup wizard, and /hst whatsnew the tour of what's new in this release.
+HST.commands.welcome = function() HST:ShowWelcome() end
+HST.commands.whatsnew = function() HST:ShowWhatsNew() end
 local function Split(message)
     return (message or ""):lower():match("^%s*(%S*)%s*(.-)%s*$")
 end
@@ -567,19 +783,152 @@ function HST:Command(message)
     end
     table.sort(words)
     self:Print("/hst opens settings; /hst <tweak> opens a tweak's settings (" .. table.concat(words, ", ")
-        .. "). Also: /hst clutter list, /hst keep <item>, /hst sell <item>, /hst mail check, /hst sort, /hst refresh now, /hft (shows or hides Farm Tracker), /hea (shows or hides Enemy Alerter). XP bar commands: /hxp help.")
+        .. "). Also: /hst welcome (replays the setup wizard), /hst whatsnew (replays what's new in this version), /hst clutter list, /hst keep <item>, /hst sell <item>, /hst mail check, /hst sort, /hst refresh now, /hft (shows or hides Farm Tracker), /hea (shows or hides Enemy Alerter). XP bar commands: /hxp help.")
 end
 
--- The About page's /hst commands: the window, then each module's settings word in alphabetical order.
-function HST:SettingsCommands()
-    local list = {}
-    for _, module in ipairs(self:Features()) do
-        local word = module.info.command
-        if word then list[#list + 1] = { "/hst " .. word, module.info.name } end
+-- What the About page says about the /hst words (HST.commands). The commands listed are the ones registered, in
+-- HST.commands, each tweak's info.command, HST.xpCommands and SLASH_COMMANDS below; this only describes them.
+-- [word] = { the tweak it belongs to (nil: the addon's own), what it does, args = what follows it,
+-- more = { { words after it, what they do }, ... } }. A word that's also a tweak's info.command needn't name the tweak.
+local COMMAND_HELP = {
+    welcome = { nil, "Replay the setup wizard" },
+    whatsnew = { nil, "Replay what's new in this version" },
+    alts = { "AltDashboard", "Show or hide the dashboard" },
+    upgrades = { "SuperAuctionHouse", "Open the Upgrades tab",
+        more = { { "scan", "Scan the auction house for upgrades" }, { "max <gold>", "Set the max per item" },
+            { "budget <gold>", "Set the total budget" } } },
+    cleaner = { "BagCleaner", "Open its settings", more = { { "list", "Your stacks, and which it can offer" } } },
+    sort = { "BagTweaks", "Clean up your bags" },
+    bars = { "BarSnapshot", "Show or hide your snapshots",
+        more = { { "save <name>", "Save your action bars" }, { "restore <name>", "Put saved action bars back" } } },
+    camp = { "CampfireHelper", "Open its settings", more = { { "check", "Every camp timer, in chat" } } },
+    death = { "DeathRecap", "Show or hide your last death", more = { { "test", "Show the death panel" } } },
+    rolls = { "LootWindow", "Open its settings" },
+    enemies = { "EnemyAlerter", "Open its settings", more = { { "list", "Enemies seen lately, in chat" },
+        { "kos <name>", "Kill on sight (again to undo)" }, { "ignore <name>", "Ignore a player (again to undo)" } } },
+    farm = { "FarmTracker", "Open its settings" },
+    flight = { "FlightTimer", "Test the landing alert", more = { { "stop", "Stop the flight timer" } } },
+    upgrade = { "GearUpgrades", "An item's stats and upgrade scores", args = "<item>" },
+    instances = { "InstanceTracker", "Show or hide the tracker" },
+    mail = { "MailHelper", "Open its settings", more = { { "check", "Mail expiring soon, in chat" } } },
+    mailguard = { "MailHelper", "Open its settings" },
+    ready = { "ReadyCheck", "Open its settings", more = { { "check", "Check your group's buffs" } } },
+    keep = { "SellClutter", "Never sell an item (again to undo)", args = "<item>" },
+    sell = { "SellClutter", "Always sell an item (again to undo)", args = "<item>" },
+    clutter = { "SellClutter", "Open its settings", more = { { "list", "What it would sell now" } } },
+    ahpost = { "SuperAuctionHouse", "Scan your bags to post" },
+    ahcancel = { "SuperAuctionHouse", "Scan your auctions to cancel" },
+    ahscan = { "SuperAuctionHouse", "Scan the auction house's prices" },
+    ahprices = { "SuperAuctionHouse", "This realm's saved prices, in chat" },
+    refresh = { "WorldRefresh", "Open its settings", more = { { "now", "Refresh the world now" } } },
+}
+-- Slash commands of their own, by their SlashCmdList key: listed while registered.
+local SLASH_COMMANDS = {
+    { key = "HSTSUPERAH", module = "SuperAuctionHouse", text = "Open it, live or with saved data" },
+    { key = "HSTINSTANCES", module = "InstanceTracker", text = "Show or hide the tracker" },
+    { key = "HSTFARM", module = "FarmTracker", text = "Show or hide the panel" },
+    { key = "HSTENEMIES", module = "EnemyAlerter", text = "Show or hide the panel" },
+}
+local XP_HELP = {
+    show = "Turn the bar on", hide = "Turn the bar off", lock = "Lock the bar in place",
+    unlock = "Unlock the bar to drag it", center = "Move the bar to the middle", preview = "Show the bar with sample data",
+    resetstats = "Restart the XP/hour session",
+}
+
+-- The About page's command sections: the addon's own commands, then each category's, in the sidebar's order and each
+-- tweak's commands in its order there. A row ("command", drawn by the settings window) is a command (name), what it
+-- does (desc), its tweak (module) and, for one that needs nothing typed after it, run. Built once, with the page.
+function HST:CommandGroups()
+    local owned, general = {}, {}
+    local function row(rows, line, text, module, run)
+        -- A command with words still to fill in can only be typed.
+        if line:find("<", 1, true) then run = nil end
+        rows[#rows + 1] = { type = "command", order = #rows + 1, name = line, desc = text, module = module, run = run }
     end
-    table.sort(list, function(a, b) return a[1] < b[1] end)
-    table.insert(list, 1, { "/hst", "Open or close this window" })
-    return list
+    local function hst(line) return function() self:Command(line) end end
+    -- Which tweak each /hst word belongs to.
+    local byCommand = {}
+    for _, module in ipairs(self:Features()) do
+        if module.info.command then byCommand[module.info.command] = module:GetName() end
+    end
+    local words = {}
+    for word in pairs(self.commands) do words[#words + 1] = word end
+    table.sort(words)
+    for _, word in ipairs(words) do
+        local help = COMMAND_HELP[word] or {}
+        local key = help[1] or byCommand[word]
+        if key and self:GetModule(key, true) then
+            owned[key] = owned[key] or {}
+            table.insert(owned[key], word)
+        else
+            general[#general + 1] = word
+        end
+    end
+    local rows = {}
+    row(rows, "/hst", "Open or close this window")
+    row(rows, "/hst help", "Every command, in chat", nil, hst("help"))
+    for _, word in ipairs(general) do
+        local help = COMMAND_HELP[word] or {}
+        row(rows, "/hst " .. word, help[2] or "", nil, hst(word))
+    end
+    local groups = { { type = "group", inline = true, name = "Commands: General", args = rows } }
+    local function addWord(list, key, word)
+        local help = COMMAND_HELP[word] or {}
+        local line = "/hst " .. word
+        row(list, help.args and (line .. " " .. help.args) or line, help[2] or "Open its settings", key, hst(word))
+        for _, more in ipairs(help.more or {}) do
+            row(list, line .. " " .. more[1], more[2], key, hst(word .. " " .. more[1]))
+        end
+    end
+    local byCategory = {}
+    for _, module in ipairs(self:Features()) do
+        local key, info = module:GetName(), module.info
+        local list = byCategory[info.category]
+        if not list then
+            list = {}
+            byCategory[info.category] = list
+        end
+        -- Its own word first (the one that opens its settings when nothing else takes it), then any others.
+        local mine = owned[key] or {}
+        if info.command then
+            if not self.commands[info.command] then
+                row(list, "/hst " .. info.command, "Open its settings", key, hst(info.command))
+            end
+            for i, word in ipairs(mine) do
+                if word == info.command then
+                    table.remove(mine, i)
+                    table.insert(mine, 1, word)
+                    break
+                end
+            end
+        end
+        for _, word in ipairs(mine) do addWord(list, key, word) end
+        for _, slash in ipairs(SLASH_COMMANDS) do
+            local line, handler = _G["SLASH_" .. slash.key .. "1"], SlashCmdList and SlashCmdList[slash.key]
+            if slash.module == key and line and handler then
+                row(list, line, slash.text, key, function() handler("") end)
+            end
+        end
+        if key == "XPTracker" then
+            row(list, "/hxp", "Open its settings", key, function() self:LegacyCommand("") end)
+            for _, word in ipairs(self:CommandList()) do
+                row(list, "/hxp " .. word, XP_HELP[word] or "", key, function() self:LegacyCommand(word) end)
+            end
+        end
+    end
+    for _, category in ipairs(self.categories) do
+        local list = byCategory[category.key]
+        if list and #list > 0 then
+            groups[#groups + 1] = { type = "group", inline = true, name = "Commands: " .. category.name, args = list }
+        end
+    end
+    -- args are keyed by name, as option tables are.
+    for _, group in ipairs(groups) do
+        local list = group.args
+        group.args = {}
+        for i, option in ipairs(list) do group.args[("c%03d"):format(i)] = option end
+    end
+    return groups
 end
 
 function HST:LegacyCommand(message)
@@ -601,6 +950,7 @@ end
 -- Links shown as icons at the bottom of the settings sidebar; empty ones show as "coming soon".
 HST.links = {
     { key = "github", name = "GitHub", icon = "Interface\\AddOns\\HastesSuperTweaks\\Art\\GitHub", url = "https://github.com/hastecraft/super-tweaks" },
+    { key = "discord", name = "Discord", icon = "Interface\\AddOns\\HastesSuperTweaks\\Art\\Discord", url = "https://discord.gg/9kBR4Tnkxc" },
     { key = "donate", name = "Donate", icon = "Interface\\AddOns\\HastesSuperTweaks\\Art\\Heart", url = "" },
 }
 
@@ -621,6 +971,74 @@ end
 function ns.Text(value)
     if IsSecret(value) or type(value) ~= "string" or value == "" then return nil end
     return value
+end
+
+-- ns.SpellName(id): a spell's name by its ID; nil when the game hides it or has none.
+function ns.SpellName(id)
+    local name = C_Spell.GetSpellName(id)
+    if IsSecret(name) or type(name) ~= "string" then return nil end
+    return name
+end
+
+-- ns.SpellUsable(id): whether a spell can be cast now, its cost aside (an alert's ability is still lit up); nil when
+-- the game won't say.
+function ns.SpellUsable(id)
+    local ok, usable, noPower = pcall(C_Spell.IsSpellUsable, id)
+    if not ok or IsSecret(usable) or IsSecret(noPower) then return nil end
+    return usable == true or noPower == true
+end
+
+-- ns.SpellCooldown(id) -> start, duration, hidden: a spell's cooldown as the game gives it; start and duration are nil
+-- when it has none to give, or hides them (hidden is true then).
+function ns.SpellCooldown(id)
+    local ok, info = pcall(C_Spell.GetSpellCooldown, id)
+    if not ok then return nil, nil, false end
+    if IsSecret(info) then return nil, nil, true end
+    if type(info) ~= "table" then return nil, nil, false end
+    local start, duration = info.startTime, info.duration
+    if IsSecret(start) or IsSecret(duration) then return nil, nil, true end
+    return start, duration, false
+end
+
+-- ns.ClassColor(classFile) -> r, g, b: a class's color by its file name ("WARRIOR"); light grey for none or a hidden one.
+function ns.ClassColor(classFile)
+    local color = not IsSecret(classFile) and classFile and RAID_CLASS_COLORS[classFile]
+    if color then return color.r, color.g, color.b end
+    return 0.85, 0.85, 0.85
+end
+
+-- ns.ClassCode(classFile): a class's "|cffrrggbb" color code, kept per class; white for none or a hidden one.
+local classCodes = {}
+function ns.ClassCode(classFile)
+    if IsSecret(classFile) or not classFile then return "|cffffffff" end
+    local code = classCodes[classFile]
+    if not code then
+        local color = RAID_CLASS_COLORS[classFile]
+        code = color and ("|cff%02x%02x%02x"):format(color.r * 255, color.g * 255, color.b * 255) or "|cffffffff"
+        classCodes[classFile] = code
+    end
+    return code
+end
+
+-- ns.QualityColor(quality): the game's color table for an item quality ({ r, g, b, hex }), or nil for none or a hidden
+-- one.
+function ns.QualityColor(quality)
+    if IsSecret(quality) or not quality then return nil end
+    return ITEM_QUALITY_COLORS[quality]
+end
+
+-- A standalone window's own scale, or nil while it follows the settings window's. Called wherever such a window reads
+-- its scale, so a scale saved before the windows followed the settings window is kept from the first time one opens.
+-- Then a window's own scale was simply `scale`: one that isn't the default is a scale the player chose, and stays
+-- theirs. `scaleKnown` marks a profile already looked at, so putting a window back on Auto sticks; each window's
+-- defaults hold it (as false), so a profile string carries it too and an imported Auto window stays on Auto.
+function ns.OwnWindowScale(profile)
+    if not profile then return nil end
+    if not profile.scaleKnown then
+        profile.scaleKnown = true
+        if not profile.scaleOverride and profile.scale and profile.scale ~= 1 then profile.scaleOverride = true end
+    end
+    return profile.scaleOverride and profile.scale or nil
 end
 
 -- Free slots across regular bags (excluding quivers, ammo pouches, soul/profession/reagent bags).
@@ -652,7 +1070,7 @@ function ns.SoundMenu(cache, opts)
             if SOUNDKIT[sound[1]] then add(sound[1], sound[2]) end
         end
     end
-    if opts and opts.auraSounds and ns.AuraSounds and ns.AuraSounds.SOUNDS then
+    if opts and opts.auraSounds then
         for _, choice in ipairs(ns.AuraSounds.SOUNDS) do add(choice[1], choice[1]) end
     end
     for _, name in ipairs(names) do
@@ -665,6 +1083,39 @@ function ns.SoundMenu(cache, opts)
     return values, order
 end
 
+-- ns.SoundFile(key) -> sound, isKit: what a sound setting's choice plays. An Aura Sounds built-in name gives its file
+-- ID, a SOUNDKIT name its kit ID (isKit true), and anything else the LibSharedMedia file of that name; nil for none
+-- ("" or LibSharedMedia's None) or a sound that's gone (from an addon no longer loaded).
+local builtInSounds
+function ns.SoundFile(key)
+    if not key or key == "" then return nil end
+    if not builtInSounds then
+        builtInSounds = {}
+        for _, choice in ipairs(ns.AuraSounds.SOUNDS) do builtInSounds[choice[1]] = choice[2] end
+    end
+    local file = builtInSounds[key]
+    if file then return file, false end
+    local kit = SOUNDKIT[key]
+    if kit then return kit, true end
+    file = HST.LSM:Fetch("sound", key, true)
+    if file == nil or file == 1 then return nil end
+    return file, false
+end
+
+-- ns.PlaySoundChoice(key, channel) -> willPlay, handle: plays a sound setting's choice (ns.SoundFile) on channel
+-- ("Master" unless given); the handle stops it (StopSound). Nothing plays for none.
+function ns.PlaySoundChoice(key, channel)
+    local sound, kit = ns.SoundFile(key)
+    if not sound then return false end
+    if kit then return PlaySound(sound, channel or "Master", true) end
+    return PlaySoundFile(sound, channel or "Master")
+end
+
+-- ns.RaidWarningSound(): plays the raid warning sound on the Master channel.
+function ns.RaidWarningSound()
+    PlaySound(SOUNDKIT.RAID_WARNING, "Master")
+end
+
 -- Character names. On WoW Forever every character has a first name and a surname, unique across the region: the
 -- game gives the surname where other clients give a realm (UnitName's second return), shows "First Surname" and also
 -- takes "First-Surname". On other clients "Name-Realm" names a character on another realm.
@@ -672,6 +1123,43 @@ local regionalNames
 function ns.RegionalNames()
     if regionalNames == nil then regionalNames = RegionalUniqueNamesEnabled ~= nil and RegionalUniqueNamesEnabled() == true end
     return regionalNames
+end
+
+-- This character's realm, the one way the game spells it for addons, or nil while it still can't say. On WoW Forever
+-- characters share regional ruleset realms ("PvP", "Normal", "Roleplay", "Roleplay PvP", "Hardcore") while
+-- GetNormalizedRealmName() can be empty or vary by shard, so the active ruleset is the stable realm key.
+-- The ruleset, once known: a character can't change it without logging out, so it's worked out once a session.
+local ruleset
+
+-- This character's ruleset from the game rules (Enum.GameRule.HardcoreRuleset, RPRuleset and PvPRuleset, as WoW
+-- Forever 1.60.1 names them in game), or nil on a client without them: ns.RealmName then falls back to the realm's
+-- name, which callers don't take for a ruleset.
+local function RulesetRealm()
+    if ruleset then return ruleset end
+    local rules, enum = C_GameRules, Enum and Enum.GameRule
+    if not (rules and rules.IsGameRuleActive and enum and enum.RPRuleset and enum.PvPRuleset) then return nil end
+    local found
+    if (rules.IsHardcoreActive and rules.IsHardcoreActive() == true)
+        or (enum.HardcoreRuleset and rules.IsGameRuleActive(enum.HardcoreRuleset) == true) then
+        found = "Hardcore"
+    else
+        local rp = rules.IsGameRuleActive(enum.RPRuleset) == true
+        local pvp = rules.IsGameRuleActive(enum.PvPRuleset) == true
+        found = rp and pvp and "Roleplay PvP" or rp and "Roleplay" or pvp and "PvP" or "Normal"
+    end
+    -- Kept only once logged in: before that the game may not have its rules yet, and would read as Normal.
+    if IsLoggedIn() then ruleset = found end
+    return found
+end
+
+function ns.RealmName()
+    if ns.RegionalNames() then
+        local ruleset = RulesetRealm()
+        if ruleset then return ruleset end
+    end
+    local name = GetNormalizedRealmName()
+    if IsSecret(name) or type(name) ~= "string" or name == "" then return nil end
+    return name
 end
 
 -- "First Surname" on WoW Forever, from a first name and a surname (UnitName's two returns); elsewhere the name. A first
@@ -699,6 +1187,24 @@ end
 -- Check it for a secret value first.
 function ns.NameKey(name)
     return (name:gsub("[%s%-]+", " "):lower())
+end
+
+-- The unit tokens C_NamePlate.GetNamePlateForUnit accepts, and false for the rest: the game raises a Lua error for
+-- party<n>/raid<n> and for any compound token (party1target, boss1targetpet), so a unit followed through a group or a
+-- target-of chain has to be asked about here first. Each token is worked out once; the answer is the token itself, so
+-- it reads as `local plate = ns.PlateUnit(unit) and C_NamePlate.GetNamePlateForUnit(ns.PlateUnit(unit))`.
+local PLATE_TOKENS = { player = true, pet = true, target = true, focus = true, mouseover = true, npc = true,
+    softenemy = true, softfriend = true, softinteract = true }
+local plateUnits = {}
+function ns.PlateUnit(unit)
+    if type(unit) ~= "string" then return false end
+    local token = plateUnits[unit]
+    if token == nil then
+        token = (PLATE_TOKENS[unit] or unit:find("^nameplate%d+$") or unit:find("^arena%d+$")
+            or unit:find("^boss%d+$")) and unit or false
+        plateUnits[unit] = token
+    end
+    return token
 end
 
 -- The left-hand lines of a tooltip the game fills in: from its tooltip data (getData(...), where the client has it),
@@ -750,8 +1256,8 @@ end
 -- A game setting's (CVar's) value, or nil on a client without it. Internal settings aren't returned to addons' GetCVar;
 -- the console's list of them has them.
 function ns.ReadCVar(name)
-    local value = GetCVar and GetCVar(name)
-    if value == nil and C_CVar and C_CVar.GetCVarInfo then
+    local value = GetCVar(name)
+    if value == nil and C_CVar then
         local ok, info = pcall(C_CVar.GetCVarInfo, name)
         if ok then value = info end
     end
@@ -772,10 +1278,6 @@ function ns.WriteCVar(name, value)
     if ConsoleExec then pcall(ConsoleExec, name .. " " .. value) end
 end
 
--- Registers the module's events while it is on and calls handler(module, event, ...) for them. An event this client
--- doesn't have is skipped (registering it would raise an error), so a module can list each client's name for one.
--- The module's OnListen, when it has one, runs after each enable; its OnUnlisten after each disable, to drop
--- work still waiting on a timer (the events that would have ended it no longer arrive).
 -- The item link in each slot a bag frame is drawing (button -> link, false for an empty slot). Two tweaks mark bag
 -- slots from the same redraw: the second to ask (`who` differs) gets what the first read.
 local slotLinks, slotsOf, slotsBy, slotsFresh = {}, nil, nil, false
@@ -794,6 +1296,46 @@ function ns.SlotLinks(frame, who)
     return slotLinks
 end
 
+-- ns.HookBags(module, onFrame) -> bags: calls onFrame(frame) after each bag frame (every bag, and the combined bags)
+-- draws its items, while module is on. Hooks can't be removed, so call it once (the first time the module is on).
+-- bags is the set of frames hooked (frame -> true), to mark again those shown when settings change.
+function ns.HookBags(module, onFrame)
+    local bags = {}
+    local function mark(frame)
+        if module:IsEnabled() then onFrame(frame) end
+    end
+    local function hook(frame)
+        if not (frame and frame.UpdateItems and frame.EnumerateValidItems) or bags[frame] then return end
+        hooksecurefunc(frame, "UpdateItems", mark)
+        bags[frame] = true
+    end
+    local frames = ContainerFrameContainer and ContainerFrameContainer.ContainerFrames
+    for _, frame in ipairs(frames or {}) do hook(frame) end
+    hook(ContainerFrameCombinedBags)
+    return bags
+end
+
+-- ns.HasAtlas(atlas): whether the game has an atlas (Texture:SetAtlas says nothing when it doesn't).
+function ns.HasAtlas(atlas)
+    return C_Texture.GetAtlasInfo(atlas) ~= nil
+end
+
+-- ns.GameShows(frame, visible): whether a game frame shows (IsShown, or IsVisible with visible) and isn't faded out:
+-- nameplate addons hide or fade the game's nameplate frames to draw their own. When the game hides that from addons,
+-- it's taken to show.
+function ns.GameShows(frame, visible)
+    local shown
+    if visible then shown = frame:IsVisible() else shown = frame:IsShown() end
+    if IsSecret(shown) then return true end
+    if not shown then return false end
+    local alpha = frame:GetAlpha()
+    return IsSecret(alpha) or alpha > 0
+end
+
+-- Registers the module's events while it is on and calls handler(module, event, ...) for them. An event this client
+-- doesn't have is skipped (registering it would raise an error), so a module can list each client's name for one.
+-- The module's OnListen, when it has one, runs after each enable; its OnUnlisten after each disable, to drop
+-- work still waiting on a timer (the events that would have ended it no longer arrive).
 function ns.Listen(module, events, handler)
     function module:OnEnable()
         if not self.events then
@@ -888,11 +1430,10 @@ function ns.Money(copper, size, back)
         local icons = CoinIcons(math.floor(size or 0))
         g, s, c = icons[1], icons[2], icons[3]
     end
-    local text
-    if gold > 0 then text = gold .. g end
-    if silver > 0 then text = (text and text .. " " or "") .. silver .. s end
-    if copper > 0 or not text then text = (text and text .. " " or "") .. copper .. c end
-    return text
+    -- From the largest unit that isn't zero down, every unit, those after it with two digits: "19g 00s 00c".
+    if gold > 0 then return gold .. g .. string.format(" %02d", silver) .. s .. string.format(" %02d", copper) .. c end
+    if silver > 0 then return silver .. s .. string.format(" %02d", copper) .. c end
+    return copper .. c
 end
 
 -- Switches all money between letters and coins: the coin widgets redraw, and so does anything that ns.OnMoneyStyle(fn)
@@ -914,6 +1455,25 @@ function ns.ShortNumber(value, from)
     local rounded = math.floor(value + 0.5)
     if rounded >= (from or 1000) then return string.format("%.1fk", value / 1000) end
     return tostring(rounded)
+end
+
+-- ns.Clock(seconds, alwaysHours): whole seconds (the caller rounds) as "m:ss", or "h:mm:ss" from an hour on or with
+-- alwaysHours.
+function ns.Clock(seconds, alwaysHours)
+    if alwaysHours or seconds >= 3600 then
+        return string.format("%d:%02d:%02d", math.floor(seconds / 3600), math.floor(seconds / 60) % 60, seconds % 60)
+    end
+    return string.format("%d:%02d", math.floor(seconds / 60), seconds % 60)
+end
+
+-- ns.Duration(seconds): a time left, coarsely: "2d 3h", "3h 12m", or "12m" (at least "1m"). What none left reads as is
+-- the caller's.
+function ns.Duration(seconds)
+    local days, hours = math.floor(seconds / 86400), math.floor(seconds % 86400 / 3600)
+    local minutes = math.floor(seconds % 3600 / 60)
+    if days > 0 then return string.format("%dd %dh", days, hours) end
+    if hours > 0 then return string.format("%dh %dm", hours, minutes) end
+    return string.format("%dm", math.max(1, minutes))
 end
 
 -- A number the game hides from addons, written as ns.ShortNumber(value, 10000) writes the rest: by the game's formatter
@@ -961,12 +1521,12 @@ function ns.ForgetColorCode(color) colorCodes[color] = nil end
 -- turned off.
 function ns.AtMaxLevel(level, cap)
     if not level then
-        if IsXPUserDisabled and IsXPUserDisabled() then return true end
+        if IsXPUserDisabled() then return true end
         level, cap = UnitLevel("player"), UnitXPMax("player")
     end
     if (cap or 0) <= 0 then return true end
-    local maxLevel = GetMaxPlayerLevel and GetMaxPlayerLevel() or 60
-    local expansion = GetMaxLevelForPlayerExpansion and GetMaxLevelForPlayerExpansion()
+    local maxLevel = GetMaxPlayerLevel() or 60
+    local expansion = GetMaxLevelForPlayerExpansion()
     if type(expansion) == "number" and expansion > 0 then maxLevel = math.min(maxLevel, expansion) end
     return level >= maxLevel
 end
@@ -1133,6 +1693,51 @@ function ns.CreateEdges(frame, layer)
     return edges
 end
 
+-- ns.TimerBar(parent, inset): a status bar for a timer, with .bg (its background), .edges (ns.CreateEdges), and two
+-- shadowed font strings: .label at its left and .time at its right, inset units in (5 unless given). Styled by
+-- ns.StyleTimerBar.
+function ns.TimerBar(parent, inset)
+    inset = inset or 5
+    local bar = CreateFrame("StatusBar", nil, parent)
+    bar.bg = bar:CreateTexture(nil, "BACKGROUND")
+    bar.bg:SetAllPoints()
+    bar.bg:SetTexture(ns.WHITE)
+    bar.edges = ns.CreateEdges(bar, "OVERLAY")
+    local label, time = bar:CreateFontString(nil, "OVERLAY"), bar:CreateFontString(nil, "OVERLAY")
+    label:SetPoint("LEFT", inset, 0)
+    label:SetJustifyH("LEFT")
+    label:SetShadowColor(0, 0, 0, 1)
+    time:SetPoint("RIGHT", -inset, 0)
+    time:SetJustifyH("RIGHT")
+    time:SetShadowColor(0, 0, 0, 1)
+    bar.label, bar.time = label, time
+    return bar
+end
+
+local function StyleBarText(text, p, font, flags, shadow)
+    ns.SetFont(text, font, p.fontSize, flags)
+    text:SetShadowOffset(shadow, -shadow)
+    text:SetTextColor(unpack(p.textColor))
+end
+
+-- ns.StyleTimerBar(bar, p, font, flags): gives an ns.TimerBar the look settings p choose: width, height, texture,
+-- backgroundColor, border, borderColor, fontSize, textColor, and showLabel / showTime when p has them. font and flags
+-- default to p.font and p.outline's. A drop shadow goes on the text only without an outline ("" flags).
+function ns.StyleTimerBar(bar, p, font, flags)
+    font, flags = font or ns.Media("font", p.font), flags or ns.OutlineFlags(p.outline)
+    bar:SetSize(p.width, p.height)
+    bar:SetStatusBarTexture(ns.Media("statusbar", p.texture))
+    bar.bg:SetVertexColor(unpack(p.backgroundColor))
+    bar.edges:Layout(bar, p.border, true)
+    bar.edges:SetColor(unpack(p.borderColor))
+    bar.edges:SetShown(p.border > 0)
+    local shadow = flags == "" and 1 or 0
+    StyleBarText(bar.label, p, font, flags, shadow)
+    StyleBarText(bar.time, p, font, flags, shadow)
+    if p.showLabel ~= nil then bar.label:SetShown(p.showLabel) end
+    if p.showTime ~= nil then bar.time:SetShown(p.showTime) end
+end
+
 -- Sets a font, or the game's default font when that file can't be loaded. Setting the font a font string already
 -- has is skipped (redraws set the same one over and over), so only this function may set fonts on those strings.
 function ns.SetFont(fontString, font, size, flags)
@@ -1190,6 +1795,16 @@ function ns.OutlineChoices(none)
         table.insert(choices.sorting, 1, "EUI")
     end
     return choices
+end
+
+-- ns.CombatFont(p): the font of a combat text setting p.font: the one chosen, or the game's combat text font (as it
+-- was before Better Scrolling Combat Text changed it).
+local GAME_DAMAGE_FONT = DAMAGE_TEXT_FONT
+ns.GAME_DAMAGE_FONT = GAME_DAMAGE_FONT
+function ns.CombatFont(p)
+    if p.font ~= "" then return ns.Media("font", p.font) end
+    local font = CombatTextFont and CombatTextFont:GetFont()
+    return font or GAME_DAMAGE_FONT or ns.FALLBACK_FONT
 end
 
 -- The description for an Outline menu: only the Match EllesmereUI choice needs one, and only while it's offered.
@@ -1373,6 +1988,39 @@ function ns.Option(target, kind, key, name, order, extra, onSet)
         o.set = function(_, value) target()[key] = value; if onSet then onSet() end end
     end
     return ns.With(o, extra)
+end
+
+-- ns.OptionsFor(module, onSet) -> profile, option: a settings page's getter of the module's profile, and
+-- option(kind, key, name, order, extra), ns.Option on that profile running onSet after each change.
+function ns.OptionsFor(module, onSet)
+    local function profile() return module.db.profile end
+    local function option(kind, key, name, order, extra)
+        return ns.Option(profile, kind, key, name, order, extra, onSet)
+    end
+    return profile, option
+end
+
+-- ns.ResetPositionOption(order, reset, desc, extra): a "Reset position" button that runs reset().
+function ns.ResetPositionOption(order, reset, desc, extra)
+    return ns.With({ type = "execute", name = "Reset position", order = order, desc = desc,
+        func = function() reset() end }, extra)
+end
+
+-- ns.BarLookOptions(option, profile, apply, order): a bar's Width, Height, Texture, Border, Border color and Background
+-- rows (saved as width, height, texture, border, borderColor, backgroundColor), ordered from order (1 unless given),
+-- for ns.Section args (merge them with ns.With). option and profile are ns.OptionsFor's; apply runs after a texture
+-- change. Adjust a row's range or disabled on the table returned.
+function ns.BarLookOptions(option, profile, apply, order)
+    order = order or 1
+    return {
+        width = option("range", "width", "Width", order, { min = 80, max = 600, step = 1 }),
+        height = option("range", "height", "Height", order + 1, { min = 6, max = 60, step = 1 }),
+        texture = ns.MediaOption(profile, "statusbar", "texture", "Texture", order + 2, nil, apply),
+        border = option("range", "border", "Border", order + 3, { min = 0, max = 4, step = 1 }),
+        borderColor = option("color", "borderColor", "Border color", order + 4,
+            { disabled = function() return profile().border == 0 end }),
+        backgroundColor = option("color", "backgroundColor", "Background", order + 5),
+    }
 end
 
 function ns.Section(name, order, args, extra)

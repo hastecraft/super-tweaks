@@ -9,15 +9,12 @@ local IsSecret, Money = ns.IsSecret, ns.Money
 local R = HST:NewFeature("Restock", {
     name = "Restock at Vendors", category = "loot", order = 7, command = "restock", enabledByDefault = false,
     summary = "Buys your ammo and reagents back up to the amounts you choose.",
-    examples = { "items", "recipes", { "limit", "Spend at most (gold)" }, "ammoWarning" },
+    examples = { "items", "recipes", { "limit", "Max Spend (gold)" }, "ammoWarning" },
     description = "Buys the items on your list, such as ammo, reagents and poisons, at any vendor that sells them, up "
         .. "to the amount you choose for each. Warns you when your ammo runs low. Hold Shift to skip.",
 })
 ns.Restock = R
 
-local ItemInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
-local ItemInfoInstant = C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
-local ItemCount = C_Item and C_Item.GetItemCount or GetItemCount
 -- WoW Forever's professions window tracks recipes (the objective tracker lists their reagents); Classic Era's can't.
 local TradeSkill = C_TradeSkillUI
 local TRACKING = TradeSkill ~= nil and TradeSkill.GetRecipesTracked ~= nil and TradeSkill.GetRecipeSchematic ~= nil
@@ -66,25 +63,25 @@ local defaults = { items = {}, limit = 10, summary = true, ammoWarning = true, a
 
 -- An item's name for the settings, or its ID while the game hasn't loaded it.
 local function ItemName(itemID)
-    local name = ItemInfo(itemID)
+    local name = C_Item.GetItemInfo(itemID)
     return name or ("Item " .. itemID)
 end
 
 -- What a new item on the list starts at: one full stack.
 local function StackSize(itemID)
-    local stack = select(8, ItemInfo(itemID))
+    local stack = select(8, C_Item.GetItemInfo(itemID))
     return type(stack) == "number" and stack > 0 and stack or 20
 end
 
 ns.Configure(R, defaults, function(m)
-    local function profile() return m.db.profile end
+    local profile = ns.OptionsFor(m)
     local function chosen() local p = m.db.profile; return m.chosen and p.items[m.chosen] and m.chosen or nil end
     return { name = m.info.name, type = "group", args = {
         general = { type = "group", name = "General", order = 1, args = {
-            list = ns.Section("What to buy", 1, {
+            list = ns.Section("Restock Items", 1, {
                 help = { type = "description", order = 0, name = "Drop an item on the list to buy it at vendors. Pick it "
                     .. "below to choose how many you want to have; right-click it to take it off the list." },
-                items = { type = "items", name = "Restock list", order = 1,
+                items = { type = "items", name = "Restock List", order = 1,
                     get = function() return m.db.profile.items end,
                     add = function(_, itemID)
                         local items = m.db.profile.items
@@ -103,7 +100,7 @@ ns.Configure(R, defaults, function(m)
                     end,
                     disabled = function() return next(m.db.profile.items) == nil end,
                     get = function() return chosen() end, set = function(_, itemID) m.chosen = itemID end },
-                amount = { type = "range", name = "Keep this many", order = 3, min = 1, max = 4000, step = 1,
+                amount = { type = "range", name = "Target Stock", order = 3, min = 1, max = 4000, step = 1,
                     desc = "Buys up to this many in your bags. Vendors sell some items in bundles (arrows by the 200), "
                         .. "so it may buy a little more.",
                     disabled = function() return chosen() == nil end,
@@ -111,25 +108,27 @@ ns.Configure(R, defaults, function(m)
                     set = function(_, value) local itemID = chosen(); if itemID then m.db.profile.items[itemID] = value end end },
             }),
             -- Classic Era can't track recipes.
-            tracked = ns.Section("Tracked recipes", 2, {
-                recipes = ns.Option(profile, "toggle", "recipes", "Reagents for tracked recipes", 1, {
+            tracked = ns.Section("Tracked Recipes", 2, {
+                recipes = ns.Option(profile, "toggle", "recipes", "Tracked Reagents", 1, {
                     desc = TRACKING and "Also buys the reagents vendors sell (thread, vials, flux, dyes and the like) for "
                         .. "the recipes you track in your professions window, after the items on your list."
                         or "This client's professions window can't track recipes." }, function() m:ForgetRecipes() end),
-                crafts = ns.Option(profile, "range", "crafts", "Enough for this many crafts", 2, { min = 1, max = 100, step = 1,
-                    desc = "Of each tracked recipe, counting what's in your bags. Recipes that need the same reagent add up.",
+                crafts = ns.Option(profile, "range", "crafts", "Crafts to Stock", 2, { min = 1, max = 100, step = 1,
+                    desc = "Stock enough reagents for this many crafts of each tracked recipe, counting what's in your bags. Recipes that need the same reagent add up.",
                     disabled = function() return not (TRACKING and m.db.profile.recipes) end }),
             }, { disabled = not TRACKING }),
             buying = ns.Section("Buying", 3, {
-                limit = ns.Option(profile, "range", "limit", "Spend at most (gold)", 1, { min = 1, max = 200, step = 1,
+                limit = ns.Option(profile, "range", "limit", "Max Spend (gold)", 1, { min = 1, max = 200, step = 1,
                     desc = "The most it spends at one vendor visit. What's left waits for your next visit." }),
-                summary = ns.Option(profile, "toggle", "summary", "Say what was bought", 2),
+                summary = ns.Option(profile, "toggle", "summary", "Chat Summary", 2,
+                    { desc = "Prints in chat what was bought at the vendor." }),
             }),
-            ammo = ns.Section("Low ammo warning", 4, {
-                ammoWarning = ns.Option(profile, "toggle", "ammoWarning", "Warn when ammo runs low", 1,
+            ammo = ns.Section("Low Ammo", 4, {
+                ammoWarning = ns.Option(profile, "toggle", "ammoWarning", "Low Ammo Warning", 1,
                     { desc = "For bows, guns and crossbows: warns on screen and in chat when your equipped ammo runs "
                         .. "low." }, function() m:WatchAmmo() end),
-                ammoLow = ns.Option(profile, "range", "ammoLow", "Warn below (ammo left)", 2, { min = 50, max = 2000, step = 50,
+                ammoLow = ns.Option(profile, "range", "ammoLow", "Warn Below (ammo)", 2, { min = 50, max = 2000, step = 50,
+                    desc = "Warns when your equipped ammo drops below this count.",
                     disabled = function() return not m.db.profile.ammoWarning end }),
             }),
         } },
@@ -247,7 +246,7 @@ end
 -- buys of it already (planned, by item ID), and returns the budget left. recipes: the tracked recipes it's for.
 local function AddPurchases(plan, planned, budget, index, itemID, want, recipes)
     local already = planned[itemID] or 0
-    local need = want - (ItemCount(itemID) or 0) - already
+    local need = want - (C_Item.GetItemCount(itemID) or 0) - already
     if need <= 0 then return budget end
     local price, bundle, left, plain = Offer(index)
     if not plain then return budget end
@@ -299,7 +298,7 @@ function R:Buy(plan)
     self.visit = (self.visit or 0) + 1
     local visit, index, before, price, recipes = self.visit, 0, {}, {}, {}
     for _, item in ipairs(plan) do
-        before[item.itemID] = before[item.itemID] or ItemCount(item.itemID) or 0
+        before[item.itemID] = before[item.itemID] or C_Item.GetItemCount(item.itemID) or 0
         price[item.itemID] = item.cost / item.quantity
         recipes[item.itemID] = recipes[item.itemID] or item.recipes
     end
@@ -337,9 +336,9 @@ function R:Report(before, price, recipes)
     if not (self:IsEnabled() and self.db.profile.summary) then return end
     local parts, total = {}, 0
     for itemID, count in pairs(before) do
-        local bought = (ItemCount(itemID) or 0) - count
+        local bought = (C_Item.GetItemCount(itemID) or 0) - count
         if bought > 0 then
-            local text = bought .. " " .. (select(2, ItemInfo(itemID)) or ItemName(itemID))
+            local text = bought .. " " .. (select(2, C_Item.GetItemInfo(itemID)) or ItemName(itemID))
             parts[#parts + 1] = recipes[itemID] and (text .. " (" .. recipes[itemID] .. ")") or text
             total = total + bought * price[itemID]
         end
@@ -363,7 +362,7 @@ local function ShootsAmmo()
     end
     local ranged = GetInventoryItemID("player", RANGED_SLOT)
     if not ranged then return false end
-    local _, _, _, _, _, classID, subclassID = ItemInfoInstant(ranged)
+    local _, _, _, _, _, classID, subclassID = C_Item.GetItemInfoInstant(ranged)
     return classID == 2 and SHOOTS[subclassID] == true
 end
 
@@ -389,7 +388,7 @@ function R:CheckAmmo()
         local text = count == 0 and "You're out of ammo." or ("Low on ammo: " .. count .. " left.")
         HST:Print(text)
         if UIErrorsFrame then UIErrorsFrame:AddMessage(text, 1, 0.6, 0.1) end
-        if SOUNDKIT and SOUNDKIT.RAID_WARNING then PlaySound(SOUNDKIT.RAID_WARNING) end
+        PlaySound(SOUNDKIT.RAID_WARNING)
     elseif not low then
         self.ammoWarned = nil
     end

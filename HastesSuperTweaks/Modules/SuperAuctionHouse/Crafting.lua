@@ -8,7 +8,6 @@ local C = {}
 S.Crafting = C
 
 local W = ns.Widgets
-local AH_CUT = 0.95
 local NAME_RETRIES = 5
 
 local function ReagentCost(itemID)
@@ -65,7 +64,7 @@ function C.Sale(form, schematic)
     if not price and schematic.outputItemID then price = S.Prices.Get(schematic.outputItemID) end
     if not price then return nil end
     local count = (schematic.quantityMin + schematic.quantityMax) / 2
-    return math.floor(price * count * AH_CUT)
+    return math.floor(price * count * S.AH_NET)
 end
 
 local function Update(panel)
@@ -76,13 +75,15 @@ local function Update(panel)
     if not cost then return panel:Hide() end
     -- Showing it runs this again (OnShow), which fills it in.
     if not panel:IsShown() then return panel:Show() end
-    panel.cost:SetMoney(cost, "Materials: ", unknown and " + unknown" or nil)
+    local K = S.Kit
+    panel.cost:SetText("Materials: " .. K.Money(cost) .. (unknown and " + unknown" or ""))
     local sale = C.Sale(form, schematic)
     if sale then
         local profit = sale - cost
-        panel.profit:SetMoney(math.abs(profit), profit >= 0 and "Profit: " or "Loss: ")
+        panel.profit:SetText((profit >= 0 and "Profit: " or "Loss: ") .. K.Money(math.abs(profit)))
+        W.Paint(panel.profit, profit >= 0 and K.GAIN or K.LOSS)
     else
-        panel.profit:SetMoney(nil)
+        panel.profit:SetText("")
     end
     panel.search:SetShown(S.Window.IsLive())
 end
@@ -211,10 +212,12 @@ local function Attach()
     local below = form.Reagents or form
     panel:SetPoint("LEFT", below, "LEFT", 0, 0)
     panel:SetPoint("TOP", below, "BOTTOM", 0, -6)
-    panel.cost = W.MoneyText(panel, "GameFontHighlightSmall")
+    local K = S.Kit
+    local P = K.Palette()
+    panel.cost = K.Text(panel, "body", P.bright)
     panel.cost:SetPoint("TOPLEFT")
-    panel.profit = W.MoneyText(panel, "GameFontHighlightSmall")
-    panel.profit:SetPoint("TOPLEFT", panel.cost, "BOTTOMLEFT", 0, -3)
+    panel.profit = K.Text(panel, "body", P.text)
+    panel.profit:SetPoint("TOPLEFT", panel.cost, "BOTTOMLEFT", 0, -4)
     panel.search = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
     panel.search:SetSize(90, 20)
     panel.search:SetPoint("LEFT", panel.cost, "RIGHT", 12, 0)

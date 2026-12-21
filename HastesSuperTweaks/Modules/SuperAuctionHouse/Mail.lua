@@ -130,7 +130,7 @@ end
 local function OnUpdate(_, elapsed)
     waitFor = waitFor - elapsed
     if waitFor > 0 then return end
-    if C_Mail and C_Mail.IsCommandPending and C_Mail.IsCommandPending() then
+    if C_Mail.IsCommandPending() then
         waitFor = STEP
         return
     end
@@ -250,6 +250,6 @@ S.WhenOff(function() open = false; M.Update() end)
 ---------------------------------------------------------------------------
 S.Extend(function(args, _, profile)
     args.general.args.history.args.mailButtons = ns.Option(profile, "toggle", "mailButtons",
-        "Buttons above the inbox to take sales and returns", 3,
-        { desc = "Purchases stay in the mailbox." }, function() M.Update() end)
+        "Inbox Quick-Collect", 3,
+        { desc = "Adds buttons above the inbox to collect sales and returned auctions. Purchases stay in the mailbox." }, function() M.Update() end)
 end)

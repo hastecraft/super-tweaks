@@ -9,13 +9,11 @@ local M = HST:NewFeature("GuildMOTD", {
 })
 ns.GuildMOTD = M
 local FADE = 0.4
--- The guild message; GetGuildRosterMOTD is the older name, kept by the game only as a deprecated fallback.
--- It may be a value the game hides from addons, so it's returned untested. The game blocks asking for it in combat:
--- nil then, and the next roster update or GUILD_MOTD after the fight brings it.
+-- The guild message. It may be a value the game hides from addons, so it's returned untested. The game blocks asking
+-- for it in combat: nil then, and the next roster update or GUILD_MOTD after the fight brings it.
 local function GetMOTD()
     if InCombatLockdown() then return nil end
-    local get = C_GuildInfo and C_GuildInfo.GetMOTD or GetGuildRosterMOTD
-    if get then return (get()) end
+    return (C_GuildInfo.GetMOTD())
 end
 
 -- The message Play sample shows outside a guild, and the preview always.
@@ -95,7 +93,7 @@ function M:Show(motd)
     f.elapsed, f.shownAlpha = 0, 0
     f:SetAlpha(0)
     f:Show()
-    if p.sound and SOUNDKIT and SOUNDKIT.RAID_WARNING then PlaySound(SOUNDKIT.RAID_WARNING, "Master") end
+    if p.sound then ns.RaidWarningSound() end
 end
 
 -- motd is the current message; login marks the first check after logging in. A message the game hides from addons
@@ -129,8 +127,7 @@ ns.Listen(M, { "GUILD_MOTD", "PLAYER_ENTERING_WORLD", "GUILD_ROSTER_UPDATE" }, f
         -- The message arrives with the guild roster; ask for it once at login.
         if event == "PLAYER_ENTERING_WORLD" and not self.requested then
             self.requested = true
-            local request = C_GuildInfo and C_GuildInfo.GuildRoster or GuildRoster
-            if request then request() end
+            C_GuildInfo.GuildRoster()
         end
         -- After the login message, one that changed unseen (while chat was restricted) shows like any new one.
         local motd = GetMOTD()
@@ -159,17 +156,18 @@ function M:OnUnlisten()
 end
 
 function M:BuildOptions()
-    local function profile() return M.db.profile end
-    local function option(kind, key, name, order, extra) return ns.Option(profile, kind, key, name, order, extra) end
+    local profile, option = ns.OptionsFor(M)
     return ns.OnePage("Guild Message Popup", "popup", "Settings", {
-        duration = option("range", "duration", "Show for (seconds)", 1, { min = 3, max = 30, step = 1 }),
+        duration = option("range", "duration", "Duration (sec)", 1,
+            { min = 3, max = 30, step = 1, desc = "Seconds to display the guild message popup." }),
         font = ns.MediaOption(profile, "font", "font", "Font", 2),
         size = option("range", "size", "Text size", 3, { min = 10, max = 32, step = 1 }),
         outline = option("select", "outline", "Outline", 4, ns.With({
             desc = ns.OutlineDesc() }, ns.OutlineChoices("Drop shadow"))),
         y = option("range", "y", "Vertical position", 5, { min = -500, max = 500, step = 5, desc = "Distance above the middle of the screen." }),
-        sound = option("toggle", "sound", "Play a sound", 6, { desc = "The raid warning sound." }),
-        onlyChanged = option("toggle", "onlyChanged", "At login, only if changed", 7),
+        sound = option("toggle", "sound", "Sound Alert", 6, { desc = "The raid warning sound." }),
+        onlyChanged = option("toggle", "onlyChanged", "Only When Changed", 7,
+            { desc = "At login, only shows the popup if the guild message changed since last time." }),
         test = { type = "execute", name = "Play sample", order = 8, func = function()
             local motd = IsInGuild() and GetMOTD()
             if ns.IsSecret(motd) or not motd or motd == "" then motd = SAMPLE end

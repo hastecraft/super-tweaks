@@ -254,7 +254,7 @@ function RUNNERS.selling(r)
         end
         return item
     end
-    local owned = S.Owned and S.Owned.Rows and S.Owned.Rows()
+    local owned = S.Owned.Rows()
     if type(owned) == "table" then
         for _, row in ipairs(owned) do
             local id = row.key or row.itemID or row.name
@@ -322,7 +322,8 @@ function Sm.Run(key, onRows)
     local window = S.Window.frame
     if window and not hooked then
         hooked = true
-        window:HookScript("OnHide", function() if run then Finish(run) end end)
+        -- Hiding the whole UI leaves the window shown, and a run in progress keeps going.
+        window:HookScript("OnHide", function(self) if run and not self:IsShown() then Finish(run) end end)
     end
     local start = RUNNERS[key]
     if not start then return Finish(r) end

@@ -41,14 +41,16 @@ function R.info.preview(frame)
 end
 
 ns.Configure(R, { placeNew = true, keepLower = true, summary = true }, function(self)
-    local function profile() return self.db.profile end
+    local _, option = ns.OptionsFor(self)
     return ns.OnePage(self.info.name, "settings", "Settings", {
-        placeNew = ns.Option(profile, "toggle", "placeNew", "Put new spells on your bars", 1, { desc =
-            "The first empty button on your main bar gets it, then your other bars that show." }),
-        keepLower = ns.Option(profile, "toggle", "keepLower", "Leave lower ranks you placed", 2, { desc =
-            "Only buttons with your previous highest rank get the new one." }),
-        summary = ns.Option(profile, "toggle", "summary", "Say what was placed or upgraded", 3),
-        upgradeAll = { type = "execute", name = "Upgrade all buttons now", order = 4,
+        placeNew = option("toggle", "placeNew", "Place New Spells", 1, { desc =
+            "Automatically puts newly learned spells on the first empty button on your main bar, then your other shown bars." }),
+        keepLower = option("toggle", "keepLower", "Keep Downranked", 2, { desc =
+            "Leaves lower ranks you placed on purpose untouched; only buttons with your previous highest rank get the new one." }),
+        summary = option("toggle", "summary", "Chat Summary", 3, { desc =
+            "Prints in chat which spells were placed or upgraded." }),
+        upgradeAll = { type = "execute", name = "Upgrade All Now", order = 4,
+            desc = "Upgrades every action bar button holding a lower spell rank to your highest known rank.",
             confirm = true, confirmText = "Put your highest rank on every button with a lower rank, including ones you placed on purpose?",
             func = function() self:UpgradeAll() end },
     })
@@ -200,16 +202,12 @@ end
 -- Where a new spell may go, in order: the main bar, then the game's other bars while they show ({ first slot, bar }).
 local PLACE_SLOTS = { { 1 }, { 61, "MultiBarBottomLeft" }, { 49, "MultiBarBottomRight" }, { 25, "MultiBarRight" },
     { 37, "MultiBarLeft" } }
--- WoW Forever has these in C_ActionBar only (its HasAction global is a deprecated fallback the game may not load);
--- Classic Era has the HasAction global.
-local HasActionAt = C_ActionBar and C_ActionBar.HasAction or HasAction
-local FindSpellButtons = C_ActionBar and C_ActionBar.FindSpellActionButtons
 local function EmptySlot()
     for _, range in ipairs(PLACE_SLOTS) do
         local bar = range[2] and _G[range[2]]
         if not range[2] or (bar and bar:IsShown()) then
             for slot = range[1], range[1] + 11 do
-                if not HasActionAt(slot) then return slot end
+                if not C_ActionBar.HasAction(slot) then return slot end
             end
         end
     end
@@ -220,24 +218,14 @@ end
 -- no empty button. The cursor must be empty; it is left empty.
 function R:Place(placing, spells)
     local placed, full = {}, {}
-    if not (next(placing) and HasActionAt) then return placed, full end
-    -- Whether a button holds the spell: the game finds it where it can (a hidden answer counts as yes), else every
-    -- slot is read once.
-    local onBars, order
-    if not FindSpellButtons then
-        onBars = {}
-        for slot = 1, self.SLOTS do
-            local ok, kind, id = pcall(GetActionInfo, slot)
-            if ok and kind == "spell" and id then onBars[id] = true end
-        end
-    end
+    if not next(placing) then return placed, full end
+    -- Whether a button holds the spell (a hidden answer counts as yes).
     local function OnBars(spellID)
-        if onBars then return onBars[spellID] end
-        local ok, slots = pcall(FindSpellButtons, spellID)
+        local ok, slots = pcall(C_ActionBar.FindSpellActionButtons, spellID)
         if not ok or ns.IsSecret(slots) then return true end
         return type(slots) == "table" and slots[1] ~= nil
     end
-    order = {}
+    local order = {}
     for name in pairs(placing) do
         local spell = spells[name]
         local best = spell and spell.best

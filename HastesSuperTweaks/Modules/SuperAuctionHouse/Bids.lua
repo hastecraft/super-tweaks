@@ -170,7 +170,7 @@ local function Build(frame)
     M.frame = frame
     M.refresh = K.Button(frame, "Refresh")
     M.refresh:Fit(64)
-    M.refresh:SetPoint("TOPRIGHT", -10, -12)
+    M.refresh:SetPoint("TOPRIGHT", -16, -8)
     M.refresh:SetScript("OnClick", function() M.Refresh() end)
     M.summary = K.Text(frame, "GameFontHighlightSmall", P.muted, "RIGHT")
     M.summary:SetPoint("RIGHT", M.refresh, "LEFT", -12, 0)
@@ -196,8 +196,8 @@ local function Build(frame)
         end,
         onEnter = function(e, row) K.ItemTip(row, e.link, e.itemKey, true) end,
     })
-    M.table:SetPoint("TOPLEFT", 10, -46)
-    M.table:SetPoint("BOTTOMRIGHT", -10, 10)
+    M.table:SetPoint("TOPLEFT", 16, -57)
+    M.table:SetPoint("BOTTOMRIGHT", -16, 16)
     M.table:SortBy("name")
 end
 

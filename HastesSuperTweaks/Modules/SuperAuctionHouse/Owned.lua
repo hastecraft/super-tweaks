@@ -9,7 +9,7 @@ S.Owned = O
 
 local N = S.Net
 local AH = C_AuctionHouse
-local max = math.max
+local floor, max = math.floor, math.max
 
 -- owned[realm][character] = { t = when its auctions were last read (server time), told = up to when the login line has
 -- counted the auctions that ran out, rows = { saved rows }, bids = { IDs of the auctions it has bid on }, bidsAt = when
@@ -35,7 +35,6 @@ local listeners = {}
 local entries, active, byKey = {}, {}, {}
 local rowBySlot, entryBySlot = {}, {}
 local counts, countsDirty, expireAt = {}, true, nil
-local realmName
 local tidied = false
 -- Whether your auctions have been asked for this visit, and whether they've been read since. What the game holds
 -- before it's asked may be an earlier visit's.
@@ -44,8 +43,6 @@ local asked, fresh = false, false
 ---------------------------------------------------------------------------
 -- The saved copy
 ---------------------------------------------------------------------------
-local function Me() return ns.PlayerName() or UnitName("player") end
-
 -- Once a session: sold auctions whose gold has arrived leave the copy, and so do ones that ran out long ago and
 -- characters with nothing left that haven't been to an auction house lately.
 local function Tidy(realm)
@@ -56,7 +53,27 @@ local function Tidy(realm)
             for i = #rows, 1, -1 do
                 local row = rows[i]
                 local ends = row.ends or 0
-                if (row.sold and ends <= now) or ends + KEEP_ENDED <= now then table.remove(rows, i) end
+                if (row.sold and ends <= now) or ends + KEEP_ENDED <= now then
+                    -- Long over, and how it ended was never seen (it may have sold while you were away): the ledger
+                    -- forgets it rather than guess. Sales and expiries are graded as the game announces them
+                    -- (Alerts.lua).
+                    if row.id then S.Rules.ResolvePost(row.id, "unknown") end
+                    table.remove(rows, i)
+                elseif row.sold and not row.total and (row.quantity or 1) > 1 then
+                    -- Saved before rows kept a total (every sold row with a price has one now): a sold row read from
+                    -- the game's list held the total gross in buyout instead of each. One the alerts marked sold
+                    -- after the last read (O.MarkSold: never a material, its ends set an hour from the sale) already
+                    -- held the price each, and only gets its total.
+                    local qty = row.quantity
+                    local raw = (row.buyout and row.buyout > 0 and row.buyout) or (row.bid and row.bid > 0 and row.bid)
+                    if raw and not row.material and ends - SOLD_WAIT > (record.t or 0) then
+                        row.total = raw * qty
+                    elseif raw then
+                        row.total = raw
+                        if row.buyout and row.buyout > 0 then row.buyout = floor(row.buyout / qty + 0.5) end
+                        if row.bid and row.bid > 0 then row.bid = floor(row.bid / qty + 0.5) end
+                    end
+                end
             end
         end
         -- No auction lasts longer: bids last seen that long ago are over.
@@ -69,30 +86,19 @@ end
 
 -- This realm's characters. Nil before the realm's name is known, or with nothing saved (unless create).
 local function Realm(create)
-    realmName = realmName or S.Prices.RealmName()
-    if not realmName then return nil end
-    local all = S.db.global.owned
-    local realm = all[realmName]
-    if not realm then
-        if not create then return nil end
-        realm = {}
-        all[realmName] = realm
-    elseif not tidied then
+    local realm = S.RealmStore("owned", create)
+    if realm and not tidied then
         tidied = true
         Tidy(realm)
     end
     return realm
 end
 
+-- Nil until the game can name this character: a record under "" or "Unknown" would be another character's.
 local function Mine(create)
-    local realm = Realm(create)
-    local name = realm and Me()
-    if not name then return nil end
-    local record = realm[name]
-    if not record and create then
-        record = { rows = {} }
-        realm[name] = record
-    end
+    if not Realm(create) then return nil end
+    local record = S.CharStore("owned", create)
+    if record and create and not record.rows then record.rows = {} end
     return record
 end
 
@@ -176,9 +182,11 @@ local function Recount()
     wipe(counts)
     local realm = Realm()
     -- Before the realm's name is known nothing counts, and it's worked out again next time.
-    if not realmName then return end
+    if not realm then
+        countsDirty = S.Prices.RealmName() == nil
+        return
+    end
     countsDirty = false
-    if not realm then return end
     local now = GetServerTime()
     local soonest
     for _, record in pairs(realm) do
@@ -271,7 +279,7 @@ function O.Read()
     end
     for _, list in pairs(byKey) do wipe(list) end
     wipe(active)
-    local onSale, pending, unnoted = 0, 0, 0
+    local onSale, pending = 0, 0
     for i = 1, AH.GetNumOwnedAuctions() do
         local info = AH.GetOwnedAuctionInfo(i)
         if info then
@@ -286,10 +294,23 @@ function O.Read()
                 row = { id = info.auctionID, itemID = itemKey.itemID, key = PriceKey(itemKey) }
                 S.Prices.LearnItemKey(itemKey)
             end
-            e.itemKey, e.itemID, e.link, e.quantity, e.sold = itemKey, itemKey.itemID, info.itemLink, info.quantity or 1, sold
+            local qty = info.quantity or 1
+            e.itemKey, e.itemID, e.link, e.quantity, e.sold = itemKey, itemKey.itemID, info.itemLink, qty, sold
             -- Without a bidder the bid is what the bidding starts at. No buyout is nil.
+            -- On a sold auction, the game gives the total gross amount in buyoutAmount (or bidAmount), not the price
+            -- each: keep the exact total on e.total/row.total and convert buyout/bid to price each.
             local bid, buyout = info.bidAmount, info.buyoutAmount
-            e.bid, e.buyout = bid ~= 0 and bid or nil, buyout ~= 0 and buyout or nil
+            bid = bid and bid ~= 0 and bid or nil
+            buyout = buyout and buyout ~= 0 and buyout or nil
+            local total
+            if sold then
+                total = buyout or bid
+                if qty > 1 then
+                    if buyout then buyout = floor(buyout / qty + 0.5) end
+                    if bid then bid = floor(bid / qty + 0.5) end
+                end
+            end
+            e.bid, e.buyout, e.total = bid, buyout, total
             ReadBidder(e, info.bidder)
             local keyInfo = AH.GetItemKeyInfo(itemKey)
             if keyInfo then
@@ -309,16 +330,15 @@ function O.Read()
             e.ends = seconds and now + seconds or row.ends or now + (sold and SOLD_WAIT or LONGEST)
             if e.name ~= "" then row.name = e.name end
             row.link = not e.isCommodity and e.link or nil
-            row.quantity, row.buyout, row.bid, row.ends = e.quantity, e.buyout, e.bid, e.ends
+            row.quantity, row.buyout, row.bid, row.total, row.ends = e.quantity, e.buyout, e.bid, e.total, e.ends
             row.sold, row.material, row.quality = sold or nil, e.isCommodity or nil, e.quality
             row.bidder = e.bidderName or e.hasBid or nil
             e.row = row
             rows[#rows + 1] = row
             entries[#entries + 1] = e
-            local worth = (e.buyout or e.bid or 0) * e.quantity
+            local worth = total or (e.buyout or e.bid or 0) * qty
             if sold then
                 pending = pending + worth
-                if not row.noted then unnoted = unnoted + 1 end
             else
                 onSale = onSale + worth
                 active[info.auctionID] = e
@@ -335,17 +355,33 @@ function O.Read()
         if #list == 0 then byKey[key] = nil end
     end
     -- More of the list is still on its way: the auctions not in it yet keep their rows.
-    if AH.HasFullOwnedAuctionResults and AH.HasFullOwnedAuctionResults() == false then
+    local partial = AH.HasFullOwnedAuctionResults and AH.HasFullOwnedAuctionResults() == false
+    if partial then
         for _, row in pairs(rowBySlot) do rows[#rows + 1] = row end
     end
     record.t = now
     fresh = true
     O.onSale, O.pending = onSale, pending
-    -- Sales the game lists that aren't in your history yet (Alerts.lua notes them).
-    if unnoted > 0 and O.onSold then
-        for i = 1, #rows do
-            local row = rows[i]
-            if row.sold and not row.noted then securecallfunction(O.onSold, row) end
+    -- Sales the game lists that aren't in your history yet (Alerts.lua notes them + self-grading ledger resolves).
+    -- Every sale the game lists is graded, told about or not: a sale noted from a message that carried no auction
+    -- ID was never graded here, and the row would later be given up on as "unknown". Grading one twice is safe.
+    -- Only while the game's list is whole: a row carried over from a partial list may be one a message matched by
+    -- name alone, which could be another auction of the same item that is still up.
+    for i = 1, (partial and 0 or #rows) do
+        local row = rows[i]
+        if row.sold then
+            if row.id then S.Rules.ResolvePost(row.id, "sold") end
+            if not row.noted and O.onSold then securecallfunction(O.onSold, row) end
+        end
+    end
+    -- The game's whole list, and these rows aren't in it: they ended while you were away and nothing said how, so the
+    -- ledger forgets them rather than guess. After the sales above, because a sale seen for the first time here moves
+    -- its row to another slot and would otherwise be forgotten instead of counted.
+    if not partial then
+        for _, row in pairs(rowBySlot) do
+            -- One the game still lists is simply in another slot now (a sale found by name takes a slot of its
+            -- own): giving up on it here would throw away the grade of an auction that is still up.
+            if row.id and not active[row.id] then S.Rules.ResolvePost(row.id, "unknown") end
         end
     end
     O.Changed()
@@ -476,6 +512,8 @@ N.On("AUCTION_CANCELED", function(_, auctionID)
         active[auctionID] = nil
         O.Remove(row)
     end
+    -- Taking an auction back says nothing about the price it was posted at, so it leaves the grades ungraded.
+    if auctionID then S.Rules.ResolvePost(auctionID, "cancelled") end
     AskSoon()
 end)
 
@@ -529,7 +567,12 @@ end
 -- An auction sold: its row says so until its gold arrives. each: what it went for, when that isn't its buyout.
 function O.MarkSold(row, each)
     row.sold = true
+    -- What the last look said about its place is over with the sale.
+    row.csVerdict, row.csReason, row.csTarget = nil, nil, nil
+    row.csAheadMin, row.csAheadMax = nil, nil
     if each and each > 0 then row.buyout = each end
+    local gross = (row.buyout or row.bid or 0) * (row.quantity or 1)
+    row.total = gross > 0 and gross or nil
     -- What the last check found was about an auction on sale.
     row.undercut, row.checked, row.lowest, row.place, row.of, row.ahead, row.low = nil, nil, nil, nil, nil, nil, nil
     row.ends = GetServerTime() + SOLD_WAIT

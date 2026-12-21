@@ -13,7 +13,7 @@ local ADDON, ns = ...
 local HST = ns.HST
 
 local Q = HST:NewFeature("QuestSounds", {
-    name = "Quest Progress Sounds", category = "sound", order = 4, enabledByDefault = false,
+    name = "Quest Progress Sounds", category = "interface", order = 11, enabledByDefault = false,
     summary = "Plays a sound when you finish a quest objective or a whole quest.",
     examples = { { "objectiveSound", "Objective sound" }, { "questSound", "Quest sound" }, "message", "channel" },
     description = "Plays a sound when you finish one of a quest's objectives, and another when the whole quest is ready "
@@ -62,20 +62,11 @@ ns.Configure(Q, { objectiveSound = "MAP_PING", questSound = "IG_QUEST_LIST_COMPL
 ---------------------------------------------------------------------------
 local function Channel(p) return CHANNELS[p.channel] and p.channel or "Master" end
 
--- Plays a sound setting's choice: a game sound by its SOUNDKIT name, else a LibSharedMedia sound by name ("" is none).
--- Returns the game's handle for it, to stop it.
+-- Plays a sound setting's choice (ns.PlaySoundChoice: a game sound by its SOUNDKIT name, else a LibSharedMedia sound
+-- by name; "" is none). Returns the game's handle for it, to stop it.
 local function PlayChoice(key, channel)
-    if not key or key == "" then return nil end
-    local kit = SOUNDKIT and SOUNDKIT[key]
-    if kit then
-        local _, handle = PlaySound(kit, channel, true)
-        return handle
-    end
-    local file = HST.LSM:Fetch("sound", key, true)
-    if file then
-        local _, handle = PlaySoundFile(file, channel)
-        return handle
-    end
+    local _, handle = ns.PlaySoundChoice(key, channel)
+    return handle
 end
 
 -- The sound menus' choices (key = name) and order: none, the game's sounds this client has, then LibSharedMedia's.
@@ -324,18 +315,11 @@ end
 -- Settings preview: the two sounds as chosen, each playing in turn, as the game says an objective is done and this
 -- says the quest is. With no quest sound, the objective's plays for the quest too, as it does in game.
 ---------------------------------------------------------------------------
--- A speaker on a dark disc; its waves show while it plays, a cross when there's no sound.
+-- A speaker (W.Speaker); its waves show while it plays, a cross when there's no sound.
 local function Speaker(parent, size)
     local W = ns.Widgets
-    local badge = CreateFrame("Frame", nil, parent)
-    badge:SetSize(size, size)
-    local disc = W.Icon(badge, "Interface\\CHARACTERFRAME\\TempPortraitAlphaMask", size + 2, "BACKGROUND")
-    disc:SetPoint("CENTER")
-    disc:SetVertexColor(0, 0, 0, 0.85)
-    -- The speaker, waves and cross are drawn to line up in the same square.
-    W.Icon(badge, "Interface\\Common\\VoiceChat-Speaker", size, "ARTWORK"):SetPoint("CENTER")
-    badge.waves = W.Icon(badge, "Interface\\Common\\VoiceChat-On", size, "ARTWORK")
-    badge.waves:SetPoint("CENTER")
+    local badge = W.Speaker(parent, size)
+    -- Drawn to line up with the speaker in the same square.
     badge.cross = W.Icon(badge, "Interface\\Common\\VoiceChat-Muted", size * 0.75, "OVERLAY")
     badge.cross:SetPoint("CENTER")
     return badge
@@ -403,8 +387,7 @@ end
 -- Settings
 ---------------------------------------------------------------------------
 function Q:BuildOptions()
-    local function profile() return Q.db.profile end
-    local function option(kind, key, name, order, extra) return ns.Option(profile, kind, key, name, order, extra) end
+    local _, option = ns.OptionsFor(Q)
     local function sound(key, desc)
         return option("select", key, "Sound", 1, { desc = desc,
             values = function() return (SoundChoices()) end,

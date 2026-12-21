@@ -9,11 +9,11 @@ local find, lower = string.find, string.lower
 local UNKNOWN_NAME = UNKNOWNOBJECT or "Unknown"
 
 local F = HST:NewFeature("ChatFilter", {
-    name = "Chat Spam Filter", category = "social", order = 3, command = "spam", enabledByDefault = false,
-    summary = "Hides gold selling, boosting and guild recruitment in public channels.",
-    examples = { "gold", "boosting", "recruitment", "guildTags" },
-    description = "Hides messages in trade, general and other public channels that match your word lists: gold "
-        .. "selling, boosting, guild recruitment and words of your own, and everything from guilds you mute.",
+    name = "Chat Filters", category = "social", order = 3, command = "spam", enabledByDefault = false,
+    summary = "Hides chat spam, muted guilds and warlock pet chatter.",
+    examples = { "gold", "boosting", "recruitment", "petChatter" },
+    description = "Hides messages in trade, general and other public channels that match your word lists, everything "
+        .. "from guilds you mute, and optionally what warlock demons say in chat and speech bubbles.",
 })
 ns.ChatFilter = F
 
@@ -31,7 +31,7 @@ F.LISTS = {
 }
 
 local defaults = { gold = true, boosting = true, recruitment = true, custom = true, guildTags = false,
-    customChannels = false, sayYell = false, mutedGuilds = "" }
+    petChatter = false, customChannels = false, sayYell = false, muteGuilds = true, mutedGuilds = "" }
 for _, list in ipairs(F.LISTS) do defaults[list.words] = list.default end
 
 F.info.pagePreview = false -- its preview shows in the tweak list, not on its settings page
@@ -100,7 +100,7 @@ function F:Compile()
     end
     tags = p.guildTags
     wipe(muted); wipe(mutedNames); wipe(mutedTags)
-    for _, guild in ipairs(self.Words(p.mutedGuilds)) do
+    for _, guild in ipairs(self.Words(p.muteGuilds and p.mutedGuilds or "")) do
         if not muted[guild] then
             muted[guild] = true
             mutedNames[#mutedNames + 1] = guild
@@ -153,7 +153,7 @@ local function NameKey(name)
     local key = nameKeys[name]
     if not key then
         if ns.RegionalNames() then key = ns.NameKey(name)
-        else key = lower(Ambiguate and Ambiguate(name, "none") or name) end
+        else key = lower(Ambiguate(name, "none")) end
         if nameKeyCount >= 500 then wipe(nameKeys); nameKeyCount = 0 end
         nameKeys[name], nameKeyCount = key, nameKeyCount + 1
     end
@@ -310,12 +310,124 @@ local function OnLearn(_, event, unit)
     if event == "GROUP_ROSTER_UPDATE" then return F:LearnGroup() end
     F:Learn(LEARN[event] or unit)
 end
+---------------------------------------------------------------------------
+-- Warlock pet chatter filter: hides what warlock demons say in chat and speech bubbles when petChatter is on.
+---------------------------------------------------------------------------
+local DEMONS = { [416] = true, [417] = true, [1860] = true, [1863] = true, [17252] = true, [89] = true,
+    [11859] = true, [185317] = true }
+local DEMON_CHAT_EVENTS = { "CHAT_MSG_MONSTER_SAY", "CHAT_MSG_MONSTER_YELL", "CHAT_MSG_MONSTER_EMOTE",
+    "CHAT_MSG_MONSTER_WHISPER", "CHAT_MSG_MONSTER_PARTY" }
+local DEMON_BUBBLE_EVENTS = { "CHAT_MSG_MONSTER_SAY", "CHAT_MSG_MONSTER_YELL", "CHAT_MSG_MONSTER_PARTY" }
+local DEMON_MONSTER_SET = {}
+for _, ev in ipairs(DEMON_CHAT_EVENTS) do DEMON_MONSTER_SET[ev] = true end
+local DEMON_PLAYER_EVENTS = { "CHAT_MSG_SAY", "CHAT_MSG_YELL", "CHAT_MSG_PARTY", "CHAT_MSG_PARTY_LEADER" }
+
+local demonKnown, demonKnownCount = {}, 0
+local function IsDemon(guid)
+    if IsSecret(guid) or type(guid) ~= "string" then return false end
+    local demon = demonKnown[guid]
+    if demon ~= nil then return demon end
+    local kind, id = guid:match("^(%a+)%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")
+    demon = (kind == "Pet" or kind == "Creature") and DEMONS[tonumber(id)] or false
+    if demonKnownCount >= 200 then wipe(demonKnown); demonKnownCount = 0 end
+    demonKnown[guid], demonKnownCount = demon, demonKnownCount + 1
+    return demon
+end
+
+local function DemonFilter(_, _, _, ...) return IsDemon((select(11, ...))) end
+
+local demonWanted, demonHidden, demonSeenAt = {}, {}, {}
+local demonScanner, demonFramesLeft, demonScans, demonListening = nil, 0, 0, false
+local function DemonListenPlayers(on)
+    if demonListening == on then return end
+    demonListening = on
+    for _, ev in ipairs(DEMON_PLAYER_EVENTS) do
+        if on then pcall(demonScanner.RegisterEvent, demonScanner, ev) else demonScanner:UnregisterEvent(ev) end
+    end
+end
+local function DemonScan()
+    local bubbles = C_ChatBubbles and C_ChatBubbles.GetAllChatBubbles(false)
+    if not bubbles then return end
+    demonScans = demonScans + 1
+    for _, bubble in ipairs(bubbles) do
+        local holder = bubble:GetChildren()
+        local text = holder and holder.String and holder.String:GetText()
+        if IsSecret(text) then text = nil end
+        if holder then
+            demonSeenAt[holder] = demonScans
+            local was = demonHidden[holder]
+            if text and demonWanted[text] then
+                demonWanted[text] = nil
+                if was == nil then holder:Hide() end
+                demonHidden[holder] = text
+            elseif was ~= nil and was ~= text then
+                demonHidden[holder] = nil
+                holder:Show()
+            end
+        end
+    end
+    for holder in pairs(demonHidden) do
+        if demonSeenAt[holder] ~= demonScans then demonHidden[holder] = nil; demonSeenAt[holder] = nil; holder:Show() end
+    end
+    DemonListenPlayers(next(demonHidden) ~= nil)
+end
+local function DemonLateScan() if demonScanner and next(demonHidden) then DemonScan() end end
+local function DemonOnUpdate()
+    DemonScan()
+    demonFramesLeft = demonFramesLeft - 1
+    if demonFramesLeft <= 0 or not next(demonWanted) and not next(demonHidden) then
+        wipe(demonWanted)
+        demonScanner:SetScript("OnUpdate", nil)
+    end
+end
+local function DemonOnEvent(_, event, text, ...)
+    if DEMON_MONSTER_SET[event] and IsDemon((select(11, ...))) then
+        if not IsSecret(text) and type(text) == "string" then
+            demonWanted[text] = true
+            demonFramesLeft = 5
+            demonScanner:SetScript("OnUpdate", DemonOnUpdate)
+            C_Timer.After(8, DemonLateScan)
+        end
+    elseif next(demonHidden) then
+        demonFramesLeft = 5
+        demonScanner:SetScript("OnUpdate", DemonOnUpdate)
+    end
+end
+
+function F:ApplyPetChatter(want)
+    if want then
+        if not demonScanner then
+            demonScanner = CreateFrame("Frame")
+            demonScanner:SetScript("OnEvent", DemonOnEvent)
+        end
+        for _, ev in ipairs(DEMON_BUBBLE_EVENTS) do pcall(demonScanner.RegisterEvent, demonScanner, ev) end
+        if AddFilter and not self.demonFiltered then
+            self.demonFiltered = true
+            for _, ev in ipairs(DEMON_CHAT_EVENTS) do AddFilter(ev, DemonFilter) end
+        end
+    else
+        if demonScanner then
+            demonScanner:UnregisterAllEvents()
+            demonListening = false
+            demonScanner:SetScript("OnUpdate", nil)
+            wipe(demonWanted)
+            for holder in pairs(demonHidden) do holder:Show() end
+            wipe(demonHidden); wipe(demonSeenAt)
+        end
+        if RemoveFilter and self.demonFiltered then
+            self.demonFiltered = nil
+            for _, ev in ipairs(DEMON_CHAT_EVENTS) do RemoveFilter(ev, DemonFilter) end
+        end
+    end
+end
+
 function F:Apply()
     if not AddFilter then return end
     self:Compile()
     me = UnitGUID("player")
     if IsSecret(me) then me = nil end
     local on, p = self:IsEnabled(), self.db.profile
+    self:ApplyPetChatter(on and p.petChatter)
     -- With every list off and no guild muted nothing can match: chat isn't filtered at all.
     local armed = #active > 0 or tags or muting
     for _, event in ipairs(EVENTS) do
@@ -352,7 +464,7 @@ function F:Apply()
         -- A Find members answer that won't be heard now: later /who answers go back to chat, as LearnWho does.
         if self.scanning then
             self.scanning = nil
-            if C_FriendList and C_FriendList.SetWhoToUi then C_FriendList.SetWhoToUi(false) end
+            C_FriendList.SetWhoToUi(false)
         end
     end
 end
@@ -364,9 +476,9 @@ function F:OnDisable() self:Apply() end
 -- Settings
 ---------------------------------------------------------------------------
 ns.Configure(F, defaults, function(m)
-    local function profile() return m.db.profile end
     local function apply() m:Apply() end
-    local function toggle(key, name, order, desc) return ns.Option(profile, "toggle", key, name, order, { desc = desc }, apply) end
+    local profile, option = ns.OptionsFor(m, apply)
+    local function toggle(key, name, order, desc) return option("toggle", key, name, order, { desc = desc }) end
     local lists, words = {}, {}
     for i, list in ipairs(m.LISTS) do
         lists[list.key] = toggle(list.key, list.name, i)
@@ -375,8 +487,10 @@ ns.Configure(F, defaults, function(m)
             desc = "Separate words and phrases with commas or lines; capitals don't matter. Press Enter to apply, "
                 .. "Shift+Enter for a new line." }, apply)
     end
-    lists.guildTags = toggle("guildTags", "Any message naming a <Guild>", #m.LISTS + 1,
+    lists.guildTags = toggle("guildTags", "<Guild> Tags", #m.LISTS + 1,
         "Hides every message with a name in angle brackets, as guild recruiters write their guild's name.")
+    lists.petChatter = toggle("petChatter", "Warlock Pet Chatter", #m.LISTS + 2,
+        "Hides what warlock demons say, yours and other players', in the chat box and in speech bubbles.")
     words.reset = { type = "execute", name = "Reset word lists", order = #m.LISTS + 1, confirm = true,
         confirmText = "Put the word lists back to their defaults? Your own words are cleared.",
         func = function()
@@ -397,7 +511,9 @@ ns.Configure(F, defaults, function(m)
                         .. "<Guild>. A member is "
                         .. "only recognized once you've seen them: by pointing at or targeting them, their nameplate, "
                         .. "grouping with them or a /who. Members recognized: " .. count .. "." end },
+                muteGuilds = toggle("muteGuilds", "Mute Guilds", 0.5, "Off, the guilds below are kept but not muted."),
                 mutedGuilds = ns.Option(profile, "input", "mutedGuilds", "Guilds", 1, { width = "full", multiline = true,
+                    disabled = function() return not profile().muteGuilds end,
                     desc = "Guild names, separated by commas or lines; capitals don't matter. Press Enter to apply, "
                         .. "Shift+Enter for a new line." }, apply),
                 scan = { type = "execute", name = "Find members", order = 2,
@@ -410,9 +526,9 @@ ns.Configure(F, defaults, function(m)
                 help = { type = "description", order = 0, name = function()
                     return "Trade, general, local defense and looking for group are always filtered. Hidden since you "
                         .. "logged in: " .. m.hidden .. "." end },
-                customChannels = toggle("customChannels", "Channels players made", 1,
+                customChannels = toggle("customChannels", "Custom Channels", 1,
                     "Also filters channels you joined that players created, such as a world chat channel."),
-                sayYell = toggle("sayYell", "Say and yell", 2, "Also filters /say and /yell, where spammers in cities post too."),
+                sayYell = toggle("sayYell", "Say & Yell", 2, "Also filters /say and /yell, where spammers in cities post too."),
             }),
         } },
     } }
@@ -420,3 +536,16 @@ end, "Apply")
 -- Members of muted guilds, by GUID and by name (from /who): their guild, lowercased; and the GUIDs of those learned by
 -- GUID, by name (see F:Learn, F:LearnWho).
 F.defaults.global = { guildMembers = {}, guildNames = {}, guildGuids = {} }
+
+-- Hide Warlock Pet Chatter, folded in.
+ns.Retire("PetChatter", {
+    into = "ChatFilter", enabledByDefault = true,
+    adopt = function(_, write, wasOn, _, hostWasOn)
+        if wasOn then write.petChatter = true end
+        if wasOn and not hostWasOn then
+            write.gold, write.boosting, write.recruitment, write.custom = false, false, false, false
+            write.guildTags = nil
+            if write.mutedGuilds and write.mutedGuilds ~= "" then write.muteGuilds = false end
+        end
+    end,
+})

@@ -3,11 +3,17 @@
 local ADDON, ns = ...
 local HST = ns.HST
 local S = HST:NewFeature("LevelUpScreenshot", {
-    name = "Screenshot Level-Ups", category = "leveling", order = 4,
+    name = "Screenshot Level-Ups", category = "leveling", order = 4, enabledByDefault = false,
     summary = "Takes a screenshot every time you level up.",
     description = "Takes a screenshot each time you level up, once the \"Level N\" banner is on screen.",
 })
 ns.LevelUpScreenshot = S
+
+-- On by default before 7.0: an account that never turned it off keeps it.
+ns.CarryOver(function(stored)
+    if stored.LevelUpScreenshot == nil then HST.db.global.modules.LevelUpScreenshot = true end
+end)
+
 -- Settings preview: the game's "Level N" banner shows on screen, the screenshot flashes, and the shot lands beside
 -- "Saved to your Screenshots folder". The screen and the shot's thumbnail are drawn alike, the thumbnail scaled down.
 local SHOT_W, SHOT_H, BAR_W, THUMB_W = 220, 92, 196, 46
@@ -23,7 +29,7 @@ end
 -- One of the banner's gold lines: the game's own where this client has it, a flat gold line where not.
 local function GoldBar(parent, point)
     local bar = parent:CreateTexture(nil, "ARTWORK")
-    local info = C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(BAR_ATLAS)
+    local info = C_Texture.GetAtlasInfo(BAR_ATLAS)
     if info and info.width > 0 then
         bar:SetAtlas(BAR_ATLAS)
         bar:SetHeight(info.height * BAR_W / info.width)

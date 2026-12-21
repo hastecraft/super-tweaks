@@ -14,88 +14,117 @@
 local ADDON, ns = ...
 local HST = ns.HST
 local IsSecret = ns.IsSecret
+local Widgets = ns.Widgets
 local floor, max, min, abs = math.floor, math.max, math.min, math.abs
 
-local D = HST:NewFeature("DungeonTimer", {
-    name = "Dungeon Timer", category = "pvp", order = 1.5, enabledByDefault = false,
-    summary = "Times your dungeon runs, boss by boss, against your best.",
-    examples = { "showBar", "showDeaths", "showGold", "showVendor", "scale" },
-    description = "Shows a timer while you're in a dungeon or raid, with each boss's kill time against your best for "
-        .. "that boss, your deaths, and the gold and loot the run gave. Move it in Edit Mode.",
-})
+local I = ns.InstanceTracker
+local D = { info = { name = "Dungeon Timer" } }
 ns.DungeonTimer = D
+I.Timer = D
 
-D.defaults = { profile = {
+local OLD_DEFAULTS = {
     dungeons = true, raids = false, onlyGroup = false, hideQuests = false,
     showBar = true, showBosses = false, showDeaths = false, showGold = true, showVendor = true, showAuction = false,
     targetBosses = true, texture = ns.GLOBAL_TEXTURE, border = 1, borderColor = { 0, 0, 0, 1 },
     font = "Inter Semi Bold", outline = "OUTLINE",
     locked = true, scale = 1, width = 220, height = 0, align = "RIGHT", x = nil, y = nil,
-}, char = {}, global = { best = {} } }
+}
+local TIMER_DEFAULTS = { enabled = false }
+for k, v in pairs(OLD_DEFAULTS) do TIMER_DEFAULTS[k] = type(v) == "table" and { unpack(v) } or v end
+I.defaults.profile.timer = TIMER_DEFAULTS
 
-function D:OnInitialize()
-    self.db = HST.db:RegisterNamespace(self:GetName(), self.defaults)
-    ns.OnProfile(self, "Apply")
+-- Proxy D.db onto InstanceTracker's AceDB namespace so profile strings and saved data live in one place.
+D.db = setmetatable({}, {
+    __index = function(_, k)
+        if k == "profile" then return I.db.profile.timer
+        elseif k == "char" then return I.db.char
+        elseif k == "global" then return I.db.global end
+    end,
+})
+
+function D:GetName() return "InstanceTracker" end
+function D:IsEnabled() return I:IsEnabled() and I.db ~= nil and I.db.profile.timer.enabled == true end
+
+-- One-time carry-over of saved boss best times from the old standalone DungeonTimer namespace.
+function D:AdoptSaved()
+    local old = HST.db.sv and HST.db.sv.namespaces and HST.db.sv.namespaces.DungeonTimer
+    local oldBest = old and old.global and old.global.best
+    if type(oldBest) ~= "table" or next(I.db.global.best) ~= nil then return end
+    for map, data in pairs(oldBest) do
+        if type(data) == "table" then
+            local copy = {}
+            for k, v in pairs(data) do copy[k] = v end
+            I.db.global.best[map] = copy
+        end
+    end
 end
 
 local ALIGN_NAMES = { LEFT = "Left", CENTER = "Center", RIGHT = "Right" }
 local ALIGN_ORDER = { "LEFT", "CENTER", "RIGHT" }
 
-ns.LazyOptions(D, function(m)
-    local function profile() return m.db.profile end
-    local function apply() m:Apply() end
-    local function option(kind, key, name, order, extra) return ns.Option(profile, kind, key, name, order, extra, apply) end
-    local function noBar() return not m.db.profile.showBar end
-    local function noBorder() return not m.db.profile.showBar or m.db.profile.border == 0 end
-    return { name = m.info.name, type = "group", args = {
-        general = { type = "group", name = "General", order = 1, args = {
-            where = ns.Section("Where", 1, {
-                dungeons = option("toggle", "dungeons", "Dungeons", 1),
-                raids = option("toggle", "raids", "Raids", 2),
-                onlyGroup = option("toggle", "onlyGroup", "Only in a group", 3),
-            }),
-            timer = ns.Section("Timer", 2, {
-                showBosses = option("toggle", "showBosses", "Bosses killed", 2,
-                    { desc = "Shows while the timer doesn't know the instance's bosses." }),
-                showDeaths = option("toggle", "showDeaths", "Deaths", 3),
-                showGold = option("toggle", "showGold", "Gold looted", 4),
-                showVendor = option("toggle", "showVendor", "Vendor value of loot", 5),
-                showAuction = option("toggle", "showAuction", "Auction value of loot", 6,
-                    { desc = "Needs Super Auction House on.", disabled = ns.AuctionPricesOff }),
-                hideQuests = option("toggle", "hideQuests", "Hide the quest tracker during a run", 7,
-                    { desc = "Hides the quest tracker from when you enter until the final boss dies, so it doesn't "
-                        .. "cover the timer." }),
-                targetBosses = option("toggle", "targetBosses", "Click a boss to target it", 8,
-                    { desc = "The list can't change during combat, so a boss killed then moves it after the fight." }),
-            }),
-            bar = ns.Section("Bar", 3, {
-                showBar = option("toggle", "showBar", "Progress bar", 1),
-                texture = ns.MediaOption(profile, "statusbar", "texture", "Texture", 2, { disabled = noBar }, apply),
-                border = option("range", "border", "Border", 3, { min = 0, max = 4, step = 1, disabled = noBar }),
-                borderColor = option("color", "borderColor", "Border color", 4, { disabled = noBorder }),
-            }),
-            text = ns.Section("Text", 4, {
-                font = ns.MediaOption(profile, "font", "font", "Font", 1, nil, apply),
-                outline = option("select", "outline", "Outline", 2,
-                    ns.With({ desc = ns.OutlineDesc() }, ns.OutlineChoices("Drop shadow"))),
-            }),
-            position = ns.Section("Position", 5, {
-                locked = option("toggle", "locked", "Lock position", 1,
-                    { desc = "While unlocked, the timer shows outside instances too and can be dragged." }),
-                scale = option("range", "scale", "Scale", 2, { min = 0.6, max = 2, step = 0.05 }),
-                width = option("range", "width", "Width", 3, { min = 140, max = 500, step = 1 }),
-                height = option("range", "height", "Height", 4, { min = 0, max = 800, step = 10,
-                    desc = "0: tall enough for every boss. When it's shorter, bosses already killed make room first." }),
-                align = option("select", "align", "Align the name and clock", 5, { values = ALIGN_NAMES, sorting = ALIGN_ORDER }),
-                reset = { type = "execute", name = "Reset position", order = 6, func = function()
-                    local p = m.db.profile
-                    p.x, p.y = nil, nil
-                    apply()
-                end },
-            }),
-        } },
+function D:BuildOptionsGroup()
+    local function apply() D:SyncEnabled(); D:Apply() end
+    local function profile() return D.db.profile end
+    local function option(kind, key, name, order, extra)
+        return ns.Option(profile, kind, key, name, order, extra, apply)
+    end
+    local function off() return not D.db.profile.enabled end
+    local function noBar() return off() or not D.db.profile.showBar end
+    local function noBorder() return noBar() or D.db.profile.border == 0 end
+    return { type = "group", name = "Dungeon Timer", order = 2, args = {
+        enable = ns.Section("Live Boss Timer", 0, {
+            enabled = option("toggle", "enabled", "Show Dungeon Timer", 1,
+                { desc = "Shows a live timer HUD inside dungeons and raids comparing each boss kill time against your best." }),
+        }),
+        where = ns.Section("Where", 1, {
+            dungeons = option("toggle", "dungeons", "Dungeons", 1, { disabled = off }),
+            raids = option("toggle", "raids", "Raids", 2, { disabled = off }),
+            onlyGroup = option("toggle", "onlyGroup", "Group Only", 3,
+                { desc = "Only tracks runs while you are in a party or raid.", disabled = off }),
+        }),
+        timer = ns.Section("Timer", 2, {
+            showBosses = option("toggle", "showBosses", "Bosses killed", 2,
+                { desc = "Shows while the timer doesn't know the instance's bosses.", disabled = off }),
+            showDeaths = option("toggle", "showDeaths", "Deaths", 3, { disabled = off }),
+            showGold = option("toggle", "showGold", "Gold looted", 4, { disabled = off }),
+            showVendor = option("toggle", "showVendor", "Loot Vendor Value", 5, { disabled = off }),
+            showAuction = option("toggle", "showAuction", "Loot Auction Value", 6,
+                { desc = "Needs Super Auction House on.", disabled = function() return off() or ns.AuctionPricesOff() end }),
+            hideQuests = option("toggle", "hideQuests", "Hide Quest Tracker", 7,
+                { desc = "Hides the quest tracker from when you enter until the final boss dies, so it doesn't "
+                    .. "cover the timer.", disabled = off }),
+            targetBosses = option("toggle", "targetBosses", "Click Boss to Target", 8,
+                { desc = "Click a boss in the list to target it. The list can't change during combat, so a boss "
+                    .. "killed then moves after the fight.", disabled = off }),
+        }),
+        bar = ns.Section("Bar", 3, {
+            showBar = option("toggle", "showBar", "Progress bar", 1, { disabled = off }),
+            texture = ns.MediaOption(profile, "statusbar", "texture", "Texture", 2, { disabled = noBar }, apply),
+            border = option("range", "border", "Border", 3, { min = 0, max = 4, step = 1, disabled = noBar }),
+            borderColor = option("color", "borderColor", "Border color", 4, { disabled = noBorder }),
+        }),
+        text = ns.Section("Text", 4, {
+            font = ns.MediaOption(profile, "font", "font", "Font", 1, { disabled = off }, apply),
+            outline = option("select", "outline", "Outline", 2,
+                ns.With({ desc = ns.OutlineDesc(), disabled = off }, ns.OutlineChoices("Drop shadow"))),
+        }),
+        position = ns.Section("Position", 5, {
+            locked = option("toggle", "locked", "Lock position", 1,
+                { desc = "While unlocked, the timer shows outside instances too and can be dragged.", disabled = off }),
+            scale = option("range", "scale", "Scale", 2, { min = 0.6, max = 2, step = 0.05, disabled = off }),
+            width = option("range", "width", "Width", 3, { min = 140, max = 500, step = 1, disabled = off }),
+            height = option("range", "height", "Height", 4, { min = 0, max = 800, step = 10, disabled = off,
+                desc = "0: tall enough for every boss. When it's shorter, bosses already killed make room first." }),
+            align = option("select", "align", "Header Alignment", 5,
+                { values = ALIGN_NAMES, sorting = ALIGN_ORDER, desc = "Alignment of the instance name and clock.", disabled = off }),
+            reset = ns.ResetPositionOption(6, function()
+                local p = D.db.profile
+                p.x, p.y = nil, nil
+                apply()
+            end, nil, { disabled = off }),
+        }),
     } }
-end)
+end
 
 ---------------------------------------------------------------------------
 -- Saved data
@@ -208,11 +237,7 @@ function D:FindWing(entering)
 end
 
 -- "12:34", "1:02:03".
-local function Clock(seconds)
-    seconds = max(0, floor(seconds))
-    if seconds >= 3600 then return string.format("%d:%02d:%02d", floor(seconds / 3600), floor(seconds / 60) % 60, seconds % 60) end
-    return string.format("%d:%02d", floor(seconds / 60), seconds % 60)
-end
+local function Clock(seconds) return ns.Clock(max(0, floor(seconds))) end
 
 local GREEN, RED, GREY, LABEL = "|cff40e040", "|cffff4d4d", "|cff9d9d9d", "|cffffd100"
 
@@ -359,7 +384,8 @@ local function NewPanel(parent, name)
     return v
 end
 
--- A row of the panel, made the first time it's needed: a name on the left, its value on the right.
+-- A row of the panel, made the first time it's needed: a name on the left, its value on the right (nil: RollStat writes
+-- it).
 local function Row(v, index, y, left, right)
     local row = v.rows[index]
     if not row then
@@ -381,7 +407,14 @@ local function Row(v, index, y, left, right)
         row.right:Show()
     end
     Set(row.left, left)
-    Set(row.right, right)
+    if right then
+        -- It showed a rolling stat until now.
+        if row.stat then
+            row.stat = nil
+            Widgets.RollReset(row.right)
+        end
+        Set(row.right, right)
+    end
 end
 
 local function PaintClock(v, seconds, done)
@@ -410,6 +443,21 @@ end
 -- The next row, for a stat; returns the rows so far and where the next goes.
 local function Stat(v, n, y, label, text)
     Row(v, n + 1, y, label, text)
+    v.rows[n + 1].boss = nil
+    return n + 1, y - ROW
+end
+
+local function StatMoney(copper) return ns.Money(copper, 12) end
+
+-- The next row, for a stat that only grows through a run (gold, loot's worth, deaths): it counts up to each new value.
+-- key names the stat, so a row that showed another one, or a lower value (a new run), writes it at once.
+local function RollStat(v, n, y, label, key, value, money)
+    Row(v, n + 1, y, label, nil)
+    local row = v.rows[n + 1]
+    row.boss = nil
+    row.right.hstText = nil -- written here: Set writes it again when it next shows other text
+    Widgets.Roll(row.right, value, money and StatMoney or nil, nil, row.stat ~= key or value < row.statValue)
+    row.stat, row.statValue = key, value
     return n + 1, y - ROW
 end
 
@@ -423,6 +471,8 @@ local function StyleBar(bar)
     bar.edges:SetColor(color[1], color[2], color[3], color[4])
     bar.edges:SetShown(look.border > 0)
 end
+
+local function FillBar(bar, value) bar:SetValue(value) end
 
 -- The progress bar: killed of count bosses, gold once the run is done. Made the first time it shows.
 local function PaintBar(v, y, killed, count, done)
@@ -454,10 +504,17 @@ local function PaintBar(v, y, killed, count, done)
         bar.killed, bar.count = killed, count
         bar.text:SetText(killed .. "/" .. count)
     end
+    -- The fill sweeps to a boss's kill (a texture growing, not text moving); it's set at once the first time.
     local value = done and 1 or killed / count
     if bar.value ~= value then
+        local from = bar.value
         bar.value = value
-        bar:SetValue(value)
+        if from and Widgets.Animates() and bar:IsVisible() then
+            Widgets.Tween(bar, "fill", from, value, 0.4, FillBar)
+        else
+            Widgets.CancelTween(bar, "fill", false)
+            bar:SetValue(value)
+        end
     end
     local color = done and GOLD or BAR_FILL
     if bar.color ~= color then
@@ -538,7 +595,13 @@ local function Paint(v, p, name, list, run, bestTotal, open, seconds, killed, co
     v.skip, v.count, v.list = skip, n, list
     for i = 1, n do
         local boss = list[skip + i]
+        -- A boss's split fades in on its row as it dies.
+        local row = v.rows[i]
+        local split = row and row.boss == boss.key and row.right.hstText ~= boss.right
         Row(v, i, y, boss.left, boss.right)
+        row = v.rows[i]
+        row.boss = boss.key
+        if split then Widgets.Arrive(row.right) end
         y = y - ROW
     end
     if n > 0 then y = y - GAP end
@@ -549,14 +612,15 @@ local function Paint(v, p, name, list, run, bestTotal, open, seconds, killed, co
     elseif bestTotal then
         n, y = Stat(v, n, y, BEST, StatText(v, "best", bestTotal, "time"))
     end
-    if p.showDeaths then n, y = Stat(v, n, y, DEATHS, StatText(v, "deaths", run.deaths)) end
-    if p.showGold then n, y = Stat(v, n, y, GOLD_LOOTED, StatText(v, "gold", run.gold, "money")) end
-    if p.showVendor then n, y = Stat(v, n, y, VENDOR, StatText(v, "vendor", run.vendor, "money")) end
+    if p.showDeaths then n, y = RollStat(v, n, y, DEATHS, "deaths", run.deaths) end
+    if p.showGold then n, y = RollStat(v, n, y, GOLD_LOOTED, "gold", run.gold, true) end
+    if p.showVendor then n, y = RollStat(v, n, y, VENDOR, "vendor", run.vendor, true) end
     if p.showAuction and not ns.AuctionPricesOff() then
-        n, y = Stat(v, n, y, AUCTION, StatText(v, "av", run.av or 0, "money"))
+        n, y = RollStat(v, n, y, AUCTION, "av", run.av or 0, true)
     end
     for i = n + 1, #v.rows do
         local row = v.rows[i]
+        row.boss = nil
         if row.shown then
             row.shown = false
             row.left:Hide()
@@ -1132,9 +1196,7 @@ end
 
 -- What a vendor pays for an item, or nil while the game hasn't loaded the item.
 local function VendorPrice(id)
-    local info = C_Item and C_Item.GetItemInfo or GetItemInfo
-    if not info then return 0 end
-    local name, _, _, _, _, _, _, _, _, _, price = info(id)
+    local name, _, _, _, _, _, _, _, _, _, price = C_Item.GetItemInfo(id)
     if name == nil then return nil end
     return Number(price) or 0
 end
@@ -1180,7 +1242,8 @@ function D:Loot(message)
     self.dirty = true
 end
 
-ns.Listen(D, { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA" }, function(self, event, a, b, _, _, success)
+local function OnTimerEvent(_, event, a, b, _, _, success)
+    local self = D
     if event == "PLAYER_ENTERING_WORLD" then
         self.reloading = b and true or false
         self:CheckZone()
@@ -1228,7 +1291,25 @@ ns.Listen(D, { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA" }, function(self
         run.deaths = run.deaths + 1
         self.dirty = true
     end
-end)
+end
+
+function D:SyncEnabled()
+    local want = self:IsEnabled()
+    if want == (self.active == true) then return end
+    self.active = want
+    if want then
+        if not self.events then
+            self.events = CreateFrame("Frame")
+            self.events:SetScript("OnEvent", OnTimerEvent)
+        end
+        pcall(self.events.RegisterEvent, self.events, "PLAYER_ENTERING_WORLD")
+        pcall(self.events.RegisterEvent, self.events, "ZONE_CHANGED_NEW_AREA")
+        self:OnListen()
+    else
+        if self.events then self.events:UnregisterAllEvents() end
+        self:OnUnlisten()
+    end
+end
 
 function D:OnListen()
     if not self.onTick then
@@ -1249,13 +1330,13 @@ end
 function D:OnUnlisten()
     self:Leave(true)
     self:Update()
-    self:UpdateEditMode(false)
+    if self.UpdateEditMode then self:UpdateEditMode(false) end
 end
 
 -- Settings changed, or the profile did.
 function D:Apply()
-    Style(self.db.profile)
     if not self:IsEnabled() then return end
+    Style(self.db.profile)
     if self.live then self:RegisterRun() end
     -- Dungeons, Raids and "Only in a group" may start or end a run, or stop waiting for a group.
     if HST.worldEntry then self:CheckZone() end
@@ -1299,19 +1380,17 @@ end
 
 function D:ApplyEditMode() self:Update() end
 
----------------------------------------------------------------------------
--- Settings preview: a run of the Deadmines three bosses in, its clock running.
----------------------------------------------------------------------------
-function D.info.preview(frame)
-    local W = ns.Widgets
-    local v = frame.hstDungeonTimer
-    if not v then
-        v = NewPanel(frame)
-        frame.hstDungeonTimer = v
-        v:SetPoint("CENTER")
-    end
-    local height = Paint(v, D.db.profile, SAMPLE_NAME, SampleList(), SAMPLE_RUN, SAMPLE_BEST.total, false, SAMPLE_SECONDS,
-        3, #SAMPLE_LIST)
-    v:SetScale(min(1, (W.PREVIEW_HEIGHT - 8) / height, (W.PREVIEW_WIDTH - 8) / v.width))
-    W.Loop(frame, 60, function(t) PaintClock(v, SAMPLE_SECONDS + floor(t), false) end, 0)
-end
+-- Dungeon Timer, folded into Instance Tracker.
+ns.Retire("DungeonTimer", {
+    into = "InstanceTracker", defaults = OLD_DEFAULTS, enabledByDefault = false,
+    adopt = function(read, write, wasOn, _, hostWasOn)
+        local t = write.timer or {}
+        if wasOn then t.enabled = true end
+        if wasOn and not hostWasOn then write.record = false end
+        for k, def in pairs(OLD_DEFAULTS) do
+            local v = read(k)
+            if v ~= def then t[k] = type(v) == "table" and { unpack(v) } or v end
+        end
+        if next(t) ~= nil then write.timer = t end
+    end,
+})

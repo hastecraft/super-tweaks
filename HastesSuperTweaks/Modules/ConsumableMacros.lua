@@ -103,9 +103,9 @@ local POISON_NAMES = { instant = "Instant Poison", deadly = "Deadly Poison", wou
     crippling = "Crippling Poison", mindnumbing = "Mind-numbing Poison" }
 
 ns.Configure(M, defaults, function(self)
-    local function profile() return self.db.profile end
+    local profile, option = ns.OptionsFor(self, function() self:Refresh() end)
     local function toggle(key, name, order, desc, disabled)
-        return ns.Option(profile, "toggle", key, name, order, { desc = desc, disabled = disabled }, function() self:Refresh() end)
+        return option("toggle", key, name, order, { desc = desc, disabled = disabled })
     end
     local macros = {}
     for i, kind in ipairs(self.KINDS) do macros[kind.key] = toggle(kind.key, kind.macro, i) end
@@ -137,50 +137,52 @@ ns.Configure(M, defaults, function(self)
                 sorting = anyOrder, desc = "The item's shows the item the macro will use. Set in the Macros window keeps "
                     .. "the icon you pick there." },
                 function() self:Queue() end),
-            empty = ns.Option(function() return profile().emptyIcons end, "select", key, "Icon when empty", 2, {
+            empty = ns.Option(function() return profile().emptyIcons end, "select", key, "Empty Icon", 2, {
                 values = fixed, sorting = fixedOrder, desc = "Shown while you have nothing for this macro to use.",
                 disabled = function() return profile().icons[key] ~= self.ITEM_ICON end }, function() self:Queue() end),
         })
     end
-    macros.open = { type = "execute", name = "Open Macros window", order = 10,
+    macros.open = { type = "execute", name = "Open Macros", order = 10,
         desc = "Drag the HST macros from the General tab onto your action bars.",
         disabled = function() return not ShowMacroFrame end, func = function() ShowMacroFrame() end }
 
     local function noPet() return not profile().pet end
     local poisonOrder = { "instant", "deadly", "crippling", "mindnumbing", "wound" }
     local function poison(key, name, order, hand, macro)
-        return ns.Option(profile, "select", key, name, order, { values = POISON_NAMES, sorting = poisonOrder,
+        return option("select", key, name, order, { values = POISON_NAMES, sorting = poisonOrder,
             desc = "Rogues: the poison \"" .. macro .. "\" puts on first. Without it, the macro uses your best other "
                 .. "poison, or a stone before you have poisons.",
-            disabled = function() return not profile()[hand] end }, function() self:Refresh() end)
+            disabled = function() return not profile()[hand] end })
     end
     return { name = self.info.name, type = "group", args = {
         general = { type = "group", name = "General", order = 1, args = {
             macros = ns.Section("Macros", 1, macros),
             choices = ns.Section("Choices", 2, {
-                conjuredFirst = toggle("conjuredFirst", "Conjured food and drink first", 1,
+                conjuredFirst = toggle("conjuredFirst", "Conjured First", 1,
                     "Uses mage food and water first, since it disappears if you stay logged out."),
-                skipBuffFood = toggle("skipBuffFood", "Skip food that gives a buff", 2,
+                skipBuffFood = toggle("skipBuffFood", "Skip Buff Food", 2,
                     "Saves Well Fed food for when you want the buff."),
-                foodCombat = toggle("foodCombat", "Food macro heals in combat", 3,
-                    "Uses a Healthstone or healing potion in combat, where you can't eat."),
-                drinkCombat = toggle("drinkCombat", "Drink macro restores mana in combat", 4,
-                    "Uses a mana potion in combat, where you can't drink."),
-                stoneFirst = toggle("stoneFirst", "Healthstones before potions", 5),
-                bandageTarget = toggle("bandageTarget", "Bandage your friendly target", 6),
+                foodCombat = toggle("foodCombat", "Combat Heal (Food)", 3,
+                    "Food macro uses a Healthstone or healing potion in combat, where you can't eat."),
+                drinkCombat = toggle("drinkCombat", "Combat Mana (Drink)", 4,
+                    "Drink macro uses a mana potion in combat, where you can't drink."),
+                stoneFirst = toggle("stoneFirst", "Healthstones First", 5,
+                    "Use Healthstones before healing potions."),
+                bandageTarget = toggle("bandageTarget", "Bandage Friendly", 6,
+                    "Use bandages on a friendly target instead of yourself when one is targeted."),
             }),
             pet = ns.Section("Feed Pet", 3, {
-                petKeepRaw = toggle("petKeepRaw", "Keep raw meat and fish", 1,
-                    "Keeps them for cooking. Otherwise your pet gets them first, before food you could eat yourself.", noPet),
-                petMood = toggle("petMood", "Say when your pet needs feeding", 2,
+                petKeepRaw = toggle("petKeepRaw", "Keep Raw Meat/Fish", 1,
+                    "Keeps raw meat and fish for cooking. Otherwise your pet gets them first, before food you could eat yourself.", noPet),
+                petMood = toggle("petMood", "Hungry Pet Alert", 2,
                     "A line in chat each time your pet's happiness drops, since a pet that isn't happy deals less "
                         .. "damage.", noPet),
             }),
             weapons = ns.Section("Weapons", 4, {
-                mainPoison = poison("mainPoison", "Main hand poison", 1, "mainhand", "HST Main Hand"),
-                offPoison = poison("offPoison", "Off hand poison", 2, "offhand", "HST Off Hand"),
-                manaOil = toggle("manaOil", "Mana oil before wizard oil", 3,
-                    "When you carry both. Healers often want the mana; wizard oil adds spell damage.",
+                mainPoison = poison("mainPoison", "Main Hand Poison", 1, "mainhand", "HST Main Hand"),
+                offPoison = poison("offPoison", "Off Hand Poison", 2, "offhand", "HST Off Hand"),
+                manaOil = toggle("manaOil", "Mana Oil First", 3,
+                    "Use mana oil before wizard oil when you carry both. Healers often want the mana; wizard oil adds spell damage.",
                     function() return not (profile().mainhand or profile().offhand) end),
             }),
         } },
@@ -192,16 +194,27 @@ end, "Refresh")
 -- Items. What an item is doesn't change, so each is looked at once; items the game hasn't loaded yet are asked for
 -- and looked at again when they arrive.
 ---------------------------------------------------------------------------
-local ItemInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
-local ItemInfoInstant = C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
-local ItemSpell = C_Item and C_Item.GetItemSpell or GetItemSpell
-local Usable = C_Item and C_Item.IsUsableItem or IsUsableItem
-local SpellName = C_Spell and C_Spell.GetSpellName or function(spellID) return (GetSpellInfo(spellID)) end
+local ItemInfo = C_Item.GetItemInfo
+local ItemInfoInstant = C_Item.GetItemInfoInstant
+local ItemSpell = C_Item.GetItemSpell
+local Usable = C_Item.IsUsableItem
+-- An item's cooldown: WoW Forever's C_Item, else C_Container's.
+local ItemCooldown = C_Item.GetItemCooldown or C_Container.GetItemCooldown
+-- Seconds left on an item's real cooldown (ignoring the 1.5s GCD), or 0 when ready.
+local function CooldownLeft(itemID)
+    if not itemID then return 0 end
+    local start, duration, enable = ItemCooldown(itemID)
+    if IsSecret(start) or IsSecret(duration) or IsSecret(enable) then return 0 end
+    if enable == 0 or enable == false or not start or not duration or start <= 0 or duration <= 2 then return 0 end
+    local left = start + duration - GetTime()
+    return left > 0.1 and left or 0
+end
+local SpellName = ns.SpellName
 -- Whether bit n (counted from 0) of a whole number is set.
 local function Bit(mask, n) return math.floor(mask / 2 ^ n) % 2 == 1 end
 -- Item classes, and WoW Forever's trade goods subclass for meat and raw fish (Classic Era files every trade good as 0).
 local CONSUMABLE, WEAPON, TRADE_GOODS, MISC, COOKING = 0, 2, 7, 15, 8
-local MAIN_HAND, OFF_HAND = INVSLOT_MAINHAND or 16, INVSLOT_OFFHAND or 17
+local MAIN_HAND, OFF_HAND = INVSLOT_MAINHAND, INVSLOT_OFFHAND
 local HANDS = { [MAIN_HAND] = "mainhand", [OFF_HAND] = "offhand" } -- each hand's inventory slot and macro
 local FEED_PET = 6991 -- the spell, as Blizzard's ItemUtil.lua knows it
 -- Whether you can use an item. The game also says no for a while at times (while you're dead, for one), which would
@@ -295,7 +308,7 @@ function M:Classify(itemID)
     local name, _, _, ilvl, level, _, _, _, _, _, _, classID, subclassID = ItemInfo(itemID)
     if not name then
         self.awaiting[itemID] = true
-        if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(itemID) end
+        C_Item.RequestLoadItemDataByID(itemID)
         return nil
     end
     local kind, enchant
@@ -503,18 +516,13 @@ local slotLocation
 function M:Choose()
     local known = self.items
     wipe(counts); wipe(best)
-    local SlotItem, SlotInfo = C_Container.GetContainerItemID, C_Container.GetContainerItemInfo
-    local Stack = SlotItem and C_Item and C_Item.GetStackCount and ItemLocation and ItemLocation.CreateFromBagAndSlot
-        and C_Item.GetStackCount
-    for bag = 0, NUM_BAG_SLOTS or 4 do
+    local SlotItem, Stack = C_Container.GetContainerItemID, C_Item.GetStackCount
+    for bag = 0, NUM_BAG_SLOTS do
         for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
-            local itemID = SlotItem and SlotItem(bag, slot)
-            if Stack and itemID and known[itemID] ~= false then
+            local itemID = SlotItem(bag, slot)
+            if itemID and known[itemID] ~= false then
                 if slotLocation then slotLocation:SetBagAndSlot(bag, slot) else slotLocation = ItemLocation:CreateFromBagAndSlot(bag, slot) end
                 counts[itemID] = (counts[itemID] or 0) + (Stack(slotLocation) or 1)
-            elseif not Stack and (not SlotItem or (itemID and known[itemID] ~= false)) then
-                local info = SlotInfo(bag, slot)
-                if info and info.itemID then counts[info.itemID] = (counts[info.itemID] or 0) + (info.stackCount or 1) end
             end
         end
     end
@@ -571,12 +579,36 @@ end
 M.EMPTY = "#showtooltip"
 local function Body(item, combat, target) return M.EMPTY .. Use(item, combat, target) end
 
+-- Picks the ready healing item first when both a Healthstone and a healing potion are carried. When both are ready,
+-- returns the second as a fallback so HST Health can step to it in combat via /castsequence without double-popping.
+local function PickHealing(picks, stoneFirst)
+    local stone, pot = picks.stone, picks.health
+    if not (stone and pot) then return stone or pot, nil, nil, 0 end
+    local stoneCD, potCD = CooldownLeft(stone), CooldownLeft(pot)
+    local mask = (stoneCD > 0 and 1 or 0) + (potCD > 0 and 2 or 0)
+    local first, second, cd1, cd2
+    if stoneFirst then first, second, cd1, cd2 = stone, pot, stoneCD, potCD
+    else first, second, cd1, cd2 = pot, stone, potCD, stoneCD end
+    if cd1 == 0 and cd2 == 0 then
+        return first, second, nil, mask
+    elseif cd1 > 0 and cd2 == 0 then
+        return second, nil, cd1, mask
+    elseif cd1 == 0 and cd2 > 0 then
+        return first, nil, cd2, mask
+    elseif cd2 < cd1 then
+        return second, nil, cd2, mask
+    else
+        return first, nil, cd1, mask
+    end
+end
+
 -- Each macro's text for the picks (in a table used again each time). Feed Pet has text only while your pet is out, and
 -- a weapon macro only while you hold a weapon in that hand; without text, a macro is left as it is.
 local bodies = {}
 function M:Bodies(picks)
     local p = self.db.profile
-    local healing = p.stoneFirst and (picks.stone or picks.health) or (picks.health or picks.stone)
+    local healing, healFallback, nextCD, cdMask = PickHealing(picks, p.stoneFirst)
+    self.healStone, self.healPot, self.healCD, self.healNextCD = picks.stone, picks.health, cdMask, nextCD
     local foodCombat, drinkCombat = p.foodCombat and healing, p.drinkCombat and picks.mana
     bodies.food = Body(picks.food, foodCombat)
     bodies.drink = Body(picks.drink, drinkCombat)
@@ -587,7 +619,9 @@ function M:Bodies(picks)
         bodies.eatdrink = Body(picks.food, foodCombat) .. Use(picks.drink, drinkCombat)
     end
     bodies.bandage = Body(picks.bandage, nil, p.bandageTarget and "[help,nodead][@player] " or "[@player] ")
-    bodies.health = Body(healing)
+    bodies.health = healFallback
+        and (M.EMPTY .. "\n/castsequence reset=120 item:" .. healing .. ", item:" .. healFallback)
+        or Body(healing)
     bodies.mana = Body(picks.mana)
     -- Feed Pet casts the spell, which then takes the food; it shows the food (and how much is left). The spell's name is
     -- asked once.
@@ -620,7 +654,7 @@ M.icons = {}
 function M:HasIcon(index, name, icon)
     if self.icons[name] == icon then return true end
     local getIcon = C_Macro and C_Macro.GetSelectedMacroIcon
-    local id = getIcon and GetFileIDFromPath and GetFileIDFromPath("Interface\\Icons\\" .. icon)
+    local id = getIcon and GetFileIDFromPath("Interface\\Icons\\" .. icon)
     return id ~= nil and getIcon(index) == id
 end
 
@@ -672,6 +706,14 @@ function M:MacrosOpen()
     return true
 end
 
+local function CooldownReady()
+    if not M:IsEnabled() then return end
+    if M.cdDue and GetTime() + 0.05 >= M.cdDue then
+        M.cdDue = nil
+        M:Queue(0)
+    end
+end
+
 function M:Write()
     if InCombatLockdown() or UnitIsDeadOrGhost("player") or self:MacrosOpen() then self.dirty = true; return end
     self.dirty = false
@@ -680,6 +722,20 @@ function M:Write()
     for _, kind in ipairs(self.KINDS) do
         local body = texts[kind.key]
         if p[kind.key] and body then self:SetMacro(kind.macro, body, self:IconFor(kind.key, body)) end
+    end
+    -- Watch item cooldowns only while both a Healthstone and a healing potion are carried and used by an active macro.
+    -- Eat & Drink only reaches for a healing item in a fight, so with that off it never cares about their cooldowns.
+    local watchCD = self.healStone ~= nil and self.healPot ~= nil
+        and (p.health or ((p.food or p.eatdrink) and p.foodCombat))
+    Follow(self.events, "BAG_UPDATE_COOLDOWN", watchCD)
+    if watchCD and self.healNextCD then
+        local due = GetTime() + self.healNextCD + 0.15
+        if not self.cdDue or math.abs(due - self.cdDue) > 0.25 then
+            self.cdDue = due
+            C_Timer.After(self.healNextCD + 0.15, CooldownReady)
+        end
+    else
+        self.cdDue = nil
     end
     -- Item data arrives for everything any addon asks about (auction scans ask for thousands), so it's only listened
     -- to while one of these items is awaited.
@@ -759,6 +815,16 @@ ns.Listen(M, { "BAG_UPDATE_DELAYED", "PLAYER_LEVEL_UP", "PLAYER_REGEN_ENABLED", 
             return self:Queue(1)
         end
         if event == "UPDATE_MACROS" then wipe(verifiedBody); wipe(verifiedIcon); return end
+        if event == "BAG_UPDATE_COOLDOWN" then
+            if not (self.healStone and self.healPot) then return end
+            local mask = (CooldownLeft(self.healStone) > 0 and 1 or 0) + (CooldownLeft(self.healPot) > 0 and 2 or 0)
+            -- This fires on every use of anything while a fight runs: a macro is only owed when which of the two
+            -- is on cooldown has really changed, in a fight or out of one.
+            if mask == self.healCD then return end
+            if InCombatLockdown() then self.dirty = true; return end
+            if self.queued then return end
+            return self:Queue(0.1)
+        end
         if event == "UNIT_HAPPINESS" then return self:Mood() end
         if event == "UNIT_PET" then
             -- Another pet, or none: what it eats is asked again.
@@ -795,4 +861,5 @@ end
 function M:OnUnlisten()
     wipe(watched); wipe(verifiedBody); wipe(verifiedIcon); wipe(self.eats); wipe(self.questFood)
     self.itemEvents, self.eatsLevel, self.objectives = nil, nil, nil
+    self.healStone, self.healPot, self.healCD, self.healNextCD, self.cdDue = nil, nil, nil, nil, nil
 end

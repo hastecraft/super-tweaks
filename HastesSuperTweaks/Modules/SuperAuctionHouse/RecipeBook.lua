@@ -57,7 +57,6 @@ local function Read()
     professions = {}
     local data = S.RecipeData
     if not data then return professions end
-    local SpellName = C_Spell and C_Spell.GetSpellName or GetSpellInfo
     local known = Known()
     for _, p in ipairs(data) do
         local profession = { key = "p" .. p[1], id = p[1], name = p[2], count = 0, categories = {} }
@@ -66,7 +65,7 @@ local function Read()
             local category = { key = "c" .. c[1], name = c[2], recipes = {} }
             for spell, skill, item, count, list in gmatch(c[3], "(%d+):(%d+):(%d+):(%d+):([^;]+)") do
                 spell = tonumber(spell)
-                local name = SpellName(spell)
+                local name = ns.SpellName(spell)
                 if name then
                     local recipe = { spell = spell, name = name, lower = lower(name), skill = tonumber(skill),
                         itemID = item ~= "0" and tonumber(item) or nil, count = tonumber(count),
@@ -182,7 +181,7 @@ function RB.PlanCostText(e)
     if not e.cost then
         local total = NeedsCost(Needs(e.steps, e.first, e.last, "buy"))
             + NeedsCost(Needs(e.steps, e.first, e.last, "vendor"))
-        e.cost = total > 0 and K.ShortMoney(total) or ""
+        e.cost = total > 0 and K.Money(total) or ""
     end
     return e.cost
 end
@@ -200,7 +199,7 @@ end
 
 local function RecipeEntry(recipe, depth)
     local icon = recipe.itemID and C_Item.GetItemIconByID(recipe.itemID)
-        or (C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(recipe.spell))
+        or C_Spell.GetSpellTexture(recipe.spell)
     return { kind = "recipe", recipe = recipe, name = recipe.name, depth = depth, icon = icon }
 end
 
@@ -208,10 +207,23 @@ end
 function RB.CostText(e)
     if not e.cost then
         local cost = Cost(e.recipe)
-        e.cost = cost and K.ShortMoney(cost) or ""
+        e.cost = cost and K.Money(cost) or ""
     end
     return e.cost
 end
+
+-- Each profession's icon, by its skill line (RecipeData's profession IDs): the game's own spellbook icons.
+local PROFESSION_ICONS = {
+    [171] = "Interface\\Icons\\Trade_Alchemy",
+    [164] = "Interface\\Icons\\Trade_BlackSmithing",
+    [185] = "Interface\\Icons\\INV_Misc_Food_15",
+    [333] = "Interface\\Icons\\Trade_Engraving",
+    [202] = "Interface\\Icons\\Trade_Engineering",
+    [129] = "Interface\\Icons\\Spell_Holy_SealOfSacrifice",
+    [165] = "Interface\\Icons\\INV_Misc_ArmorKit_17",
+    [186] = "Interface\\Icons\\Trade_Mining",
+    [197] = "Interface\\Icons\\Trade_Tailoring",
+}
 
 -- The side panel's rows: professions, open ones with their categories, open categories with their recipes. While the
 -- filter has text, every recipe whose name holds it, under its profession.
@@ -233,7 +245,7 @@ function RB.Entries()
             end
         else
             entries[#entries + 1] = { kind = "book", key = profession.key, name = profession.name, depth = 0,
-                count = profession.count }
+                count = profession.count, icon = PROFESSION_ICONS[profession.id] }
             if open[profession.key] then
                 PlanEntries(entries, profession)
                 for _, category in ipairs(profession.categories) do
@@ -393,16 +405,19 @@ function RB.PlanTip(e, owner)
     else
         GameTooltip:AddLine((e.profession or "") .. " " .. RangeName(steps, e.first, e.last))
     end
+    -- NeedsCost also says whether a material had no price: taken apart, so the flag can't land in Money's `size`.
     local needs = Needs(steps, e.first, e.last, "buy")
     if #needs > 0 then
+        local cost, unknown = NeedsCost(needs)
         GameTooltip:AddLine(" ")
-        GameTooltip:AddDoubleLine("Auction house", Money(NeedsCost(needs)), 1, 0.82, 0, 1, 1, 1)
+        GameTooltip:AddDoubleLine("Auction house", Money(cost) .. (unknown and " +" or ""), 1, 0.82, 0, 1, 1, 1)
         AddNeeds(needs)
     end
     local vendor = Needs(steps, e.first, e.last, "vendor")
     if #vendor > 0 then
+        local cost, unknown = NeedsCost(vendor)
         GameTooltip:AddLine(" ")
-        GameTooltip:AddDoubleLine("Vendor", Money(NeedsCost(vendor)), 1, 0.82, 0, 1, 1, 1)
+        GameTooltip:AddDoubleLine("Vendor", Money(cost) .. (unknown and " +" or ""), 1, 0.82, 0, 1, 1, 1)
         AddNeeds(vendor, true)
     end
     if e.first == e.last and #needs == 0 and #vendor == 0 then

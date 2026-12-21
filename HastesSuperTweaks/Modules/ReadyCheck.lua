@@ -5,7 +5,7 @@
 -- starts. "/hst ready check" opens the window without a check.
 -- A column for a class's buff shows only with that class in the group; Divine Spirit, Shadow Protection, world buffs
 -- and Soulstones only once someone has them; durability only once someone else has sent theirs, resistance only for the
--- school chosen. Intellect and Spirit count only for classes with mana. Auras are read when the window opens and again as they change. In combat the game hides them, and members
+-- school chosen. Intellect and Spirit count only for classes with mana. Auras are read when the window opens and again as they change. Where the game hides them (a fight, a dungeon, a raid) the row says so, and members
 -- out of sight have none to read, so neither counts as missing anything.
 -- While no window shows this costs the three ready check events. While one shows it listens to aura, roster, addon
 -- message and durability events, and runs an OnUpdate for its countdown and a once-a-second redraw.
@@ -17,7 +17,7 @@ local floor, ceil, max, min = math.floor, math.ceil, math.max, math.min
 
 local R = HST:NewFeature("ReadyCheck", {
     name = "Better Ready Check", category = "pvp", order = 1.7, command = "ready", enabledByDefault = false,
-    summary = "Shows who's ready in a ready check, with their food, flasks and raid buffs.",
+    summary = "Shows who's ready in a ready check, with food, flasks and buffs.",
     examples = { "showFor", "expiring", "share" },
     description = "When a ready check starts, shows each member's answer, food, flask and raid buffs. Click a column to "
         .. "say who's missing it in chat. /hst ready check opens it without a ready check. Move it in Edit Mode.",
@@ -32,9 +32,16 @@ local defaults = {
 }
 ns.Configure(R, defaults, function(m) return m:BuildOptions() end, "Apply")
 
-local SpellName = C_Spell and C_Spell.GetSpellName or function(id) return (GetSpellInfo(id)) end
-local SpellIcon = C_Spell and C_Spell.GetSpellTexture or GetSpellTexture
-local GetAura = C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
+local SpellName = ns.SpellName
+local SpellIcon = C_Spell.GetSpellTexture
+local GetAura = C_UnitAuras.GetAuraDataByIndex
+-- Whether the game is hiding auras from addons right now. While it is, a buff lookup and UNIT_AURA's own payload
+-- come back hidden, where even testing one is an error. ADDON_RESTRICTION_STATE_CHANGED says when this changes.
+local function AurasAreHidden()
+    local ok, hidden = pcall(C_Secrets.ShouldAurasBeSecret)
+    if not ok or IsSecret(hidden) then return true end -- no answer: treat them as hidden
+    return hidden and true or false
+end
 local PREFIX = "HSTReady"
 local PAD, GROUP_GAP = 6, 3
 local RED, YELLOW, WHITE = { 1, 0.3, 0.3 }, { 1, 0.82, 0.1 }, { 1, 1, 1 }
@@ -48,10 +55,24 @@ local GREY = { 0.62, 0.62, 0.62, 1 }
 -- A column with multi shows an icon for each of those buffs a member has (each a spell ID, or a list of them); its
 -- buffs are numbered from its base.
 ---------------------------------------------------------------------------
-local FLASKS = { 17626, 17627, 17628, 17629, 17624 }
+-- The buffs, by spell ID, read from the game's own tables (wago.tools wowf 1.60.1.71542: each flask's and elixir's use
+-- spell). WoW Forever adds its own: the four Flasks of Natural Accuracy, Aggression, Precision and Swiftness, and a
+-- whole line of elixirs (Cleric's, Mageblood, Spirit, the Endless ones and more). Utility draughts (water breathing,
+-- detection, tongues) and the Endless elixirs of Growth and Experience aren't combat buffs and aren't listed.
+local FLASKS = { 17626, 17627, 17628, 17629, 17624, 1293740, 1293741, 1293742, 1293743 }
 local ELIXIRS = {
     17538, 11405, 17537, 11334, 11328, 11396, 17535, 3593, 11348, 11349, 17539, 11390, 11474, 26276, 7844, 21920,
     24361, 24363, 11371, 24382, 24383, 24417, 17038, 16323, 16329, 10669, 10667, 10668, 10692, 10693,
+    -- The lesser vanilla elixirs: Minor Strength, Minor Agility, Minor Fortitude, the three Troll's Blood, Wisdom,
+    -- Lesser Defense, Lesser Agility, Ogre Strength, Minor Defense.
+    2367, 2374, 2378, 3219, 3222, 3223, 3166, 3220, 3160, 3164, 673,
+    -- WoW Forever's: Holy Power, Minor Arcane, Minor Force, Lesser Arcane (both), Cunning, the Phalanx, the four
+    -- Cleric's, Fortitude and Greater Fortitude, Wicked Regeneration, the Owl, Sages, the three Mageblood, Nature
+    -- Power, the four Spirit, the Whale, Strength, Ferocity, the Grizzly, Lesser Intellect, Intellect, and the Endless
+    -- Intellect, Power, Healing, Rapidity, Opportunity and Mana.
+    1310077, 1245244, 1245249, 439959, 1250971, 1250918, 1250920, 1250922, 1250924, 1250925, 1250926, 1250928,
+    1250931, 1250932, 1250940, 1250941, 1250942, 1250944, 1250948, 1250972, 1250974, 1250976, 1250978, 1250979,
+    1250981, 1250984, 1250985, 1250986, 1250988, 1250989, 1327736, 1327737, 1327738, 1327751, 1327753, 1328032,
 }
 -- Each blessing: its single and greater versions. Might, Wisdom, Kings, Salvation, Light, Sanctuary.
 local BLESSINGS = { { 19740, 25782 }, { 19742, 25894 }, { 20217, 25898 }, { 1038, 25895 }, { 19977, 25890 },
@@ -67,7 +88,6 @@ local SCHOOLS = {
     shadow = { 5, "Shadow resistance", "Interface\\Icons\\Spell_Shadow_AntiShadow" },
     arcane = { 6, "Arcane resistance", "Interface\\Icons\\Spell_Nature_StarFall" },
 }
-R.SCHOOLS = SCHOOLS
 local COLUMNS = {
     { key = "food", name = "Food", icon = 19705, byName = { 19705 }, say = "Missing food",
         spells = { 19706, 19708, 19709, 19710, 19711, 24799, 18194, 22730, 25661, 18125, 18141, 25804 } },
@@ -86,7 +106,6 @@ local COLUMNS = {
     { key = "resist", name = "Resistance", texture = SCHOOLS.fire[3], info = true },
     { key = "durability", name = "Durability", texture = "Interface\\Icons\\Trade_BlackSmithing", info = true },
 }
-R.COLUMNS = COLUMNS
 local MANA = { PRIEST = true, MAGE = true, WARLOCK = true, DRUID = true, PALADIN = true, SHAMAN = true, HUNTER = true }
 -- The blessing a class has no use for, by its number in BLESSINGS: Wisdom without mana, Might for a caster. Of the
 -- four a raid's paladins hand out (Might, Wisdom, Kings, Salvation) those classes are expected to have three.
@@ -96,7 +115,7 @@ local STATUS = {
     notready = "Interface\\RaidFrame\\ReadyCheck-NotReady",
     waiting = "Interface\\RaidFrame\\ReadyCheck-Waiting",
 }
-local STATES = { offline = "Offline", dead = "Dead", far = "Out of range", hidden = "Buffs hidden in combat" }
+local STATES = { offline = "Offline", dead = "Dead", far = "Out of range", hidden = "Buffs hidden" }
 
 -- Spell ID to what it counts for (a column's key, "elixir", or the number of a multi column's buff), and the same by
 -- name; KIND_COLUMN gives a buff's number its column. Built the first time a window opens, with each column's icon.
@@ -108,12 +127,12 @@ local function Build()
     local function add(id, kind, named)
         byID[id] = kind
         local name = named and SpellName(id)
-        if name and not IsSecret(name) then byName[name] = kind end
+        if not IsSecret(name) and name then byName[name] = kind end
     end
     for _, c in ipairs(COLUMNS) do
         for _, id in ipairs(c.spells or {}) do add(id, c.key) end
         for _, id in ipairs(c.byName or {}) do add(id, c.key, true) end
-        c.file = c.texture or (SpellIcon and SpellIcon(c.icon)) or 134400
+        c.file = c.texture or SpellIcon(c.icon) or 134400
         if c.multi then
             c.kinds = {}
             for i, entry in ipairs(c.multi) do
@@ -149,21 +168,14 @@ local function Soonest(a, b)
     return min(a, b)
 end
 
--- Reads a member's buffs again. In combat the game hides them: the row then shows that it's hidden.
-local function Scan(row)
-    row.dirty, row.hidden = nil, nil
-    local t, icon, label, inst, multi, count = row.t, row.icon, row.label, row.inst, row.multi, row.count
-    wipe(t); wipe(inst); wipe(multi); wipe(count); wipe(row.elixirNames)
-    row.elixirs = 0
-    if not GetAura then return end
+-- One member's buffs. The game hides auras under a restriction, and a single spell can be marked always-secret
+-- whatever the restriction: a hidden value errors on any test, index or join, so this whole read is guarded once
+-- by its caller rather than every value in it being asked about, on a path that runs for every member.
+local function ReadSlots(row, t, icon, label, inst, multi, count)
     for i = 1, 40 do
         local aura = GetAura(row.unit, i, "HELPFUL")
-        if not aura then break end
+        if not aura then return end
         local id, name = aura.spellId, aura.name
-        if IsSecret(id) or IsSecret(name) then
-            row.hidden = true
-            break
-        end
         local kind = byID[id] or byName[name]
         if kind then
             local expires, file, instance = aura.expirationTime, aura.icon, aura.auraInstanceID
@@ -184,6 +196,19 @@ local function Scan(row)
                 t[kind], icon[kind], label[kind] = expires, file, name
             end
         end
+    end
+end
+
+-- Reads a member's buffs again. Where the game hides them, the row shows that it's hidden.
+local function Scan(row)
+    row.dirty, row.hidden = nil, nil
+    local t, icon, label, inst, multi, count = row.t, row.icon, row.label, row.inst, row.multi, row.count
+    wipe(t); wipe(inst); wipe(multi); wipe(count); wipe(row.elixirNames)
+    row.elixirs = 0
+    if not pcall(ReadSlots, row, t, icon, label, inst, multi, count) then
+        -- One of them was hidden: what was read before it is dropped, and the row says so.
+        wipe(t); wipe(inst); wipe(multi); wipe(count); wipe(row.elixirNames)
+        row.elixirs, row.hidden = 0, true
     end
 end
 
@@ -358,16 +383,13 @@ local function NewText(v, parent, justify, small)
     return fs
 end
 
-local function ClassColor(class)
-    local c = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
-    if c then return c.r, c.g, c.b end
-    return 0.8, 0.8, 0.8
-end
+local ClassColor = ns.ClassColor
 
 local function Left(expires, now)
     if not expires or expires == 0 then return "" end
     local minutes = max(0, ceil((expires - now) / 60))
-    return minutes >= 60 and ("%dh %dm"):format(floor(minutes / 60), minutes % 60) or ("%d min"):format(minutes)
+    if minutes == 0 then return "0m" end
+    return ns.Duration(minutes * 60)
 end
 
 -- A member's tooltip: each column's buff and the time it has left, or that it's missing.
@@ -444,39 +466,49 @@ local function HeadClick(head, button)
     if button == "LeftButton" and head.view.canReport then R:Report(head.col) end
 end
 
+local function PaintWindowChrome(v, p)
+    local W = ns.Widgets
+    local C = W.C
+    local win, border, accent = C.window, C.border, C.accent
+    v.bg:SetColorTexture(win[1], win[2], win[3], p and p.background or 0.92)
+    v.edges:SetColor(border[1], border[2], border[3], border[4] or 1)
+    v.bar:SetStatusBarColor(accent[1], accent[2], accent[3], 1)
+end
+
 local function NewWindow(parent, name)
+    local W = ns.Widgets
+    local C = W.C
     local v = CreateFrame("Frame", name, parent)
     v.texts, v.smallTexts, v.lines, v.heads = {}, {}, {}, {}
     v.bg = v:CreateTexture(nil, "BACKGROUND")
     v.bg:SetAllPoints()
     v.edges = ns.CreateEdges(v, "BORDER")
-    v.titleBg = v:CreateTexture(nil, "BACKGROUND", nil, 1)
-    v.titleBg:SetColorTexture(1, 1, 1, 0.05)
+    v.titleBg = W.Fill(v, C.titlebar, "BACKGROUND", 1)
     v.title = NewText(v, v, "LEFT")
     v.count = NewText(v, v, "RIGHT")
     v.count.hstFormat = "%d/%d ready"
     v.bar = CreateFrame("StatusBar", nil, v)
     v.bar:SetStatusBarTexture(ns.WHITE)
-    v.bar:SetStatusBarColor(1, 0.82, 0.1, 1)
     v.bar:SetHeight(2)
     v.bar:Hide()
     v.close = CreateFrame("Button", nil, v)
     v.close:SetSize(16, 16)
-    v.close.icon = ns.Widgets.CloseIcon(v.close, 10, GREY)
-    v.close:SetAlpha(0.8)
-    v.close:SetScript("OnEnter", function(b) b:SetAlpha(1) end)
-    v.close:SetScript("OnLeave", function(b) b:SetAlpha(0.8) end)
+    v.close.icon = W.CloseIcon(v.close, 10, C.muted)
+    v.close:SetScript("OnEnter", function(b) W.Paint(b.icon, C.bright) end)
+    v.close:SetScript("OnLeave", function(b) W.Paint(b.icon, C.muted) end)
+    PaintWindowChrome(v, R.db and R.db.profile)
+    W.OnTheme(function() PaintWindowChrome(v, R.db and R.db.profile) end)
     return v
 end
 
 local function Line(v, i)
     local l = v.lines[i]
     if l then return l end
+    local W = ns.Widgets
     l = CreateFrame("Frame", nil, v)
     l.view, l.cells = v, {}
-    l.stripe = l:CreateTexture(nil, "BACKGROUND", nil, 1)
+    l.stripe = W.Fill(l, W.C.rowOdd, "BACKGROUND", 1)
     l.stripe:SetAllPoints()
-    l.stripe:SetColorTexture(1, 1, 1, 0.035)
     l.mark = l:CreateTexture(nil, "ARTWORK")
     l.name = NewText(v, l, "LEFT")
     l.note = NewText(v, l, "LEFT")
@@ -541,9 +573,8 @@ local function Style(v, p)
     v.fontSize, v.smallSize = p.fontSize, max(8, p.fontSize - 2)
     for _, fs in ipairs(v.texts) do FontOf(v, fs) end
     for _, fs in ipairs(v.smallTexts) do FontOf(v, fs, true) end
-    v.bg:SetColorTexture(0.035, 0.04, 0.055, p.background)
     v.edges:Layout(v, 1)
-    v.edges:SetColor(0, 0, 0, 1)
+    PaintWindowChrome(v, p)
     v.rowH = p.fontSize + 6
     v.mask = nil
     for _, l in ipairs(v.lines) do l.nameRow, l.nameText = nil, nil end
@@ -793,17 +824,17 @@ local function SampleRows(list, count, now, answered)
                 row.t[c.key], row.icon[c.key], row.label[c.key] = now + minutes * 60, c.file, nil
             end
         end
-        if s.flask then row.icon.flask = SpellIcon and SpellIcon(17626) or nil end
+        if s.flask then row.icon.flask = SpellIcon(17626) or nil end
         row.elixirs = s.elixirs or 0
         for j = 1, row.elixirs do
             row.elixirNames[j] = SpellName(ELIXIR_SAMPLES[j]) or "Elixir"
-            row.t.elixir, row.icon.elixir = now + 50 * 60, SpellIcon and SpellIcon(ELIXIR_SAMPLES[1])
+            row.t.elixir, row.icon.elixir = now + 50 * 60, SpellIcon(ELIXIR_SAMPLES[1])
         end
         local kinds = MANA[s[2]] and CASTER or PHYSICAL
         for j = 1, s.bless or 0 do
             local kind = kinds[j]
             row.multi[kind] = now + (j == 1 and 12 or 40) * 60
-            row.multiIcon[kind] = SpellIcon and SpellIcon(BLESSINGS[kind][2])
+            row.multiIcon[kind] = SpellIcon(BLESSINGS[kind][2])
             row.multiName[kind] = SpellName(BLESSINGS[kind][2])
             row.count.blessings = j
         end
@@ -811,7 +842,7 @@ local function SampleRows(list, count, now, answered)
             local kind = WORLD_SAMPLES[j]
             local id = WORLD[kind - 100]
             row.multi[kind], row.multiIcon[kind], row.multiName[kind] = now + (70 + j * 10) * 60,
-                SpellIcon and SpellIcon(id), SpellName(id)
+                SpellIcon(id), SpellName(id)
             row.count.world = j
         end
         if s.resist then
@@ -907,11 +938,11 @@ function R:Roster()
     self.relayout, self.dirty = true, true
 end
 
--- Members whose buffs can't be read (offline, dead, out of sight, or in combat), and back again.
+-- Members whose buffs can't be read (offline, dead, out of sight, or hidden by the game), and back again.
 function R:UpdateStates()
-    local combat = InCombatLockdown()
+    local hiding = self.restricted
     for _, row in ipairs(rows) do
-        if row.hidden and not combat then row.hidden, row.dirty = nil, true end
+        if row.hidden and not hiding then row.hidden, row.dirty = nil, true end
         local state = UnitState(row.unit) or (row.hidden and "hidden") or nil
         if state ~= row.state then
             if row.state and not state then row.dirty = true end
@@ -979,7 +1010,8 @@ local function OnUpdate(f, elapsed)
     if self.dirty then self:Refresh() end
 end
 
-local LIVE_EVENTS = { "UNIT_AURA", "GROUP_ROSTER_UPDATE", "CHAT_MSG_ADDON", "UPDATE_INVENTORY_DURABILITY" }
+local LIVE_EVENTS = { "UNIT_AURA", "GROUP_ROSTER_UPDATE", "CHAT_MSG_ADDON", "UPDATE_INVENTORY_DURABILITY",
+    "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "ADDON_RESTRICTION_STATE_CHANGED", "PLAYER_ENTERING_WORLD" }
 function R:ListenLive(on)
     if (self.live or false) == on or not self.events then return end
     self.live = on
@@ -1002,8 +1034,8 @@ function R:CreateWindow()
     f.header:SetPoint("TOPLEFT", f.titleBg)
     f.header:SetPoint("BOTTOMRIGHT", f.titleBg, "BOTTOMRIGHT", -21, 0)
     f.header:SetScript("OnClick", function() R:Minimize(not R.db.profile.minimized) end)
-    f.header:SetScript("OnEnter", function() f.titleBg:SetColorTexture(1, 1, 1, 0.1) end)
-    f.header:SetScript("OnLeave", function() f.titleBg:SetColorTexture(1, 1, 1, 0.05) end)
+    f.header:SetScript("OnEnter", function() ns.Widgets.Paint(f.titleBg, ns.Widgets.C.hover) end)
+    f.header:SetScript("OnLeave", function() ns.Widgets.Paint(f.titleBg, ns.Widgets.C.titlebar) end)
     f:SetScript("OnUpdate", OnUpdate)
     -- Escape closes it, as it does the game's windows. Hidden with the whole UI (Alt+Z, cinematic), keep it open.
     f:SetScript("OnHide", function() if not f:IsShown() and R.mode then R:Close() end end)
@@ -1048,6 +1080,8 @@ function R:Open(mode, initiator, seconds)
     local live = mode == "check" or mode == "buffs"
     self:ListenLive(live)
     if live then
+        -- Where auras are hidden, the aura event's own payload is hidden with them (see Aura).
+        self.restricted = AurasAreHidden()
         local me = UnitGUID("player")
         if not IsSecret(me) and me then self:Mine(me) end
         self:Roster()
@@ -1120,7 +1154,7 @@ end
 
 -- Sends your durability and resistances (fire, nature, frost, shadow, arcane) to the group, for their windows.
 function R:Share()
-    if not self.db.profile.share or not (C_ChatInfo and C_ChatInfo.SendAddonMessage) then return end
+    if not self.db.profile.share then return end
     local me, channel = UnitGUID("player"), GroupChannel()
     if IsSecret(me) or not me or not channel then return end
     pcall(C_ChatInfo.SendAddonMessage, PREFIX, ("d:%s:%d:%d:%d:%d:%d:%d"):format(me, MyDurability(), MyResistance(2),
@@ -1137,7 +1171,7 @@ function R:Report(c)
     end
     if #names == 0 then return end
     local channel = (self.mode == "check" or self.mode == "buffs") and GroupChannel() or nil
-    local send = C_ChatInfo and C_ChatInfo.SendChatMessage or SendChatMessage
+    local send = C_ChatInfo.SendChatMessage
     local say = (c.say or ("Missing " .. c.name)) .. ": "
     local line = say .. names[1]
     for i = 2, #names + 1 do
@@ -1172,12 +1206,31 @@ local function Counted(inst, list)
     return false
 end
 
+-- Asked on the frame after a restriction or a fight begins or ends, by which time the game has switched over.
+local function ReadRestriction()
+    local was = R.restricted
+    R.restricted = AurasAreHidden()
+    -- Rows put aside while the game was hiding auras are read again as soon as it stops.
+    if was and not R.restricted and R.mode then
+        R:UpdateStates()
+        R.dirty = true
+    end
+end
+
 -- An aura change matters when it's a buff counted, or one counted changed or went.
 function R:Aura(unit, info)
     local row = byUnit[unit]
     if not row or row.dirty or (row.state and row.state ~= "hidden") then return end
-    -- Buffs that can't be read stay that way through the fight; the row is read again each second after it.
-    if row.state == "hidden" and InCombatLockdown() then return end
+    -- Where the game hides auras it hands this event its change hidden too, and even testing a field of that is
+    -- an error. Rather than ask about every value carried here, the row is read again whole on the next frame,
+    -- and that read asks (see Scan). self.restricted comes from the game itself, so a change outside all that
+    -- costs nothing.
+    if self.restricted then
+        -- A row already known to be unreadable stays that way until the game lets go; UpdateStates reads it again
+        -- each second. One that was readable is read whole, since the change itself can't be looked at.
+        if row.state ~= "hidden" then row.dirty, self.dirty = true, true end
+        return
+    end
     if not info or info.isFullUpdate then
         row.dirty, self.dirty = true, true
         return
@@ -1214,6 +1267,13 @@ end
 ns.Listen(R, { "READY_CHECK", "READY_CHECK_CONFIRM", "READY_CHECK_FINISHED" }, function(self, event, a, b)
     if event == "UNIT_AURA" then
         self:Aura(a, b)
+    elseif event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED"
+        or event == "ADDON_RESTRICTION_STATE_CHANGED" or event == "PLAYER_ENTERING_WORLD" then
+        -- Each of these comes before the game has switched over ("won't be enforced until event dispatch has
+        -- completed"), so asking now gives the state that is about to end. Until the next frame says otherwise,
+        -- auras are taken to be hidden, which costs a whole-row read rather than an error (see Aura).
+        self.restricted = true
+        C_Timer.After(0, ReadRestriction)
     elseif event == "READY_CHECK" then
         self:Start(a, b)
     elseif event == "READY_CHECK_CONFIRM" then
@@ -1241,7 +1301,7 @@ end)
 local Listened = R.OnEnable
 function R:OnEnable()
     Listened(self)
-    if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix and not self.prefix then
+    if not self.prefix then
         self.prefix = true
         C_ChatInfo.RegisterAddonMessagePrefix(PREFIX)
     end
@@ -1352,9 +1412,8 @@ end
 -- Settings
 ---------------------------------------------------------------------------
 function R:BuildOptions()
-    local function profile() return R.db.profile end
     local function apply() R:Apply() end
-    local function option(kind, key, name, order, extra) return ns.Option(profile, kind, key, name, order, extra, apply) end
+    local profile, option = ns.OptionsFor(R, apply)
     local columns = {}
     for i, c in ipairs(COLUMNS) do
         if c.key == "resist" then
@@ -1371,17 +1430,20 @@ function R:BuildOptions()
     return { name = R.info.name, type = "group", args = {
         general = { type = "group", name = "General", order = 1, args = {
             window = ns.Section("Window", 1, {
-                showFor = option("select", "showFor", "Show it for", 1, { values = {
+                showFor = option("select", "showFor", "Show For", 1, { values = {
                     all = "Every ready check", lead = "Checks while you lead or assist" }, sorting = { "all", "lead" } }),
-                party = option("toggle", "party", "In parties too", 2),
-                keep = option("range", "keep", "Keep it open after the check (seconds)", 3,
-                    { min = 0, max = 60, step = 1, desc = "0: closes when the check ends." }),
-                expiring = option("range", "expiring", "Show minutes left under (minutes)", 4,
-                    { min = 0, max = 30, step = 1, desc = "0: never." }),
-                share = option("toggle", "share", "Share your durability", 5,
+                party = option("toggle", "party", "Include Parties", 2,
+                    { desc = "Also opens the ready check window in 5-player parties." }),
+                keep = option("range", "keep", "Hold After (sec)", 3,
+                    { min = 0, max = 60, step = 1,
+                        desc = "Seconds to keep the window open after the ready check ends. 0: closes immediately." }),
+                expiring = option("range", "expiring", "Low Buff Warn (min)", 4,
+                    { min = 0, max = 30, step = 1,
+                        desc = "Shows remaining minutes on buffs with less than this time left. 0: never." }),
+                share = option("toggle", "share", "Share Durability", 5,
                     { desc = "Group members with this tweak on see it in their window." }),
                 sample = { type = "execute", name = "Play sample", order = 6, func = function() R:PlaySample() end },
-                check = { type = "execute", name = "Check buffs now", order = 7, func = function() R:CheckBuffs() end },
+                check = { type = "execute", name = "Check Buffs", order = 7, func = function() R:CheckBuffs() end },
             }),
             columns = ns.Section("Columns", 2, columns),
             text = ns.Section("Text", 3, {
@@ -1391,11 +1453,11 @@ function R:BuildOptions()
                     ns.OutlineChoices("Drop shadow"))),
                 background = option("range", "background", "Background opacity", 4,
                     { min = 0, max = 1, step = 0.05, isPercent = true }),
-                reset = { type = "execute", name = "Reset position", order = 5, func = function()
+                reset = ns.ResetPositionOption(5, function()
                     local p = R.db.profile
                     p.x, p.y = defaults.x, defaults.y
                     apply()
-                end },
+                end),
             }),
         } },
     } }

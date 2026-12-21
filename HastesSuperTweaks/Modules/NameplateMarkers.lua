@@ -15,14 +15,9 @@ local N = HST:NewFeature("NameplateMarkers", {
 })
 ns.NameplateMarkers = N
 
--- Whether the game has an atlas (Texture:SetAtlas says nothing when it doesn't).
-local function HasAtlas(atlas)
-    return C_Texture ~= nil and C_Texture.GetAtlasInfo ~= nil and C_Texture.GetAtlasInfo(atlas) ~= nil
-end
-
 -- Shows an atlas on a texture, or the file given when the game lacks it, or else a gold square.
 local function SetMark(texture, atlas, file)
-    if HasAtlas(atlas) then texture:SetAtlas(atlas)
+    if ns.HasAtlas(atlas) then texture:SetAtlas(atlas)
     elseif file then texture:SetTexture(file)
     else texture:SetColorTexture(1, 0.82, 0, 1) end
 end
@@ -51,22 +46,21 @@ local trusted, checks = UnitData == nil, N.CHECKS -- without tooltip data there'
 local questOn = false -- quest marks on (and possible on this client)
 
 ns.Configure(N, { quest = true, enemiesOnly = true, size = 14, alert = true, sound = false }, function(m)
-    local function profile() return m.db.profile end
-    local function option(kind, key, name, order, extra) return ns.Option(profile, kind, key, name, order, extra, function() m:Refresh() end) end
+    local _, option = ns.OptionsFor(m, function() m:Refresh() end)
     local quests = m.questSource ~= nil
     return ns.OnePage(m.info.name, "markers", "Settings", {
         quest = option("toggle", "quest", "Quest mobs", 1, quests
             and { desc = "A quest mark beside the mobs your quests need, and objects with a nameplate." }
             or { desc = "This client doesn't tell addons which mobs your quests need.", disabled = true,
                 get = function() return false end }),
-        enemiesOnly = option("toggle", "enemiesOnly", "Only mobs you can attack", 2,
+        enemiesOnly = option("toggle", "enemiesOnly", "Attackable Only", 2,
             { desc = "Leaves friendly quest NPCs unmarked, and friendly rares unannounced." }),
         size = option("range", "size", "Size", 3, { min = 8, max = 28, step = 1,
             disabled = function() return not (quests and m.db.profile.quest) end }),
-        alert = option("toggle", "alert", "Say when a rare is near", 4,
+        alert = option("toggle", "alert", "Rare Chat Alert", 4,
             { desc = "Says so in chat the first time each rare's nameplate shows this session. Rares are seen once their "
                 .. "nameplate shows: turn on enemy nameplates, and raise the distance in Game Settings, to spot them sooner." }),
-        sound = option("toggle", "sound", "Play a sound", 5,
+        sound = option("toggle", "sound", "Sound Alert", 5,
             { desc = "The raid warning sound.", disabled = function() return not m.db.profile.alert end }),
     })
 end, "Refresh")
@@ -153,7 +147,7 @@ end
 function N:QuestCounts(unit, counts)
     if counts == nil then counts = self:Counts(unit) end
     if counts then return true end
-    local object = UnitIsGameObject and UnitIsGameObject(unit)
+    local object = UnitIsGameObject(unit)
     return not IsSecret(object) and object == true
 end
 
@@ -212,25 +206,16 @@ function N:QuestMark(unit, counts)
     return true
 end
 
--- Whether a nameplate's game frame shows: nameplate addons hide it, or fade it out, to draw their own. When the game
--- hides that from addons, it's taken to show.
-local function GameShows(game)
-    local shown = game:IsShown()
-    if IsSecret(shown) then return true end
-    if not shown then return false end
-    local alpha = game:GetAlpha()
-    return IsSecret(alpha) or alpha > 0
-end
-
 -- Shows or hides the marker on a unit's nameplate. Not on nameplates whose game frame another addon has hidden. The
 -- marker keeps its size, level and anchor between units, so those are set only when they change. The one showing for the
 -- unit is hidden unless it shows again.
 function N:Place(unit)
     local old = byUnit[unit]
     byUnit[unit] = nil
-    local plate = questUnits[unit] == true and C_NamePlate.GetNamePlateForUnit(unit)
+    local token = questUnits[unit] == true and ns.PlateUnit(unit)
+    local plate = token and C_NamePlate.GetNamePlateForUnit(token)
     local game = plate and plate.UnitFrame
-    if not (game and GameShows(game)) then
+    if not (game and ns.GameShows(game)) then
         if old then old:Hide() end
         return
     end
@@ -283,7 +268,7 @@ function N:Alert(unit)
     self.alerted[guid] = true
     local name = UnitName(unit)
     HST:Print((not IsSecret(name) and name) and ("Rare nearby: " .. name .. ".") or "A rare is nearby.")
-    if p.sound and SOUNDKIT and SOUNDKIT.RAID_WARNING then PlaySound(SOUNDKIT.RAID_WARNING, "Master") end
+    if p.sound then ns.RaidWarningSound() end
 end
 
 -- Checks the quest marks of the nameplates showing again: every one's while the quest log answers or when all is set,

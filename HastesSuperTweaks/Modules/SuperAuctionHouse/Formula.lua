@@ -16,36 +16,32 @@ local F = {}
 S.Formula = F
 
 local floor = math.floor
-local match, gmatch, sub, find, lower = string.match, string.gmatch, string.sub, string.find, string.lower
-local ItemInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
+local match, sub, find, lower = string.match, string.sub, string.find, string.lower
 
-F.HELP = "Prices: lowest, usual, high, low, vendorsell, vendorbuy, disenchant, avgbuy, avgsell, crafting.\n"
-    .. "Functions: min, max, first, avg.\nLike first(lowest, usual) * 95% or max(vendorsell * 2, 5g)."
+F.HELP = "Prices: fmv (or market/dbmarket), bandlo, bandhi, lowest, usual, high, low, vendorsell, vendorbuy, disenchant, avgbuy, avgsell, crafting.\n"
+    .. "TSM (when loaded): tsmmin (dbminbuyout), tsmmarket, tsmrecent, tsmhistorical (dbhistorical), tsmregion (dbregionmarketavg), tsmregionsale (dbregionsaleavg), salerate (dbregionsalerate), soldperday (dbregionsoldperday).\n"
+    .. "Functions: min, max, first, avg, ifgt, iflt, check.\nLike first(fmv, usual) * 95% or max(vendorsell * 2, crafting + 5g)."
 
 ---------------------------------------------------------------------------
 -- The prices a formula can name. Each is function(key, itemID): key is the price key (an item ID, or the text key
 -- of gear at a level, of a suffix or of a battle pet), itemID the item's ID or nil for a pet.
+-- All history-derived metrics read from Prices.Metrics(key) cache (zero regex per eval).
 ---------------------------------------------------------------------------
--- The highest and the lowest of the saved days' prices.
-local function Extreme(key, highest)
-    local r = S.Prices.Realm()
-    local text = r and r.h[key]
-    if not text then return nil end
-    local best
-    for high, low in gmatch(text, "%d+:(%d+):(%d+):") do
-        local value = tonumber(highest and high or low)
-        if not best or (highest and value > best) or (not highest and value < best) then best = value end
-    end
-    return best
-end
+local function FMVSource(key) return S.Prices.FMV(key) end
 
 local SOURCES = {
+    fmv = FMVSource,
+    market = FMVSource,
+    dbmarket = FMVSource,
+    bandlo = function(key) local lo = S.Prices.Band(key); return lo end,
+    bandhi = function(key) local _, hi = S.Prices.Band(key); return hi end,
     lowest = function(key) return S.Prices.Get(key) end,
+    -- The same usual price the tooltip shows, so a formula and a tooltip never give different numbers for one item.
     usual = function(key) return S.Prices.Usual(key) end,
-    high = function(key) return Extreme(key, true) end,
-    low = function(key) return Extreme(key, false) end,
+    high = function(key) local m = S.Prices.Metrics(key); return m and m.high or nil end,
+    low = function(key) local m = S.Prices.Metrics(key); return m and m.low or nil end,
     vendorsell = function(_, itemID)
-        local price = itemID and select(11, ItemInfo(itemID))
+        local price = itemID and select(11, C_Item.GetItemInfo(itemID))
         return price and price > 0 and price or nil
     end,
     vendorbuy = function(_, itemID) return itemID and S.Prices.VendorCost(itemID) or nil end,
@@ -60,6 +56,22 @@ local SOURCES = {
         return sold
     end,
     crafting = function(_, itemID) return itemID and S.Recipes.CostOf(itemID) or nil end,
+    -- TSM Desktop App price sources (return nil when TradeSkillMaster is not loaded or disabled in settings).
+    tsmmin = function(key) local d = S.Compat.TSMData(key); return d and d.minBuyout or nil end,
+    dbminbuyout = function(key) local d = S.Compat.TSMData(key); return d and d.minBuyout or nil end,
+    tsmmarket = function(key) local d = S.Compat.TSMData(key); return d and d.market or nil end,
+    tsmrecent = function(key) local d = S.Compat.TSMData(key); return d and d.recent or nil end,
+    dbrecent = function(key) local d = S.Compat.TSMData(key); return d and d.recent or nil end,
+    tsmhistorical = function(key) local d = S.Compat.TSMData(key); return d and d.historical or nil end,
+    dbhistorical = function(key) local d = S.Compat.TSMData(key); return d and d.historical or nil end,
+    tsmregion = function(key) local d = S.Compat.TSMData(key); return d and d.regionMarket or nil end,
+    dbregionmarketavg = function(key) local d = S.Compat.TSMData(key); return d and d.regionMarket or nil end,
+    tsmregionsale = function(key) local d = S.Compat.TSMData(key); return d and d.regionSale or nil end,
+    dbregionsaleavg = function(key) local d = S.Compat.TSMData(key); return d and d.regionSale or nil end,
+    salerate = function(key) local d = S.Compat.TSMData(key); return d and d.saleRate or nil end,
+    dbregionsalerate = function(key) local d = S.Compat.TSMData(key); return d and d.saleRate or nil end,
+    soldperday = function(key) local d = S.Compat.TSMData(key); return d and d.soldPerDay or nil end,
+    dbregionsoldperday = function(key) local d = S.Compat.TSMData(key); return d and d.soldPerDay or nil end,
 }
 
 ---------------------------------------------------------------------------
@@ -137,7 +149,36 @@ local FUNCTIONS = {
             return count > 0 and total / count or nil
         end
     end,
+    ifgt = function(parts, n)
+        return function(key, itemID)
+            if n < 3 then return nil end
+            local a, b = parts[1](key, itemID), parts[2](key, itemID)
+            if not (a and b) then return parts[4] and parts[4](key, itemID) or nil end
+            if a > b then return parts[3](key, itemID) end
+            return parts[4] and parts[4](key, itemID) or nil
+        end
+    end,
+    iflt = function(parts, n)
+        return function(key, itemID)
+            if n < 3 then return nil end
+            local a, b = parts[1](key, itemID), parts[2](key, itemID)
+            if not (a and b) then return parts[4] and parts[4](key, itemID) or nil end
+            if a < b then return parts[3](key, itemID) end
+            return parts[4] and parts[4](key, itemID) or nil
+        end
+    end,
+    check = function(parts, n)
+        return function(key, itemID)
+            if n < 2 then return nil end
+            local v = parts[1](key, itemID)
+            if v and v > 0 then return parts[2](key, itemID) end
+            return parts[3] and parts[3](key, itemID) or nil
+        end
+    end,
 }
+
+-- How many values a function can't do without; the rest take any number.
+local LEAST_PARTS = { ifgt = 3, iflt = 3, check = 2 }
 
 -- The reader: text and how far it's come. An error is thrown as a table holding what to tell the player.
 local text, at
@@ -207,6 +248,11 @@ local function Primary()
             parts[n] = Sum()
         until not Take(",")
         if not Take(")") then Fail("A ) is missing.") end
+        -- Said as the formula is read, not left to come to nothing when a price is worked out.
+        local least = LEAST_PARTS[name]
+        if least and n < least then
+            Fail(name .. " needs at least " .. least .. " values, separated by commas.")
+        end
         return make(parts, n)
     end
     local source = SOURCES[name]
@@ -261,14 +307,16 @@ local function ItemOf(key)
     if type(key) == "number" then return key end
     return tonumber(match(key, "^[sg]:(%d+)"))
 end
-F.ItemOf = ItemOf
 
 -- What a formula comes to for an item, in copper, or nil when it has no value for it (or can't be read).
+-- A formula can come to a not-a-number or an infinity (a huge number times zero, say), and no comparison catches
+-- either: `nan < 1` and `nan > max` are both false, and math.max keeps its other side against one. Such a result is
+-- no price at all, so it is refused here rather than reaching a post as 1 copper.
 function F.Eval(formula, key)
     local run = F.Compile(formula)
     if not (run and key) then return nil end
     local value = run(key, ItemOf(key))
-    if not value or value < 1 then return nil end
+    if type(value) ~= "number" or value ~= value or value < 1 or value > S.PRICE_MOST then return nil end
     return floor(value + 0.5)
 end
 
@@ -292,6 +340,12 @@ function F.Read(typed)
     if typed == "" then return nil end
     local copper = S.Terms.Money(typed)
     if copper then return copper > 0 and copper or nil end
+    -- Money the game can't take ("-5", more gold than exists) is money, not a formula: reading it as one would price
+    -- "10000000" at a thousandth of what was typed. Only text that is nothing but an amount counts as money here, so
+    -- a formula that starts with one ("100g * 2") still compiles.
+    if tonumber(typed) or typed:lower():match("^%s*[%d%.][%d%.gsc%s]*$") then
+        return nil, "That isn't a price the game can take."
+    end
     local run, problem = F.Compile(typed)
     if run then return typed end
     return nil, problem
@@ -304,12 +358,12 @@ end
 -- What a formula comes to, or what's wrong with it, shows to the box's right: noteWidth is the room it has there.
 ---------------------------------------------------------------------------
 local K = S.Kit
-local MONEY_W, MODE_W = 178, 70
+local MONEY_W, MODE_W = 176, 72
 
 function K.PriceInput(parent, onChange, noteWidth)
     local P = K.Palette()
     local f = CreateFrame("Frame", nil, parent)
-    f:SetSize(MONEY_W + 4 + MODE_W, 24)
+    f:SetSize(MONEY_W + 4 + MODE_W, K.CONTROL_H)
     local function changed() if onChange then onChange(f:GetSpec()) end end
     f.money = K.MoneyInput(f, changed)
     f.money:SetPoint("LEFT")
@@ -337,7 +391,7 @@ function K.PriceInput(parent, onChange, noteWidth)
     f.formula:SetPoint("LEFT")
     f.formula:Hide()
     f.mode = K.Button(f, "Formula")
-    f.mode:SetWidth(MODE_W)
+    f.mode:SetSize(MODE_W, K.CONTROL_H)
     f.mode:SetPoint("LEFT", f.money, "RIGHT", 4, 0)
     f.mode.tipTitle, f.mode.tipText = "Price formula", F.HELP
     local function show(formulaMode)
