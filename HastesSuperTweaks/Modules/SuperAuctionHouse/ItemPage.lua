@@ -216,7 +216,7 @@ local function FillCards(key)
     local newest = days[1]
 
     if price then page.lowest:SetMoney(price) else page.lowest:SetText("None") end
-    page.lowest:SetNote(newest and newest.typical and ("Typical " .. K.ShortMoney(newest.typical)) or "")
+    page.lowest:SetNote(newest and newest.typical and ("Typical " .. K.Money(newest.typical)) or "")
     page.lowest:SetSpark(Prices.Series(key))
 
     if usual and newest then
@@ -226,7 +226,7 @@ local function FillCards(key)
             if value < low then low = value elseif value > high then high = value end
         end
         page.usual:SetMoney(usual)
-        page.usual:SetNote("From " .. K.ShortMoney(low) .. " to " .. K.ShortMoney(high))
+        page.usual:SetNote("From " .. K.Money(low) .. " to " .. K.Money(high))
     elseif usual then
         -- A usual price with nothing saved here came from another addon's prices (Prices.Usual falls back to TSM),
         -- so there are no days of our own to give it a range.
@@ -241,7 +241,7 @@ local function FillCards(key)
         local gap = price - usual
         page.change:SetText(K.Percent(change))
         W.Paint(page.change.value, change <= -SMALL_CHANGE and K.GAIN or change >= SMALL_CHANGE and K.LOSS or P.bright)
-        page.change:SetNote(gap ~= 0 and (K.ShortMoney(gap) .. (gap < 0 and " less" or " more")) or "")
+        page.change:SetNote(gap ~= 0 and (K.Money(gap) .. (gap < 0 and " less" or " more")) or "")
     else
         page.change:SetText("None yet")
         W.Paint(page.change.value, P.bright)

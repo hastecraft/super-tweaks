@@ -328,12 +328,12 @@ local function RefreshUI(keepScroll)
     end
     if view.kpiProjected then
         view.kpiProjected:SetAccent(projectedNet > 0 and K.GAIN or nil)
-        S.Anim.RollMoney(view.kpiProjected.value, projectedNet, S.Anim.COMPACT)
-        view.kpiProjected:SetNote(projectedDep > 0 and ("Deposit " .. K.ShortMoney(projectedDep)) or "Net after 5% cut")
+        S.Anim.RollMoney(view.kpiProjected.value, projectedNet)
+        view.kpiProjected:SetNote(projectedDep > 0 and ("Deposit " .. K.Money(projectedDep)) or "Net after 5% cut")
     end
     if view.kpiPosted then
         view.kpiPosted:SetAccent(postedTotal > 0 and K.GAIN or nil)
-        S.Anim.RollMoney(view.kpiPosted.value, postedTotal, S.Anim.COMPACT)
+        S.Anim.RollMoney(view.kpiPosted.value, postedTotal)
         view.kpiPosted:SetNote(postedCount .. K.Plural(postedCount, " auction posted", " auctions posted"))
     end
     PS.BindKeys()
@@ -590,7 +590,7 @@ local function FinishInFlight(ok, errMsg)
     if ok then
         item.posted = true
         item.action = "DONE"
-        item.reason = "Posted at " .. K.ShortMoney(job.price)
+        item.reason = "Posted at " .. K.Money(job.price)
         postedCount = postedCount + 1
         postedTotal = postedTotal + floor(job.price * job.qty * AH_NET)
         S.Prices.RecordPosted(item.priceKey, job.price)
@@ -602,7 +602,7 @@ local function FinishInFlight(ok, errMsg)
         S.History.AddPosted(item.name, item.itemID, job.qty, deposit)
         if view.kpiPosted then S.Anim.Flash(view.kpiPosted, K.GAIN, 0.20, 0.22) end
         postedSince[item.itemID] = PostedSince(item.itemID) + (job.qty or 0)
-        Status("Posted " .. item.name .. " x" .. job.qty .. " @ " .. K.ShortMoney(job.price))
+        Status("Posted " .. item.name .. " x" .. job.qty .. " @ " .. K.Money(job.price))
     else
         -- Failure stays in queue with explicit reason; never silently dropped.
         item.reason = errMsg or "Post failed. Scan again to retry."

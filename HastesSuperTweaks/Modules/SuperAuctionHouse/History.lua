@@ -838,12 +838,9 @@ end
 -- The day a time falls on, on this computer's clock.
 local function DayOf(when, offset) return floor((when + offset) / DAY) end
 
--- Money with its sign, as coins for a tooltip and as letters for a card's note.
+-- Money with its sign, for a tooltip and a card's note.
 local function SignedMoney(copper)
-    return (copper < 0 and "-" or copper > 0 and "+" or "") .. K.Money(abs(copper))
-end
-local function SignedShort(copper)
-    return (copper < 0 and "-" or copper > 0 and "+" or "") .. K.ShortMoney(copper)
+    return (copper < 0 and "-" or copper > 0 and "+" or "") .. K.Money(copper)
 end
 local function SignColor(amount) return amount > 0 and GAIN or amount < 0 and LOSS or P.text end
 
@@ -909,7 +906,7 @@ end
 -- The cards
 ---------------------------------------------------------------------------
 -- How the cards' figures roll to a new amount.
-local ROLL, ROLL_SIGNED = { compact = true }, { signed = true, compact = true }
+local ROLL_SIGNED = { signed = true }
 
 -- A card's tag: how far its figure is from the one before it, as a percentage. costly: more of it is worse.
 local function Compare(card, value, before, costly)
@@ -1025,7 +1022,7 @@ end
 ---------------------------------------------------------------------------
 -- The chart: what each day earned and spent as bars, and the profit they add up to as a line.
 ---------------------------------------------------------------------------
-local function AxisMoney(copper) return (copper < 0 and "-" or "") .. K.ShortMoney(copper) end
+local function AxisMoney(copper) return (copper < 0 and "-" or "") .. K.Money(copper) end
 
 local function BarTip(bar, _, tooltip)
     local body, muted = P.body, P.muted
@@ -1225,12 +1222,12 @@ function H.Fill()
     local days = span or max(1, first and today - DayOf(first, offset) + 1 or 1)
     S.Anim.RollMoney(H.profit.value, profit, ROLL_SIGNED)
     W.Paint(H.profit.value, profit > 0 and GAIN or profit < 0 and LOSS or P.bright)
-    S.Anim.RollMoney(H.earned.value, earned, ROLL)
-    S.Anim.RollMoney(H.spent.value, spent, ROLL)
-    S.Anim.RollMoney(H.fees.value, fees < 0 and -fees or fees, fees < 0 and ROLL_SIGNED or ROLL)
+    S.Anim.RollMoney(H.earned.value, earned)
+    S.Anim.RollMoney(H.spent.value, spent)
+    S.Anim.RollMoney(H.fees.value, fees < 0 and -fees or fees, fees < 0 and ROLL_SIGNED or nil)
     W.Paint(H.fees.value, fees < 0 and GAIN or P.bright)
-    H.profit:SetNote(SignedShort(floor(profit / days)) .. " a day")
-    H.earned:SetNote(FormatLargeNumber(sold) .. " sold, " .. K.ShortMoney(cut) .. " cut")
+    H.profit:SetNote(SignedMoney(floor(profit / days)) .. " a day")
+    H.earned:SetNote(FormatLargeNumber(sold) .. " sold, " .. K.Money(cut) .. " cut")
     H.spent:SetNote(FormatLargeNumber(bought) .. " bought")
     H.fees:SetNote(posted .. " posted, " .. expired .. " expired")
     Compare(H.profit, profit, before and earnedBefore - spentBefore - feesBefore, false)
@@ -1283,7 +1280,7 @@ function H.Fill()
     H.side:SetEntries(sideList)
     if side == "flips" and #sideList > 0 then
         local sign = flipProfit < 0 and "-" or flipProfit > 0 and "+" or ""
-        H.sideTotal:SetText("Total: " .. sign .. K.Money(abs(flipProfit), "hero"))
+        H.sideTotal:SetText("Total: " .. sign .. K.Money(abs(flipProfit)))
         W.Paint(H.sideTotal, flipProfit > 0 and GAIN or flipProfit < 0 and LOSS or P.bright)
         H.sideTotal:Show()
         H.side:SetPoint("TOPLEFT", 8, -58)

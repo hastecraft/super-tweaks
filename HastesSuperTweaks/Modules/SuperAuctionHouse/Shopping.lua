@@ -1003,7 +1003,7 @@ PaintCost = function()
             if need > 0 then total, any = total + need * e.price, true end
         end
     end
-    row.cost:SetText(any and ("Left to buy: about " .. K.ShortMoney(total)) or "")
+    row.cost:SetText(any and ("Left to buy: about " .. K.Money(total)) or "")
     row.costs = any
     ShowChipRow()
 end

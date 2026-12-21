@@ -146,7 +146,7 @@ local function BuildMatches(raw)
                 if name then
                     local m = S.Prices.Metrics(key)
                     local price = S.Prices.Get(key)
-                    local right = price and K.ShortMoney(price) or ""
+                    local right = price and K.Money(price) or ""
                     if m and m.valid and m.fmv and price then
                         local diff = (price - m.fmv) / m.fmv
                         local c = diff <= -0.05 and K.GAIN or diff >= 0.05 and K.LOSS or P.muted
@@ -156,7 +156,7 @@ local function BuildMatches(raw)
                         kind = "item", badge = "ITEM",
                         icon = S.Prices.IconOf(key),
                         title = K.QualityCode(quality) .. name .. "|r",
-                        sub = m and m.valid and ("Usual " .. K.ShortMoney(m.fmv) .. " · " .. (m.kept or 0) .. " prices")
+                        sub = m and m.valid and ("Usual " .. K.Money(m.fmv) .. " · " .. (m.kept or 0) .. " prices")
                             or "Saved price",
                         right = right,
                         score = 45 - i,

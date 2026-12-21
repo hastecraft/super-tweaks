@@ -187,7 +187,7 @@ local function WatchItems()
         local change = item.change
         local color = change and (change <= -SMALL_CHANGE and K.GAIN or change >= SMALL_CHANGE and K.LOSS) or nil
         if item.price then
-            item.value = K.ShortMoney(item.price)
+            item.value = K.Money(item.price)
             if change then
                 item.value = item.value .. " " .. (color and K.ColorCode(color) or "") .. K.Percent(change) .. (color and "|r" or "")
             end
@@ -322,7 +322,7 @@ local function FillOpportunities()
                 price = c.price, fmv = c.fmv, change = c.change,
                 available = c.avail, age = age,
                 saleRate = c.saleRate, soldPerDay = c.soldPerDay,
-                note = oppMode == "scarce" and ("Only " .. c.avail .. " listed") or ("Save " .. K.ShortMoney(max(0, c.fmv - c.price))),
+                note = oppMode == "scarce" and ("Only " .. c.avail .. " listed") or ("Save " .. K.Money(max(0, c.fmv - c.price))),
             }
         end
         oppTable:SetLoading(false)

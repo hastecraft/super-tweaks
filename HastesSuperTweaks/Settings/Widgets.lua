@@ -2346,7 +2346,8 @@ end
 -- Money as digits with a coin texture after each: "47 [g] 21 [s] 14 [c]". Coins in text can't be sized or placed on
 -- WoW Forever (the client draws them at the font's height, below the digits' middle), so these are textures, as tall
 -- as the digits and centered on them. The frame is as wide as what it shows, so it anchors like a font string.
--- Zero coins are left out ("1g 50c"); copper alone shows for nothing at all. SetMoney(copper, prefix, suffix) puts
+-- From the largest coin that isn't zero down, every coin shows, those after it with two digits ("1g 00s 50c"); copper
+-- alone shows for nothing at all. SetMoney(copper, prefix, suffix) puts
 -- text before ("+", "Materials: ") and after (" a day"); SetMoney(nil) shows nothing. SetColor paints it all, and
 -- SetFont(path, height, flags) / SetShadowOffset follow the font string calls. W.SetMoneyLetters(true) draws every
 -- one as letters instead ("47g 21s 14c", as ns.Money writes it), the settings window's "Money as letters".
@@ -2356,6 +2357,9 @@ local moneyLetters = false
 local moneyTexts = setmetatable({}, { __mode = "k" })
 -- Digit widths by font, shared by every widget: "47" is as wide under one bag slot as under the next.
 local MONEY_WIDTHS = {}
+-- "00" to "99", for a coin after a larger one: built once, so a redraw makes no strings.
+local TWO_DIGITS = {}
+for i = 0, 99 do TWO_DIGITS[i] = string.format("%02d", i) end
 function W.SetMoneyLetters(on)
     on = on == true
     if moneyLetters == on then return end
@@ -2412,8 +2416,11 @@ function W.MoneyText(parent, font, color)
             local width = widths[text]
             if not width then
                 width = math.ceil(texts[i]:GetStringWidth())
-                -- Amounts under 1000 are few; prefixes, suffixes and big gold are measured each time they change.
-                if type(text) == "number" and text < 1000 then widths[text] = width end
+                -- Amounts under 1000 and two-digit coins are few; prefixes, suffixes and big gold are measured each
+                -- time they change.
+                if type(text) == "number" and text < 1000 or TWO_DIGITS[tonumber(text)] == text then
+                    widths[text] = width
+                end
             end
             widthAt[i] = width
         end
@@ -2451,7 +2458,9 @@ function W.MoneyText(parent, font, color)
             end
             if copper then
                 amounts[1], amounts[2], amounts[3] = math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100
-                shown[1], shown[2], shown[3] = amounts[1] > 0, amounts[2] > 0, amounts[3] > 0 or copper == 0
+                shown[1] = amounts[1] > 0
+                shown[2] = shown[1] or amounts[2] > 0
+                shown[3] = true
             else
                 shown[1], shown[2], shown[3] = false, false, false
             end
@@ -2463,7 +2472,7 @@ function W.MoneyText(parent, font, color)
                     Place(i + 5, coins[i], x, lift)
                     x = x + size + COIN_GAP
                     Place(i, digits[i], x)
-                    x = x + Text(i, amounts[i])
+                    x = x + Text(i, (i > 1 and shown[i - 1]) and TWO_DIGITS[amounts[i]] or amounts[i])
                 end
             end
             Shown(4, before, prefix ~= nil)

@@ -133,7 +133,7 @@ local function Range(low, high, unit)
 end
 
 local function PriceRange(low, high)
-    local money = S.Kit.ShortMoney
+    local money = S.Kit.Money
     if low and high then return money(T.Copper(low)) .. " to " .. money(T.Copper(high)) end
     if low then return "over " .. money(T.Copper(low)) end
     if high then return "under " .. money(T.Copper(high)) end
@@ -154,7 +154,7 @@ function T.Limits(term)
     add(term.usable and "usable", "usable")
     add(term.uncollected and "not collected", "uncollected")
     add(term.quantity and ("buy " .. term.quantity), "quantity")
-    add(term.maxPrice and ("at most " .. S.Kit.ShortMoney(term.maxPrice)) or term.maxFormula and ("at most " .. term.maxFormula),
+    add(term.maxPrice and ("at most " .. S.Kit.Money(term.maxPrice)) or term.maxFormula and ("at most " .. term.maxFormula),
         "maxPrice", "maxFormula")
     return limits
 end

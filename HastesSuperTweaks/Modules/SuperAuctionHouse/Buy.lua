@@ -221,8 +221,8 @@ local function PaintSweepPreview(e)
         return
     end
     local avg = floor(total / buyable)
-    B.sweepText:SetText("Click to buy " .. FormatLargeNumber(buyable) .. " for " .. K.Money(total, "hero")
-        .. " (" .. K.Money(avg, "exact") .. " each)")
+    B.sweepText:SetText("Click to buy " .. FormatLargeNumber(buyable) .. " for " .. K.Money(total)
+        .. " (" .. K.Money(avg) .. " each)")
     W.Paint(B.sweepText, P.bright)
 end
 
@@ -239,9 +239,9 @@ end
 local function FillQuote()
     local quantity = B.quantity:GetNumber()
     local total, lowest, highest, buyable = Quote(quantity, true)
-    S.Anim.RollMoney(B.totalHero, total, S.Anim.COMPACT)
+    S.Anim.RollMoney(B.totalHero, total)
     local each = buyable > 0 and floor(total / buyable) or nil
-    B.unit:SetMoney(each, "exact")
+    B.unit:SetMoney(each)
     B.buyable.value:SetText(FormatLargeNumber(buyable))
     local fmv = priceKey and S.Prices.FMV(priceKey) or usual
     B.versus.value:SetText((each and fmv and fmv > 0) and ChangeText((each - fmv) / fmv) or "Few sales")
@@ -251,20 +251,20 @@ local function FillQuote()
     if B.bookNote then
         local book = S.Prices.AnalyzeBook(listing, priceKey and S.Prices.Metrics(priceKey))
         if book and book.snipeBait then
-            B.bookNote:SetText(book.baitQty .. " priced far under the rest (" .. K.ShortMoney(book.shelf)
-                .. "), about +" .. K.ShortMoney(book.baitProfit) .. " to buy and sell again")
+            B.bookNote:SetText(book.baitQty .. " priced far under the rest (" .. K.Money(book.shelf)
+                .. "), about +" .. K.Money(book.baitProfit) .. " to buy and sell again")
             W.Paint(B.bookNote, K.GAIN)
         elseif highest and lowest and highest > lowest and buyable > 1 then
             local sim = S.Prices.ResetSim(listing, highest)
             if sim and sim.qty > 0 then
-                B.bookNote:SetText("Buying up to " .. K.ShortMoney(highest) .. ": sell " .. FormatLargeNumber(sim.breakEven)
+                B.bookNote:SetText("Buying up to " .. K.Money(highest) .. ": sell " .. FormatLargeNumber(sim.breakEven)
                     .. " of " .. FormatLargeNumber(sim.qty) .. " again to get your gold back")
                 W.Paint(B.bookNote, sim.profit > 0 and K.GAIN or P.muted)
             else
                 B.bookNote:SetText("")
             end
         elseif book and book.shelf then
-            B.bookNote:SetText("Most listed at " .. K.ShortMoney(book.shelf) .. " · " .. FormatLargeNumber(book.totalQ)
+            B.bookNote:SetText("Most listed at " .. K.Money(book.shelf) .. " · " .. FormatLargeNumber(book.totalQ)
                 .. " in all")
             W.Paint(B.bookNote, P.muted)
         else
@@ -274,10 +274,10 @@ local function FillQuote()
     local gold = GetMoney()
     if B.balanceNote then
         if total > gold then
-            B.balanceNote:SetText("Need " .. K.Money(total - gold, "hero") .. " more")
+            B.balanceNote:SetText("Need " .. K.Money(total - gold) .. " more")
             W.Paint(B.balanceNote, K.LOSS)
         else
-            B.balanceNote:SetText("Balance " .. K.Money(gold, "hero"))
+            B.balanceNote:SetText("Balance " .. K.Money(gold))
             W.Paint(B.balanceNote, P.muted)
         end
     end
@@ -306,7 +306,7 @@ end
 
 -- The usual range of an item's price, "X to Y".
 local function RangeText(m)
-    return K.ShortMoney(m.bandLo) .. " to " .. K.ShortMoney(m.bandHi)
+    return K.Money(m.bandLo) .. " to " .. K.Money(m.bandHi)
 end
 
 -- The panel beside an item's auctions (not a material's): the picked auction against the usual price, and its buttons.
@@ -333,7 +333,7 @@ local function PaintItemPanel()
     end
     local buyout, bid = e.price, e.bid or e.minBid
     local ask = (buyout and buyout > 0) and buyout or bid or 0
-    S.Anim.RollMoney(B.itemHeroPrice, ask, S.Anim.EXACT)
+    S.Anim.RollMoney(B.itemHeroPrice, ask)
     local showMeter = false
     if fmv and fmv > 0 and ask > 0 then
         local diff = (ask - fmv) / fmv
@@ -359,10 +359,10 @@ local function PaintItemPanel()
     local link = e.link or entry and entry.link
     local vendor = link and select(11, C_Item.GetItemInfo(link)) or 0
     local deVal = link and S.Tooltip.DisenchantValue(link) or nil
-    if vendor and vendor > 0 then B.itemVendor:SetMoney(vendor, "exact") else B.itemVendor.value:SetText("") end
-    if deVal and deVal > 0 then B.itemDisenchant:SetMoney(deVal, "exact") else B.itemDisenchant.value:SetText("") end
+    if vendor and vendor > 0 then B.itemVendor:SetMoney(vendor) else B.itemVendor.value:SetText("") end
+    if deVal and deVal > 0 then B.itemDisenchant:SetMoney(deVal) else B.itemDisenchant.value:SetText("") end
     local canBuy = buyout and buyout > 0 and not e.owned and not e.account
-    B.itemBuyBtn:SetText(e.owned and "Cancel Yours" or (canBuy and ("Buy  " .. K.PlainMoney(buyout, "short")) or "No Buyout"))
+    B.itemBuyBtn:SetText(e.owned and "Cancel Yours" or (canBuy and ("Buy  " .. K.PlainMoney(buyout)) or "No Buyout"))
     B.itemBuyBtn:SetDisabled((not canBuy and not e.owned) or (canBuy and buyout > GetMoney()))
     -- What a bid would cost is the game's own next bid, which is what the button places. Bidding against yourself
     -- only raises your own locked gold, so the button goes while you lead (the game's own bid frame hides it too).
@@ -371,7 +371,7 @@ local function PaintItemPanel()
         and (not buyout or nextBid < buyout)
     B.itemBidBtn:SetShown(canBid)
     if canBid then
-        B.itemBidBtn:SetText("Bid  " .. K.PlainMoney(nextBid, "short"))
+        B.itemBidBtn:SetText("Bid  " .. K.PlainMoney(nextBid))
         B.itemBidBtn:SetDisabled(nextBid > GetMoney())
     end
 end
@@ -434,7 +434,7 @@ end
 local function PaintContext()
     if not (usual and usual > 0) then return B.context:SetText("") end
     local lowest = Lowest()
-    local text = "Usual " .. K.ShortMoney(usual)
+    local text = "Usual " .. K.Money(usual)
     if lowest then text = text .. "   " .. ChangeText((lowest - usual) / usual) end
     B.context:SetText(text)
 end
@@ -456,8 +456,8 @@ local function FinishPurchase(job, unit, total)
     -- A price that moves while the question is up changes the question: confirming buys at the newest price.
     job.total = total
     local raised = job.expected and total > job.expected
-    local text = "Buy " .. job.quantity .. " for " .. K.Money(total, "exact") .. " (" .. K.Money(unit, "exact") .. " each)?"
-    if raised then text = text .. "\nThe price went up by " .. K.Money(total - job.expected, "exact") .. "." end
+    local text = "Buy " .. job.quantity .. " for " .. K.Money(total) .. " (" .. K.Money(unit) .. " each)?"
+    if raised then text = text .. "\nThe price went up by " .. K.Money(total - job.expected) .. "." end
     local must = S.db.profile.confirmQuantity
     local dialog = K.Dialog({
         title = job.name, text = text .. HoldLine(), confirm = "Buy", confirmDisabled = must,
@@ -617,10 +617,10 @@ local function AskBuyItem(e)
     local plain = entry and entry.name or ""
     K.Dialog({
         title = e.quantity > 1 and (name .. " x" .. e.quantity) or name,
-        text = buying and ("Buy it for " .. K.Money(buyout, "exact") .. "?") or ("Bid " .. K.Money(bid or 0, "exact") .. "?"),
+        text = buying and ("Buy it for " .. K.Money(buyout) .. "?") or ("Bid " .. K.Money(bid or 0) .. "?"),
         confirm = buying and "Buy" or "Bid",
         confirmDisabled = amount <= 0 or amount > GetMoney(),
-        extra = (buying and bid and bid > 0) and ("Bid " .. K.Money(bid, "exact")) or nil,
+        extra = (buying and bid and bid > 0) and ("Bid " .. K.Money(bid)) or nil,
         kind = buying and "buy" or nil,
         onExtra = function(dialog)
             N.PlaceBid(e.auctionID, bid)
@@ -645,7 +645,7 @@ AskBidItem = function(e)
     if not (bid and bid > 0) then return end
     K.Dialog({
         title = e.quantity > 1 and ((e.link or "") .. " x" .. e.quantity) or (e.link or ""),
-        text = "Bid " .. K.Money(bid, "exact") .. "?",
+        text = "Bid " .. K.Money(bid) .. "?",
         confirm = "Bid",
         confirmDisabled = bid > GetMoney(),
         onConfirm = function() N.PlaceBid(e.auctionID, bid) end,
@@ -827,7 +827,7 @@ local function BuildCommodities(parent)
     B.totalHero = K.Text(totalCard, "hero", P.bright, "LEFT")
     B.totalHero:SetPoint("BOTTOMLEFT", 12, 10)
     B.totalHero:SetPoint("BOTTOMRIGHT", -12, 10)
-    B.totalHero:SetText(K.Money(0, "hero"))
+    B.totalHero:SetText(K.Money(0))
 
     B.warning = K.Text(side, "note", P.warning)
     B.warning:SetPoint("BOTTOMLEFT", totalCard, "TOPLEFT", 0, 10)
@@ -868,7 +868,7 @@ local function BuildCommodities(parent)
             return maxTierQty > 0 and ((e.quantity or 0) / maxTierQty) * 0.55 or 0
         end,
         columns = {
-            { key = "price", title = "Unit Price", fill = 1.2, justify = "RIGHT", exact = true,
+            { key = "price", title = "Unit Price", fill = 1.2, justify = "RIGHT",
               money = function(e) return e.price end },
             { key = "quantity", title = "Qty", width = 82, justify = "RIGHT",
               text = function(e) return FormatLargeNumber(e.quantity) end },
@@ -996,7 +996,7 @@ local function BuildItems(parent)
     B.items = K.Table(itemLadderBox, {
         id = "buyItems", rowHeight = 26, empty = "None listed.",
         columns = {
-            { key = "price", title = "Price", fill = 1.2, justify = "RIGHT", exact = true,
+            { key = "price", title = "Price", fill = 1.2, justify = "RIGHT",
               money = function(e) return (e.price and e.price > 0) and e.price or "Bid only" end },
             { key = "spread", title = "vs Best", width = 68, justify = "RIGHT",
               sort = function(e) return e.price or 0 end,
@@ -1015,7 +1015,7 @@ local function BuildItems(parent)
                   if e.owned then return "You" end
                   return OwnersText(e)
               end },
-            { key = "bid", title = "Bid", fill = 0.9, justify = "RIGHT", exact = true,
+            { key = "bid", title = "Bid", fill = 0.9, justify = "RIGHT",
               hide = function() return not anyItemBid end,
               sort = function(e) return e.bid or e.minBid or 0 end,
               money = function(e) return e.bid or e.minBid end },
@@ -1064,7 +1064,7 @@ local function BuildCharts(body)
         series = { { key = "price", kind = "steps" } }, xKey = "count", xMin = 0, empty = "None listed",
         label = function(point) return FormatLargeNumber(point.count) end,
         tip = function(point, _, tip)
-            tip:SetText(FormatLargeNumber(point.count) .. " at " .. K.ShortMoney(point.price) .. " or less each", 1, 1, 1)
+            tip:SetText(FormatLargeNumber(point.count) .. " at " .. K.Money(point.price) .. " or less each", 1, 1, 1)
             return true
         end,
         -- A click sets the quantity to everything up to that price.

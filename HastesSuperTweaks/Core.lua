@@ -1339,11 +1339,10 @@ function ns.Money(copper, size, back)
         local icons = CoinIcons(math.floor(size or 0))
         g, s, c = icons[1], icons[2], icons[3]
     end
-    local text
-    if gold > 0 then text = gold .. g end
-    if silver > 0 then text = (text and text .. " " or "") .. silver .. s end
-    if copper > 0 or not text then text = (text and text .. " " or "") .. copper .. c end
-    return text
+    -- From the largest unit that isn't zero down, every unit, those after it with two digits: "19g 00s 00c".
+    if gold > 0 then return gold .. g .. string.format(" %02d", silver) .. s .. string.format(" %02d", copper) .. c end
+    if silver > 0 then return silver .. s .. string.format(" %02d", copper) .. c end
+    return copper .. c
 end
 
 -- Switches all money between letters and coins: the coin widgets redraw, and so does anything that ns.OnMoneyStyle(fn)

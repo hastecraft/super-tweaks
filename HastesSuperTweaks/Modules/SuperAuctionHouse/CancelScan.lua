@@ -93,7 +93,7 @@ function CS.Classify(auction, entries, presetKey)
                     aheadMin = 0, aheadMax = aheadMax, totalQ = totalQ, share = 0,
                     shelf = book and book.shelf or nextNonOwn,
                     repostTarget = target,
-                    reason = "Market rose · repost @ " .. K.ShortMoney(target) .. " (+" .. K.ShortMoney(target - myPrice) .. ")",
+                    reason = "Market rose · repost @ " .. K.Money(target) .. " (+" .. K.Money(target - myPrice) .. ")",
                 }
             end
         end
@@ -130,7 +130,7 @@ function CS.Classify(auction, entries, presetKey)
             verdict = "HOLD_BAIT",
             aheadMin = aheadMin, aheadMax = aheadMax, totalQ = totalQ, share = share,
             shelf = shelf,
-            reason = "Hold · only " .. baitAhead .. " priced far under the rest ahead (most at " .. K.ShortMoney(shelf) .. ")",
+            reason = "Hold · only " .. baitAhead .. " priced far under the rest ahead (most at " .. K.Money(shelf) .. ")",
         }
     end
 
@@ -139,7 +139,7 @@ function CS.Classify(auction, entries, presetKey)
             verdict = "HOLD_BAIT",
             aheadMin = aheadMin, aheadMax = aheadMax, totalQ = totalQ, share = share,
             shelf = shelf,
-            reason = "Hold · undercut below floor (" .. K.ShortMoney(minP) .. ")",
+            reason = "Hold · undercut below floor (" .. K.Money(minP) .. ")",
         }
     end
 
@@ -168,7 +168,7 @@ function CS.PositionText(row)
     if row.csVerdict == "HOLD_BAIT" then return "Hold (" .. range .. ")" end
     if row.csVerdict == "CANCEL_SPIKE" then
         local curP = row.buyout or row.bid or 0
-        return "Spike +" .. K.ShortMoney(max(0, (row.csTarget or 0) - curP))
+        return "Spike +" .. K.Money(max(0, (row.csTarget or 0) - curP))
     end
     return range .. " ahead"
 end

@@ -165,49 +165,31 @@ end
 
 local function FormatGold(n) return n >= 1000 and BreakUpLargeNumbers(n) or tostring(n) end
 
--- The amounts, each followed by its tag (g, s, c). A unit after a larger one is written with two digits; one that is
--- zero is left out, but for silver between gold and copper. short: from 100 gold only gold, from `short` gold (10 or
--- 1) gold and silver.
-local function Compose(gold, silver, rest, g, s, c, short)
-    if short and gold >= 100 then return FormatGold(gold) .. g end
-    if short and gold >= short then
-        return silver > 0 and (FormatGold(gold) .. g .. format(" %02d", silver) .. s) or (FormatGold(gold) .. g)
-    end
-    local text
-    if gold > 0 then text = FormatGold(gold) .. g end
-    if silver > 0 or (text and rest > 0) then
-        local part = (text and format("%02d", silver) or tostring(silver)) .. s
-        text = text and (text .. " " .. part) or part
-    end
-    if rest > 0 or not text then
-        local part = (text and format("%02d", rest) or tostring(rest)) .. c
-        text = text and (text .. " " .. part) or part
-    end
-    return text
+-- The amounts, each followed by its tag (g, s, c): from the largest that isn't zero down, every unit, those after it
+-- with two digits ("19g 00s 00c", "5s 07c"). Nothing at all is "0c".
+local function Compose(gold, silver, rest, g, s, c)
+    if gold > 0 then return FormatGold(gold) .. g .. format(" %02d", silver) .. s .. format(" %02d", rest) .. c end
+    if silver > 0 then return silver .. s .. format(" %02d", rest) .. c end
+    return rest .. c
 end
 
+-- The units of an amount's size: callers write the sign.
 local function Units(copper)
-    copper = max(0, floor((copper or 0) + 0.5))
+    copper = floor(abs(copper or 0) + 0.5)
     return floor(copper / 10000), floor(copper / 100) % 100, copper % 100
 end
 
--- mode: "exact" (every unit), "hero" (a headline figure: the copper goes from 1 gold up, the silver from 100 gold up;
--- 0 is "0g"), or "cell"/nil (a table column: the copper goes from 10 gold up, the silver from 100 gold up).
-function K.Money(copper, mode)
+-- Money's size, every unit (see Compose), without its sign.
+function K.Money(copper)
     local gold, silver, rest = Units(copper)
     local g, s, c = K.MoneyTags()
-    if mode == "hero" then
-        if gold + silver + rest == 0 then return "0" .. g end
-        return Compose(gold, silver, rest, g, s, c, 1)
-    end
-    return Compose(gold, silver, rest, g, s, c, mode ~= "exact" and 10 or nil)
+    return Compose(gold, silver, rest, g, s, c)
 end
 
--- Money in plain letters, with no color codes, for a button filled with the accent. mode "short" leaves out the copper
--- from 10 gold up and the silver from 100 gold up.
-function K.PlainMoney(copper, mode)
+-- Money in plain letters, with no color codes, for a button filled with the accent.
+function K.PlainMoney(copper)
     local gold, silver, rest = Units(copper)
-    return Compose(gold, silver, rest, "g", "s", "c", mode == "short" and 10 or nil)
+    return Compose(gold, silver, rest, "g", "s", "c")
 end
 
 function K.Plural(count, one, many) return count == 1 and one or many end
@@ -851,12 +833,11 @@ function K.Field(parent, label, width)
     f.label:SetText(label)
     f.value = K.Text(f, "body", P.bright, "RIGHT")
     f.value:SetPoint("RIGHT")
-    function f:SetMoney(copper, mode)
+    function f:SetMoney(copper)
         if copper == nil then
             self.value:SetText("")
         else
-            local prefix = copper < 0 and "-" or ""
-            self.value:SetText(prefix .. K.Money(abs(copper), mode or "exact"))
+            self.value:SetText((copper < 0 and "-" or "") .. K.Money(copper))
         end
     end
     return f
@@ -1197,15 +1178,13 @@ function Table:FillRow(row, entry)
             local money = c.money(entry)
             if type(money) == "number" then
                 -- Scrolling redraws every row: the same copper gives the same string, so it's built once per cell.
-                local mode, letters = c.exact and "exact" or "cell", ns.MoneyLetters()
-                if cell.moneyOf == money and cell.moneyMode == mode and cell.moneySigned == c.signed
-                    and cell.moneyLetters == letters then
+                local letters = ns.MoneyLetters()
+                if cell.moneyOf == money and cell.moneySigned == c.signed and cell.moneyLetters == letters then
                     text = cell.moneyText
                 else
                     local prefix = money < 0 and "-" or (c.signed and money > 0) and "+" or ""
-                    text = prefix .. K.Money(abs(money), mode)
-                    cell.moneyOf, cell.moneyMode, cell.moneySigned, cell.moneyText = money, mode, c.signed, text
-                    cell.moneyLetters = letters
+                    text = prefix .. K.Money(money)
+                    cell.moneyOf, cell.moneySigned, cell.moneyText, cell.moneyLetters = money, c.signed, text, letters
                 end
             else
                 text = money or ""

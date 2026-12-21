@@ -226,16 +226,23 @@ end
 
 -- The tiles share what's left of the band, each after the one shown before it, as tall as the lockout card. Only
 -- their edges are anchored: a centered point as well pulls two tiles onto each other until the band is resized.
+-- Money tiles take two shares: a sum in gold, silver and copper is about twice as wide as a count.
 local TILE_SHOWN = { auction = "auction", xp = "xp", rate = "xp", kills = "kills" }
+local TILE_SHARES = { gold = 2, auction = 2 }
 local function TileShown(tile)
     local flag = TILE_SHOWN[tile.key]
     return not flag or Win[flag] == true
 end
 
 local function LayoutTiles()
-    local shown = 0
-    for _, tile in ipairs(Win.tiles) do if TileShown(tile) then shown = shown + 1 end end
-    local each = max(40, floor((Win.band:GetWidth() - LOCKOUT_W - PAD * 3 - 6 * (shown - 1)) / shown))
+    local shown, shares = 0, 0
+    for _, tile in ipairs(Win.tiles) do
+        if TileShown(tile) then
+            shown = shown + 1
+            shares = shares + (TILE_SHARES[tile.key] or 1)
+        end
+    end
+    local share = max(40, floor((Win.band:GetWidth() - LOCKOUT_W - PAD * 3 - 6 * (shown - 1)) / shares))
     local previous
     for _, tile in ipairs(Win.tiles) do
         local show = TileShown(tile)
@@ -245,7 +252,9 @@ local function LayoutTiles()
             tile:ClearAllPoints()
             tile:SetPoint("TOPLEFT", left, "TOPRIGHT", gap, 0)
             tile:SetPoint("BOTTOMLEFT", left, "BOTTOMRIGHT", gap, 0)
-            tile:SetWidth(each)
+            -- A money tile's two shares take the gap between them too, so the row still ends at the band's edge.
+            local n = TILE_SHARES[tile.key] or 1
+            tile:SetWidth(share * n + 6 * (n - 1))
             previous = tile
         end
     end
@@ -276,18 +285,10 @@ local function BuildTotals(band)
     LayoutTiles()
 end
 
--- The tile is narrow: from a gold up, the copper goes; from a hundred gold, the silver too.
-local function TileMoney(copper)
-    if copper >= 1000000 then return floor(copper / 10000 + 0.5) * 10000 end
-    if copper >= 10000 then return floor(copper / 100 + 0.5) * 100 end
-    return copper
-end
-
 -- The tiles that count: their numbers roll to new totals (a kill, a filter changed). Time inside and XP an hour are
 -- written as they are: they move with the clock.
 local ROLLED = { runs = true, xp = true, kills = true, deaths = true, gold = true, auction = true }
 local function XPText(xp) return xp > 0 and ns.ShortNumber(xp) or "0" end
-local function GoldText(copper) copper = TileMoney(copper); return copper > 0 and K.Money(copper, "exact") or "0" end
 
 local function PaintTotals()
     -- Just opened, the totals are written as they are; after that the window is up whenever they're painted.
@@ -307,8 +308,8 @@ local function PaintTotals()
     totals.gold, totals.auction, totals.kills, totals.deaths = gold, auction, kills, deaths
     for _, tile in ipairs(Win.tiles) do
         local key = tile.key
-        if tile.money then W.Roll(tile.money, totals[key], TileMoney, nil, instant)
-        elseif key == "gold" or key == "auction" then W.Roll(tile.value, totals[key], GoldText, nil, instant)
+        if tile.money then W.Roll(tile.money, totals[key], nil, nil, instant)
+        elseif key == "gold" or key == "auction" then W.Roll(tile.value, totals[key], K.Money, nil, instant)
         elseif ROLLED[key] then W.Roll(tile.value, totals[key], key == "xp" and XPText or nil, nil, instant)
         else SetText(tile.value, totals[key]) end
     end
@@ -561,7 +562,7 @@ local function Put(pane, left, right, header, icon, item, money, onClick, tip)
     line.left:SetPoint("RIGHT", coins and line.money or line.right, "LEFT", -6, 0)
     line.left:SetText(left or "")
     W.Paint(line.left, header and P.header or P.text)
-    line.right:SetText(coins and "" or right or (money ~= nil and K.Money(money, "exact")) or "")
+    line.right:SetText(coins and "" or right or (money ~= nil and K.Money(money)) or "")
     line:Show()
 end
 

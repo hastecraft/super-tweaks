@@ -99,12 +99,11 @@ end
 -- Rolling numbers: Anim.RollMoney(fs, target, opts) and Anim.RollInt(fs, target, opts) write a whole number into a
 -- font string, counting there from what it shows while it's on screen. The first value, a hidden one and any with
 -- animations off are written at once.
--- RollMoney's opts: compact (default true: a headline figure, K.Money's "hero"; false: every unit) and signed (a +
--- before a gain; a loss always has its -). RollInt's opts: prefix and suffix around the count. Pass one of the tables
--- below, or a table kept by the caller: how a number is written is kept on the font string, so a call that changes
--- nothing makes no garbage.
+-- RollMoney's opts: signed (a + before a gain; a loss always has its -). RollInt's opts: prefix and suffix around the
+-- count. Pass nil, Anim.SIGNED or a table kept by the caller: how a number is written is kept on the font string, so a
+-- call that changes nothing makes no garbage.
 ---------------------------------------------------------------------------
-Anim.COMPACT, Anim.EXACT, Anim.SIGNED = { compact = true }, { compact = false }, { compact = true, signed = true }
+Anim.SIGNED = { signed = true }
 
 local ROLL_TIME = 0.52
 
@@ -113,7 +112,7 @@ local function Write(fs, v)
         return fs.hstRollPrefix .. (abs(v) >= 1000 and BreakUpLargeNumbers(v) or tostring(v)) .. fs.hstRollSuffix
     end
     local sign = v < 0 and "-" or (fs.hstRollSigned and v > 0) and "+" or ""
-    return sign .. K.Money(abs(v), fs.hstRollCompact and "hero" or "exact")
+    return sign .. K.Money(v)
 end
 
 local function RollApply(fs, value)
@@ -162,12 +161,10 @@ end
 
 function Anim.RollMoney(fs, target, opts)
     local signed = opts and opts.signed == true or false
-    local compact = not opts or opts.compact ~= false
     local letters = ns.MoneyLetters()
-    local restyled = fs.hstRollCount ~= false or fs.hstRollSigned ~= signed or fs.hstRollCompact ~= compact
-        or fs.hstRollLetters ~= letters
+    local restyled = fs.hstRollCount ~= false or fs.hstRollSigned ~= signed or fs.hstRollLetters ~= letters
     if restyled then
-        fs.hstRollCount, fs.hstRollSigned, fs.hstRollCompact, fs.hstRollLetters = false, signed, compact, letters
+        fs.hstRollCount, fs.hstRollSigned, fs.hstRollLetters = false, signed, letters
     end
     Roll(fs, target, restyled and fs.hstRollValue ~= nil)
 end

@@ -213,7 +213,7 @@ function K.Card(parent, title, width, height)
             self.value:SetText("")
         else
             local pre = prefix or (copper < 0 and "-" or "")
-            self.value:SetText(pre .. K.Money(math.abs(copper), "hero"))
+            self.value:SetText(pre .. K.Money(math.abs(copper)))
         end
     end
     function c:SetText(text)
@@ -384,17 +384,17 @@ function K.ShowProvenance(anchor, key, name, decision)
 
     local lines = {}
     if decision and decision.price then
-        lines[#lines + 1] = { "Suggested price", K.Money(decision.price, "exact"), P.accent }
+        lines[#lines + 1] = { "Suggested price", K.Money(decision.price), P.accent }
     end
     if m and m.valid and m.fmv then
         local fmvLabel = m.fromTSM and ("Usual price (" .. (m.source or "TSM") .. ")") or "Usual price, last 14 days"
-        lines[#lines + 1] = { fmvLabel, K.Money(m.fmv, "exact"), P.bright }
-        lines[#lines + 1] = { "Usual range", K.ShortMoney(m.bandLo) .. " to " .. K.ShortMoney(m.bandHi), P.text }
+        lines[#lines + 1] = { fmvLabel, K.Money(m.fmv), P.bright }
+        lines[#lines + 1] = { "Usual range", K.Money(m.bandLo) .. " to " .. K.Money(m.bandHi), P.text }
         lines[#lines + 1] = { "How much it moves", string.format("±%.1f%%", (m.volatility or 0) * 100), P.text }
     elseif m and m.n and m.n > 0 then
         lines[#lines + 1] = { "Usual price", "Too few prices to tell", P.warning }
         if m.price then
-            lines[#lines + 1] = { "Lowest when last seen", K.Money(m.price, "exact"), P.text }
+            lines[#lines + 1] = { "Lowest when last seen", K.Money(m.price), P.text }
         end
     else
         lines[#lines + 1] = { "Usual price", "No scan history yet", P.muted }
@@ -408,12 +408,12 @@ function K.ShowProvenance(anchor, key, name, decision)
     if tsm then
         if tsm.market or tsm.historical then
             local parts = {}
-            if tsm.market then parts[#parts + 1] = K.ShortMoney(tsm.market) .. " market" end
-            if tsm.historical then parts[#parts + 1] = K.ShortMoney(tsm.historical) .. " historical" end
+            if tsm.market then parts[#parts + 1] = K.Money(tsm.market) .. " market" end
+            if tsm.historical then parts[#parts + 1] = K.Money(tsm.historical) .. " historical" end
             lines[#lines + 1] = { "TSM Desktop App", table.concat(parts, " · "), P.text }
         end
         if tsm.regionSale or tsm.regionMarket then
-            lines[#lines + 1] = { "TSM region average", K.Money(tsm.regionSale or tsm.regionMarket, "exact"), P.muted }
+            lines[#lines + 1] = { "TSM region average", K.Money(tsm.regionSale or tsm.regionMarket), P.muted }
         end
         local rateStr = S.Compat.FormatSaleRate(tsm)
         if rateStr then
@@ -421,12 +421,12 @@ function K.ShowProvenance(anchor, key, name, decision)
         end
     end
     if book then
-        lines[#lines + 1] = { "Lowest past a day's sales", K.Money(book.shelf, "exact") .. " (past " .. book.depthD .. ")", P.bright }
+        lines[#lines + 1] = { "Lowest past a day's sales", K.Money(book.shelf) .. " (past " .. book.depthD .. ")", P.bright }
         if book.baitQty > 0 then
-            lines[#lines + 1] = { "Priced far under the rest", book.baitQty .. (book.snipeBait and (", buy for +" .. K.ShortMoney(book.baitProfit)) or ", passed over"), book.snipeBait and K.GAIN or P.warning }
+            lines[#lines + 1] = { "Priced far under the rest", book.baitQty .. (book.snipeBait and (", buy for +" .. K.Money(book.baitProfit)) or ", passed over"), book.snipeBait and K.GAIN or P.warning }
         end
         if book.wallQty > 0 and book.wallShare >= 0.25 then
-            lines[#lines + 1] = { "Biggest listing", FormatLargeNumber(book.wallQty) .. " at " .. K.ShortMoney(book.wallPrice) .. " (" .. floor(book.wallShare * 100) .. "% of all)", P.muted }
+            lines[#lines + 1] = { "Biggest listing", FormatLargeNumber(book.wallQty) .. " at " .. K.Money(book.wallPrice) .. " (" .. floor(book.wallShare * 100) .. "% of all)", P.muted }
         end
     end
     if acc and acc.n >= 3 then

@@ -1139,17 +1139,17 @@ function paint.Context(price)
         Se.ctxLow, Se.ctxUsual, Se.ctxVendor, Se.ctxLeast = low, usual, vendor, least
         local t = Se.lowText
         t.want = low ~= nil
-        t:SetText(low and ("Lowest " .. K.ShortMoney(low)) or "")
+        t:SetText(low and ("Lowest " .. K.Money(low)) or "")
         t = Se.usualText
         t.want = usual ~= nil
-        t:SetText(usual and ("Usual " .. K.ShortMoney(usual)) or "")
+        t:SetText(usual and ("Usual " .. K.Money(usual)) or "")
         Se.spark.want = usual ~= nil
         t = Se.vendorText
         t.want = vendor ~= nil
-        t:SetText(vendor and ("Vendor " .. K.ShortMoney(vendor)) or "")
+        t:SetText(vendor and ("Vendor " .. K.Money(vendor)) or "")
         t = Se.leastText
         t.want = least ~= nil
-        t:SetText(least and ("Min " .. K.ShortMoney(least)) or "")
+        t:SetText(least and ("Min " .. K.Money(least)) or "")
         paint.ContextFit()
     end
     local base, against = usual, "usual"
@@ -1247,7 +1247,7 @@ function paint.Money(field, copper, sign)
     if field.copper == copper then return end
     field.copper = copper
     if not copper then return field.value:SetText("") end
-    field.value:SetText((sign or "") .. K.Money(copper, "exact"))
+    field.value:SetText((sign or "") .. K.Money(copper))
 end
 
 function FillSummary()
@@ -1905,7 +1905,7 @@ local function Post()
         local bid = Se.bid:IsShown() and Se.bid:GetValue() or 0
         -- With a vendor paying more, the item can go on Sell Clutter's Always sell list instead.
         local offer = vendor and CanAlwaysSell(cur.itemID)
-        K.Dialog({ title = "Post at " .. K.Money(asked, "exact") .. "?", text = reason, confirm = "Post", onConfirm = function()
+        K.Dialog({ title = "Post at " .. K.Money(asked) .. "?", text = reason, confirm = "Post", onConfirm = function()
             if cur and cur.key == key and Se.price:GetValue() == price and Se.quantity:GetNumber() == quantity
                 and (Se.bid:IsShown() and Se.bid:GetValue() or 0) == bid then DoPost() end
         end, extra = offer and "Add to Always sell" or nil, onExtra = function()
@@ -2052,12 +2052,12 @@ function auction.BuyPrice(job, unit, total)
     if job.total == total then return end
     -- A price that moves while the question is up changes the question: confirming buys at the newest price.
     job.total = total
-    local text = K.Money(unit, "exact") .. " each"
+    local text = K.Money(unit) .. " each"
     if job.expected and total > job.expected then
-        text = text .. "\nThe price went up by " .. K.Money(total - job.expected, "exact") .. "."
+        text = text .. "\nThe price went up by " .. K.Money(total - job.expected) .. "."
     end
     local must = Profile().confirmQuantity
-    K.Dialog({ title = "Buy " .. job.quantity .. " for " .. K.Money(total, "exact") .. "?", text = text, confirm = "Buy",
+    K.Dialog({ title = "Buy " .. job.quantity .. " for " .. K.Money(total) .. "?", text = text, confirm = "Buy",
         confirmDisabled = must, input = must and true or nil, inputNumeric = must, replaces = job.asked,
         onInput = must and function(value, dialog) dialog.ok:SetDisabled(tonumber(value) ~= job.quantity) end or nil,
         onConfirm = function() N.ConfirmPurchase(job) end,
@@ -2077,7 +2077,7 @@ function auction.Buy(e)
         return
     end
     if not e.price or e.price <= 0 then return end
-    K.Dialog({ title = "Buy " .. (e.link or cur and cur.name or "") .. "?", text = K.Money(e.price, "exact"), confirm = "Buy",
+    K.Dialog({ title = "Buy " .. (e.link or cur and cur.name or "") .. "?", text = K.Money(e.price), confirm = "Buy",
         confirmDisabled = e.price > GetMoney(), onConfirm = function() N.PlaceBid(e.auctionID, e.price) end })
 end
 
@@ -2086,7 +2086,7 @@ function auction.Cancel(e)
     local cost = AH.GetCancelCost(e.auctionID)
     if cost and cost > GetMoney() then return Status("Not enough money to cancel.") end
     local name = cur and cur.name
-    K.Dialog({ title = "Cancel your auction?", text = (cost and cost > 0) and ("It costs " .. K.Money(cost, "exact") .. " to cancel.") or nil,
+    K.Dialog({ title = "Cancel your auction?", text = (cost and cost > 0) and ("It costs " .. K.Money(cost) .. " to cancel.") or nil,
         confirm = "Cancel auction", cancel = "Keep it", onConfirm = function()
             if N.Cancel(e.auctionID) then S.History.CancelSent(e.auctionID, name, e.itemID, e.quantity, cost) end
         end })
@@ -2190,10 +2190,10 @@ end
 
 function build.CurrentColumns()
     return {
-        { key = "price", title = "Price", fill = 1.2, justify = "RIGHT", exact = true, money = function(e)
+        { key = "price", title = "Price", fill = 1.2, justify = "RIGHT", money = function(e)
             return (e.price and e.price > 0) and e.price or "None"
         end },
-        { key = "bid", title = "Bid", fill = 1, justify = "RIGHT", exact = true, sort = function(e) return e.bid or e.minBid or 0 end,
+        { key = "bid", title = "Bid", fill = 1, justify = "RIGHT", sort = function(e) return e.bid or e.minBid or 0 end,
           money = function(e) return e.bid or e.minBid end },
         { key = "quantity", title = "Qty", width = 58, justify = "RIGHT",
           text = function(e) return FormatLargeNumber(e.quantity or 0) end },
@@ -2208,7 +2208,7 @@ end
 function build.YoursColumns()
     return {
         { key = "time", title = "Date", width = 110, text = function(e) return date("%b %d %H:%M", e.time) end },
-        { key = "price", title = "Price", fill = 1, justify = "RIGHT", exact = true, money = function(e) return e.price end },
+        { key = "price", title = "Price", fill = 1, justify = "RIGHT", money = function(e) return e.price end },
         { key = "quantity", title = "Qty", width = 58, justify = "RIGHT" },
     }
 end

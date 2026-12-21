@@ -490,21 +490,21 @@ function R.Evaluate(item, rows, final, same, presetKey, deposit)
         if below == "none" then
             return {
                 action = "HOLD", price = suggested, minPrice = minP,
-                reason = "Lowest price is under your minimum (" .. K.ShortMoney(minP) .. ")",
+                reason = "Lowest price is under your minimum (" .. K.Money(minP) .. ")",
                 source = source, book = book, metrics = metrics, preset = preset.key,
             }
         end
         local lift = (below == "normal" and normP) or (below == "max" and maxP) or minP
         suggested = Round(max(lift, minP), commodity, true)
-        reason = "Lifted to " .. below .. " floor (" .. K.ShortMoney(suggested) .. ")"
+        reason = "Lifted to " .. below .. " floor (" .. K.Money(suggested) .. ")"
     elseif maxP and suggested > maxP then
         -- "Never post below" outranks a maximum: a floor above the cap holds the price up rather than being cut away.
         suggested = Round(maxP, commodity)
         if minP and suggested < minP then
             suggested = Round(minP, commodity, true)
-            reason = "Held at floor (" .. K.ShortMoney(suggested) .. ")"
+            reason = "Held at floor (" .. K.Money(suggested) .. ")"
         else
-            reason = "Capped at max (" .. K.ShortMoney(maxP) .. ")"
+            reason = "Capped at max (" .. K.Money(maxP) .. ")"
         end
     end
 
@@ -518,7 +518,7 @@ function R.Evaluate(item, rows, final, same, presetKey, deposit)
         local betterBy = vendor - (liveShelfNet and liveShelfNet < netUnit and liveShelfNet or netUnit)
         return {
             action = "VENDOR", price = suggested, vendorPrice = vendor,
-            reason = "A vendor pays " .. K.ShortMoney(max(0, betterBy)) .. " more than the auction after the cut",
+            reason = "A vendor pays " .. K.Money(max(0, betterBy)) .. " more than the auction after the cut",
             source = source, book = book, metrics = metrics, preset = preset.key,
         }
     end
@@ -527,7 +527,7 @@ function R.Evaluate(item, rows, final, same, presetKey, deposit)
         if deVal and deVal > netUnit * 1.15 then
             return {
                 action = "DISENCHANT", price = suggested, deValue = deVal,
-                reason = "Disenchanting is worth about " .. K.ShortMoney(deVal) .. ", the auction " .. K.ShortMoney(netUnit)
+                reason = "Disenchanting is worth about " .. K.Money(deVal) .. ", the auction " .. K.Money(netUnit)
                     .. " after the cut",
                 source = source, book = book, metrics = metrics, preset = preset.key,
             }
@@ -549,8 +549,8 @@ function R.Evaluate(item, rows, final, same, presetKey, deposit)
     -- Surface safe Snipe-Bait opportunity when bait exists under FMV upper band!
     local action = (book and book.snipeBait) and "SNIPE_BAIT" or "POST"
     if action == "SNIPE_BAIT" then
-        reason = "Buy the " .. book.baitQty .. " priced far under (" .. K.ShortMoney(book.baitCost)
-            .. ", about +" .. K.ShortMoney(book.baitProfit) .. ") and post at " .. K.ShortMoney(suggested)
+        reason = "Buy the " .. book.baitQty .. " priced far under (" .. K.Money(book.baitCost)
+            .. ", about +" .. K.Money(book.baitProfit) .. ") and post at " .. K.Money(suggested)
     end
 
     return {
