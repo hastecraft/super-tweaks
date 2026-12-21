@@ -353,7 +353,11 @@ local function Finish()
     if viaShowFrame then tab = requestedTab else tab = game.selectedTab end
     local wasToggled = toggled
     requestedTab, viaShowFrame, toggled = nil, false, false
-    if game:IsShown() then HideUIPanel(game) end
+    -- In combat the panel manager refuses addon code (an "action blocked" error, and the window stays): the window
+    -- itself isn't protected, so it's hidden directly then.
+    if game:IsShown() then
+        if InCombatLockdown() then game:Hide() else HideUIPanel(game) end
+    end
     game:SetAlpha(1)
     local want = GAME_TABS[tab]
     if wasToggled and want == "listing" then want = nil end

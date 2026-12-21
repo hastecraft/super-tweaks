@@ -125,18 +125,28 @@ local box, button                -- the game's
 local lent, hooked = false, false
 local saved
 
--- The game's box and button, loading its Group Finder if it isn't yet. Nil when the game has neither.
+-- The game's box and button, loading its Group Finder if it isn't yet: its Who list's on WoW Forever, the Friends
+-- window's on Classic Era (whose Group Finder has no Who list). Nil when the game has neither.
 local function GameParts()
     if box then return box end
     if not LFGWhoListFrame and C_AddOns and C_AddOns.LoadAddOn then pcall(C_AddOns.LoadAddOn, GAME_ADDON) end
     local frame = LFGWhoListFrame
-    if frame and frame.EditBox and frame.WhoSearch then box, button = frame.EditBox, frame.WhoSearch end
+    if frame and frame.EditBox and frame.WhoSearch then
+        box, button = frame.EditBox, frame.WhoSearch
+    elseif WhoFrameEditBox and WhoFrameWhoButton then
+        box, button = WhoFrameEditBox, WhoFrameWhoButton
+    end
     return box
 end
 
 -- The parts of the game's look that this tab's own look stands in for.
 local function Hidden(region, list)
     if region then list[#list + 1] = region end
+end
+
+-- Every part of the game's button: its art and its label, whichever template it's from.
+local function HideAll(list, ...)
+    for i = 1, select("#", ...) do list[#list + 1] = select(i, ...) end
 end
 
 local function Remember(frame)
@@ -208,12 +218,16 @@ local function PlaceSoon() if lent then Place() end end
 -- Hooks on the game's box and button run after the game's own scripts, and only while they're lent here.
 local function Hook()
     hooked = true
-    local game = LFGWhoListFrame
-    game:HookScript("OnShow", function()
+    -- The game's own Who list, where the box lives.
+    local home = box:GetParent()
+    home:HookScript("OnShow", function()
         if not lent then return end
         Place()
         C_Timer.After(0, PlaceSoon)
     end)
+    -- The game's Who list hiding (the game shows it for a result, and this window hides it a frame later) sends
+    -- results back to chat: they keep coming here while this tab has the box.
+    home:HookScript("OnHide", function() if lent then C_FriendList.SetWhoToUi(true) end end)
     box:HookScript("OnShow", function() if lent and box:GetParent() ~= field then Place() end end)
     box:HookScript("OnTextChanged", function(self)
         if not lent then return end
@@ -247,19 +261,16 @@ local function Lend()
     Hidden(box.searchIcon, hide)
     Hidden(box.Instructions, hide)
     Hidden(box.clearButton, hide)
-    Hidden(button.Icon, hide)
-    Hidden(button:GetHighlightTexture(), hide)
-    Hidden(button:GetPushedTexture(), hide)
+    HideAll(hide, button:GetRegions())
+    -- The box keeps its own font: setting one on it and back (to the font object it gave) crashes the game.
     saved = { box = Remember(box), button = Remember(button), hide = hide, alphas = {},
-        font = box:GetFontObject(), insets = { box:GetTextInsets() },
-        clearMouse = box.clearButton and box.clearButton:IsMouseEnabled() }
+        insets = { box:GetTextInsets() }, clearMouse = box.clearButton and box.clearButton:IsMouseEnabled() }
     for i = 1, #hide do
         saved.alphas[i] = hide[i]:GetAlpha()
         hide[i]:SetAlpha(0)
     end
     if box.clearButton then box.clearButton:EnableMouse(false) end
     Place()
-    box:SetFontObject(K.Font("body"))
     box:SetTextInsets(0, 0, 0, 0)
     box:SetText(G.db.profile.whoText or "")
     local text = box:GetText() or ""
@@ -278,7 +289,6 @@ local function GiveBack()
     Restore(button, saved.button)
     for i = 1, #saved.hide do saved.hide[i]:SetAlpha(saved.alphas[i]) end
     if box.clearButton then box.clearButton:EnableMouse(saved.clearMouse) end
-    if saved.font then box:SetFontObject(saved.font) end
     box:SetTextInsets(unpack(saved.insets))
     saved = nil
 end
