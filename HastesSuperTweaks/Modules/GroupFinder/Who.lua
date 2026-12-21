@@ -139,14 +139,29 @@ local function GameParts()
     return box
 end
 
--- The parts of the game's look that this tab's own look stands in for.
-local function Hidden(region, list)
-    if region then list[#list + 1] = region end
+-- Makes a part of the game's look see-through, for this tab's own look under it; GiveBack puts its alpha back.
+local function Veil(part)
+    if not part then return end
+    if saved.alphas[part] == nil then saved.alphas[part] = part:GetAlpha() end
+    part:SetAlpha(0)
 end
 
--- Every part of the game's button: its art and its label, whichever template it's from.
-local function HideAll(list, ...)
-    for i = 1, select("#", ...) do list[#list + 1] = select(i, ...) end
+-- The button goes see-through whole and still takes the click. The box can't, or what you type would go too: only what
+-- it's drawn on does, its own art and any a skin added (a fill behind the text, a border in a frame of its own).
+local function VeilGame()
+    Veil(button)
+    Veil(box.Left)
+    Veil(box.Right)
+    Veil(box.Middle)
+    Veil(box.searchIcon)
+    Veil(box.Instructions)
+    for _, region in ipairs({ box:GetRegions() }) do
+        if region:IsObjectType("Texture") then
+            local layer = region:GetDrawLayer()
+            if layer == "BACKGROUND" or layer == "BORDER" then Veil(region) end
+        end
+    end
+    for _, child in ipairs({ box:GetChildren() }) do Veil(child) end
 end
 
 local function Remember(frame)
@@ -211,6 +226,8 @@ local function Place()
     button:SetFrameStrata(send:GetFrameStrata())
     button:SetFrameLevel(send:GetFrameLevel() + 5)
     button:Show()
+    -- Each time: a skin can dress them after they're first lent.
+    VeilGame()
 end
 
 local function PlaceSoon() if lent then Place() end end
@@ -254,21 +271,9 @@ local function Lend()
     if lent or not GameParts() then return end
     if not hooked then Hook() end
     lent = true
-    local hide = {}
-    Hidden(box.Left, hide)
-    Hidden(box.Right, hide)
-    Hidden(box.Middle, hide)
-    Hidden(box.searchIcon, hide)
-    Hidden(box.Instructions, hide)
-    Hidden(box.clearButton, hide)
-    HideAll(hide, button:GetRegions())
     -- The box keeps its own font: setting one on it and back (to the font object it gave) crashes the game.
-    saved = { box = Remember(box), button = Remember(button), hide = hide, alphas = {},
+    saved = { box = Remember(box), button = Remember(button), alphas = {},
         insets = { box:GetTextInsets() }, clearMouse = box.clearButton and box.clearButton:IsMouseEnabled() }
-    for i = 1, #hide do
-        saved.alphas[i] = hide[i]:GetAlpha()
-        hide[i]:SetAlpha(0)
-    end
     if box.clearButton then box.clearButton:EnableMouse(false) end
     Place()
     box:SetTextInsets(0, 0, 0, 0)
@@ -287,7 +292,7 @@ local function GiveBack()
     box:ClearFocus()
     Restore(box, saved.box)
     Restore(button, saved.button)
-    for i = 1, #saved.hide do saved.hide[i]:SetAlpha(saved.alphas[i]) end
+    for part, alpha in pairs(saved.alphas) do part:SetAlpha(alpha) end
     if box.clearButton then box.clearButton:EnableMouse(saved.clearMouse) end
     box:SetTextInsets(unpack(saved.insets))
     saved = nil
@@ -450,6 +455,7 @@ function Who.Build(page)
     field:SetScript("OnMouseDown", function() if lent then box:SetFocus() end end)
 
     list = Win.List(page, {
+        id = "who",
         key = function(e) return e.name end,
         rowHeight = ROW_H,
         columns = {
