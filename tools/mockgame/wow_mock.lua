@@ -427,14 +427,15 @@ function ui:Click(button) if self.scripts.OnClick and enabled(self) then CallIn(
 local animation = { SetFromAlpha = noop, SetToAlpha = noop, SetDuration = noop, SetSmoothing = noop,
     SetDegrees = noop, SetOrigin = noop, SetScaleFrom = noop, SetScaleTo = noop, SetOffset = noop, SetOrder = noop,
     SetFlipBookRows = noop, SetFlipBookColumns = noop, SetFlipBookFrames = noop, SetFlipBookFrameWidth = noop,
-    SetFlipBookFrameHeight = noop }
+    SetFlipBookFrameHeight = noop, SetStartDelay = noop, SetEndDelay = noop }
 animation.__index = animation
-local animationGroup = { SetLooping = noop }
+local animationGroup = { SetLooping = noop, SetToFinalAlpha = noop }
 animationGroup.__index = animationGroup
 function animationGroup:CreateAnimation(kind) return setmetatable({ kind = kind }, animation) end
 function animationGroup:Play() self.playing = true end
 function animationGroup:Stop() self.playing = false end
 function animationGroup:IsPlaying() return self.playing == true end
+function animationGroup:SetScript(name, fn) self[name] = fn end
 function ui:CreateAnimationGroup() return setmetatable({ playing = false }, animationGroup) end
 -- MinimalSliderWithSteppersTemplate
 local slider = {}

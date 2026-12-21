@@ -127,8 +127,10 @@ for i = 1, 20 do state.quests[i] = { questID = 700 + i, title = 'Quest ' .. i, r
 Enable({ 'LootWindow', 'ConsumableMacros', 'SpellRanks' }, true)
 if HST:GetModule('FastLoot', true) then Enable({ 'FastLoot' }, true) end
 if HST:GetModule('EnemyAlerter', true) then Enable({ 'EnemyAlerter' }, false) end -- not in older copies
--- A returning account: the setup wizard, which opens over the screen at an account's first login, stays closed.
+-- A returning account: the setup wizard, which opens over the screen at an account's first login, stays closed, and so
+-- does what's new, which it has seen.
 HST.db.global.introduced = true
+HST.db.global.whatsNewSeen = HST.whatsNewRelease
 Dispatch('PLAYER_ENTERING_WORLD', true, false)
 AdvanceTime(10)
 local X, T = mod('XPTracker'), mod('Tooltip')
@@ -1307,8 +1309,8 @@ Section('Better Cursor', function()
     Only()
 end)
 
--- Flight Timer: losing control is also every stun and fear, so the check for a taxi runs all through a fight; the bar
--- redraws while flying. Not in older copies of the addon.
+-- Flight Timer: losing control is also every stun and fear, so the check for a taxi runs all through a fight; while
+-- flying, a route being learned and a timed one count down. Not in older copies of the addon.
 Section('Flight Timer', function()
     if not HST:GetModule('FlightTimer', true) then return end
     Only({ 'FlightTimer' })
@@ -1321,8 +1323,36 @@ Section('Flight Timer', function()
     Send('FlightTimer', 'PLAYER_CONTROL_LOST'); AdvanceTime(0.2)
     Measure('Flight Timer: a frame while flying', 300, function() RenderFrame(FRAME) end)
     Measure('Flight Timer: one second of flight (64 fps)', 50, function() Seconds(1) end)
+    mod('FlightTimer'):StartFlight('Stormwind, Elwynn', 'Ironforge, Dun Morogh', 600)
+    Measure('Flight Timer: one second of a timed flight (64 fps)', 50, function() Seconds(1) end)
     UnitOnTaxi = onTaxi
     Send('FlightTimer', 'PLAYER_CONTROL_GAINED')
+    -- A route through stops, taken from the flight master's map: Booty Bay to Light's Hope Chapel (about 15 minutes).
+    Only()
+    local route = { { 18, 'Booty Bay, Stranglethorn' }, { 21, 'Kargath, Badlands' }, { 17, 'Hammerfall, Arathi' },
+        { 76, 'Revantusk Village, The Hinterlands' }, { 68, "Light's Hope Chapel, Eastern Plaguelands" } }
+    local slots = {}
+    for i, node in ipairs(route) do slots[i] = { slotIndex = i, nodeID = node[1], name = node[2] } end
+    NumTaxiNodes = function() return #route end
+    TaxiNodeName = function(slot) return route[slot][2] end
+    TaxiNodeGetType = function(slot) return slot == 1 and 'CURRENT' or 'REACHABLE' end
+    GetNumRoutes = function(slot) return slot - 1 end
+    TaxiGetNodeSlot = function(_, hop, from) return from and hop or hop + 1 end
+    GetTaxiMapID = function() return 1 end
+    C_TaxiMap = { GetAllTaxiNodes = function() return slots end }
+    TakeTaxiNode, TaxiRequestEarlyLanding = function() end, function() end
+    GetUnitSpeed = function() return 30.4, 7, 7, 4.7 end
+    Only({ 'FlightTimer' })
+    UnitOnTaxi = function() return true end
+    Measure('Flight Timer: a route with 3 stops starts', 1, function()
+        TakeTaxiNode(5); Send('FlightTimer', 'PLAYER_CONTROL_LOST'); AdvanceTime(0.2)
+    end, 0)
+    Seconds(10)
+    Measure('Flight Timer: one second of a flight with stops (64 fps)', 50, function() Seconds(1) end)
+    UnitOnTaxi = onTaxi
+    Send('FlightTimer', 'PLAYER_CONTROL_GAINED')
+    NumTaxiNodes, TaxiNodeName, TaxiNodeGetType, GetNumRoutes, TaxiGetNodeSlot, GetTaxiMapID = nil, nil, nil, nil, nil, nil
+    C_TaxiMap, TakeTaxiNode, TaxiRequestEarlyLanding, GetUnitSpeed = nil, nil, nil, nil
     Only()
 end)
 
@@ -1345,7 +1375,7 @@ end)
 # account has logged in before (introduced), so the setup wizard an account's first login opens stays closed: it is
 # measured by itself, with the settings window.
 EVERYTHING = r'''
-HastesSuperTweaksDB = { global = { modules = {}, introduced = true } }
+HastesSuperTweaksDB = { global = { modules = {}, introduced = true, whatsNewSeen = HST.whatsNewRelease } }
 for name in HST:IterateModules() do HastesSuperTweaksDB.global.modules[name] = true end
 state.level, state.cap, state.xp, state.rested = 30, 10000, 2500, 300
 state.inGuild, MY_GUILD = true, true
@@ -1902,6 +1932,16 @@ Section('Startup and settings (one cold run, then warmed navigation)', function(
         Measure('Settings: setup wizard open, one second of frames', 30, function() Seconds(1) end)
         wizard:Hide()
         Measure('Settings: setup wizard closed, one second of frames', 30, function() Seconds(1) end)
+    end
+    -- What's new (not in older copies), in the same window: built when it first opens, then every step in turn.
+    if HST.ShowWhatsNew then
+        Measure("Settings: what's new first open (0.5 s)", 1, function() HST:ShowWhatsNew(); Seconds(0.5) end, 0)
+        local tour = HastesSuperTweaksWelcome
+        Measure("Settings: what's new, every step forward (0.5 s each)", 1, function()
+            for _ = 1, 5 do tour.next:Click(); Seconds(0.5) end
+        end, 0)
+        tour:Hide()
+        Measure("Settings: what's new closed, one second of frames", 30, function() Seconds(1) end)
     end
 end)
 '''
