@@ -13,8 +13,10 @@ local TITLE, FOOTER, SIDEBAR, PAD, GAP, CARD_PAD = 40, 42, 216, 16, 16, 12
 local NAV_ROW, MODULE_ROW, RESULT_ROW = 30, 46, 40
 local MIN_W, MIN_H, DEFAULT_W, DEFAULT_H = 860, 500, 1140, 680
 -- The sidebar can be dragged between these widths (SIDEBAR is its default), as far as the main area keeps the width it
--- has in the smallest window.
+-- has in the smallest window. The least is raised to fit the row along its bottom (P.sidebarLeast).
 local SIDEBAR_LEAST, SIDEBAR_MOST = 170, 400
+-- Between the About button and the first web link, at the narrowest.
+local LINKS_GAP = 12
 -- The path of a tweak's Essentials page, which isn't in its options (see P:Essentials).
 local ESSENTIALS = "essentials"
 -- The overview's details pane, a share of the main area within these widths.
@@ -1621,11 +1623,14 @@ function P:Resized(width, height)
 end
 
 -- The widest the sidebar can be in a window this wide.
-function P:SidebarMost() return Clamp(self.width - MIN_W + SIDEBAR, SIDEBAR_LEAST, SIDEBAR_MOST) end
+function P:SidebarMost()
+    local least = self.sidebarLeast or SIDEBAR_LEAST
+    return Clamp(self.width - MIN_W + SIDEBAR, least, math.max(least, SIDEBAR_MOST))
+end
 
 -- Lays the sidebar and main area out for the window's width and the sidebar's.
 function P:Layout()
-    local sidebar = Clamp(State().sidebar or SIDEBAR, SIDEBAR_LEAST, self:SidebarMost())
+    local sidebar = Clamp(State().sidebar or SIDEBAR, self.sidebarLeast or SIDEBAR_LEAST, self:SidebarMost())
     if sidebar ~= self.sidebarWidth then
         self.sidebarWidth = sidebar
         self.sidebar:SetWidth(sidebar)
@@ -1924,14 +1929,15 @@ function P:CreateSidebar(f)
     self:PaintPip()
     -- The web links (GitHub, Donate) as icons across from Profiles and About, at the right; a link without a URL
     -- yet isn't shown.
+    -- As tall as the Profiles and About buttons, level with them.
     local x = -(PAD - 3)
     for i = #HST.links, 1, -1 do
         local link = HST.links[i]
         if link.url ~= "" then
             local b = CreateFrame("Button", nil, bottom)
-            b:SetSize(20, 20)
-            b:SetPoint("BOTTOMRIGHT", x, -1)
-            b.icon = W.PixelIcon(b, link.icon, 16, C.muted)
+            b:SetSize(24, 24)
+            b:SetPoint("BOTTOMRIGHT", x, 0)
+            b.icon = W.PixelIcon(b, link.icon, 22, C.muted)
             b.icon:SetPoint("CENTER")
             b:SetScript("OnEnter", function()
                 W.Paint(b.icon, C.accent)
@@ -1944,9 +1950,16 @@ function P:CreateSidebar(f)
             b:SetScript("OnClick", function()
                 StaticPopup_Show("HASTES_SUPER_TWEAKS_LINK", link.name, nil, link.url)
             end)
-            x = x - 24
+            x = x - 30
         end
     end
+    -- The narrowest sidebar that keeps the web links clear of Profiles and About: the buttons from the left, the
+    -- links from the right (the last step's 6 past the last icon isn't room they take), and the row's 1 short of the
+    -- edge.
+    local about = self.fixedNav.about
+    local buttons = (PAD - 4) + self.fixedNav.profiles:GetWidth() + 4 + about:GetWidth()
+    local links = x < -(PAD - 3) and (-x - 6) or 0
+    self.sidebarLeast = math.max(SIDEBAR_LEAST, math.ceil(buttons + (links > 0 and LINKS_GAP + links or 0) + 1))
     self.sidebarBottom = bottom
     self:CreateCpuGraph(bottom)
     self.navArea = W.ScrollArea(sidebar)
@@ -2123,7 +2136,7 @@ function P:CreateSidebarEdge(f, level)
     local function follow()
         local x = GetCursorPosition() / f:GetEffectiveScale()
         local width = math.floor(x - grab - self.sidebar:GetLeft() + 0.5)
-        width = Clamp(width, SIDEBAR_LEAST, self:SidebarMost())
+        width = Clamp(width, self.sidebarLeast or SIDEBAR_LEAST, self:SidebarMost())
         if width == self.sidebarWidth then return end
         State().sidebar = width
         self:Layout()
