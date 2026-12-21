@@ -131,6 +131,7 @@ Modules\ErrorFilter.lua
 Modules\GameSettings.lua
 Modules\BarSnapshot.lua
 Modules\AltDashboard.lua
+Modules\FlightTimerData.lua
 Modules\FlightTimer.lua
 Modules\DeathRecap.lua
 Modules\BetterCursor.lua
