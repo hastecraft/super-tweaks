@@ -216,12 +216,21 @@ function M:Me()
     local realm
     if regional then realm = ns.RealmName() else realm = GetRealmName() end
     if type(realm) == "string" and realm ~= "" then
+        -- A ruleset is told from the shard's own name: while the game can't name the ruleset, ns.RealmName gives the
+        -- shard's, which mustn't be marked as a ruleset or its recipients would never move on to the real one. Worked
+        -- out once per realm.
+        if regional and realm ~= self.rulesFor then
+            local shardName = GetNormalizedRealmName()
+            self.rulesFor = realm
+            self.rulesWere = IsSecret(shardName) or type(shardName) ~= "string" or shardName == "" or realm ~= shardName
+        end
+        local rules = regional and self.rulesWere or nil
         local was = not me.rules and me.realm
-        me.realm, me.rules = realm, regional or nil
+        me.realm, me.rules = realm, rules or nil
         -- Recipients saved under the shard this character was last on are this ruleset's: they join its list, after
         -- the ones it already has, each name once.
         local recent = self.db.global.recent
-        local shard = regional and type(was) == "string" and was ~= "" and was ~= realm and recent[was .. "|" .. (me.faction or "")]
+        local shard = rules and type(was) == "string" and was ~= "" and was ~= realm and recent[was .. "|" .. (me.faction or "")]
         if shard then
             local scope = realm .. "|" .. (me.faction or "")
             local list = recent[scope] or {}
@@ -232,6 +241,7 @@ function M:Me()
                 end
                 if not seen then list[#list + 1] = name end
             end
+            while #list > self.RECENT do table.remove(list) end
             recent[scope], recent[was .. "|" .. (me.faction or "")] = list, nil
         end
         -- A session that ran before the game could name the realm saved its recipients under no realm at all:

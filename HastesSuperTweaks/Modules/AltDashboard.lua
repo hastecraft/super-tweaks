@@ -118,21 +118,31 @@ local REST_PER_SEC_OUT = 0.05 / (32 * 3600)    -- 5% of a level per 32 hours out
 local cachedEntry
 
 -- Where this character is: on WoW Forever its ruleset (ns.RealmName), since the realm the game names there changes
--- with the shard and is often empty; elsewhere the realm as the game shows it. Nil while the game can't say.
+-- with the shard and is often empty; elsewhere the realm as the game shows it. Nil while the game can't say. The
+-- second answer says the realm is a ruleset: one that isn't (no ruleset known yet, so the shard's name) changes.
+local rulesFor, rulesWere -- the realm last asked about, and whether it was a ruleset: worked out once per realm
 local function Realm()
     local realm
-    if ns.RegionalNames() then realm = ns.RealmName() else realm = GetRealmName() end
+    local regional = ns.RegionalNames()
+    if regional then realm = ns.RealmName() else realm = GetRealmName() end
     if IsSecret(realm) or type(realm) ~= "string" or realm == "" then return nil end
-    return realm
+    if not regional then return realm, false end
+    if realm ~= rulesFor then
+        -- The shard's own name, which ns.RealmName gives while the game can't name the ruleset; empty is none.
+        local shard = GetNormalizedRealmName()
+        rulesFor, rulesWere = realm, IsSecret(shard) or type(shard) ~= "string" or shard == "" or realm ~= shard
+    end
+    return realm, rulesWere
 end
 
 -- This character, by realm and name ("First Surname" on WoW Forever, as the game shows it). Both are unknown for a
 -- moment after login: a record saved then would be a second one for the same character, under a key nothing looks
 -- up again (see Adopt).
 local function CharKey()
-    local realm, name = Realm(), ns.PlayerName()
+    local realm, rules = Realm()
+    local name = ns.PlayerName()
     if not (realm and name) then return nil end
-    return realm .. "-" .. name, realm, name, ((UnitNameUnmodified or UnitName)("player"))
+    return realm .. "-" .. name, realm, name, rules
 end
 
 -- The name a record is shown by: the one it keeps, or the one after the realm in its key (a realm's own name can hold
@@ -206,20 +216,22 @@ local Duration = ns.Duration
 local adopted
 
 local function GetRecord()
-    local key, realm, name, first = CharKey()
+    local key, realm, name, rules = CharKey()
     if not key then return nil end
     local chars = M.db.global.chars
     -- Once: nothing writes the old keys again, and this runs on every money, experience and zone change.
     if adopted ~= key then
         adopted = key
-        Adopt(chars, key, realm, name, first)
+        local first = (UnitNameUnmodified or UnitName)("player")
+        Adopt(chars, key, realm, name, not IsSecret(first) and first or nil)
     end
     local c = chars[key]
     if not c then
         c = { key = key, realm = realm, name = name, cds = {}, lockouts = {} }
         chars[key] = c
     end
-    c.key, c.realm, c.name = key, realm, name
+    -- rules: the realm is a WoW Forever ruleset; a record without it was saved under a shard's name.
+    c.key, c.realm, c.name, c.rules = key, realm, name, rules or nil
     return c
 end
 
@@ -227,7 +239,8 @@ function M:RecordBasics()
     local c = GetRecord()
     if not c then return end
     c.class = select(2, UnitClass("player")) or c.class or "WARRIOR"
-    c.race = UnitRace("player") or c.race
+    local race = UnitRace("player")
+    if not IsSecret(race) and race then c.race = race end
     c.level, c.faction, c.money = UnitLevel("player"), UnitFactionGroup("player") or c.faction, GetMoney()
     c.xp, c.xpMax, c.rested = UnitXP("player"), UnitXPMax("player"), GetXPExhaustion() or 0
     c.resting = IsResting() == true
@@ -547,6 +560,7 @@ function M:RefreshUI()
     local now = time()
     -- Nil until the game can name the realm: everything is shown rather than nothing, since nothing would match "".
     local myRealm = Realm()
+    local regional = ns.RegionalNames()
     local p = self.db.profile
     -- A record saved under a first name alone (before this addon read surnames) is one of your characters with
     -- that first name, until it logs in again (see Adopt). While a character with a whole name could be it (the same
@@ -554,7 +568,7 @@ function M:RefreshUI()
     -- again: it is left out.
     local chars = self.db.global.chars
     local replaced = {}
-    if ns.RegionalNames() then
+    if regional then
         for key, c in pairs(chars) do
             local name = RecordName(key, c)
             if not name:find(" ", 1, true) and Rival(chars, c, nil, name) then replaced[c] = true end
@@ -562,8 +576,10 @@ function M:RefreshUI()
     end
     local list, totalGold = {}, 0
     for _, c in pairs(chars) do
-        -- A record from before the realm was known has none: it shows on every realm.
-        if not replaced[c] and (not p.thisRealmOnly or not myRealm or not c.realm or c.realm == "" or c.realm == myRealm) then
+        -- A record from before the realm was known has none: it shows on every realm. On WoW Forever, so does one
+        -- saved under a shard's name (no `rules`), until that character logs in and takes its ruleset.
+        if not replaced[c] and (not p.thisRealmOnly or not myRealm or not c.realm or c.realm == "" or c.realm == myRealm
+            or (regional and not c.rules)) then
             list[#list + 1] = c
             totalGold = totalGold + (c.money or 0)
         end
