@@ -276,7 +276,7 @@ end
 function M:Capture(name)
     name = ns.Trim(name or "")
     if name == "" then
-        local ch = UnitName("player") or "Character"
+        local ch = ns.PlayerName() or "Character"
         local cls = select(2, UnitClass("player")) or ""
         name = ch .. (cls ~= "" and (" (" .. cls:sub(1, 1) .. cls:sub(2):lower() .. ")") or "")
     end
@@ -336,7 +336,7 @@ function M:Capture(name)
     local _, class = UnitClass("player")
     self.db.global.snapshots[name] = {
         class = class or "WARRIOR",
-        char = UnitName("player") or "",
+        char = ns.PlayerName() or "",
         level = UnitLevel("player"),
         savedAt = time(),
         bars = bars,

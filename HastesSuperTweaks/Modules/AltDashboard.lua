@@ -117,46 +117,75 @@ local REST_PER_SEC_OUT = 0.05 / (32 * 3600)    -- 5% of a level per 32 hours out
 
 local cachedEntry
 
--- This character, by realm and name. Both come from the game, and both are empty for a moment after login: a record
--- saved then would be a second one for the same character, under a key nothing looks up again (see Adopt).
-local function CharKey()
-    local realm = GetRealmName()
-    local first, surname = UnitName("player")
+-- Where this character is: on WoW Forever its ruleset (ns.RealmName), since the realm the game names there changes
+-- with the shard and is often empty; elsewhere the realm as the game shows it. Nil while the game can't say.
+local function Realm()
+    local realm
+    if ns.RegionalNames() then realm = ns.RealmName() else realm = GetRealmName() end
     if IsSecret(realm) or type(realm) ~= "string" or realm == "" then return nil end
-    if IsSecret(first) or type(first) ~= "string" or first == "" or first == UNKNOWNOBJECT then return nil end
-    if IsSecret(surname) then surname = nil end
-    -- On WoW Forever the surname is the other half of the name: without it every "Haste" of yours is one record.
-    local name = ns.FullName(first, surname)
-    return realm .. "-" .. name, realm, name, first
+    return realm
 end
 
--- Records written before the game could name the realm, or before this addon read surnames, are this character's:
--- taken under the key it uses now, once, and only where it has no record of its own. A record saved under a first
--- name alone may be another character of yours with the same first name, so it is taken only while no other record
--- could be it.
+-- This character, by realm and name ("First Surname" on WoW Forever, as the game shows it). Both are unknown for a
+-- moment after login: a record saved then would be a second one for the same character, under a key nothing looks
+-- up again (see Adopt).
+local function CharKey()
+    local realm, name = Realm(), ns.PlayerName()
+    if not (realm and name) then return nil end
+    return realm .. "-" .. name, realm, name, ((UnitNameUnmodified or UnitName)("player"))
+end
+
+-- The name a record is shown by: the one it keeps, or the one after the realm in its key (a realm's own name can hold
+-- a hyphen, so the last one splits them).
+local function RecordName(key, c)
+    return c.name or key:match("^.*%-(.+)$") or key
+end
+
+-- Whether another character of yours, known here or to Mail Expiry & Alt List, could be the one a record saved under
+-- the first name alone stands for: the same first name and class, at the record's level or higher.
+local function Rival(list, record, name, first)
+    for _, other in pairs(list) do
+        local whole = other ~= record and other.name
+        if whole and whole ~= name and whole:sub(1, #first + 1) == first .. " " and other.class == record.class
+            and (other.level or 0) >= (record.level or 0) then
+            return true
+        end
+    end
+    return false
+end
+
+-- Records of this character from before: saved before the game could name the realm, under the shard's realm name
+-- (WoW Forever), or before this addon read surnames. They're taken under the key it uses now, once a session: where
+-- it already has one, that one is newer and the old ones go; else the newest of them is kept. A record under the
+-- first name alone is this character's when it has the same class at no higher a level, and only while no other
+-- character of yours could be it.
 local function Adopt(chars, key, realm, name, first)
-    local sharers = 0
-    if first and first ~= name then
-        for other in pairs(chars) do
-            -- The name is after the realm, and a realm's own name can hold a hyphen: the last one splits them.
-            local who = other:match("^.*%-(.+)$") or other
-            -- Only another character whose whole name is known counts: a record under the first name alone is the
-            -- very thing being claimed, so it can't be the proof that someone else owns it.
-            if who ~= name and who:sub(1, #first + 1) == first .. " " then sharers = sharers + 1 end
+    local regional = ns.RegionalNames()
+    local _, class = UnitClass("player")
+    local level = UnitLevel("player") or 0
+    local mail = ns.MailHelper
+    local mailChars = mail and mail.db and mail.db.global.characters
+    local olds = {}
+    for old, record in pairs(chars) do
+        if old ~= key and type(record) == "table" then
+            local who = RecordName(old, record)
+            if who == name then
+                -- Whole names are unique across the region on WoW Forever; elsewhere only within a realm.
+                if regional or not record.realm or record.realm == "" or record.realm == realm then olds[#olds + 1] = old end
+            elseif regional and first and first ~= name and who == first and record.class == class
+                and (record.level or 0) <= level and not Rival(chars, record, name, first)
+                and not (mailChars and Rival(mailChars, record, name, first)) then
+                olds[#olds + 1] = old
+            end
         end
     end
-    local olds = { "-" .. name, realm .. "-" .. name }
-    if first and first ~= name and sharers == 0 then
-        olds[#olds + 1] = "-" .. first
-        olds[#olds + 1] = realm .. "-" .. first
-    end
+    local newest
     for _, old in ipairs(olds) do
-        local record = old ~= key and chars[old]
-        if record then
-            if not chars[key] then chars[key] = record end
-            chars[old] = nil
-        end
+        local record = chars[old]
+        if not newest or (record.seenAt or 0) > (newest.seenAt or 0) then newest = record end
+        chars[old] = nil
     end
+    if newest and not chars[key] then chars[key] = newest end
 end
 
 -- Live projected rested XP percent (0..150) accounting for offline time since last seen.
@@ -198,6 +227,7 @@ function M:RecordBasics()
     local c = GetRecord()
     if not c then return end
     c.class = select(2, UnitClass("player")) or c.class or "WARRIOR"
+    c.race = UnitRace("player") or c.race
     c.level, c.faction, c.money = UnitLevel("player"), UnitFactionGroup("player") or c.faction, GetMoney()
     c.xp, c.xpMax, c.rested = UnitXP("player"), UnitXPMax("player"), GetXPExhaustion() or 0
     c.resting = IsResting() == true
@@ -212,8 +242,13 @@ local function MailEntryFor(c)
     local mail = ns.MailHelper
     local chars = mail and mail.db and mail.db.global and mail.db.global.characters
     if not chars or not c.name then return nil end
+    -- On WoW Forever whole names are unique across the region, and the realm Mail Expiry & Alt List saved may be a
+    -- shard's.
+    local regional = ns.RegionalNames()
     for _, entry in pairs(chars) do
-        if entry.name == c.name and (not c.realm or not entry.realm or entry.realm == c.realm) then return entry end
+        if entry.name == c.name and (regional or not c.realm or not entry.realm or entry.realm == c.realm) then
+            return entry
+        end
     end
 end
 
@@ -339,17 +374,21 @@ function M:Forget(key, fromMail)
     if cachedEntry and cachedEntry.key == key then cachedEntry = nil end
     local mail = ns.MailHelper
     if record and not fromMail and mail and mail.db then
+        local regional = ns.RegionalNames()
         for other, entry in pairs(mail.db.global.characters) do
-            if entry.name == record.name and entry.realm == record.realm then mail.db.global.characters[other] = nil end
+            if entry.name == record.name and (regional or entry.realm == record.realm) then
+                mail.db.global.characters[other] = nil
+            end
         end
     end
     self:RefreshUI()
 end
 
--- Mail Expiry & Alt List forgot a character: it goes from here too.
+-- Mail Expiry & Alt List forgot a character: it goes from here too. On WoW Forever the name alone says who.
 function M:ForgetNamed(name, realm)
+    local regional = ns.RegionalNames()
     for key, record in pairs(self.db.global.chars) do
-        if record.name == name and record.realm == realm then self:Forget(key, true) end
+        if record.name == name and (regional or record.realm == realm) then self:Forget(key, true) end
     end
 end
 
@@ -358,7 +397,7 @@ end
 ---------------------------------------------------------------------------
 local win
 -- The window, the space around its table (under W.Frame's 40-unit title bar), and the table's title and row heights.
-local WIN_W, WIN_H, PAD, TOP = 720, 444, 12, 52
+local WIN_W, WIN_H, PAD, TOP = 760, 444, 12, 52
 local HEADER_H, ROW_H, FOOT_H = 28, 28, W.CONTROL_H + 8
 -- What W.ScrollArea keeps at its right for its bar.
 local SCROLL_GUTTER = 9
@@ -366,7 +405,8 @@ local SCROLL_GUTTER = 9
 -- their edges. The last column takes what's left, short of the row's delete button (ROW_TAIL).
 local CELL_PAD, CELL_GAP, ROW_TAIL = 10, 8, 30
 local COLUMNS = {
-    { key = "name", title = "Character", width = 140, color = "bright", sort = "name" },
+    -- Wide enough for a WoW Forever "First Surname" and the level after it.
+    { key = "name", title = "Character", width = 180, color = "bright", sort = "name" },
     { key = "zone", title = "Zone", width = 112, color = "muted" },
     { key = "gold", title = "Gold", width = 94, color = "text", justify = "RIGHT", sort = "gold" },
     { key = "rest", title = "Rested", width = 66, color = "muted", justify = "RIGHT", sort = "rested" },
@@ -425,7 +465,13 @@ local function CreateRow(parent, index)
         if not c then return end
         local now = time()
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText(format("%s (%s · Lv %d)", c.name or "?", c.realm or "", c.level or 0))
+        -- Only what's known: a record from before race was kept has none, and a class token the game can't name
+        -- is left out.
+        local class = c.class and LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[c.class]
+        local who = c.race and class and (c.race .. " " .. class) or c.race or class
+        local level = format("Lv %d", c.level or 0)
+        GameTooltip:SetText(format("%s (%s)", c.name or "?", who and (who .. " · " .. level) or level))
+        if c.realm and c.realm ~= "" then GameTooltip:AddLine("Realm: " .. c.realm, 0.8, 0.8, 0.8) end
         if c.zone then GameTooltip:AddLine("Zone: " .. c.zone, 0.8, 0.8, 0.8) end
         GameTooltip:AddLine("Gold: " .. ns.Money(c.money or 0), 1, 1, 1)
         if (c.level or 0) < MAX_LEVEL then
@@ -500,30 +546,24 @@ function M:RefreshUI()
     win.rollInstant = nil
     local now = time()
     -- Nil until the game can name the realm: everything is shown rather than nothing, since nothing would match "".
-    local myRealm = GetRealmName()
-    if type(myRealm) ~= "string" or myRealm == "" then myRealm = nil end
+    local myRealm = Realm()
     local p = self.db.profile
     -- A record saved under a first name alone (before this addon read surnames) is one of your characters with
-    -- that first name. Once that character has a record of its own it stands for them, and the old one would be
-    -- a second row with the same gold counted again: it is left out while a fuller record could be it.
+    -- that first name, until it logs in again (see Adopt). While a character with a whole name could be it (the same
+    -- first name and class, at its level or higher), the old one would be a second row with the same gold counted
+    -- again: it is left out.
     local chars = self.db.global.chars
     local replaced = {}
-    for key, c in pairs(chars) do
-        local name = c.name or key:match("^.*%-(.+)$") or key
-        if not name:find(" ", 1, true) then
-            for _, other in pairs(chars) do
-                -- On the same realm: full names are unique across the region, so a character of that name on
-                -- another realm is somebody else and says nothing about this record. A record from before the
-                -- realm was known has none, and belongs to whichever character of that name was saved first.
-                local same = other ~= c and (not c.realm or c.realm == "" or other.realm == c.realm)
-                local full = same and other.name
-                if full and full:sub(1, #name + 1) == name .. " " then replaced[c] = true; break end
-            end
+    if ns.RegionalNames() then
+        for key, c in pairs(chars) do
+            local name = RecordName(key, c)
+            if not name:find(" ", 1, true) and Rival(chars, c, nil, name) then replaced[c] = true end
         end
     end
     local list, totalGold = {}, 0
     for _, c in pairs(chars) do
-        if not replaced[c] and (not p.thisRealmOnly or not myRealm or c.realm == myRealm) then
+        -- A record from before the realm was known has none: it shows on every realm.
+        if not replaced[c] and (not p.thisRealmOnly or not myRealm or not c.realm or c.realm == "" or c.realm == myRealm) then
             list[#list + 1] = c
             totalGold = totalGold + (c.money or 0)
         end

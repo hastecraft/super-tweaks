@@ -210,13 +210,32 @@ function M:Me()
     me.name, me.faction = ns.PlayerName() or UnitName("player"), UnitFactionGroup("player")
     me.class, me.level = class, UnitLevel("player")
     -- The game answers with an empty name until it knows the realm (right after login, on a loading screen). That
-    -- is no name at all: what it already had is better than a store nothing looks in again.
-    local realm = GetRealmName()
+    -- is no name at all: what it already had is better than a store nothing looks in again. On WoW Forever the realm
+    -- it names changes with the shard (and is often empty), so there it's the ruleset (ns.RealmName), marked `rules`.
+    local regional = ns.RegionalNames()
+    local realm
+    if regional then realm = ns.RealmName() else realm = GetRealmName() end
     if type(realm) == "string" and realm ~= "" then
-        me.realm = realm
+        local was = not me.rules and me.realm
+        me.realm, me.rules = realm, regional or nil
+        -- Recipients saved under the shard this character was last on are this ruleset's: they join its list, after
+        -- the ones it already has, each name once.
+        local recent = self.db.global.recent
+        local shard = regional and type(was) == "string" and was ~= "" and was ~= realm and recent[was .. "|" .. (me.faction or "")]
+        if shard then
+            local scope = realm .. "|" .. (me.faction or "")
+            local list = recent[scope] or {}
+            for _, name in ipairs(shard) do
+                local seen
+                for _, had in ipairs(list) do
+                    if ns.NameKey(had) == ns.NameKey(name) then seen = true; break end
+                end
+                if not seen then list[#list + 1] = name end
+            end
+            recent[scope], recent[was .. "|" .. (me.faction or "")] = list, nil
+        end
         -- A session that ran before the game could name the realm saved its recipients under no realm at all:
         -- they are this realm's and this faction's, and come back under the name it has now.
-        local recent = self.db.global.recent
         local nameless = recent["|" .. (me.faction or "")]
         local scope = realm .. "|" .. (me.faction or "")
         -- Every realm wrote to that one nameless store, so it is only this realm's when no character of yours is
@@ -243,13 +262,16 @@ function M:Me()
     return me, key
 end
 
--- Your other characters that can get your mail (same realm and faction), sorted by name.
+-- Your other characters that can get your mail (same realm and faction), sorted by name. On WoW Forever a character
+-- not seen since its realm was a shard's (not `rules`) is listed until it logs in and says which ruleset it's on.
 function M:Alts()
     local me = self:Me()
     local list = {}
     if not me then return list end
+    local regional = ns.RegionalNames()
     for _, character in pairs(self.db.global.characters) do
-        if character ~= me and character.name and character.realm == me.realm and character.faction == me.faction then
+        if character ~= me and character.name and character.faction == me.faction
+            and (character.realm == me.realm or (regional and not character.rules)) then
             list[#list + 1] = character
         end
     end
@@ -345,9 +367,11 @@ end
 -- `always` also says when there's nothing to report.
 function M:Warn(always)
     local me = self:Me()
-    -- The realm is only named where it differs from this character's, and only when it is known at all.
+    -- The realm is only named where it differs from this character's, and only when it is known at all. On WoW Forever
+    -- the whole name says who it is.
+    local regional = ns.RegionalNames()
     local function who(c)
-        local other = c.realm and c.realm ~= "" and me and c.realm ~= me.realm and c.realm
+        local other = not regional and c.realm and c.realm ~= "" and me and c.realm ~= me.realm and c.realm
         return c.name .. (other and ("-" .. other) or "")
     end
     local said = false
