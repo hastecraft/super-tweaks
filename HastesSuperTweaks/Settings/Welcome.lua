@@ -1,17 +1,26 @@
--- The setup wizard: a short walkthrough that opens once, the first time an account logs in with the addon, and again
--- with /hst welcome. Four steps: Look (theme, class accent, scale, money and click sounds, each applied as it's picked),
--- Playstyle (a set of tweaks to start from, adjusted tweak by tweak: a plan, carried out on the way to the next step),
--- Highlights (a tour of the big pieces that plays by itself) and Ready (what was chosen, and the commands worth knowing).
--- Nothing of it exists until it first shows: loading this file only makes ns.Welcome with Show and Hide. Closed, it
--- runs nothing: its tweens are settled, its loops stopped and its events dropped.
+-- Two walkthroughs in one window, with the same title bar, rail of steps, footer and motion.
+-- The setup wizard opens once, the first time an account logs in with the addon, and again with /hst welcome. Four
+-- steps: Look (theme, class accent, scale, money and click sounds, each applied as it's picked), Playstyle (a set of
+-- tweaks to start from, adjusted tweak by tweak: a plan, carried out on the way to the next step), Highlights (a tour of
+-- the big pieces that plays by itself) and Ready (what was chosen, and the commands worth knowing).
+-- What's new opens once for an account that had the addon before this release (RELEASE), and again with
+-- /hst whatsnew: what the release brings, a tour of its biggest pieces, where merged and removed tweaks went, and where
+-- to go next. It shows and changes no settings.
+-- Nothing of either exists until it first shows: loading this file only makes ns.Welcome with Show, ShowWhatsNew and
+-- Hide. Closed, it runs nothing: its tweens are settled, its loops stopped and its events dropped.
 -- SPDX-License-Identifier: MPL-2.0
 local ADDON, ns = ...
 local HST, W = ns.HST, ns.Widgets
 local C = W.C
 local floor, ceil, max, min, cos, pi = math.floor, math.ceil, math.max, math.min, math.cos, math.pi
+local format = string.format
 
 local Welcome = {}
 ns.Welcome = Welcome
+-- The release the What's New walkthrough is written for, as HST.whatsNewRelease. An account that has seen it has this
+-- in HST.db.global.whatsNewSeen (Core.lua's HST:Introduce): a later patch of the same release doesn't show it again.
+local RELEASE = "7.0"
+HST.whatsNewRelease = RELEASE
 
 -- The window, in its own units: a title bar, the rail of steps, the step itself and a footer.
 local NAME = "HastesSuperTweaksWelcome"
@@ -20,7 +29,6 @@ local HEAD_H, RAIL_H, FOOT_H = 40, 52, 52
 local PAD, PAD_TOP, PAD_BOTTOM, GAP = 24, 16, 12, 12
 local PAGE_W = WIDTH - PAD * 2
 local PAGE_H = HEIGHT - HEAD_H - RAIL_H - FOOT_H - PAD_TOP - PAD_BOTTOM
-local STEPS = 4
 -- Motion, in seconds: the window fades in over OPEN as it opens; a step fades in over STEP as it takes the last one's
 -- place.
 local OPEN, STEP = 0.22, 0.18
@@ -36,9 +44,13 @@ local STAT_H, ROW_H = 62, 46
 -- The last step's row for the Discord and GitHub links, under its commands.
 local COMMUNITY_H = 46
 
-local root, win -- the dimmer over the screen and the window on it, made when the wizard first shows
-local ui, pages = {}, {} -- the window's parts, and the steps built so far
-local state = { step = 1, reached = 1 }
+local root, win -- the dimmer over the screen and the window on it, made when the window first shows
+local ui = {} -- the window's parts
+-- The walkthroughs (filled in below their steps), the one showing or last shown, and its state and the pages of it
+-- built so far. Each keeps its own, so either comes back where it was left.
+local MODES = {}
+local mode
+local state, pages = { step = 1, reached = 1 }, {}
 -- The tweaks this client can use: whether each was on when the wizard opened, and whether it is to be (the plan).
 local before, plan = {}, {}
 
@@ -142,12 +154,13 @@ local function Icon(parent, name, size, color, small)
     return icon
 end
 
--- A card that is a button. Pointed at, its rim lights; chosen, it takes the accent. card.Painted, when it has one,
--- paints what else the card shows.
+-- A card that is a button. Pointed at, its rim lights; chosen, it takes the accent (W.Chosen). card.Painted, when it
+-- has one, paints what else the card shows.
 local function PaintCard(card)
     local chosen, lit = card.chosen == true, card.lit == true
     card.box:SetRim(chosen and C.accent or lit and C.line or C.border)
-    card.box:SetFill(chosen and C.tagFill or lit and C.rowHover or C.card)
+    card.box:SetFill(chosen and C.chosenFill or lit and C.rowHover or C.card)
+    card.picked:SetShown(chosen)
     if card.title then W.Paint(card.title, (chosen or lit) and C.bright or C.text) end
     if card.Painted then card:Painted(chosen, lit) end
 end
@@ -162,16 +175,18 @@ local function LeaveCard(card)
     PaintCard(card)
 end
 
-local function Card(parent, width, height)
+-- marked: the card shows a check while chosen (card.picked.mark, for the caller to place).
+local function Card(parent, width, height, marked)
     local card = CreateFrame("Button", nil, parent)
     card:SetSize(width, height)
     card.box = W.Box(card, C.card, C.border)
+    card.picked = W.Chosen(card, marked)
     card:SetScript("OnEnter", EnterCard)
     card:SetScript("OnLeave", LeaveCard)
     return card
 end
 
--- A small tag in the accent, as "IN USE" on the theme in use.
+-- A small tag in the accent, as "RECOMMENDED" on a preset.
 local function Tag(parent, text)
     local tag = CreateFrame("Frame", nil, parent)
     W.Box(tag, C.tagFill, C.tagRim, { radius = 8 })
@@ -426,7 +441,15 @@ end
 ---------------------------------------------------------------------------
 -- The window's scale, the rail of steps and the footer
 ---------------------------------------------------------------------------
-local Go, Finish -- defined with the steps' navigation, below
+local Go, Finish, Open -- defined with the steps' navigation and the window, below
+local StepAside, StepBack -- defined with the window, below
+
+-- The auction house window, in front. Its command closes it when it's already up on saved prices.
+local function OpenAuctionHouse()
+    local frame = ns.SuperAuctionHouse.Window.frame
+    if frame and frame:IsShown() then return frame:Raise() end
+    SlashCmdList.HSTSUPERAH()
+end
 
 -- Gives the window the settings window's scale. Returns whether that changed it.
 local function FitScale()
@@ -435,11 +458,14 @@ local function FitScale()
     win.fitted = scale
     win:SetScale(scale)
     ui.bar:SetHeight(ns.Pixels(ui.bar, 2))
-    -- The step rail's track and its filled part are the same two pixels, measured at the window's new scale.
-    if ui.track then
-        local thick = ns.Pixels(ui.track, 2)
-        ui.track:SetHeight(thick)
-        ui.fill:SetHeight(thick)
+    -- Each rail's track and its filled part are the same two pixels, measured at the window's new scale.
+    for _, m in pairs(MODES) do
+        local rail = m.rail
+        if rail then
+            local thick = ns.Pixels(rail.track, 2)
+            rail.track:SetHeight(thick)
+            rail.fill:SetHeight(thick)
+        end
     end
     W.FitIcons()
     return true
@@ -471,13 +497,13 @@ end
 
 -- The accent pill under the step you're on, and the rail's fill up to it, glide there together.
 local function ApplyGlider(glider, _, p)
-    local unit = glider.unit
+    local unit, fill = glider.unit, glider.fill
     glider.at, glider.wide = Lerp(glider.fromX, glider.toX, p), Lerp(glider.fromW, glider.toW, p)
     glider.filled = Lerp(glider.fromFill, glider.toFill, p)
-    glider:SetPoint("LEFT", ui.rail, "LEFT", Snap(glider.at, unit), 0)
+    glider:SetPoint("LEFT", glider:GetParent(), "LEFT", Snap(glider.at, unit), 0)
     glider:SetWidth(Snap(glider.wide, unit))
-    ui.fill:SetWidth(max(unit, glider.filled))
-    ui.fill:SetShown(glider.filled >= unit)
+    fill:SetWidth(max(unit, glider.filled))
+    fill:SetShown(glider.filled >= unit)
 end
 
 local function PaintRail(instant)
@@ -490,29 +516,22 @@ local function PaintRail(instant)
     Tween(glider, "glide", 0, 1, (instant or not glider.at) and 0 or 0.26, ApplyGlider)
 end
 
--- The footer for the step shown: Skip Setup until the last step, Back from the second on, and Continue, which says so
--- when it carries out a plan that changes something. The last step ends the wizard either way.
-local HINTS = {
-    "Picks here apply at once. All of it can be changed later in settings.",
-    "Nothing changes until you continue.",
-    "Every tweak has a page of its own in settings.",
-    "Replay this walkthrough any time with /hst welcome.",
-}
+-- The footer for the step shown: Skip until the last step, Back from the second on, and Continue (or what the
+-- walkthrough says it does there, mode.Next). The last step ends the walkthrough either way. Beside the title, the
+-- step's hint.
 local function PaintFoot()
     local step = state.step
-    local last = step >= STEPS
+    local last = step >= #mode.steps
     ui.skip:SetShown(not last)
     ui.back:SetShown(step > 1)
     if last then
         SetLabel(ui.back, "Start Playing", 110)
         SetLabel(ui.next, "Open Settings", 120)
     else
-        local on, off = 0, 0
-        if step == 2 then on, off = Changes() end
         SetLabel(ui.back, "Back", 84)
-        SetLabel(ui.next, on + off > 0 and "Apply & Continue" or "Continue", 120)
+        SetLabel(ui.next, mode.Next and mode.Next(step) or "Continue", 120)
     end
-    Write(ui.hint, HINTS[step])
+    Write(ui.hint, mode.steps[step].hint)
 end
 
 ---------------------------------------------------------------------------
@@ -580,18 +599,17 @@ local function PickTheme(card)
 end
 
 local function ThemeCard(parent, theme, width, note)
-    local card = Card(parent, width, THEME_H)
+    local card = Card(parent, width, THEME_H, true)
     card.theme = theme
-    ThemeMini(card, theme):SetPoint("TOP", 0, -12)
+    local mini = ThemeMini(card, theme)
+    mini:SetPoint("TOP", 0, -12)
+    card.picked.mark:SetPoint("CENTER", mini, "TOPRIGHT", -7, -7)
     card.title = W.Text(card, "GameFontNormal", C.text)
     card.title:SetPoint("TOPLEFT", 14, -100)
     card.title:SetText(theme.name)
     local line = Line(card, "GameFontNormalSmall", C.muted, width - 28)
     line:SetPoint("TOPLEFT", 14, -117)
     line:SetText(note or "")
-    card.tag = Tag(card, "IN USE")
-    card.tag:SetPoint("TOPRIGHT", -12, -98)
-    card.tag:Hide()
     card:SetScript("OnClick", PickTheme)
     return card
 end
@@ -709,7 +727,6 @@ local function BuildLook(host)
         Write(self.intro, total .. " tweaks for this client, " .. on .. " of them on. Four quick steps make it yours.")
         for _, card in ipairs(self.cards) do
             card.chosen = card.theme == W.theme
-            card.tag:SetShown(card.chosen)
             PaintCard(card)
         end
         local accentable = W.theme.accentable == true
@@ -1147,7 +1164,7 @@ local function Spotlights()
             "Live previews beside the settings that change them", "Bars and frames move in the game's Edit Mode" } })
     add({ name = "Super Auction House", note = "Price, post and buy in a few clicks", draw = DrawAuction,
         chips = { SLASH_HSTSUPERAH1, PaletteKey() },
-        module = "SuperAuctionHouse", jump = "Open Auction House", open = function() SlashCmdList.HSTSUPERAH() end,
+        module = "SuperAuctionHouse", jump = "Open Auction House", open = OpenAuctionHouse,
         lines = { "The Desk: a morning brief of your market", "Post Scan and Cancel Scan for everything you sell",
             "A command palette for items, tabs and lists", "Prices on every item's tooltip" } })
     add({ name = "Combat & Dungeon Suite", note = "Clearer fights, faster runs", draw = DrawCombat, chips = { "/hst sct" },
@@ -1162,6 +1179,21 @@ local function Spotlights()
     return list
 end
 
+-- Goes to what a highlight is about: with `open`, its window (while its tweak, when it has one, is on); else its
+-- tweak's settings page, or with no tweak the settings window.
+local function Visit(spot)
+    local module = spot.module and HST:GetModule(spot.module)
+    if spot.open and (not module or module:IsEnabled()) then return spot.open() end
+    HST:OpenSettings(spot.module)
+end
+
+-- What a highlight's button says: spot.jump for where Visit goes, unless that's its tweak's settings.
+local function JumpLabel(spot)
+    local module = spot.module and HST:GetModule(spot.module)
+    if module and not (spot.open and module:IsEnabled()) then return "Open Its Settings" end
+    return spot.jump or "Open Settings"
+end
+
 local function PaintTab(tab)
     local chosen, lit = tab.chosen == true, tab.lit == true
     tab.box:SetRim((lit and not chosen) and C.line or C.border)
@@ -1174,16 +1206,17 @@ local function ApplyTabGlide(glider, _, p)
     glider:SetPoint("TOPLEFT", 0, -Snap(glider.y, glider.unit))
 end
 
-local function BuildHighlights(host)
+-- A tour of highlights (spots: each with name, note, draw, lines, and optionally chips, module, open and jump; jump
+-- false for no button), under a heading and a line about it.
+local function Tour(host, heading, about, spots)
     local page = { shown = 1, auto = true, at = 0 }
     local title = W.Text(host, "GameFontNormalLarge", C.title)
     title:SetPoint("TOPLEFT", 2, -2)
-    title:SetText("What's inside")
+    title:SetText(heading)
     local intro = Line(host, "GameFontHighlight", C.body, PAGE_W - 4)
     intro:SetPoint("TOPLEFT", 2, -25)
-    intro:SetText("A quick tour of the big pieces. It plays by itself: click a card to take over.")
+    intro:SetText(about)
 
-    local spots = Spotlights()
     page.spots = spots
     local column = CreateFrame("Frame", nil, host)
     column:SetPoint("TOPLEFT", 0, -48)
@@ -1245,10 +1278,11 @@ local function BuildHighlights(host)
     W.Box(well, C.well, C.border, { radius = 6 })
     local name = W.Text(inner, "GameFontNormalLarge", C.title)
     name:SetPoint("TOPLEFT", 16, -176)
-    local lines = {}
+    local lines, dots = {}, {}
     for i = 1, 4 do
         local y = -202 - (i - 1) * 20
-        W.Dot(inner, 4, C.accent, nil, "ARTWORK"):SetPoint("CENTER", inner, "TOPLEFT", 20, y - 6)
+        dots[i] = W.Dot(inner, 4, C.accent, nil, "ARTWORK")
+        dots[i]:SetPoint("CENTER", inner, "TOPLEFT", 20, y - 6)
         lines[i] = Line(inner, "GameFontHighlight", C.body, SKETCH_W - 24)
         lines[i]:SetPoint("TOPLEFT", 30, y)
     end
@@ -1263,14 +1297,10 @@ local function BuildHighlights(host)
     end
     local jump = W.Button(inner, "")
     jump:SetPoint("BOTTOMRIGHT", -14, 12)
-    -- Going to see a highlight puts the wizard away where it is: /hst welcome brings it back to this step.
+    -- Going to see a highlight leaves the walkthrough open where it is, stepped aside under what opens.
     jump:SetScript("OnClick", function()
-        local spot = spots[page.shown]
-        local module = spot.module and HST:GetModule(spot.module)
-        state.resume = true
-        root:Hide()
-        if spot.open and module:IsEnabled() then return spot.open() end
-        HST:OpenSettings(spot.module)
+        StepAside()
+        Visit(spots[page.shown])
     end)
     -- Runs the tour while this step shows.
     local loop = CreateFrame("Frame", nil, view)
@@ -1289,10 +1319,14 @@ local function BuildHighlights(host)
         spot.sketch.unit = PixelOf(spot.sketch)
         spot.sketch:Show()
         Write(name, spot.name)
-        for i = 1, 4 do Write(lines[i], spot.lines[i]) end
+        for i = 1, 4 do
+            local line = spot.lines[i]
+            Write(lines[i], line or "")
+            dots[i]:SetShown(line ~= nil)
+        end
         local x = 16
         for i, chip in ipairs(chips) do
-            local text = spot.chips[i]
+            local text = spot.chips and spot.chips[i]
             chip:SetShown(text ~= nil)
             if text then
                 Write(chip.label, text)
@@ -1302,8 +1336,8 @@ local function BuildHighlights(host)
                 x = x + chip:GetWidth() + 6
             end
         end
-        local module = spot.module and HST:GetModule(spot.module)
-        SetLabel(jump, (not module or spot.open and module:IsEnabled()) and spot.jump or "Open Its Settings", 130)
+        jump:SetShown(spot.jump ~= false)
+        if spot.jump ~= false then SetLabel(jump, JumpLabel(spot), 130) end
         -- The line along a tab's foot starts where the tab's corners stop turning.
         local inset = W.Corner()
         self.span = TAB_W - inset * 2
@@ -1356,6 +1390,11 @@ local function BuildHighlights(host)
     return page
 end
 
+local function BuildHighlights(host)
+    return Tour(host, "What's inside", "A quick tour of the big pieces. It plays by itself: click a card to take over.",
+        Spotlights())
+end
+
 ---------------------------------------------------------------------------
 -- Step 4, Ready: what was chosen, and the commands worth knowing
 ---------------------------------------------------------------------------
@@ -1395,11 +1434,10 @@ local function RollActive(text, value)
     Write(text, floor(value + 0.5) .. " of " .. state.total)
 end
 
-local function BuildReady(host)
-    local page = {}
+-- The top of a last step: a check that pops in as the step arrives, with two rings spreading from it (page.rings,
+-- page.badge), and beside it a title and a line under it. Returns them.
+local function Finale(page, host)
     local level = host:GetFrameLevel()
-
-    -- The check; as the step arrives it pops in and two rings spread from it.
     local seat = CreateFrame("Frame", nil, host)
     seat:SetPoint("TOPLEFT")
     seat:SetSize(56, 56)
@@ -1414,6 +1452,7 @@ local function BuildReady(host)
         page.rings[i] = ring
     end
     local badge = CreateFrame("Frame", nil, host)
+    page.badge = badge
     badge:SetFrameLevel(level + 3)
     badge:SetPoint("CENTER", seat, "CENTER")
     badge:SetSize(56, 56)
@@ -1424,11 +1463,22 @@ local function BuildReady(host)
     title:SetPoint("TOPLEFT", seat, "TOPRIGHT", 16, -8)
     local intro = Line(host, "GameFontHighlight", C.body, PAGE_W - 72)
     intro:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -8)
-    intro:SetText(HST.title .. " is set up and saved. Change any of it, any time, in settings.")
+    return title, intro
+end
 
-    local width = floor((PAGE_W - GAP * 3) / 4)
+-- The check pops in and its rings spread.
+local function Arrive(page)
+    Tween(page.badge, "pop", 0.7, 1, 0.3, ApplyPop)
+    for i, ring in ipairs(page.rings) do
+        Tween(ring, "burst", -0.5 * (i - 1), 1, 0.7 + 0.25 * (i - 1), ApplyBurst)
+    end
+end
+
+-- A row of figures under a step's title, one tile for each label; tile.figure holds the figure.
+local function StatTiles(host, labels)
+    local width = floor((PAGE_W - GAP * (#labels - 1)) / #labels)
     local stats = {}
-    for i, label in ipairs({ "THEME", "ACCENT", "ACTIVE TWEAKS", "PROFILE" }) do
+    for i, label in ipairs(labels) do
         local tile = CreateFrame("Frame", nil, host)
         tile:SetSize(width, STAT_H)
         tile:SetPoint("TOPLEFT", (i - 1) * (width + GAP), -76)
@@ -1438,13 +1488,12 @@ local function BuildReady(host)
         tile.figure:SetPoint("TOPLEFT", 14, -31)
         stats[i] = tile
     end
-    page.stats = stats
-    -- The accent's own color beside its name.
-    W.Dot(stats[2], 10, C.accent, nil, "ARTWORK"):SetPoint("CENTER", stats[2], "TOPLEFT", 19, -39)
-    stats[2].figure:SetPoint("TOPLEFT", 31, -31)
-    stats[2].figure:SetWidth(width - 45)
+    return stats, width
+end
 
-    -- The commands, as a section of the settings window: two to a band, every other band striped, a rule down the middle.
+-- Commands ({ command, what it does }), as a section of the settings window from 148 down to the community row: two
+-- to a band, every other band striped, a rule down the middle.
+local function CommandSheet(host, list)
     local section = W.Card(host, "Quick commands")
     section:SetPoint("TOPLEFT", 0, -148)
     section:SetPoint("BOTTOMRIGHT", 0, COMMUNITY_H)
@@ -1459,7 +1508,7 @@ local function BuildReady(host)
     divider:SetPoint("TOP", 0, -12)
     divider:SetPoint("BOTTOM", 0, 12)
     W.Line(divider, true)
-    for i, command in ipairs(Commands()) do
+    for i, command in ipairs(list) do
         local cell = CreateFrame("Frame", nil, sheet)
         cell:SetSize(PAGE_W / 2, ROW_H)
         cell:SetPoint("TOPLEFT", ((i - 1) % 2) * PAGE_W / 2, -7 - floor((i - 1) / 2) * ROW_H)
@@ -1475,9 +1524,11 @@ local function BuildReady(host)
         what:SetPoint("LEFT", chip, "RIGHT", 10, 0)
         what:SetText(command[2])
     end
+end
 
-    -- Under the commands: where to ask, suggest and report. The game can't open web pages, so a button puts its
-    -- address in a box, selected for copying, in place of the line beside the buttons.
+-- Along a last step's foot: where to ask, suggest and report. The game can't open web pages, so a button puts its
+-- address in a box, selected for copying, in place of the line beside the buttons.
+local function Community(host)
     local community = CreateFrame("Frame", nil, host)
     community:SetPoint("BOTTOMLEFT")
     community:SetPoint("BOTTOMRIGHT")
@@ -1515,7 +1566,7 @@ local function BuildReady(host)
     for i = #HST.links, 1, -1 do
         local link = HST.links[i]
         if link.url ~= "" and (link.key == "discord" or link.key == "github") then
-            local b = W.ActionButton(community, link.name, link.key == "discord" and "primary" or nil, link.icon, 14)
+            local b = W.ActionButton(community, link.name, nil, link.icon, 14)
             b:SetSize(link.key == "discord" and 112 or 100, W.CONTROL_H)
             b:SetPoint("RIGHT", right, right == community and "RIGHT" or "LEFT", right == community and 0 or -8, 0)
             b:SetScript("OnClick", function()
@@ -1530,6 +1581,20 @@ local function BuildReady(host)
             right = b
         end
     end
+end
+
+local function BuildReady(host)
+    local page = {}
+    local title, intro = Finale(page, host)
+    intro:SetText(HST.title .. " is set up and saved. Change any of it, any time, in settings.")
+    local stats, width = StatTiles(host, { "THEME", "ACCENT", "ACTIVE TWEAKS", "PROFILE" })
+    page.stats = stats
+    -- The accent's own color beside its name.
+    W.Dot(stats[2], 10, C.accent, nil, "ARTWORK"):SetPoint("CENTER", stats[2], "TOPLEFT", 19, -39)
+    stats[2].figure:SetPoint("TOPLEFT", 31, -31)
+    stats[2].figure:SetWidth(width - 45)
+    CommandSheet(host, Commands())
+    Community(host)
 
     function page:Refresh()
         -- The whole name: a WoW Forever character has a surname too ("Bank Haste", not "Bank").
@@ -1545,17 +1610,12 @@ local function BuildReady(host)
         Write(stats[4].figure, HST.db:GetCurrentProfile())
     end
 
-    -- Arriving here is finishing: the settings window's own welcome card, which offers the same starting points, is
-    -- put away with it.
+    -- Arriving here is finishing.
     function page:Enter()
         local first = not state.done
         state.done = true
-        HST.db.global.welcomed = true
         HST:RefreshSettings()
-        Tween(badge, "pop", 0.7, 1, 0.3, ApplyPop)
-        for i, ring in ipairs(self.rings) do
-            Tween(ring, "burst", -0.5 * (i - 1), 1, 0.7 + 0.25 * (i - 1), ApplyBurst)
-        end
+        Arrive(self)
         Stagger(stats)
         Tween(stats[3].figure, "count", 0, stats[3].on, 0.6, RollActive)
         if first then W.Play("IG_QUEST_LIST_COMPLETE") end
@@ -1564,11 +1624,818 @@ local function BuildReady(host)
     return page
 end
 
+-- What's new has a scope of its own: the file's main chunk can hold only 200 locals at once.
+do
+    ---------------------------------------------------------------------------
+    -- What's new: the release in figures, tours of its biggest pieces, the tweaks it merged and removed, and where to go
+    -- next
+    ---------------------------------------------------------------------------
+    -- The Desk: its four figures filling in, the month's profit rising day by day, and the market's tiles lighting up.
+    local DESK_DAYS = { 12, 18, 9, 22, 16, 28, 20, 34, 26, 38 }
+    local function DrawDesk(sketch)
+        local window = Block(sketch, 24, 12, 412, 126, C.window, C.border, 6)
+        local x = 14
+        for tab, width in ipairs({ 26, 22, 20, 36, 26, 30 }) do
+            Bar(window, x, 10, width, 3, tab == 1 and C.bright or C.muted)
+            if tab == 1 then Bar(window, x, 17, width, 2, C.accent) end
+            x = x + width + 14
+        end
+        local figures, shares = {}, { 0.8, 0.55, 0.95, 0.4 }
+        for i = 1, 4 do
+            local tile = Block(window, 12 + (i - 1) * 98, 26, 90, 30, C.card, C.border, 5)
+            Bar(tile, 8, 8, 32, 2, C.muted)
+            figures[i] = Bar(tile, 8, 17, 1, 5, i == 3 and C.accent or C.bright)
+        end
+        local chart = Block(window, 12, 62, 188, 56, C.card, C.border, 5)
+        local days = {}
+        for i = 1, #DESK_DAYS do
+            local day = W.Fill(chart, i % 4 == 3 and C.warning or C.accent, "ARTWORK")
+            day:SetWidth(10)
+            day:SetHeight(1)
+            day:SetPoint("BOTTOMLEFT", 10 + (i - 1) * 17, 8)
+            days[i] = day
+        end
+        local map = Block(window, 208, 62, 192, 56, C.card, C.border, 5)
+        local tiles, tints = {}, { C.accent, C.line, C.warning, C.trackOn, C.line, C.accent, C.muted, C.warning }
+        for i = 1, 8 do
+            tiles[i] = Bar(map, 8 + ((i - 1) % 4) * 45, 8 + floor((i - 1) / 4) * 21, 41, 17, tints[i])
+        end
+
+        function sketch:Play(t)
+            for i = 1, 4 do figures[i]:SetWidth(max(1, 60 * shares[i] * W.Ease(t, 0.2 + i * 0.2, 1 + i * 0.2))) end
+            for i = 1, #days do days[i]:SetHeight(max(1, DESK_DAYS[i] * W.Ease(t, 1 + i * 0.15, 1.6 + i * 0.15))) end
+            for i = 1, 8 do tiles[i]:SetAlpha(0.3 + 0.7 * W.Ease(t, 3 + i * 0.2, 3.4 + i * 0.2)) end
+        end
+    end
+
+    -- Batch Post Scan: the bags' items priced one by one, then posted a key press at a time, a check on each.
+    local POST_NAMES = { 96, 74, 110, 82, 66 }
+    local function DrawPostScan(sketch)
+        local window = Block(sketch, 24, 12, 412, 126, C.window, C.border, 6)
+        Bar(window, 14, 12, 84, 4, C.title)
+        Bar(window, 14, 21, 120, 2, C.muted)
+        local post = Block(window, 290, 8, 110, 20, C.primaryFill, nil, 5)
+        Bar(post, 12, 9, 44, 2, C.onPrimary)
+        -- The post key, on its keycap.
+        Block(post, 72, 4, 30, 12, C.well, C.inputRim, 3)
+        local prices, marks = {}, {}
+        for row, width in ipairs(POST_NAMES) do
+            local y = 34 + (row - 1) * 18
+            if row % 2 == 1 then Bar(window, 6, y, 400, 18, C.rowOdd, "BORDER") end
+            Bar(window, 14, y + 5, 8, 8, C.line)
+            Bar(window, 30, y + 7, width, 3, C.text)
+            prices[row] = Bar(window, 250, y + 7, 1, 3, C.accent)
+            marks[row] = Icon(window, "Check", 10, C.accent)
+            marks[row]:SetPoint("CENTER", window, "TOPLEFT", 386, -(y + 9))
+        end
+        local pick = Block(window, 6, 34, 400, 18, C.selected, nil, 4)
+
+        function sketch:Play(t)
+            for row = 1, #POST_NAMES do
+                prices[row]:SetWidth(max(1, 44 * W.Ease(t, 0.1 + row * 0.25, 0.5 + row * 0.25)))
+                marks[row]:SetAlpha(W.Ease(t, 2.6 + row * 0.8, 2.8 + row * 0.8))
+            end
+            local at = min(4, max(0, t - 2.2) / 0.8)
+            local row = min(4, floor(at))
+            pick:SetPoint("TOPLEFT", 6, -Snap(34 + min(4, row + W.Ease(at - row, 0.7, 1)) * 18, self.unit))
+        end
+    end
+
+    -- The Upgrades tab: upgrades found one after another, each with its gain, and the budget filling as they're picked.
+    local UPGRADE_NAMES, UPGRADE_GAINS = { 84, 104, 70, 92 }, { "+12%", "+8%", "+21%", "+5%" }
+    local function DrawUpgrades(sketch)
+        local window = Block(sketch, 24, 12, 412, 126, C.window, C.border, 6)
+        Bar(window, 14, 12, 80, 4, C.title)
+        Bar(window, 262, 13, 136, 4, C.trackOff)
+        local spent = Bar(window, 262, 13, 1, 4, C.trackOn, "OVERLAY")
+        local gains = {}
+        for row, width in ipairs(UPGRADE_NAMES) do
+            local y = 26 + (row - 1) * 24
+            if row % 2 == 1 then Bar(window, 6, y, 400, 24, C.rowOdd, "BORDER") end
+            Block(window, 12, y + 3, 18, 18, C.well, C.line, 4)
+            Bar(window, 38, y + 7, width, 3, C.text)
+            Bar(window, 38, y + 14, 44, 2, C.muted)
+            local gain = W.Text(window, "GameFontNormalSmall", C.accent, "RIGHT")
+            gain:SetPoint("RIGHT", window, "TOPLEFT", 300, -(y + 12))
+            gain:SetText(UPGRADE_GAINS[row])
+            gains[row] = gain
+            Bar(window, 330, y + 11, 56, 3, C.muted)
+        end
+
+        function sketch:Play(t)
+            for row = 1, #gains do gains[row]:SetAlpha(W.Ease(t, 0.4 + row * 0.6, 0.7 + row * 0.6)) end
+            spent:SetWidth(max(1, 110 * W.Ease(t, 1, 3.4)))
+        end
+    end
+
+    -- Death Recap: the death panel's button over the last hits, each with its icon and a health bar running down.
+    local DEATH_NAMES, DEATH_HEALTH = { 58, 72, 50, 66, 80 }, { 0.9, 0.7, 0.52, 0.26, 0.04 }
+    local function DrawDeath(sketch)
+        local panel = Block(sketch, 24, 12, 412, 126, C.window, C.border, 6)
+        Bar(panel, 14, 12, 64, 4, C.title)
+        Bar(panel, 14, 21, 132, 2, C.muted)
+        local release = Block(panel, 300, 8, 98, 20, C.primaryFill, nil, 5)
+        Bar(release, 28, 9, 42, 2, C.onPrimary)
+        local rows, bars = {}, {}
+        for row, width in ipairs(DEATH_NAMES) do
+            local last = row == #DEATH_NAMES
+            local line = CreateFrame("Frame", nil, panel)
+            line:SetPoint("TOPLEFT", 6, -(34 + (row - 1) * 18))
+            line:SetSize(400, 18)
+            if row % 2 == 1 then Bar(line, 0, 0, 400, 18, C.rowOdd, "BORDER") end
+            Block(line, 6, 3, 12, 12, C.well, last and C.warning or C.line, 3)
+            Bar(line, 26, 7, width, 3, last and C.bright or C.text)
+            Bar(line, 150, 7, 28, 3, last and C.warning or C.muted)
+            Bar(line, 210, 6, 176, 5, C.trackOff)
+            bars[row] = Bar(line, 210, 6, 1, 5, row >= 4 and C.warning or C.trackOn, "OVERLAY")
+            rows[row] = line
+        end
+
+        function sketch:Play(t)
+            for row = 1, #rows do
+                local p = W.Ease(t, 0.2 + row * 0.55, 0.6 + row * 0.55)
+                rows[row]:SetAlpha(0.15 + 0.85 * p)
+                bars[row]:SetWidth(max(1, 176 * DEATH_HEALTH[row] * p))
+            end
+        end
+    end
+
+    -- UI & Bar Snapshots: the saved snapshots, and the one picked filling an action bar in, button by button.
+    local SNAPSHOT_NAMES = { 74, 56, 88, 62 }
+    local function DrawSnapshots(sketch)
+        local list = Block(sketch, 24, 12, 150, 126, C.window, C.border, 6)
+        Bar(list, 12, 12, 62, 4, C.title)
+        for row, width in ipairs(SNAPSHOT_NAMES) do
+            local y = 28 + (row - 1) * 23
+            Bar(list, 14, y + 7, width, 3, row == 1 and C.bright or C.text)
+            Bar(list, 14, y + 14, 42, 2, C.muted)
+        end
+        Block(list, 6, 28, 138, 23, C.selected, nil, 4)
+        local bars = Block(sketch, 186, 12, 250, 126, C.window, C.border, 6)
+        Bar(bars, 12, 12, 84, 4, C.title)
+        local icons, tints = {}, { C.accent, C.bright, C.warning, C.header }
+        for i = 1, 24 do
+            local x, y = 12 + ((i - 1) % 12) * 19, 28 + floor((i - 1) / 12) * 21
+            Bar(bars, x, y, 17, 17, C.well)
+            icons[i] = Bar(bars, x + 3, y + 3, 11, 11, tints[i % 4 + 1], "OVERLAY")
+        end
+        Bar(bars, 12, 82, 118, 3, C.text)
+        Bar(bars, 12, 92, 90, 3, C.muted)
+        Bar(bars, 12, 102, 104, 3, C.muted)
+        local done = Icon(bars, "Check", 12, C.accent)
+        done:SetPoint("BOTTOMRIGHT", -14, 14)
+
+        function sketch:Play(t)
+            for i = 1, #icons do icons[i]:SetAlpha(W.Ease(t, 0.6 + i * 0.12, 0.85 + i * 0.12)) end
+            done:SetAlpha(W.Ease(t, 4, 4.4))
+        end
+    end
+
+    -- Flight Timer: its card, the mount going along the route past each stop, the countdown to the landing, which lights
+    -- up, and the button to get off under them.
+    local FLIGHT_SECONDS, FLIGHT_STOPS, FLIGHT_W = 48, { 0.35, 0.7 }, 268
+    local function PaintStop(stop, passed)
+        if stop.passed == passed then return end
+        stop.passed = passed
+        W.Paint(stop.dot, passed and C.accent or C.line)
+        W.Paint(stop.mark, passed and C.accent or C.line)
+        W.Paint(stop.name, passed and C.line or C.text)
+        stop.time:SetShown(not passed)
+    end
+    local function DrawFlight(sketch)
+        local card = Block(sketch, 80, 12, FLIGHT_W + 32, 126, C.card, C.border, 6)
+        local clock = W.Text(card, "GameFontNormal", C.bright)
+        clock:SetPoint("TOPLEFT", 14, -10)
+        Bar(card, FLIGHT_W - 34, 16, 52, 2, C.muted)
+        Bar(card, 16, 42, FLIGHT_W, 4, C.trackOff)
+        local flown = Bar(card, 16, 42, 1, 4, C.trackOn, "OVERLAY")
+        W.Dot(card, 8, C.accent, nil, "OVERLAY", 1):SetPoint("CENTER", card, "TOPLEFT", 16, -44)
+        local landing = W.Dot(card, 24, C.halo, nil, "ARTWORK", 1)
+        landing:SetPoint("CENTER", card, "TOPLEFT", 16 + FLIGHT_W, -44)
+        W.Dot(card, 8, C.header, nil, "OVERLAY", 1):SetPoint("CENTER", card, "TOPLEFT", 16 + FLIGHT_W, -44)
+        local stops = {}
+        for i, share in ipairs(FLIGHT_STOPS) do
+            local y = 62 + (i - 1) * 16
+            local stop = { mark = W.Dot(card, 8, C.line, nil, "OVERLAY", 1), dot = W.Dot(card, 5, C.line, nil, "ARTWORK"),
+                name = Bar(card, 28, y, i == 1 and 84 or 66, 3, C.text), time = Bar(card, FLIGHT_W - 8, y, 24, 2, C.muted) }
+            stop.mark:SetPoint("CENTER", card, "TOPLEFT", 16 + FLIGHT_W * share, -44)
+            stop.dot:SetPoint("CENTER", card, "TOPLEFT", 18, -(y + 1))
+            stops[i] = stop
+        end
+        local off = Block(card, 14, 96, FLIGHT_W + 4, 20, C.pane, C.btnRim, 5)
+        Bar(off, FLIGHT_W / 2 - 38, 9, 80, 2, C.text)
+        local flyer = W.Dot(card, 14, C.accent, nil, "OVERLAY", 3)
+
+        function sketch:Play(t)
+            local share = t / DWELL
+            flyer:SetPoint("CENTER", card, "TOPLEFT", 16 + FLIGHT_W * share, -44)
+            flown:SetWidth(max(1, FLIGHT_W * share))
+            for i, at in ipairs(FLIGHT_STOPS) do PaintStop(stops[i], share >= at) end
+            off:SetShown(share < FLIGHT_STOPS[#FLIGHT_STOPS])
+            local seconds = ceil(FLIGHT_SECONDS * (1 - share))
+            if clock.seconds ~= seconds then
+                clock.seconds = seconds
+                clock:SetText(format("0:%02d", seconds))
+            end
+            landing:SetAlpha(W.Window(t, DWELL * 0.75, DWELL, 0.3))
+        end
+    end
+
+    -- Better Cursor: the world turning past while the pointer holds still, a ring filling around it with each cooldown.
+    local CURSOR_TREES, CURSOR_GCD = { 18, 30, 12, 24, 36, 16 }, 1.5
+    local function DrawCursor(sketch)
+        Bar(sketch, 12, 112, SKETCH_W - 24, 1, C.line)
+        local trees = {}
+        for i, height in ipairs(CURSOR_TREES) do
+            local tree = W.Fill(sketch, C.line, "ARTWORK")
+            tree:SetSize(6, height)
+            trees[i] = tree
+        end
+        local cx, cy = SKETCH_W / 2, 64
+        local glow = sketch:CreateTexture(nil, "ARTWORK", nil, 1)
+        glow:SetTexture(W.ART .. "CampfireGlow")
+        glow:SetSize(70, 70)
+        glow:SetPoint("CENTER", sketch, "TOPLEFT", cx, -cy)
+        glow:SetAlpha(0.35)
+        W.Paint(glow, C.accent)
+        local ring = sketch:CreateTexture(nil, "ARTWORK", nil, 2)
+        ring:SetTexture(W.ART .. "CampfireRing")
+        ring:SetPoint("CENTER", sketch, "TOPLEFT", cx, -cy)
+        W.Paint(ring, C.accent)
+        local pointer = sketch:CreateTexture(nil, "OVERLAY")
+        pointer:SetTexture(W.ART .. "CursorPointer")
+        pointer:SetSize(22, 22)
+        pointer:SetPoint("CENTER", sketch, "TOPLEFT", cx, -cy)
+        W.Paint(pointer, C.bright)
+
+        function sketch:Play(t)
+            local span = SKETCH_W - 24
+            for i, tree in ipairs(trees) do
+                tree:SetPoint("BOTTOMLEFT", sketch, "TOPLEFT", 12 + (i * 71 - t * 40) % (span - 6), -112)
+            end
+            local p = (t % CURSOR_GCD) / CURSOR_GCD
+            local size = 26 + 20 * p
+            ring:SetSize(size, size)
+            ring:SetAlpha(1 - p * 0.8)
+        end
+    end
+
+    -- Sharing one tweak: Export on its page writes a line of text, and Import on another character's page takes it in.
+    local SHARE_ROWS = { 54, 70, 46, 62 }
+    local function DrawShare(sketch)
+        local from = Block(sketch, 24, 12, 140, 126, C.window, C.border, 6)
+        local to = Block(sketch, 296, 12, 140, 126, C.window, C.border, 6)
+        local arrived = {}
+        for side, page in ipairs({ from, to }) do
+            Bar(page, 12, 12, 56, 4, C.title)
+            local button = Block(page, 86, 8, 44, 14, C.field, C.inputRim, 4)
+            Bar(button, 10, 6, 24, 2, C.text)
+            for row, width in ipairs(SHARE_ROWS) do
+                local y = 30 + (row - 1) * 22
+                local line = CreateFrame("Frame", nil, page)
+                line:SetPoint("TOPLEFT", 0, -y)
+                line:SetSize(140, 22)
+                if row % 2 == 1 then Bar(line, 4, 0, 132, 22, C.rowOdd, "BORDER") end
+                Bar(line, 12, 10, width, 3, C.text)
+                MiniSwitch(line, row ~= 3, C):SetPoint("RIGHT", -12, 0)
+                if side == 2 then arrived[row] = line end
+            end
+        end
+        local text = Block(sketch, 180, 62, 100, 24, C.field, C.inputRim, 5)
+        local prefix = W.Text(text, "GameFontNormalSmall", C.header)
+        prefix:SetPoint("LEFT", 7, 0)
+        prefix:SetText("HST2M:")
+        local typed = Bar(text, 52, 11, 1, 2, C.text)
+        W.Chevron(sketch, 10, C.header):SetPoint("CENTER", sketch, "TOPLEFT", 172, -74)
+        W.Chevron(sketch, 10, C.header):SetPoint("CENTER", sketch, "TOPLEFT", 288, -74)
+        local done = Icon(to, "Check", 12, C.accent)
+        done:SetPoint("BOTTOMRIGHT", -12, 10)
+
+        function sketch:Play(t)
+            typed:SetWidth(max(1, 38 * W.Ease(t, 0.6, 2.2)))
+            for row = 1, #arrived do arrived[row]:SetAlpha(0.2 + 0.8 * W.Ease(t, 2.6 + row * 0.35, 2.9 + row * 0.35)) end
+            done:SetAlpha(W.Ease(t, 4.4, 4.8))
+        end
+    end
+
+    -- Edit Mode: a frame picked out on the grid, nudged a step at a time onto the screen's center, its X, Y under it.
+    local NUDGES, NUDGE_EVERY = 6, 0.45
+    local function DrawEditMode(sketch)
+        for x = 30, SKETCH_W - 30, 40 do Bar(sketch, x, 10, 1, SKETCH_H - 20, C.divider) end
+        for y = 15, SKETCH_H - 15, 30 do Bar(sketch, 10, y, SKETCH_W - 20, 1, C.divider) end
+        local guide = Bar(sketch, SKETCH_W / 2, 4, 1, SKETCH_H - 8, C.accent, "OVERLAY")
+        local box = CreateFrame("Frame", nil, sketch)
+        box:SetSize(112, 34)
+        W.Box(box, C.accentWash, C.accent, { radius = 4 })
+        Bar(box, 10, 10, 60, 3, C.bright)
+        Bar(box, 10, 19, 88, 5, C.trackOff)
+        local readout = W.Text(sketch, "GameFontNormalSmall", C.bright)
+        readout:SetPoint("BOTTOMLEFT", 14, 10)
+
+        function sketch:Play(t)
+            local step = min(NUDGES, floor(t / NUDGE_EVERY))
+            if box.step ~= step then
+                box.step = step
+                box:SetPoint("CENTER", sketch, "TOPLEFT", Snap(SKETCH_W / 2 + (step - NUDGES) * 14, self.unit), -64)
+                readout:SetText((step - NUDGES) * 10 .. ", 24")
+            end
+            guide:SetAlpha(W.Ease(t, NUDGES * NUDGE_EVERY, NUDGES * NUDGE_EVERY + 0.2))
+        end
+    end
+
+    -- Quick Windows: a click on the minimap button, and its menu of windows with the pick moving down it.
+    local LAUNCHER_ROWS = { 76, 104, 58, 88 }
+    local function DrawLauncher(sketch)
+        local map = Block(sketch, 58, 46, 60, 60, C.well, C.border, 30)
+        Bar(map, 14, 26, 32, 1, C.line)
+        Bar(map, 28, 12, 1, 36, C.line)
+        local halo = W.Dot(sketch, 30, C.halo, nil, "ARTWORK")
+        halo:SetPoint("CENTER", sketch, "TOPLEFT", 114, -50)
+        local button = Block(sketch, 104, 40, 20, 20, C.pane, C.line, 10)
+        Icon(button, "Logo", 12, C.logo):SetPoint("CENTER")
+        local menu = CreateFrame("Frame", nil, sketch)
+        menu:SetPoint("TOPLEFT", 150, -20)
+        menu:SetSize(170, 116)
+        W.Box(menu, C.window, C.btnRim, { radius = 5 })
+        local heading = W.Text(menu, "GameFontNormalSmall", C.header)
+        heading:SetPoint("TOPLEFT", 10, -8)
+        heading:SetText("QUICK WINDOWS")
+        for row, width in ipairs(LAUNCHER_ROWS) do Bar(menu, 12, 30 + (row - 1) * 16, width, 3, C.text) end
+        Bar(menu, 8, 94, 154, 1, C.border)
+        Bar(menu, 12, 104, 66, 3, C.muted)
+        local pick = Block(menu, 4, 24, 162, 15, C.selected, nil, 3)
+
+        function sketch:Play(t)
+            halo:SetAlpha(W.Window(t, 0.3, 1.1, 0.3))
+            menu:SetAlpha(W.Ease(t, 0.8, 1.2))
+            local at = min(3, max(0, t - 1.8) / 1.1)
+            local row = min(2, floor(at))
+            pick:SetPoint("TOPLEFT", 4, -Snap(24 + min(3, row + W.Ease(at - row, 0.7, 1)) * 16, self.unit))
+        end
+    end
+
+    -- The tours' highlights, with only what this client has.
+    local function Present(list)
+        local present = {}
+        for _, spot in ipairs(list) do
+            if not spot.module or Usable(spot.module) then present[#present + 1] = spot end
+        end
+        return present
+    end
+
+    local function AuctionSpots()
+        return Present({
+            { name = "The Desk", note = "Your market at a glance", draw = DrawDesk, chips = { SLASH_HSTSUPERAH1 },
+                module = "SuperAuctionHouse", jump = "Open Auction House", open = OpenAuctionHouse,
+                lines = { "A new first tab: your gold, auctions and mail", "Your profit over the last 30 days, charted",
+                    "Deals and price moves on the items you track", "Post, Cancel and Market Scan a click away" } },
+            { name = "Batch Post Scan", note = "Post your bags in one pass", draw = DrawPostScan,
+                chips = { "/hst ahpost", "/hst ahcancel" },
+                module = "SuperAuctionHouse", jump = "Open Auction House", open = OpenAuctionHouse,
+                lines = { "Prices everything in your bags by your rules", "One key press posts each item in turn",
+                    "Cancel Scan finds auctions to cancel and post again", "The Sell tab opens on it" } },
+            { name = "Command Palette", note = "Jump anywhere by typing", draw = DrawAuction, chips = { PaletteKey() },
+                module = "SuperAuctionHouse", jump = "Open Auction House", open = OpenAuctionHouse,
+                lines = { "Type to go to a tab or start a scan", "Find a shopping list or a selling group's rules",
+                    "Open any item with a saved price" } },
+            { name = "Upgrades Tab", note = "Gear upgrades within a budget", draw = DrawUpgrades,
+                chips = { "/hst upgrades" }, module = "SuperAuctionHouse",
+                lines = { "An optional tab, off until you turn it on", "Finds cheap gear upgrades on the auction house",
+                    "Scored with Gear Upgrades' stat weights", "Buy Next buys them one click at a time" } },
+        })
+    end
+
+    -- A tweak's own window, opened.
+    local function OpenWindow(key)
+        return function() HST:GetModule(key):ToggleWindow(true) end
+    end
+
+    local function TweakSpots()
+        return Present({
+            { name = "Death Recap", note = "What killed you, and how", draw = DrawDeath, chips = { "/hst death" },
+                module = "DeathRecap", jump = "Open Death Recap", open = OpenWindow("DeathRecap"),
+                lines = { "The hits and heals before you died", "Top damage sources, with spell icons and health bars",
+                    "Can replace the death dialog with a panel you move", "Your deaths are kept across /reload" } },
+            { name = "Alt Dashboard", note = "Every character on one page", draw = DrawAlts, chips = { "/hst alts" },
+                module = "AltDashboard", jump = "Open Alt Dashboard", open = OpenWindow("AltDashboard"),
+                lines = { "Gold, rested XP and profession cooldowns", "Expiring mail and raid lockouts",
+                    "Rested XP counts up while you're logged out", "Sorts by gold, level, rested XP, mail or name" } },
+            { name = "UI & Bar Snapshots", note = "Save and load your bars", draw = DrawSnapshots, chips = { "/hst bars" },
+                module = "BarSnapshot", jump = "Open Snapshots", open = OpenWindow("BarSnapshot"),
+                lines = { "Save action bars, keybinds and macros by name", "Load them on another spec or character",
+                    "Share a snapshot as text", "Backs up your Edit Mode layouts" } },
+            { name = "Flight Timer", note = "Know when you'll land", draw = DrawFlight, chips = { "/hst flight" },
+                module = "FlightTimer", jump = "Show a Sample", open = function() HST.commands.flight("") end,
+                lines = { "Counts down to your landing, with every stop on the way", "Get off at the next stop with a click",
+                    "Flashes the taskbar and plays a sound before you land" } },
+            { name = "Better Cursor", note = "Never lose your pointer", draw = DrawCursor, chips = { "/hst cursor" },
+                module = "BetterCursor",
+                lines = { "Keeps a pointer on screen while you turn the camera", "A glow or ring around your cursor",
+                    "Rings that fill with your global cooldown and casts" } },
+        })
+    end
+
+    -- A page of the settings window, opened.
+    local function SettingsPage(show)
+        return function()
+            HST:OpenSettings()
+            HST.settingsPanel[show](HST.settingsPanel)
+        end
+    end
+
+    local function SettingsSpots()
+        return {
+            { name = "Tidier Settings", note = "Fewer categories, compact rows", draw = DrawSettings,
+                chips = { "/hst", "/hst welcome" }, jump = "Open Settings",
+                lines = { "Eight categories in place of ten", "Compact setting rows fit more on each page",
+                    "A setup wizard for your theme and playstyle" } },
+            { name = "Share a Tweak", note = "One tweak's settings as text", draw = DrawShare, jump = "Open Profiles",
+                open = SettingsPage("ShowProfiles"),
+                lines = { "Export and Import on every tweak's page", "Share one tweak and leave the rest as they are",
+                    "Profile strings can carry which tweaks are on" } },
+            { name = "Edit Mode", note = "Place frames to the pixel", draw = DrawEditMode, chips = { "Arrow keys", "Shift" },
+                jump = false,
+                lines = { "Click one of this addon's frames to select it", "Nudge it with the arrow keys, 10 at a time with Shift",
+                    "Snaps to the screen's center, with its X, Y shown" } },
+            { name = "Quick Windows", note = "Right-click the minimap button", draw = DrawLauncher, jump = "Open Settings",
+                open = SettingsPage("ShowGeneral"),
+                lines = { "Right-click the minimap button for a menu", "Lists the windows of the tweaks you have on",
+                    "Alt Dashboard, Group Finder, Instance Tracker and more" } },
+        }
+    end
+
+    -- The tweaks new in this release (the tours show all but Game Menu, which the Changes step lists).
+    local NEW_TWEAKS = { "DeathRecap", "AltDashboard", "BarSnapshot", "FlightTimer", "BetterCursor", "GameMenu" }
+
+    -- Where the tweaks this release merged went, by the tweak that took them in, and how many it took. Their settings
+    -- and whether they were on came along (HST:AdoptRetired).
+    local MERGED = {
+        { key = "AuraReminders", took = 2, text = "Was Aura Reminders. Aura Sounds and Windfury Sound are part of it now." },
+        { key = "InstanceTracker", took = 1, text = "Dungeon Timer is part of it now, as a live boss timer with splits." },
+        { key = "BattlegroundAlerts", took = 2, text = "Was Battleground Alerts. Better Battleground Countdown and Auto"
+            .. " Release in Battlegrounds are part of it now." },
+        { key = "LootWindow", took = 2, text = "Was Loot Window. Fast Loot and Movable Loot Rolls are part of it now." },
+        { key = "SellClutter", took = 1,
+            text = "Was Sell Clutter Automatically. Sell Junk Automatically is part of it now." },
+        { key = "AutoQuests", took = 1, text = "Was Auto Accept & Turn In Quests. Skip NPC Chat is part of it now." },
+        { key = "AutoAccept", took = 2, text = "Auto Accept Summons and Auto Accept Resurrection, as one tweak." },
+        { key = "AutoDecline", took = 6, text = "The six Auto-Decline tweaks (duels, party invites, join requests, guild"
+            .. " charters, shared quests and Battle.net friend requests), as one tweak." },
+        { key = "MailHelper", took = 1, text = "Was Mail Expiry & Alt List. Mail Gold Guard is part of it now." },
+        { key = "ChatFilter", took = 1, text = "Was Chat Spam Filter. Hide Warlock Pet Chatter is part of it now." },
+        { key = "BagTweaks", took = 1, text = "Was Bag Tweaks. Auto-Equip Bags is part of it now." },
+        { key = "GameSettings", took = 2, text = "Hide Ghost Effect and Quest Item Sparkle are switches in it now."
+            .. " Its Edit Mode backups moved to UI & Bar Snapshots, which is on if you had them. Console settings are no"
+            .. " longer backed up." },
+        { key = "MuteCustomSounds", took = 1, text = "Mute Mount Sounds is part of it now." },
+        { key = "XPTracker", took = 1, text = "Kills to Level is part of it now, and works with the bar off." },
+        { name = "Minimap Button", took = 1, text = "No longer a tweak: show or hide it from the settings window's cog." },
+    }
+
+    -- The rest of the Changes step: { name, text }, under its heading.
+    local ALSO_CHANGED = {
+        { "Super Auction House", "Its tabs are Desk, Buy, Sell, Auctions, Craft and Ledger, with Upgrades when you turn it"
+            .. " on. Prices show every coin: 19g 00s 00c." },
+        { "Table columns", "In Super Auction House and Group Finder, drag the line between two column headers to size a"
+            .. " column. Double-click it to put it back." },
+        { "Categories", "Eight in place of ten: Accept & Decline joined Social, Mail & Invites, and Interface and Sound"
+            .. " are one." },
+    }
+    local REMOVED = "Hide Issue Reporter, Faction Tracker, Auto-Invite Customers, Quest XP in Quest Log and Zone Levels"
+        .. " on World Map."
+
+    -- The cards on the welcome step, for the steps of the tour this client has.
+    local NEWS_CARDS = {
+        { step = "auction", icon = "Cart", title = "Super Auction House", note = "The Desk, Batch Post Scan, a palette" },
+        { step = "tweaks", icon = "Expert", small = true, title = "New Tweaks", note = "Death Recap, Alt Dashboard and more" },
+        { step = "settings", icon = "Cog", title = "Settings", note = "Sharing, Edit Mode and Quick Windows" },
+        { step = "changes", icon = "Check", title = "Merged & Renamed", note = "Where your old tweaks went" },
+    }
+
+    -- Where a step is in the walkthrough showing, by its key.
+    local function StepIndex(key)
+        for i, step in ipairs(mode.steps) do
+            if step.key == key then return i end
+        end
+    end
+
+    local function GoToCard(card)
+        W.Play("IG_CHARACTER_INFO_TAB")
+        Go(card.index)
+    end
+
+    -- A card that goes somewhere: an icon on its badge, a title and a line under it, painted as the presets are.
+    local function LinkCard(parent, width, height, spec)
+        local card = Card(parent, width, height)
+        local badge = CreateFrame("Frame", nil, card)
+        badge:SetSize(34, 34)
+        badge:SetPoint("LEFT", 12, 0)
+        card.badge = W.Box(badge, C.well, C.border, { radius = 8 })
+        card.icon = Icon(badge, spec.icon, 16, C.header, spec.small)
+        card.icon:SetPoint("CENTER")
+        local top = floor((height - 34) / 2)
+        card.title = Line(card, "GameFontNormal", C.text, width - 58 - 30)
+        card.title:SetPoint("TOPLEFT", 58, -top)
+        card.title:SetText(spec.title)
+        local note = Line(card, "GameFontNormalSmall", C.muted, width - 58 - 30)
+        note:SetPoint("TOPLEFT", 58, -top - 18)
+        note:SetText(spec.note)
+        W.Chevron(card, 10, C.header):SetPoint("RIGHT", -14, 0)
+        card.Painted = PaintPreset
+        PaintCard(card)
+        return card
+    end
+
+    local function BuildNewsWelcome(host)
+        local page = { cards = {} }
+        local emblem = CreateFrame("Frame", nil, host)
+        emblem:SetFrameLevel(host:GetFrameLevel() + 2)
+        emblem:SetPoint("TOPLEFT")
+        emblem:SetSize(56, 56)
+        W.Box(emblem, C.well, C.tagRim, { radius = 12 })
+        W.PixelIcon(emblem, W.ART .. "Logo", 32, C.logo):SetPoint("CENTER")
+        local title = W.Text(host, "GameFontNormalHuge", C.title)
+        title:SetPoint("TOPLEFT", emblem, "TOPRIGHT", 16, -8)
+        title:SetText("What's new in " .. RELEASE)
+        local intro = Line(host, "GameFontHighlight", C.body, PAGE_W - 72)
+        intro:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -8)
+
+        local fresh, took = 0, 0
+        for _, key in ipairs(NEW_TWEAKS) do
+            if Usable(key) then fresh = fresh + 1 end
+        end
+        for _, merged in ipairs(MERGED) do took = took + merged.took end
+        intro:SetText("A rebuilt auction house, " .. fresh .. " new tweaks and fewer, fuller ones.")
+        local stats = StatTiles(host, { "NEW TWEAKS", "MERGED INTO OTHERS", "ACTIVE TWEAKS", "YOUR SETTINGS" })
+        page.stats = stats
+        Write(stats[1].figure, fresh)
+        Write(stats[2].figure, took)
+        Write(stats[4].figure, "Kept")
+
+        Heading(host, "IN THIS TOUR", 2, -152)
+        local width = floor((PAGE_W - GAP) / 2)
+        for _, spec in ipairs(NEWS_CARDS) do
+            local index = StepIndex(spec.step)
+            if index then
+                local n = #page.cards
+                local card = LinkCard(host, width, PRESET_H, spec)
+                card.index = index
+                card:SetPoint("TOPLEFT", (n % 2) * (width + GAP), -170 - floor(n / 2) * (PRESET_H + 8))
+                card:SetScript("OnClick", GoToCard)
+                page.cards[n + 1] = card
+            end
+        end
+
+        function page:Refresh()
+            local on, total = HST:CountEnabled()
+            Write(stats[3].figure, on .. " of " .. total)
+        end
+
+        function page:Enter()
+            Stagger(self.stats)
+            Stagger(self.cards)
+        end
+
+        return page
+    end
+
+    local function BuildNewsTour(host, step) return Tour(host, step.heading, step.about, step.spots) end
+
+    -- One line of the Changes step: a name and what changed, wrapped. With a tweak, it opens that tweak's settings.
+    local function EnterChange(row)
+        row.hover:Show()
+        W.ShowTooltip(row, row.name:GetText(), "Click to open its settings.", "ANCHOR_TOP")
+    end
+
+    local function LeaveChange(row)
+        row.hover:Hide()
+        W.HideTooltip(row)
+    end
+
+    local function OpenChange(row)
+        W.Play("IG_MAINMENU_OPTION")
+        StepAside()
+        HST:OpenSettings(row.key)
+    end
+
+    local function BuildNewsChanges(host)
+        local page = {}
+        local title = W.Text(host, "GameFontNormalLarge", C.title)
+        title:SetPoint("TOPLEFT", 2, -2)
+        title:SetText("Merged, renamed and removed")
+        local intro = Line(host, "GameFontHighlight", C.body, PAGE_W - 4)
+        intro:SetPoint("TOPLEFT", 2, -25)
+        intro:SetText("Tweaks that shared a job are one now, as you had them. If one was off, only the part that joined it runs.")
+
+        local box = CreateFrame("Frame", nil, host)
+        box:SetPoint("TOPLEFT", 0, -48)
+        box:SetPoint("BOTTOMRIGHT")
+        W.Box(box, C.card, C.border)
+        local list = W.ScrollArea(box)
+        page.list = list
+        list:SetPoint("TOPLEFT", 12, -10)
+        list:SetPoint("BOTTOMRIGHT", -20, 10)
+        local sheet, width = list.child, PAGE_W - 32
+        local y, odd = 0, false
+
+        local function section(text)
+            local heading = W.Text(sheet, "GameFontNormalSmall", C.header)
+            heading:SetPoint("TOPLEFT", 4, -(y + 8))
+            heading:SetText(text)
+            y, odd = y + 26, false
+        end
+        local function row(name, text, key)
+            local line = CreateFrame("Button", nil, sheet)
+            line:SetPoint("TOPLEFT", 0, -y)
+            line:SetWidth(width)
+            odd = not odd
+            if odd then W.Fill(line, C.rowOdd, "BACKGROUND"):SetAllPoints() end
+            line.name = Line(line, "GameFontHighlight", C.bright, 176)
+            line.name:SetPoint("TOPLEFT", 12, -7)
+            line.name:SetText(name)
+            local what = W.Text(line, "GameFontHighlight", C.body)
+            what:SetPoint("TOPLEFT", 196, -7)
+            what:SetWidth(width - 208)
+            what:SetText(text)
+            local tall = max(26, ceil(what:GetStringHeight()) + 13)
+            line:SetHeight(tall)
+            y = y + tall
+            if key then
+                line.key = key
+                line.hover = W.Fill(line, C.rowHover, "BACKGROUND", 1)
+                line.hover:SetAllPoints()
+                line.hover:Hide()
+                line:SetScript("OnEnter", EnterChange)
+                line:SetScript("OnLeave", LeaveChange)
+                line:SetScript("OnClick", OpenChange)
+            end
+        end
+
+        section("MERGED INTO OTHER TWEAKS")
+        for _, merged in ipairs(MERGED) do
+            local module = merged.key and Usable(merged.key)
+            if module then
+                row(module.info.name, merged.text, merged.key)
+            elseif not merged.key then
+                row(merged.name, merged.text)
+            end
+        end
+        local menu = Usable("GameMenu")
+        if menu then
+            section("ALSO NEW")
+            row(menu.info.name, "Drag the Escape menu anywhere on screen and scale it.", "GameMenu")
+        end
+        section("ALSO CHANGED")
+        for _, change in ipairs(ALSO_CHANGED) do row(change[1], change[2]) end
+        section("REMOVED")
+        row("Gone in " .. RELEASE, REMOVED)
+        list:SetContentHeight(y + 4)
+
+        function page:Refresh() end
+
+        function page:Reset() list:ScrollTo(0) end
+
+        return page
+    end
+
+    -- The commands worth knowing after the tour, the ones this client has.
+    local function NewsCommands()
+        local list = { { "/hst whatsnew", "Replay this tour" }, { "/hst welcome", "Replay the setup wizard" } }
+        local function add(module, command, what)
+            if #list < 5 and Usable(module) then list[#list + 1] = { command, what } end
+        end
+        add("DeathRecap", "/hst death", "Death Recap")
+        add("AltDashboard", "/hst alts", "Alt Dashboard")
+        add("BarSnapshot", "/hst bars", "UI & Bar Snapshots")
+        list[#list + 1] = { "/hst <tweak>", "A tweak's settings: /hst auras" }
+        return list
+    end
+
+    local function OpenNotes()
+        StepAside()
+        HST:OpenSettings()
+        HST.settingsPanel:ShowNotes()
+    end
+
+    local function OpenSetup()
+        Welcome:Hide()
+        HST:ShowWelcome()
+    end
+
+    local NEWS_NEXT = {
+        { icon = "Logo", title = "Patch Notes", note = "Every change in " .. RELEASE .. ", one by one", run = OpenNotes },
+        { icon = "Cog", title = "Setup Wizard", note = "Pick a theme and a set of tweaks", run = OpenSetup },
+    }
+
+    local function RunCard(card)
+        W.Play("IG_MAINMENU_OPTION")
+        card.run()
+    end
+
+    local function BuildNewsDone(host)
+        local page = { cards = {} }
+        local title, intro = Finale(page, host)
+        title:SetText("You're up to date")
+        intro:SetText("All of it is in settings, and every change is in the patch notes.")
+        local width = floor((PAGE_W - GAP) / 2)
+        for i, spec in ipairs(NEWS_NEXT) do
+            local card = LinkCard(host, width, STAT_H, spec)
+            card.run = spec.run
+            card:SetPoint("TOPLEFT", (i - 1) * (width + GAP), -76)
+            card:SetScript("OnClick", RunCard)
+            page.cards[i] = card
+        end
+        CommandSheet(host, NewsCommands())
+        Community(host)
+
+        function page:Refresh() end
+
+        function page:Enter()
+            local first = not state.done
+            state.done = true
+            Arrive(self)
+            Stagger(self.cards)
+            if first then W.Play("IG_QUEST_LIST_COMPLETE") end
+        end
+
+        return page
+    end
+
+    ---------------------------------------------------------------------------
+    -- The walkthroughs. Each: its state and pages, its Skip label, Steps() (made when it first shows: each step's key,
+    -- name on the rail, hint beside the title and build(host, step)), and what it does when it starts afresh (Start),
+    -- comes back (Resume), labels Continue (Next), moves (Moving) and is closed before its end (Closed).
+    ---------------------------------------------------------------------------
+    MODES.setup = {
+        state = state, pages = pages, skip = "Skip Setup",
+        Steps = function()
+            return {
+                { name = "Look", build = BuildLook,
+                    hint = "Picks here apply at once. All of it can be changed later in settings." },
+                { name = "Playstyle", build = BuildPlaystyle, hint = "Nothing changes until you continue." },
+                { name = "Highlights", build = BuildHighlights, hint = "Every tweak has a page of its own in settings." },
+                { name = "Ready", build = BuildReady, hint = "Replay this walkthrough any time with /hst welcome." },
+            }
+        end,
+        -- At a first login the recommended set is picked to begin with; any other time, keeping things as they are.
+        Start = function(first)
+            state.first = first == true
+            local sets = Presets()
+            ReadTweaks()
+            Choose(sets[state.first and 1 or #sets])
+        end,
+        -- Coming back from a fight or a highlight keeps the plan as it was left: reading the tweaks again would take the
+        -- record of what was on before the wizard started, which "Keep Current Setup" puts back.
+        Resume = function() Reconcile() end,
+        -- Continue says so when it carries out a plan that changes something.
+        Next = function(step)
+            if step ~= 2 then return "Continue" end
+            local on, off = Changes()
+            return on + off > 0 and "Apply & Continue" or "Continue"
+        end,
+        -- On the way past the Playstyle step, its plan is carried out.
+        Moving = function(index)
+            if index > 2 and state.step <= 2 and state.shown then ApplyPlan() end
+        end,
+        Closed = function()
+            if state.first then HST:Print("Setup closed. Replay it any time with /hst welcome; /hst opens settings.") end
+        end,
+    }
+
+    MODES.news = {
+        state = { step = 1, reached = 1 }, pages = {}, skip = "Skip Tour",
+        Steps = function()
+            local steps = { { key = "welcome", name = "Welcome", build = BuildNewsWelcome,
+                hint = "What changed in " .. RELEASE .. "." } }
+            local function tour(key, name, hint, heading, about, spots)
+                if #spots == 0 then return end
+                steps[#steps + 1] = { key = key, name = name, hint = hint, heading = heading, about = about, spots = spots,
+                    build = BuildNewsTour }
+            end
+            tour("auction", "Auction House", "Opens at the auction house, or anywhere with /ah.",
+                "Super Auction House, rebuilt",
+                "A Desk to start from, scans that post and cancel in bulk, and a palette to find anything.", AuctionSpots())
+            tour("tweaks", "New Tweaks", "New tweaks start off, unless they took over something you had on.", "New tweaks",
+                "Each has a page in settings to turn it on. The tour plays by itself: click a card to take over.", TweakSpots())
+            tour("settings", "Settings", "Every tweak's page has its own Export and Import.", "Settings and sharing",
+                "Find, share and place things faster. The tour plays by itself: click a card to take over.",
+                SettingsSpots())
+            steps[#steps + 1] = { key = "changes", name = "Changes", build = BuildNewsChanges,
+                hint = "Click a tweak to open its settings." }
+            steps[#steps + 1] = { key = "done", name = "Done", build = BuildNewsDone,
+                hint = "Replay this tour any time with /hst whatsnew." }
+            return steps
+        end,
+        Start = function(auto) state.auto = auto == true end,
+        Closed = function()
+            if state.auto then HST:Print("What's new closed. Replay it any time with /hst whatsnew.") end
+        end,
+    }
+end
+
 ---------------------------------------------------------------------------
 -- Moving between the steps
 ---------------------------------------------------------------------------
-local BUILD = { BuildLook, BuildPlaystyle, BuildHighlights, BuildReady }
-
 -- A step's page, built the first time it's asked for: its parts go on a host frame the size of a page.
 local function Page(index)
     local page = pages[index]
@@ -1577,7 +2444,8 @@ local function Page(index)
         host:SetSize(PAGE_W, PAGE_H)
         host:SetPoint("TOPLEFT", PAD, -PAD_TOP)
         host:Hide()
-        page = BUILD[index](host)
+        local step = mode.steps[index]
+        page = step.build(host, step)
         page.host = host
         pages[index] = page
     end
@@ -1603,11 +2471,10 @@ end
 
 -- Shows a step. A fade still under way ends first, so clicking fast never leaves two steps on screen.
 function Go(index, instant)
-    index = max(1, min(STEPS, index))
+    index = max(1, min(#mode.steps, index))
     W.CancelTween(ui.stage, "swap", true)
     if index == state.shown then return end
-    -- On the way past the Playstyle step, its plan is carried out.
-    if index > 2 and state.step <= 2 and state.shown then ApplyPlan() end
+    if mode.Moving then mode.Moving(index) end
     local old = pages[state.shown]
     if old and old.Leave then old:Leave() end
     local page = Page(index)
@@ -1623,7 +2490,7 @@ function Go(index, instant)
     PaintFoot()
 end
 
--- Ends the wizard from its last step, into the settings window or back to the game.
+-- Ends the walkthrough from its last step, into the settings window or back to the game.
 function Finish(settings)
     Welcome:Hide()
     if settings then HST:OpenSettings() end
@@ -1662,9 +2529,36 @@ local function Repaint()
     PaintFoot()
 end
 
+-- Opening something from the wizard (settings, a tweak's window) leaves it open but steps it aside: no dimmer, clicks
+-- go through around it, and it sits under what opened. A click on it brings it back in front. Escape is for what opened
+-- meanwhile: the game closes every window in UISpecialFrames at once, so the wizard isn't among them until it's back.
+function StepAside()
+    if ui.aside then return end
+    ui.aside = true
+    ui.veil:Hide()
+    root:EnableMouse(false)
+    root:SetFrameStrata("LOW")
+    ui.catcher:Show()
+    for i = #UISpecialFrames, 1, -1 do
+        if UISpecialFrames[i] == NAME then table.remove(UISpecialFrames, i) end
+    end
+end
+
+function StepBack()
+    if not ui.aside then return end
+    ui.aside = nil
+    ui.veil:Show()
+    root:EnableMouse(true)
+    root:SetFrameStrata("DIALOG")
+    ui.catcher:Hide()
+    tinsert(UISpecialFrames, NAME)
+    root:Raise()
+end
+
 -- The wizard was put away: what moved comes to rest and what listened stops. Put away by a fight, it waits for the
 -- fight's end to come back.
 local function Close()
+    StepBack()
     Settle()
     local page = pages[state.shown]
     if page and page.Leave then page:Leave() end
@@ -1672,9 +2566,7 @@ local function Close()
     state.shown = nil
     root:UnregisterEvent("PLAYER_REGEN_DISABLED")
     if state.combat then root:RegisterEvent("PLAYER_REGEN_ENABLED") end
-    if state.first and not state.done and not state.resume then
-        HST:Print("Setup closed. Replay it any time with /hst welcome; /hst opens settings.")
-    end
+    if mode.Closed and not state.done and not state.resume then mode.Closed() end
 end
 
 local function BuildHead()
@@ -1700,11 +2592,13 @@ local function BuildHead()
     local title = W.Text(head, "GameFontNormal", C.title)
     title:SetPoint("LEFT", logo, "RIGHT", 8, 0)
     title:SetText(HST.title)
-    local tag = W.Text(head, "GameFontNormalSmall", C.header)
-    tag:SetPoint("LEFT", title, "RIGHT", 10, -1)
-    tag:SetText("SETUP")
     local close = W.HeadClose(head)
     close:SetPoint("RIGHT", -7, 0)
+    -- Beside the title, what the step shown is about (PaintFoot writes it).
+    ui.hint = W.Text(head, "GameFontNormalSmall", C.muted)
+    ui.hint:SetPoint("LEFT", title, "RIGHT", 12, -1)
+    ui.hint:SetPoint("RIGHT", close, "LEFT", -12, -1)
+    ui.hint:SetWordWrap(false)
     close:SetScript("OnClick", function() Welcome:Hide() end)
 
     -- The accent bar along the window's top, and the glint that crosses it.
@@ -1730,18 +2624,17 @@ local function BuildHead()
     ui.glintOut:SetPoint("BOTTOMRIGHT")
 end
 
-local function BuildRail()
-    local rail = CreateFrame("Frame", nil, win)
-    ui.rail = rail
-    rail:SetPoint("TOPLEFT", ui.head, "BOTTOMLEFT")
-    rail:SetPoint("TOPRIGHT", ui.head, "BOTTOMRIGHT")
-    rail:SetHeight(RAIL_H)
+-- A walkthrough's rail of steps, made the first time it shows: its pills, the track behind them and the accent pill.
+local function BuildRail(m)
+    local rail = CreateFrame("Frame", nil, ui.rails)
+    rail:SetAllPoints()
     local level = rail:GetFrameLevel()
     -- Each step's pill is two frames, with the accent pill gliding between them: over a pill's box, under its text.
-    local names = { "Look", "Playstyle", "Highlights", "Ready" }
+    local steps = m.steps
     local total = 0
-    ui.pills = {}
-    for i, name in ipairs(names) do
+    local pills = {}
+    for i, step in ipairs(steps) do
+        local name = step.name
         local back = CreateFrame("Frame", nil, rail)
         back:SetFrameLevel(level + 1)
         local pill = CreateFrame("Button", nil, rail)
@@ -1777,10 +2670,10 @@ local function BuildRail()
             W.Play("IG_CHARACTER_INFO_TAB")
             Go(self.index)
         end)
-        ui.pills[i] = pill
+        pills[i] = pill
     end
-    local gap, x = (PAGE_W - total) / (#names - 1), PAD
-    for _, pill in ipairs(ui.pills) do
+    local gap, x = (PAGE_W - total) / (#steps - 1), PAD
+    for _, pill in ipairs(pills) do
         pill.x = floor(x + 0.5)
         pill:SetSize(pill.width, PILL_H)
         pill:SetPoint("LEFT", rail, "LEFT", pill.x, 0)
@@ -1788,22 +2681,22 @@ local function BuildRail()
     end
 
     -- The rail runs behind the pills from the first to the last, filled in the accent as far as the step you're on.
-    local first, last = ui.pills[1], ui.pills[#names]
+    local first, last = pills[1], pills[#steps]
     local thick = ns.Pixels(rail, 2)
     local track = W.Fill(rail, C.trackOff, "ARTWORK")
-    ui.track = track
     track:SetHeight(thick)
     track:SetPoint("LEFT", rail, "LEFT", first.x + first.width / 2, 0)
     track:SetPoint("RIGHT", rail, "LEFT", last.x + last.width / 2, 0)
-    ui.fill = W.Fill(rail, C.accent, "ARTWORK", 1)
-    ui.fill:SetHeight(thick)
-    ui.fill:SetPoint("LEFT", track, "LEFT")
-    ui.fill:Hide()
+    local fill = W.Fill(rail, C.accent, "ARTWORK", 1)
+    fill:SetHeight(thick)
+    fill:SetPoint("LEFT", track, "LEFT")
+    fill:Hide()
     local glider = CreateFrame("Frame", nil, rail)
-    ui.glider = glider
+    glider.fill = fill
     glider:SetFrameLevel(level + 2)
     glider:SetHeight(PILL_H)
     W.Box(glider, C.accentWash, C.accent, { radius = PILL_H / 2 })
+    return { frame = rail, pills = pills, track = track, fill = fill, glider = glider }
 end
 
 local function BuildFoot()
@@ -1820,14 +2713,14 @@ local function BuildFoot()
     ui.next = W.Button(foot, "", "primary")
     ui.next:SetPoint("RIGHT", -PAD, 0)
     ui.next:SetScript("OnClick", function()
-        if state.step >= STEPS then return Finish(true) end
+        if state.step >= #mode.steps then return Finish(true) end
         W.Play("IG_CHARACTER_INFO_TAB")
         Go(state.step + 1)
     end)
     ui.back = W.Button(foot, "")
     ui.back:SetPoint("RIGHT", ui.next, "LEFT", -8, 0)
     ui.back:SetScript("OnClick", function()
-        if state.step >= STEPS then return Finish(false) end
+        if state.step >= #mode.steps then return Finish(false) end
         W.Play("IG_CHARACTER_INFO_TAB")
         Go(state.step - 1)
     end)
@@ -1836,8 +2729,6 @@ local function BuildFoot()
     ui.skip = skip
     skip.label = W.Text(skip, "GameFontNormalSmall", C.muted)
     skip.label:SetPoint("LEFT")
-    skip.label:SetText("Skip Setup")
-    skip:SetSize(ceil(skip.label:GetStringWidth()) + 4, 24)
     skip:SetPoint("LEFT", PAD, 0)
     skip.rule = W.Fill(skip, C.bright, "ARTWORK")
     skip.rule:SetPoint("TOPLEFT", skip.label, "BOTTOMLEFT", 0, -1)
@@ -1847,11 +2738,6 @@ local function BuildFoot()
     skip:SetScript("OnEnter", function(self) W.Paint(self.label, C.bright); self.rule:Show() end)
     skip:SetScript("OnLeave", function(self) W.Paint(self.label, C.muted); self.rule:Hide() end)
     skip:SetScript("OnClick", function() Welcome:Hide() end)
-
-    ui.hint = W.Text(foot, "GameFontNormalSmall", C.muted, "CENTER")
-    ui.hint:SetPoint("LEFT", skip, "RIGHT", 16, 0)
-    ui.hint:SetPoint("RIGHT", ui.back, "LEFT", -16, 0)
-    ui.hint:SetWordWrap(false)
 end
 
 local function Build()
@@ -1863,7 +2749,8 @@ local function Build()
     -- The dimmer takes the clicks meant for what's under it. Escape closes the wizard.
     root:EnableMouse(true)
     tinsert(UISpecialFrames, NAME)
-    W.Fill(root, C.veil):SetAllPoints()
+    ui.veil = W.Fill(root, C.veil)
+    ui.veil:SetAllPoints()
     root:SetScript("OnHide", function(self)
         -- Hidden with the whole UI (Alt+Z, a cinematic), the wizard comes back by itself, where it was.
         if self:IsShown() then return end
@@ -1872,7 +2759,7 @@ local function Build()
     -- A fight puts the wizard away, and its end brings it back where it was.
     root:SetScript("OnEvent", function(self, event)
         if event == "PLAYER_REGEN_DISABLED" then
-            state.resume, state.combat = true, true
+            state.resume, state.combat, state.aside = true, true, ui.aside
             -- Hidden with the whole UI already (Alt+Z, a cinematic), there's no OnHide to come: the wizard puts
             -- itself away here, so the fight's end still brings it back.
             local visible = self:IsVisible()
@@ -1880,8 +2767,10 @@ local function Build()
             if not visible then Close() end
         else
             self:UnregisterEvent("PLAYER_REGEN_ENABLED")
+            local aside = state.aside
             state.combat = nil
-            Welcome:Show(state.first)
+            -- Stepped aside before the fight, it comes back there, not over what you had open.
+            if Open(mode) and aside then StepAside() end
         end
     end)
 
@@ -1897,11 +2786,22 @@ local function Build()
     W.Fill(win, C.window):SetAllPoints()
     W.Border(win, C.border)
     BuildHead()
-    BuildRail()
+    -- Where the rail of the walkthrough showing goes (BuildRail).
+    ui.rails = CreateFrame("Frame", nil, win)
+    ui.rails:SetPoint("TOPLEFT", ui.head, "BOTTOMLEFT")
+    ui.rails:SetPoint("TOPRIGHT", ui.head, "BOTTOMRIGHT")
+    ui.rails:SetHeight(RAIL_H)
     BuildFoot()
+    -- Stepped aside, the window takes a click anywhere on it to come back in front (StepAside).
+    local catcher = CreateFrame("Button", nil, win)
+    ui.catcher = catcher
+    catcher:SetAllPoints()
+    catcher:SetFrameLevel(win:GetFrameLevel() + 50)
+    catcher:SetScript("OnClick", StepBack)
+    catcher:Hide()
     local stage = CreateFrame("Frame", nil, win)
     ui.stage = stage
-    stage:SetPoint("TOPLEFT", ui.rail, "BOTTOMLEFT")
+    stage:SetPoint("TOPLEFT", ui.rails, "BOTTOMLEFT")
     stage:SetPoint("BOTTOMRIGHT", ui.foot, "TOPRIGHT")
     -- A step sliding in or out is cut off at the stage's sides.
     stage:SetClipsChildren(true)
@@ -1919,38 +2819,52 @@ local function Build()
         if root:IsShown() then Repaint() end
     end)
     W.OnMainScale(function()
-        local look = pages[1]
+        local look = MODES.setup.pages[1]
         if root:IsShown() and not (look and look.slider.dragging) then Rescale() end
     end)
 end
 
----------------------------------------------------------------------------
--- ns.Welcome
----------------------------------------------------------------------------
--- Opens the wizard: at its first step, or where it was when a fight or a look at a highlight put it away. first: this
--- is the account's first login, so the recommended set is the one picked to begin with; any other time the tweaks stay
--- as they are until a set is picked. Returns true once it shows.
-function Welcome:Show(first)
-    if not root then Build() end
-    if root:IsShown() then
-        root:Raise()
-        return true
+-- Makes a walkthrough the one the window shows: its state, its pages, its rail (made the first time) and its Skip.
+local function Use(m)
+    mode, state, pages = m, m.state, m.pages
+    if not m.steps then m.steps = m.Steps() end
+    if not m.rail then m.rail = BuildRail(m) end
+    for _, other in pairs(MODES) do
+        if other.rail then other.rail.frame:SetShown(other == m) end
     end
-    -- Coming back from a fight or a highlight keeps the plan as it was left: reading the tweaks again would take the
-    -- record of what was on before the wizard started, which "Keep Current Setup" puts back.
+    local rail = m.rail
+    ui.pills, ui.glider = rail.pills, rail.glider
+    local skip = ui.skip
+    skip.label:SetText(m.skip)
+    skip:SetSize(ceil(skip.label:GetStringWidth()) + 4, 24)
+end
+
+-- Opens a walkthrough: at its first step, or where it was when a fight or a look at a highlight put it away. The other
+-- one, showing, closes first. flag goes to the walkthrough's Start. Returns true once it shows.
+function Open(m, flag)
+    if not root then Build() end
+    StepBack()
+    if root:IsShown() then
+        if m == mode then
+            root:Raise()
+            return true
+        end
+        -- Hidden with the whole UI (Alt+Z), there's no OnHide to come.
+        local visible = root:IsVisible()
+        root:Hide()
+        if not visible then Close() end
+    end
+    Use(m)
     if not state.resume then
         state.step, state.reached, state.done = 1, 1, nil
-        state.first = first == true
         for _, page in pairs(pages) do
             if page.Reset then page:Reset() end
         end
-        local sets = Presets()
-        ReadTweaks()
-        Choose(sets[state.first and 1 or #sets])
-    else
-        Reconcile()
+        m.Start(flag)
+    elseif m.Resume then
+        m.Resume()
     end
-    state.resume, state.combat = nil, nil
+    state.resume, state.combat, state.aside = nil, nil, nil
     root:Show()
     root:Raise()
     FitScale()
@@ -1963,6 +2877,13 @@ function Welcome:Show(first)
     root:RegisterEvent("PLAYER_REGEN_DISABLED")
     return true
 end
+
+-- The setup wizard. first: this is the account's first login, so the recommended set is the one picked to begin with;
+-- any other time the tweaks stay as they are until a set is picked.
+function Welcome:Show(first) return Open(MODES.setup, first) end
+
+-- What's new in RELEASE. auto: it opened by itself, at the first login since the update.
+function Welcome:ShowWhatsNew(auto) return Open(MODES.news, auto) end
 
 function Welcome:Hide()
     if root and root:IsShown() then root:Hide() end

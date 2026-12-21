@@ -201,6 +201,9 @@ local function FillPalette(into, theme)
     Mix(made("selectedFill"), into.selected, into.pane)
     Mix(made("tagFill"), into.selected, into.card)
     Mix(made("tagRim"), into.accent, into.card, 0.5)
+    -- A picked card (W.Chosen): the card tinted toward the accent, and the softer accent ring inside its accent rim.
+    Mix(made("chosenFill"), into.accent, into.card, 0.08)
+    Mix(made("chosenGlow"), into.accent, into.card, 0.4)
     Mix(made("buttonLit"), into.hover, into.pane)
     Mix(made("primaryLit"), WHITE, into.trackOn, 0.12)
     -- A primary button: the accent at half strength, so a bright class color doesn't glare, in white ink, or in dark
@@ -1192,6 +1195,37 @@ table.insert(themed, 1, function() for i = 1, #boxes do boxes[i]:Shape() end end
 
 -- How far in from a box's corners its straight sides start: where things along its edges begin and end.
 function W.Corner() return W.theme.round and BOX_RADIUS or 1 end
+
+-- What a picked card wears besides its C.accent rim and C.chosenFill fill (the theme in use): a softer ring of the
+-- accent inside that rim, a whole pixel in, so the rim reads twice as thick; and with `marked`, a check in an accent
+-- disc (chosen.mark, for the caller to place over the card's corner), in a ring of the card's picked fill that cuts it
+-- out of whatever it overlaps. Hidden, and the ring made the first time it shows: chosen:SetShown(picked).
+local CHOSEN_DISC = 18
+local Chosen = {}
+Chosen.__index = Chosen
+function Chosen:SetShown(shown)
+    self.ring:SetShown(shown)
+    if self.mark then self.mark:SetShown(shown) end
+end
+
+function W.Chosen(card, marked)
+    local inner = CreateFrame("Frame", nil, card)
+    W.Inside(inner, card)
+    local chosen = setmetatable({
+        ring = NewBox(inner, nil, C.chosenGlow, { radius = BOX_RADIUS - 1 }, nil, 0, false),
+    }, Chosen)
+    if marked then
+        local mark = CreateFrame("Frame", nil, card)
+        mark:SetSize(CHOSEN_DISC + 4, CHOSEN_DISC + 4)
+        mark:SetFrameLevel(card:GetFrameLevel() + 8)
+        mark:Hide()
+        W.Dot(mark, CHOSEN_DISC + 4, C.chosenFill, nil, "BACKGROUND"):SetPoint("CENTER")
+        W.Dot(mark, CHOSEN_DISC, C.trackOn):SetPoint("CENTER")
+        W.PixelIcon(mark, ART .. "Check", 10, C.onAccent, "OVERLAY"):SetPoint("CENTER")
+        chosen.mark = mark
+    end
+    return chosen
+end
 
 -- A count in a small pill, as the sidebar shows them. SetText("") or nil hides it, the first call included.
 -- b:SetActive(on) gives it the accent, for the row that's chosen.
@@ -2910,7 +2944,8 @@ local function OptionsScaleRow(menu, b, scale)
     edge:SetPoint("RIGHT", 8, 0)
     local function Changed() SyncOptions(b) end
     row.ctrl = W.ScaleControl(row, edge, {
-        min = scale.min, max = scale.max, get = scale.get, isCustom = scale.isCustom,
+        min = scale.min, max = scale.max, tip = scale.tip,
+        get = scale.get, isCustom = scale.isCustom,
         set = function(s) scale.set(s); Changed() end,
         reset = function() if scale.reset then scale.reset() end; Changed() end,
     })
@@ -2944,7 +2979,7 @@ function W.WindowOptions(frame, head, rightAnchor, spec)
     local menu = CreateFrame("Frame", nil, frame)
     b.menu = menu
     menu:Hide()
-    menu:SetFrameLevel(frame:GetFrameLevel() + 90)
+    menu:SetFrameLevel(frame:GetFrameLevel() + 250)
     menu:SetWidth(OPT_W)
     menu:EnableMouse(true)
     W.Box(menu, C.window, C.btnRim, { radius = 6 })

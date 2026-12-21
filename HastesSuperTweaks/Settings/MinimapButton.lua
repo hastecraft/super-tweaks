@@ -95,6 +95,7 @@ local function OpenLauncher(anchor)
     local splitAt = #items
     items[#items + 1] = { label = "Open Settings", muted = true, action = function() HST:ToggleSettings() end }
     items[#items + 1] = { label = "Setup Wizard", muted = true, action = function() HST:ShowWelcome() end }
+    items[#items + 1] = { label = "What's New", muted = true, action = function() HST:ShowWhatsNew() end }
 
     local y, width = 26, 168
     for i, item in ipairs(items) do
