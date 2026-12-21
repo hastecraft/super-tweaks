@@ -1121,7 +1121,7 @@ end
 -- Shows the box in the shape the theme gives it; a hidden box takes it when it next shows. Returns true when it showed
 -- the box's parts.
 function Box:Shape()
-    local round = W.theme.round == true
+    local round = W.theme.round == true and self.round ~= W.FLAT
     if self.isRound == round then return end
     for _, t in ipairs(self.parts.textures) do t:Hide() end
     if not self.shown then
@@ -1177,6 +1177,10 @@ end
 function W.Box(frame, fill, rim, round, square, sublevel)
     return NewBox(frame, fill, rim, round, square, sublevel, true)
 end
+
+-- A box's round shape that stays square in every theme: for a tint over square bands (the settings grid's stripes),
+-- where a rounded light would sit inside a straight-edged row.
+W.FLAT = {}
 
 -- A hover or selection tint: a box with only a fill, hidden, and made the first time it shows.
 function W.Tint(frame, color, round, square)
@@ -1296,7 +1300,7 @@ end
 -- Inside 2-column sections (c.inGrid = true), labels stay single-line with
 -- clean ellipsis and surface the full label + description in the hover tooltip.
 ---------------------------------------------------------------------------
-local HEAD, ROW_PAD = 34, 3
+local HEAD, ROW_PAD = 30, 2
 W.CONTROL_H = 28
 
 -- How wide a row's control is (adapts seamlessly to both 2-column cells and full-width rows).
@@ -1367,10 +1371,10 @@ end
 
 -- A row that is one big button: hovering lights it, clicking it does what its control does.
 -- The light is the row's own width: rows now sit against the card's rim, so one any wider would draw over it,
--- and in two columns over the divider into the row beside it.
+-- and in two columns over the divider into the row beside it. It's square in every theme, as the rows' stripes are.
 local ROW_HOVER = { x = 0 }
 local function Clickable(c)
-    c.hover = W.Tint(c, C.hover, { radius = 6 }, ROW_HOVER)
+    c.hover = W.Tint(c, C.hover, W.FLAT, ROW_HOVER)
     c:SetMotionScriptsWhileDisabled(true)
     c:SetScript("OnEnter", function(self)
         ShowTip(self)
