@@ -30,7 +30,7 @@ HST.patchNotes = {
         new = {
             { "Saves your action bars, keybinds and character macros by name, to load on another spec or character or share as text. Backs up your Edit Mode layouts too. It starts off.",
                 title = "UI & Bar Snapshots", module = "BarSnapshot" },
-            { "Keeps a pointer on screen while you turn the camera. Can add a glow or ring around your cursor, and rings that fill with your global cooldown and casts. It starts off.",
+            { "Keeps a pointer on screen while you turn the camera. Can outline the cursor itself, add a glow or ring around it, and show rings that fill with your global cooldown and casts. It starts off.",
                 title = "Better Cursor", module = "BetterCursor" },
             { "Drag the Escape menu anywhere and scale it. It opens where you left it. It starts off.",
                 title = "Game Menu", module = "GameMenu" },

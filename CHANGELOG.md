@@ -23,7 +23,7 @@ Every character's gold, rested XP, profession cooldowns, expiring mail and raid 
 ### New Features
 
 - UI & Bar Snapshots. Saves your action bars, keybinds and character macros by name, to load on another spec or character or share as text. Backs up your Edit Mode layouts too. It starts off.
-- Better Cursor. Keeps a pointer on screen while you turn the camera. Can add a glow or ring around your cursor, and rings that fill with your global cooldown and casts. It starts off.
+- Better Cursor. Keeps a pointer on screen while you turn the camera. Can outline the cursor itself, add a glow or ring around it, and show rings that fill with your global cooldown and casts. It starts off.
 - Game Menu. Drag the Escape menu anywhere and scale it. It opens where you left it. It starts off.
 - Super Auction House: Cancel Scan. Checks your auctions against the live listings and your rules, and finds the ones worth cancelling to post again. Each press cancels one.
 - Super Auction House: Command Palette. Press Ctrl+K and type to open a tab, start a scan, find a shopping list or look up any item with a saved price.
