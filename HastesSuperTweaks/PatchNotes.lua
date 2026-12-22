@@ -16,6 +16,12 @@ local HST = ns.HST
 -- that tweak's settings (its page at path, flashing the setting), so name one when it's about one tweak.
 HST.patchNotes = {
     {
+        version = "7.0.1", date = "2026-12-21",
+        fixed = {
+            { "Super Auction House: the Desk's profit chart shows a minus sign for losses.", module = "SuperAuctionHouse" },
+        },
+    },
+    {
         version = "7.0.0", date = "2026-12-21",
         highlights = {
             { "Opens on the Desk: your gold, auctions, mail and 30-day profit, with deals and price moves across the market. Post Scan prices your whole bag by your rules and posts it one key press at a time.",
