@@ -16,6 +16,12 @@ local HST = ns.HST
 -- that tweak's settings (its page at path, flashing the setting), so name one when it's about one tweak.
 HST.patchNotes = {
     {
+        version = "7.0.4", date = "2026-12-22",
+        fixed = {
+            { "Flight Timer: direct flights no longer show a \"no stops\" box.", module = "FlightTimer" },
+        },
+    },
+    {
         version = "7.0.3", date = "2026-12-22",
         fixed = {
             { "Super Auction House: Batch Post Scan no longer skips gear and recipes the game is still loading, and shows damaged gear that needs repair.", module = "SuperAuctionHouse" },
