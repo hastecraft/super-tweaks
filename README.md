@@ -2,7 +2,7 @@
 
 Opinionated and highly optimized quality-of-life tweaks for WoW Forever in one neat package.
 
-More than 50 tweaks, from a full auction house window and a flight timer to better tooltips and automatic junk selling, each one switched on and set up in a single settings window. It also loads on Classic Era.
+More than 50 tweaks, from a full auction house window and a group finder to better tooltips and automatic junk selling, each one switched on and set up in a single settings window. It also loads on Classic Era.
 
 Type `/hst` in game to open the settings. Each tweak can be turned on or off at any time without a `/reload`. Tweaks that act for you or replace part of the game's interface start off. The full list of tweaks and how each behaves is in [HastesSuperTweaks/README.md](HastesSuperTweaks/README.md).
 
@@ -26,6 +26,18 @@ A new window for the auction house. It opens on the Desk: your gold, auctions an
 ![Batch Post Scan](.github/highlights/batch-post-scan.gif)
 
 Batch Post Scan prices everything in your bags by your rules, then posts it one key press at a time.
+
+### Group Finder
+
+![Group Finder](.github/highlights/group-finder.gif)
+
+A window of its own in place of the game's Looking For Group window. Every group shows its members' classes, levels and roles, so you know who you're joining before you ask.
+
+- **Groups I can join** shows only groups with room for a role your class can play, running something for your level.
+- Filter by class, by the role a group needs or a player plays, by playstyle and by dungeon or raid, and sort by any column.
+- Double-click a group to whisper its leader, with your level, class, role and the activity filled in, or a player to invite them.
+- **My Listing** lists you or your group in one click, with your roles and a note.
+- **Who** runs `/who` with quick filters for your level, zone and class, and columns you can sort.
 
 ### Flight Timer
 

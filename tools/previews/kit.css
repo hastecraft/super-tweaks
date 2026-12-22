@@ -11,6 +11,7 @@
   --accent: #c79c6e; --accent-fill: rgba(199, 156, 110, .5);
   --gain: #66d17a; --loss: #f26b66; --warning: #f59942; /* Chart.lua K.GAIN and K.LOSS, the theme's warning */
   --gold: #ffd700; --silver: #c7c7cf; --copper: #eda55f; /* the letters after an amount (ns.Money) */
+  --dim: rgba(0, 0, 0, .5); /* over the world, so what's on it stands out */
   --common: #fff; --uncommon: #1eff00; --rare: #0070dd; --epic: #a335ee; --junk: #9d9d9d;
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -22,7 +23,7 @@ body { background: transparent; color: var(--text); font: 13px/1.35 Game; font-s
    Pages don't change this. .wide is for whole windows: it's shown at 840 like the others, so its room, edge and corners
    are as much bigger as it is. */
 .stage { width: 840px; padding: 28px; border: 1px solid #000; border-radius: 12px; overflow: hidden;
-  background: #56602c url(art/world.jpg) center bottom / 150% auto; }
+  background: linear-gradient(var(--dim), var(--dim)), #56602c url(art/world.jpg) center bottom / 150% auto; }
 .stage.wide { width: 1454px; padding: 48px; border-width: 1.73px; border-radius: 20.8px; }
 /* Text straight on the world, outlined as the game's is. */
 .caption { color: #fff; font-size: 12px; line-height: 16px; margin-bottom: 8px;

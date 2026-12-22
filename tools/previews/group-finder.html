@@ -1,0 +1,262 @@
+<!doctype html>
+<!-- Group Finder's Find tab (GroupFinder/Window.lua, Find.lua), as a level 60 warrior has it: Groups I can join and Tank
+     narrow the list, a group's leader is whispered (with Instant Whispers on), and Clear filters brings the list back. -->
+<html data-seconds="11.6">
+<head>
+<meta charset="utf-8">
+<title>Group Finder: the Find tab</title>
+<link rel="stylesheet" href="kit.css">
+<link rel="stylesheet" href="motion.css">
+<link rel="stylesheet" href="auction-house.css">
+<style>
+.wide .gf { width: 980px; height: 640px; zoom: 1.3821; }
+.gf .abs { white-space: pre; }
+.gf .t { position: absolute; font-size: 12px; line-height: 12px; } .gf .n { position: absolute; font-size: 10px; line-height: 10px; }
+.gf .cut { overflow: hidden; text-overflow: ellipsis; padding-bottom: 3px; }
+.gf .clip { position: absolute; overflow: hidden; }
+.gf .round { position: absolute; border-radius: 50%; background-size: 125%; background-position: center; }
+.gf .round::after { content: ""; position: absolute; inset: 0; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--line); }
+.gf .art { position: absolute; background-size: 100% 100%; }
+.gf .toggle { position: absolute; height: 24px; border-radius: 5px; background: var(--field); border: 1px solid var(--border); }
+.gf .toggle.lit { background: #353535; border-color: var(--line); } .gf .toggle.on { background: var(--wash); border-color: var(--accent); }
+.gf .switch { position: absolute; width: 34px; height: 18px; border-radius: 9px; background: #3c3c3c; border: 1px solid var(--border); }
+.gf .switch i { position: absolute; top: 2px; width: 12px; height: 12px; border-radius: 6px; background: #fff; }
+.gf .switch.lit { border-color: var(--accent); } .gf .switch.on { background: var(--accent); border-color: var(--accent); }
+.gf .switch.on i { background: #1a1a1a; } .gf .switch.on.lit { border-color: #fff; }
+.gf .seg { position: absolute; height: 22px; border-radius: 4px; background: var(--well); box-shadow: inset 0 0 0 1px var(--btn-rim); }
+.gf .seg i { position: absolute; left: 0; top: 0; height: 22px; border-radius: 4px; background: var(--pane); box-shadow: inset 0 0 0 1px var(--pill-rim); }
+.gf .row { position: absolute; left: 0; height: 40px; }
+.gf .row.lit::before { content: ""; position: absolute; inset: 0; border-radius: 6px; background: rgba(255, 255, 255, .05); }
+.gf .badge { position: absolute; height: 14px; border-radius: 7px; background: var(--wash); color: var(--accent); font-size: 10px; line-height: 14px; text-align: center; }
+.gf .bar { position: absolute; width: 5px; background: rgba(255, 255, 255, .04); } .gf .bar i { position: absolute; top: 0; width: 5px; background: rgba(82, 82, 82, .7); }
+/* The tooltip, as much larger as the window is. */
+#tip { font-size: 15px; line-height: 20px; } #tip > div:first-child { font-size: 17px; line-height: 22px; }
+</style>
+</head>
+<body>
+<div class="stage wide"><div class="window ah gf"><div id="still"></div><div id="rail"></div><div id="list"></div><div id="foot"></div></div><div class="tip" id="tip"></div></div>
+<script src="auction-house.js"></script>
+<script src="motion.js"></script>
+<script type="module">
+await document.fonts.load('12px Game'); // it's measured with
+const Z = 1.3821, WIDTH = 978, HEIGHT = 638; // inside the window's edge
+const COLORS = { warrior: '#c69b6d', paladin: '#f48cba', priest: '#fff', druid: '#ff7c0a', rogue: '#fff468', mage: '#3fc7eb', warlock: '#8788ee', hunter: '#aad372' };
+const ROLES = { T: ['Tank', 'tank'], H: ['Healer', 'heal'], D: ['Damage', 'dps'] };
+const STYLES = ['Learning', 'Relaxed', 'Competitive', 'Carry Offered'];
+const wide = (text, size) => textWidth(text, size);
+const text = (cls, x, y, html, style = '') => `<div class="${cls}" style="left:${x}px;top:${y}px;${style}">${html}</div>`;
+const icon = (art, x, y, size, style = '') => `<div class="art" style="left:${x}px;top:${y}px;width:${size}px;height:${size}px;background-image:url(art/${art}.png);${style}"></div>`;
+const mark = (art, x, y, size, color, style = '') => `<div class="abs" style="left:${x}px;top:${y}px;line-height:0">${glyph(art, size, `background:${color};${style}`)}</div>`;
+const round = (art, x, y, size, style = '') => `<div class="round" style="left:${x}px;top:${y}px;width:${size}px;height:${size}px"><div class="round" style="inset:0;background-image:url(art/lfg-${art}.jpg);${style}"></div></div>`;
+
+// The dungeons for level 60, in the rail's order (GroupFinderActivity): name, icon, levels.
+const DUNGEONS = [['Sunken Temple', 'sunkentemple', '50-60'], ['Blackrock Depths', 'blackrockdepths', '52-60'], ['Dire Maul (East)', 'diremaul', '54-60'],
+  ['Blackmaw Hold', 'dungeon', '55-60'], ['Lower Blackrock Spire', 'blackrockspire', '55-60'], ['Dire Maul (North)', 'diremaul', '56-60'], ['Dire Maul (West)', 'diremaul', '56-60'],
+  ['Scholomance', 'scholomance', '58-60'], ['Stratholme (Main Gate)', 'stratholme', '58-60'], ['Stratholme (Service Gate)', 'stratholme', '58-60'],
+  ["The Shaper's Terrace", 'dungeon', '58-60'], ['Upper Blackrock Spire', 'upperblackrockspire', '59-60']];
+
+// The listings: leader, dungeon, minutes ago, playstyle, note, members (class, role, level, name), and what's special.
+// needs: the roles it has room for; a player's: the roles they play.
+const read = (leader, dungeon, age, style, note, members, needs, more = {}) => ({ leader, dungeon, age, style, note, needs, max: 5, badges: [], ...more,
+  members: members.map(([cls, role, level, name]) => ({ cls, role, level, name })) });
+const LISTINGS = [
+  read('Orrin Duskwell', 'Scholomance', 2, 2, 'Need a tank, have key', [['priest', 'H', 60, 'Orrin Duskwell'], ['mage', 'D', 60, 'Lysa Penrose'], ['rogue', 'D', 58, 'Joss Wickham'], ['warlock', 'D', 59, 'Maren Holt']], 'T', { badges: ['New'], zone: 'Western Plaguelands' }),
+  read('Tessa Marlow', 'Blackrock Depths', 4, 2, 'Full clear', [['druid', 'H', 57], ['hunter', 'D', 56], ['mage', 'D', 58]], 'TD', { zone: 'Ironforge' }),
+  read('Corvin Hale', 'Dire Maul (East)', 9, 1, 'First time here', [['hunter', 'D', 56], ['warlock', 'D', 57], ['rogue', 'D', 56]], 'TH', { zone: 'Feralas' }),
+  read('Wenna Holloway', 'Sunken Temple', 6, 2, 'Quests too', [['priest', 'H', 55], ['rogue', 'D', 54]], 'TD', { zone: 'Swamp of Sorrows' }),
+  read('Halvar Brook', 'Upper Blackrock Spire', 12, 3, 'Rend run', [['paladin', 'H', 60], ['warrior', 'T', 60], ['mage', 'D', 60], ['hunter', 'D', 60], ['priest', 'H', 59], ['rogue', 'D', 60], ['warrior', 'T', 60], ['warlock', 'D', 60]], 'D', { max: 10, badges: ['2 guild'], guild: 2, zone: 'Burning Steppes' }),
+  read('Mirela Thorn', 'Stratholme (Main Gate)', 1, 3, 'Healer and go', [['mage', 'D', 60], ['paladin', 'T', 60], ['hunter', 'D', 60], ['rogue', 'D', 59]], 'H', { badges: ['New'], zone: 'Eastern Plaguelands' }),
+  read('Dorin Ashby', 'Lower Blackrock Spire', 7, 2, 'Chill run', [['warrior', 'T', 59], ['druid', 'D', 58], ['mage', 'D', 60], ['warlock', 'D', 58]], 'H', { zone: 'Burning Steppes' }),
+  read('Sella Fairwick', 'Blackmaw Hold', 3, 2, 'One more', [['rogue', 'D', 58], ['warrior', 'T', 57], ['priest', 'H', 58], ['hunter', 'D', 57]], 'D', { zone: 'Stormwind City' }),
+  read('Tobin Marsh', 'Scholomance', 5, 2, '', [['warrior', '', 60]], 'TD', { solo: true, zone: 'Ironforge' }),
+  read('Nessa Bright', 'Stratholme (Main Gate)', 11, 2, '', [['priest', '', 60]], 'H', { solo: true, badges: ['Friend'], zone: 'Stormwind City' }),
+  read('Lyra Fenwick', 'Blackrock Depths', 8, 3, '', [['mage', '', 57]], 'D', { solo: true, zone: 'Searing Gorge' }),
+  read('Garrick Moss', 'Sunken Temple', 16, 1, '', [['hunter', '', 54]], 'D', { solo: true, zone: 'The Hinterlands' }),
+];
+for (const e of LISTINGS) {
+  const levels = e.members.map(m => m.level);
+  e.low = Math.min(...levels); e.high = Math.max(...levels); e.avg = levels.reduce((a, b) => a + b, 0) / levels.length; e.count = levels.length;
+}
+// Best matches first, for a tank of level 60 with no group (Find.lua Best).
+const yes = v => v ? 0 : 1;
+LISTINGS.sort((a, b) => yes(!a.solo) - yes(!b.solo) || yes(a.needs.includes('T')) - yes(b.needs.includes('T'))
+  || (a.solo ? yes(a.needs.includes('H')) - yes(b.needs.includes('H')) : yes(a.guild) - yes(b.guild) || b.count - a.count)
+  || Math.abs(a.avg - 60) - Math.abs(b.avg - 60) || a.age - b.age);
+
+// What the list goes through: when, the filters on, and what's in the footer (nil: the counts).
+const LOOP = 11.6, TARGET = LISTINGS[0];
+const passes = (e, f) => !(f.fits && (e.solo || !/[TD]/.test(e.needs))) && !(f.tank && !e.solo && !e.needs.includes('T'));
+const STATES = [{ at: -1 }, { at: 1.75, fits: true }, { at: 3.35, fits: true, tank: true }, { at: 8.15, fits: true, tank: true, said: 'Whispered ' + TARGET.leader.split(' ')[0] }, { at: 10.25 }];
+// The rows: each shows its listing at once when it last faded in with it, else it fades in after those before it (List:Render).
+const arrived = LISTINGS.map(e => ({ entry: e, at: -9, delay: 0 }));
+for (const state of STATES) {
+  state.shown = LISTINGS.filter(e => passes(e, state));
+  state.rows = state.shown.map((entry, i) => arrived[i].entry === entry ? arrived[i] : arrived[i] = { entry, at: state.at, delay: Math.min(i, 14) * .018 });
+  state.groups = state.shown.filter(e => !e.solo).length; state.players = state.shown.length - state.groups;
+}
+
+// The title bar, the toolbar, and the list's header (W.WindowHead, BuildTabs, BuildToolbar, Win.List).
+let h = '<div class="head">' + mark('ah-logo', 12, 10, 20, 'var(--accent)');
+let x = 42;
+for (const name of ['Find', 'My Listing', 'Who']) {
+  const w = Math.floor(wide(name, 12) + 28), on = name === 'Find';
+  h += `<div class="tab" style="left:${x}px;width:${w}px;text-align:center;color:var(${on ? '--accent' : '--muted'})">${name}</div>`;
+  if (on) h += `<div class="abs" style="left:${x + 10}px;width:${w - 20}px;bottom:0;height:2px;background:var(--accent)"></div>`;
+  x += w + 2;
+}
+h += mark('ah-close', WIDTH - 30, 12, 16, 'var(--header)') + mark('Cog', WIDTH - 62, 12, 16, 'var(--header)') + mark('Chevron', WIDTH - 92, 14, 12, 'var(--header)', 'transform:rotate(90deg)') + '</div>';
+const CATEGORIES = ['Dungeons', 'Raids', 'Quests &amp; Zones', 'Battlegrounds', 'Custom'];
+h += `<div class="abs" style="left:12px;right:12px;top:47px;display:flex">${pills(CATEGORIES, 'Dungeons')}`
+  + '<div style="flex:1;margin:0 8px 0 16px;height:28px;border-radius:5px;background:var(--well);border:1px solid var(--input-rim);padding:0 9px;line-height:26px;font-size:10px;color:var(--muted)">Filter by name, activity, note or zone</div>'
+  + '<div class="b primary" style="width:80px;opacity:.94">Search</div></div>'
+  + `<div class="abs" style="left:0;right:0;top:80px;height:1px;background:var(--divider)"></div><div class="abs" style="left:240px;top:82px;bottom:31px;width:1px;background:var(--border)"></div>`;
+
+// The columns (K.FitColumns), with the widths the player dragged them to; Leader takes what's left.
+const LX = 248, LY = 87, LW = WIDTH - 6 - LX - 10, COLS = [['name', 'Leader', 0], ['activity', 'Activity', 178], ['members', 'Members', 168], ['level', 'Level', 56, 'center'], ['seen', 'Listed', 58, 'right'], ['actions', '', 72]];
+COLS[0][2] = LW - COLS.reduce((n, c) => n + c[2], 0);
+const X = {}, CW = {};
+x = 0;
+for (const [key, , w] of COLS) { X[key] = x; CW[key] = w; x += w; }
+h += `<div class="abs" style="left:${LX}px;width:${LW}px;top:${LY + 22}px;height:1px;background:var(--divider)"></div>`;
+$('still').innerHTML = h;
+
+const headers = (px, py) => COLS.map(([key, title, w, align = 'left']) => text('n', LX + X[key] + 6, LY + 6, title,
+  `width:${w - 12}px;text-align:${align};color:var(${inside(px, py, LX + X[key], LY, w, 22) ? '--bright' : '--muted'})`)).join('');
+
+// A row (Find.lua Paint, PlaceRow).
+const TOP = LY + 23, ROW = 40;
+const rowHtml = (e, over, button) => {
+  const nameWidth = wide(e.leader, 12), dungeon = DUNGEONS.find(d => d[0] === e.dungeon);
+  let r = text('t', X.name + 8, 5, e.leader, `color:${COLORS[e.members[0].cls]}`), bx = X.name + 8 + nameWidth + 6;
+  for (const b of e.badges) {
+    const w = Math.floor(wide(b, 10) + 12);
+    r += `<div class="badge" style="left:${bx}px;top:4px;width:${w}px">${b}</div>`;
+    bx += w + 4;
+  }
+  const parts = [STYLES[e.style - 1]];
+  if (e.solo) parts.push([...e.needs].map(k => ROLES[k][0]).join(', '));
+  if (e.note) parts.push(`<span style="color:#d8d8d8">${e.note}</span>`);
+  r += text('n cut', X.name + 8, 22, parts.join('  ·  '), `width:${CW.name - 12}px;color:var(--muted);white-space:pre`)
+    + round(dungeon[1], X.activity + 6, 7, 26) + text('t cut', X.activity + 40, 6, e.dungeon, `width:${CW.activity - 44}px`)
+    + text('n cut', X.activity + 40, 22, e.zone, `width:${CW.activity - 44}px;color:var(--muted)`);
+  for (let i = 0; i < (e.solo ? 1 : 5); i++) {
+    const m = e.members[i], sx = X.members + 6 + i * 26;
+    if (!m) { r += `<div class="round" style="left:${sx}px;top:9px;width:22px;height:22px"></div>`; continue; }
+    r += icon('class-' + m.cls, sx, 9, 22) + icon('role-' + ROLES[e.solo ? e.needs[0] : m.role][1], sx + 12, 21, 14);
+  }
+  if (e.max > 5) r += text('n', X.members + 6 + 104 + 22 + 6, 15, `${e.count}/${e.max}`, 'color:var(--muted)');
+  r += text('t', X.level, 14, e.low === e.high ? e.low : e.low + '-' + e.high, `width:${CW.level}px;text-align:center`)
+    + text('n', X.seen, 15, e.age + 'm', `width:${CW.seen - 8}px;text-align:right;color:var(--muted)`);
+  if (over) r += (button ? `<div class="abs" style="left:${LW - 60}px;top:8px;width:24px;height:24px;border-radius:12px;background:rgba(255,255,255,.05)"></div>` : '')
+    + mark('gf-whisper', LW - 55, 13, 14, button ? '#fff' : 'var(--muted)');
+  return r;
+};
+
+// The rail (LayoutRail): everything's place once, and rail(state, pointer) draws it.
+const RY = 82, RH = HEIGHT - 31 - 4 - RY, RW = 214, FOLDED = 'Players who play';
+const toggles = (list, y) => { // Win.FillChips
+  const lines = [[]];
+  let used = 0;
+  for (const c of list) {
+    c.natural = Math.ceil(wide(c.name, 10)) + 34;
+    if (used && used + 4 + c.natural > RW) { lines.push([]); used = 0; }
+    used += (used ? 4 : 0) + c.natural;
+    lines.at(-1).push(c);
+  }
+  lines.forEach((line, n) => {
+    const extra = (RW - line.reduce((s, c) => s + c.natural, 4 * (line.length - 1))) / line.length;
+    let cx = 12;
+    for (const c of line) { Object.assign(c, { x: cx, y: y + n * 28, w: c.natural + extra, pad: Math.floor(extra / 2) + 8 }); cx += c.w + 4; }
+  });
+  return lines.length * 28;
+};
+const roles = () => Object.values(ROLES).map(([name, art]) => ({ name, art: 'role-' + art }));
+const SECTIONS = [{ title: 'Show', rows: ['Groups I can join', 'Hide full groups'], pills: true }, { title: 'Groups that need', chips: roles() }, { title: FOLDED },
+  { title: 'Class', chips: ['Warrior', 'Paladin', 'Priest', 'Shaman', 'Druid', 'Rogue', 'Mage', 'Warlock', 'Hunter'].map(name => ({ name, art: 'class-' + name.toLowerCase() })) },
+  { title: 'Playstyle', chips: STYLES.map((name, i) => ({ name, mark: ['gf-learning', 'gf-relaxed', 'ah-bolt', 'gf-expert'][i] })) }, { title: 'Activities', rows: ['All levels'], dungeons: true }];
+let y = 8;
+for (const s of SECTIONS) {
+  s.y = y; y += 22;
+  if (s.title === FOLDED) continue;
+  if (s.pills) { s.pillsY = y; y += 26; }
+  if (s.chips) y += toggles(s.chips, y);
+  s.rowsAt = (s.rows || []).map(name => { y += 24; return { name, y: y - 24 }; });
+  if (s.dungeons) { y -= 2; s.listAt = y; y += DUNGEONS.length * 22 + 10; } else y += 8;
+}
+const CONTENT = y + 2, TANK = SECTIONS[1].chips[0], JOIN = SECTIONS[0].rowsAt[0], linkW = Math.ceil(wide('Clear filters', 10)) + 4, LINK = { x: 224 - linkW, y: 9, w: linkW, h: 18 };
+const inside = (px, py, bx, by, w, hh) => px >= bx && px < bx + w && py >= by && py < by + hh;
+function rail(state, s, px, py) {
+  py -= RY;
+  const filtering = state.fits, onLink = filtering && inside(px, py, LINK.x, LINK.y, LINK.w, LINK.h);
+  let r = '';
+  for (const k of SECTIONS) {
+    const lit = !onLink && inside(px, py, 8, k.y, RW + 4, 20), folded = k.title === FOLDED;
+    r += mark('Chevron', 12, k.y + 5, 10, lit ? 'var(--accent)' : 'var(--muted)', folded ? '' : 'transform:rotate(90deg)') + text('n', 26, k.y + 5, k.title, `color:var(${lit ? '--bright' : '--header'})`);
+    if (k.pills) r += `<div class="seg" style="left:12px;top:${k.pillsY}px;width:${RW}px"><i style="width:${Math.round(RW / 3)}px"></i>` + ['Everyone', 'Groups', 'Players'].map((n, i) =>
+      text('n', i * RW / 3, 6, n, `width:${RW / 3}px;text-align:center;color:var(${i ? '--muted' : '--bright'})`)).join('') + '</div>';
+    for (const c of k.chips || []) {
+      const on = c === TANK && state.tank, over = inside(px, py, c.x, c.y, c.w, 24), ink = on ? 'var(--accent)' : over ? 'var(--bright)' : 'var(--body)';
+      r += `<div class="toggle${on ? ' on' : over ? ' lit' : ''}" style="left:${c.x}px;top:${c.y}px;width:${c.w}px"></div>` + (c.mark ? mark(c.mark, c.x + c.pad, c.y + 5, 14, over ? 'var(--bright)' : 'var(--muted)')
+        : icon(c.art, c.x + c.pad, c.y + 5, 14, on || over ? '' : 'filter:grayscale(1);opacity:.6')) + text('n', c.x + c.pad + 18, c.y + 7, c.name, `color:${ink}`);
+    }
+    for (const w of k.rowsAt || []) {
+      const over = inside(px, py, 12, w.y, RW, 24), on = w.name === 'Hide full groups' || w === JOIN && state.fits;
+      let knob = on ? 19 : 3;
+      if (w === JOIN) { // it slides to where it's switched
+        const [a, b, since] = s >= STATES[4].at ? [19, 3, s - STATES[4].at] : s >= STATES[1].at ? [3, 19, s - STATES[1].at] : [3, 3, 1];
+        knob = mix(a, b, outCubic(since / .12));
+      }
+      r += text('n', 14, w.y + 7, w.name, `color:var(${over ? '--bright' : '--body'})`) + `<div class="switch${on ? ' on' : ''}${over ? ' lit' : ''}" style="left:192px;top:${w.y + 3}px"><i style="left:${knob - 1}px"></i></div>`;
+    }
+    if (k.dungeons) DUNGEONS.forEach(([name, art, levels], i) => {
+      const at = k.listAt + i * 22, count = LISTINGS.filter(e => e.dungeon === name).length;
+      r += round(art, 12, at + 2, 18, 'filter:grayscale(1);opacity:.55') + text('n cut', 38, at + 6, name, 'width:126px;color:var(--body)')
+        + text('n', 158, at + 6, count || '', 'width:30px;text-align:right;color:var(--accent)') + text('n', 186, at + 6, levels, 'width:40px;text-align:right;color:var(--muted)');
+    });
+  }
+  if (filtering) r += text('n', LINK.x + 2, LINK.y + 4, 'Clear filters', `color:var(${onLink ? '--bright' : '--accent'})`);
+  const track = RH - 4;
+  return `<div class="clip" style="left:0;top:${RY}px;width:230px;height:${RH}px">${r}</div><div class="bar" style="left:234px;top:${RY + 2}px;height:${track}px"><i style="height:${Math.max(24, track * RH / CONTENT)}px"></i></div>`;
+}
+
+// The footer (Win.Counts, Win.Status): the counts roll to each new state's, and are written at once after a message.
+function foot(now, s) {
+  const state = STATES[now], before = STATES[now - 1], count = key => !before || before.said ? state[key] : roll(s - state.at, before[key], state[key]);
+  const hidden = LISTINGS.length - state.shown.length, ink = v => `<span style="color:var(--text)">${v}</span>`;
+  const said = state.said || `${ink(count('groups'))}${state.groups === 1 ? ' group, ' : ' groups, '}${ink(count('players'))}${state.players === 1 ? ' player' : ' players'}`
+    + (hidden ? `<span style="margin-left:4px">(${hidden} hidden by filters)</span>` : '');
+  return `<div class="abs" style="left:0;right:0;bottom:0;height:30px;background:var(--titlebar);border-top:1px solid var(--border)">` + text('n', 12, 9, said, 'color:var(--muted);white-space:pre')
+    + (hidden && !state.said ? `<div class="n" style="right:32px;top:9px;color:var(--accent)">Clear filters</div>` : '') + `<div class="abs" style="right:5px;bottom:5px;line-height:0">${glyph('Grip', 14)}</div></div>`;
+}
+
+// The group's tooltip (Find.lua Tooltip).
+const grey = (t, c = '#ccc') => `<span style="color:${c}">${t}</span>`;
+const tipLines = e => [grey(e.dungeon, '#ffd100'), ...e.members.map((m, i) => [`<span style="color:${COLORS[m.cls]}">${m.name}</span>${i ? '' : grey(' (leader)', '#ffd100')}`, grey(`Level ${m.level}&nbsp; ${ROLES[m.role][0]}`)]),
+  grey('Room for ' + [...e.needs].map(k => ROLES[k][0]).join(', '), '#80e680'), grey(STYLES[e.style - 1]), e.note, '', grey('Double-click to whisper', '#808080')];
+
+const win = boxOf(document.querySelector('.gf')), spot = (ux, uy) => [win.x + Z * (ux + 1), win.y + Z * (uy + 1)];
+const link = spot(LINK.x + linkW / 2, RY + LINK.y + 8), top = TOP + 20;
+const MOVES = [[1.1, 1.5, ...spot(207, RY + JOIN.y + 11)], [2.6, 3.05, ...spot(TANK.x + TANK.w / 2, TANK.y + RY + 12)], [4.2, 4.9, ...spot(LX + 300, top + 2), -52],
+  [7.1, 7.7, ...spot(LX + LW - 43, top + 6)], [9, 9.25, ...spot(LX + LW - 60, LY + 10)], [9.25, 10, ...link]];
+window.frame = t => {
+  const s = t * LOOP + 1e-6, p = pointAt(MOVES, s), px = (p[0] - win.x) / Z - 1, py = (p[1] - win.y) / Z - 1;
+  const now = STATES.findLastIndex(k => s >= k.at), state = STATES[now];
+  const over = inside(px, py, LX, TOP, LW, state.rows.length * ROW) ? Math.floor((py - TOP) / ROW) : -1;
+  const button = over >= 0 && inside(px, py - TOP - over * ROW, LX + LW - 60, 8, 24, 24);
+  put($('rail'), rail(state, s, px, py));
+  put($('list'), headers(px, py) + `<div class="clip" style="left:${LX}px;top:${TOP}px;width:${LW}px;height:${HEIGHT - 35 - TOP}px">` + state.rows.map((r, i) =>
+    `<div class="row${i === over ? ' lit' : ''}" style="top:${i * ROW}px;width:${LW}px;opacity:${arrive(s - r.at, r.delay)}">${rowHtml(r.entry, i === over, button)}</div>`).join('') + '</div>');
+  put($('foot'), foot(now, s));
+  // The group's tooltip goes right of its row, kept on the screen; the button's own above it.
+  const tip = $('tip'), row = $('list').querySelector('.lit'), b = row && boxOf(row);
+  tooltip(tip, row, 'right', !row ? [] : button ? ['Whisper'] : tipLines(state.rows[over].entry));
+  if (row) {
+    const w = tip.offsetWidth;
+    tip.style.left = Math.round(button ? b.x + b.w - Z * 48 - w / 2 : Math.min(b.x + b.w + 12, stage.clientWidth - w - 2)) + 'px';
+    tip.style.top = Math.round(button ? b.y + 8 * Z - tip.offsetHeight : b.y) + 'px';
+  }
+};
+frame(0);
+</script>
+</body>
+</html>
