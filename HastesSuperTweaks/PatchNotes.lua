@@ -16,6 +16,17 @@ local HST = ns.HST
 -- that tweak's settings (its page at path, flashing the setting), so name one when it's about one tweak.
 HST.patchNotes = {
     {
+        version = "7.0.2", date = "2026-12-22",
+        changed = {
+            { "Loot: the loot window is a plain dark box by default. The burnt page is still there under Window > Style.", module = "LootWindow" },
+        },
+        fixed = {
+            { "Flight Timer: the timer always goes away when you land, even with the game in the background.", module = "FlightTimer" },
+            { "Flight Timer: a direct flight says it has no stops, instead of leaving out the get off button.", module = "FlightTimer" },
+            { "Super Auction House: prices are no longer cut off with \"...\" when money shows as coin icons.", module = "SuperAuctionHouse" },
+        },
+    },
+    {
         version = "7.0.1", date = "2026-12-21",
         fixed = {
             { "Super Auction House: the Desk's profit chart shows a minus sign for losses.", module = "SuperAuctionHouse" },

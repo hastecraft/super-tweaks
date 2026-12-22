@@ -2,6 +2,18 @@
 
 Generated from `HastesSuperTweaks/PatchNotes.lua` by `tools/changelog.py`; don't edit it by hand. The same notes show in game: click the version beside the settings window's title.
 
+## 7.0.2 (2026-12-22)
+
+### Changes
+
+- Loot: the loot window is a plain dark box by default. The burnt page is still there under Window > Style.
+
+### Bug Fixes
+
+- Flight Timer: the timer always goes away when you land, even with the game in the background.
+- Flight Timer: a direct flight says it has no stops, instead of leaving out the get off button.
+- Super Auction House: prices are no longer cut off with "..." when money shows as coin icons.
+
 ## 7.0.1 (2026-12-21)
 
 ### Bug Fixes
