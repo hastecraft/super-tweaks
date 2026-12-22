@@ -1003,7 +1003,7 @@ end
 -- over. With no fill column left that way, the given widths of fill columns are set aside so the columns still reach
 -- across. A table too narrow for them all takes the fill columns down to FILL_MIN, then the fixed ones toward their
 -- _min, each by its share of what it has over that. With fit, a fixed column without a given width grows toward its
--- header's width (_fit) while the fill columns keep FILL_MIN.
+-- content's width (_fit: its header, and in a table its money) while the fill columns keep FILL_MIN.
 function K.FitColumns(owner, width, fit)
     local visible = owner.visible
     owner.fitWidth = width
@@ -1304,8 +1304,9 @@ function Table:SavedWidths(mode)
     return stored and stored.widths
 end
 
--- Column positions from the table's width (K.FitColumns): a fixed column grows to fit its header and sort chevron
--- whenever the table has room, so headers ("ON SALE", "AVAILABLE", etc.) don't truncate when they needn't.
+-- Column positions from the table's width (K.FitColumns): a fixed column grows to fit its header and sort chevron,
+-- and the widest money it has shown (_money, see FitMoney), whenever the table has room, so neither truncates when it
+-- needn't.
 function Table:Layout()
     local width = self.area:GetWidth() or 0
     if width <= 1 then return end
@@ -1330,11 +1331,11 @@ function Table:Layout()
                 need = floor(tw + (idx == 1 and 12 or 8) + (idx == visN and 12 or 8) + (c.noSort and 4 or 18))
             end
         end
-        c._fit = need
+        c._fit = max(need, c._money or 0)
         c._min = K.ColumnMin(c, need)
         c._want = (c == dragCol and dragW) or (saved and saved[c.key]) or nil
     end
-    K.FitColumns(self, width, headed)
+    K.FitColumns(self, width, true)
     for i, column in ipairs(self.columns) do
         local h = self.headers[i]
         local vIdx = column._vis
@@ -1506,6 +1507,11 @@ function Table:Render()
     end
     self:PaintEmpty()
     self.rendering = false
+    -- Laid out again only when an amount was wider than any before it, so this ends.
+    if self.moneyGrew then
+        self.moneyGrew = nil
+        return self:Layout()
+    end
     if maxRollEnd and self:IsVisible() then
         if not self.rollUntil or maxRollEnd > self.rollUntil then
             self.rollUntil = maxRollEnd
@@ -1515,6 +1521,15 @@ function Table:Render()
         self.rollUntil = nil
         W.CancelTween(self, "rowRoll", false)
     end
+end
+
+-- A money cell was written: the column remembers the widest amount it has shown, in its padding, and the table lays
+-- itself out again when that's wider than the column (coin icons take more room than letters).
+local function FitMoney(t, c, cell, padding)
+    local need = math.ceil(TextWidth(cell)) + padding
+    if need <= (c._money or 0) then return end
+    c._money = need
+    if need > c.w and not c._free and not c._want then t.moneyGrew = true end
 end
 
 function Table:FillRow(row, entry, eased)
@@ -1611,6 +1626,7 @@ function Table:FillRow(row, entry, eased)
         if cell.shownText ~= text then
             cell.shownText = text
             cell:SetText(text)
+            if c.money then FitMoney(self, c, cell, left - c.x + padR + 1) end
         end
         if cell.painted ~= color then
             cell.painted = color
