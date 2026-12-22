@@ -1,0 +1,85 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Super Auction House: Batch Post Scan</title>
+<link rel="stylesheet" href="kit.css">
+<link rel="stylesheet" href="auction-house.css">
+<style>
+.stage { padding: 0; background: var(--window); border-color: var(--border); }
+.card { position: absolute; top: 98px; height: 76px; border-radius: 6px; background: var(--card); }
+</style>
+</head>
+<body>
+<div class="stage"><div class="ah" id="w"></div></div>
+<script src="auction-house.js"></script>
+<script>
+// The Sell tab (Selling.lua Build) from its mode bar down, on Batch Post Scan (PostScan.lua Build).
+const W = 838, G = 10000, NET = .95;
+let h = at('left:16px;top:8px', pills(['Batch Post Scan', 'Single Item'], 'Batch Post Scan')) + '<div class="rule" style="left:0;right:0;top:45px"></div>';
+
+// The bags after a scan, dearest first, as they are posted. price and usual are for one.
+const MATCHED = 'Matched the lowest price';
+const rows = [
+  { name: 'Krol Blade', cls: 'epic', icon: 'inv_sword_18', qty: 1, price: 512, usual: 540, act: 'Posted' },
+  { name: 'Arcanite Bar', cls: 'uncommon', icon: 'inv_misc_stonetablet_05', qty: 8, price: 41.2, usual: 39, act: 'Posted' },
+  { name: 'Black Lotus', cls: 'uncommon', icon: 'inv_misc_herb_blacklotus', qty: 2, price: 64, usual: 65.5, act: 'Posted' },
+  { name: 'Living Essence', cls: 'uncommon', icon: 'spell_nature_abolishmagic', qty: 10, price: 9.4, usual: 10.8, act: 'Skip', why: 'Skipped by user' },
+  { name: 'Essence of Fire', cls: 'uncommon', icon: 'spell_fire_volcano', qty: 8, price: 12.3, usual: 11.4, act: 'Post', why: MATCHED, deposit: .48 },
+  { name: 'Runecloth', cls: 'bright', icon: 'inv_fabric_purplefire_01', qty: 400, price: .16, usual: .15, act: 'Post', why: 'Matching your top listing', deposit: 1.2 },
+  { name: 'Dreamfoil', cls: 'bright', icon: 'inv_misc_herb_dreamfoil', qty: 60, price: .92, usual: .81, act: 'Post', why: MATCHED, deposit: .3 },
+  { name: 'Thorium Bar', cls: 'bright', icon: 'inv_ingot_07', qty: 40, price: .54, usual: .55, act: 'Post', why: MATCHED, deposit: .36 },
+  { name: 'Mageweave Cloth', cls: 'bright', icon: 'inv_fabric_mageweave_01', qty: 120, price: .11, usual: .12, act: 'Post', why: 'Lifted to min floor (' + money(1100) + ')', deposit: .45 },
+  { name: 'Huge Emerald', cls: 'uncommon', icon: 'inv_misc_gem_emerald_01', act: 'Hold', why: '1 auction has expired since it last sold.' },
+  { name: 'Purple Lotus', cls: 'bright', icon: 'inv_misc_herb_17', qty: 0, act: 'Capped', why: 'Already 20/20 on sale' },
+];
+const ORDER = { Post: 2, Hold: 3, Capped: 6, Skip: 7, Posted: 9 };
+for (const r of rows) {
+  if (r.price) { r.each = Math.round(r.price * G); r.net = Math.floor(r.each * r.qty * NET + 1e-6); }
+  if (r.act === 'Posted') r.why = 'Posted at ' + money(r.each);
+  r.dim = r.act !== 'Post' && r.act !== 'Hold';
+}
+rows.find(r => r.act === 'Hold').qty = 4;
+const ready = rows.filter(r => r.act === 'Post'), posted = rows.filter(r => r.act === 'Posted');
+ready[0].sel = true;
+const sum = (list, f) => list.reduce((n, r) => n + f(r), 0);
+rows.sort((a, b) => ORDER[a.act] - ORDER[b.act]);
+
+// The toolbar.
+const cap = key => `<span class="cap">${key}</span>`;
+h += at('left:16px;top:58px', pills(['Quick', 'Fair', 'Patient', 'Protected'], 'Fair'));
+h += at('right:16px;top:58px;display:flex;gap:8px',
+  `<div class="b" style="padding-left:15px;gap:15px">Post Scan<span class="auto" style="width:34px">${glyph('ah-bolt', 14, 'background:var(--muted)')}</span></div>`
+  + `<div class="b" style="padding:0 15px">Skip${cap('Tab')}</div><div class="b primary" style="padding:0 15px">Post Next (${ready.length})${cap('Space')}</div>`);
+
+// The totals (K.Card).
+const each = Math.floor((W - 32 - 24) / 3);
+[['QUEUE', '--accent', ready.length + ' ready', rows.filter(r => ORDER[r.act] > 2 && ORDER[r.act] < 9).length + ' held / alt'],
+  ['PROJECTED NET', '--gain', money(sum(ready, r => r.net)), 'Deposit ' + money(sum(ready, r => r.deposit * G))],
+  ['POSTED THIS SCAN', '--gain', money(sum(posted, r => r.net)), posted.length + ' auctions posted']].forEach(([title, color, value, note], i) => {
+  h += `<div class="card" style="left:${16 + i * (each + 12)}px;width:${each}px">` + at(`left:16px;top:15px;width:6px;height:6px;border-radius:3px;background:var(${color})`, '')
+    + at('left:28px;top:12px', title, 'micro') + at('left:16px;top:30px', value, 'kpi') + at('left:16px;bottom:10px', note, 'note') + '</div>';
+});
+h += '<div class="rule" style="left:16px;right:16px;top:190px"></div>';
+
+// The filter, its hint and the queue.
+h += at('left:16px;top:203px', pills(['All', 'Ready to Post', 'Held / Alt', 'Posted'], 'All'))
+  + at('right:16px;top:211px', 'Click a row to see how its price was worked out · Right-click for more', 'note');
+const change = r => r.usual ? (r.each - r.usual * G) / (r.usual * G) : null;
+const off = r => r.act === 'Post' ? '' : 'm';
+const bodyH = 29 + rows.length * 28;
+h += table({ x: 16, y: 243, w: W - 32, h: bodyH }, [
+  { title: 'Action', width: 84, sorted: 1, text: r => r.act, cls: r => r.act === 'Post' ? 'gain' : 'm' },
+  { title: 'Item', width: 150, icon: r => r.icon, text: r => r.name, cls: r => r.cls },
+  { title: 'Qty', width: 46, right: 1, text: r => r.qty },
+  { title: 'Unit Price', width: 100, right: 1, text: r => r.each ? money(r.each) : '', cls: r => off(r) || 'bright' },
+  { title: 'Net Total', width: 100, right: 1, text: r => r.each ? money(r.net) : '', cls: r => off(r) || 'gain' },
+  { title: 'vs usual', width: 70, right: 1, text: r => r.usual ? percent(change(r)) : '', cls: r => !r.usual ? 'm' : change(r) >= .05 ? 'gain' : change(r) <= -.10 ? 'loss' : '' },
+  { title: 'Reason / Source', fill: 2.2, text: r => r.why, cls: () => 'm' },
+], rows, { exact: true });
+const w = document.getElementById('w');
+w.style.height = 243 + bodyH + 16 + 'px';
+w.innerHTML = h;
+</script>
+</body>
+</html>

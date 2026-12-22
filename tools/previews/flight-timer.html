@@ -1,0 +1,132 @@
+<!doctype html>
+<!-- Flight Timer's card (Modules/FlightTimer.lua), twice its size, flying the addon's own sample route sped up. Lengths
+     are the card's units as the code has them; --u is one of them. -->
+<html data-seconds="7.6">
+<meta charset="utf-8">
+<link rel="stylesheet" href="kit.css">
+<style>
+  .stage { --u: 2px; height: 380px; position: relative; padding: 0; }
+  .card { position: absolute; left: 180px; top: 36px; width: calc(240 * var(--u)); border-radius: calc(8 * var(--u));
+    background: var(--window); border: var(--u) solid var(--border); overflow: visible; }
+  .card > * { margin: calc(-1 * var(--u)); } /* positions count from the card's outer edge */
+  .card div, .card img { position: absolute; }
+  .rim { inset: 0; border: var(--u) solid var(--accent); border-radius: calc(8 * var(--u)); }
+  .t { font-size: calc(10 * var(--u)); line-height: calc(12 * var(--u)); white-space: nowrap; font-weight: 500; }
+  .count { left: calc(14 * var(--u)); top: calc(8 * var(--u)); font-size: calc(22 * var(--u)); line-height: calc(26 * var(--u));
+    font-weight: 600; letter-spacing: -.01em; }
+  .right { right: calc(14 * var(--u)); text-align: right; }
+  .rail, .clip { left: calc(18 * var(--u)); top: calc(45 * var(--u)); width: calc(204 * var(--u)); height: calc(4 * var(--u)); }
+  .rail { background: #3c3c3c; border-radius: 99px; transform-origin: left; }
+  .clip { overflow: hidden; border-radius: 99px; }
+  .fill { inset: 0; background: linear-gradient(90deg, rgba(199, 156, 110, .12), rgb(199, 156, 110)); }
+  .dot { border-radius: 50%; transform: translate(-50%, -50%); }
+  .glow { background: var(--accent); -webkit-mask: url(art/CampfireGlow.png) center / 100% 100%; mix-blend-mode: plus-lighter; }
+  .tile { width: calc(22 * var(--u)); height: calc(22 * var(--u)); border-radius: calc(5 * var(--u)); background: var(--accent);
+    transform: translate(-50%, -50%); overflow: hidden; }
+  .mount { left: calc(2 * var(--u)); top: calc(2 * var(--u)); width: calc(18 * var(--u)); height: calc(18 * var(--u)); overflow: hidden; }
+  .mount img { width: 119.05%; height: 119.05%; left: -9.52%; top: -9.52%; }
+  .off { left: calc(14 * var(--u)); right: calc(14 * var(--u)); bottom: calc(10 * var(--u)); height: calc(28 * var(--u));
+    border-radius: calc(5 * var(--u)); border: var(--u) solid #454545; background: var(--pane); color: var(--text);
+    display: flex; align-items: center; justify-content: center; }
+</style>
+<div class="stage"><div class="card" id="card"></div></div>
+<img src="art/CampfireGlow.png" hidden>
+<script>
+const U = 2, END = 18, TRACK = 204, HEAD = 84, SECONDS = 145, HEX = { accent: '#c79c6e', bright: '#fff', line: '#525252',
+  muted: '#999', disabled: '#666', window: '#1b1b1b' }
+const STOPS = [{ name: 'Thelsamar', share: .28 }, { name: 'Menethil Harbor', share: .7 }]
+const card = document.getElementById('card')
+const add = (cls, style = {}, html = '', parent = card) => {
+  const e = document.createElement('div')
+  e.className = cls; e.innerHTML = html; parent.append(e)
+  for (const k in style) e.style[k] = typeof style[k] === 'number' ? style[k] * U + 'px' : style[k]
+  return e
+}
+const dot = (x, y, size, color) => add('dot', { left: x, top: y, width: size, height: size, background: HEX[color] || color })
+const glow = (x, y, size) => add('dot glow', { left: x, top: y, width: size, height: size })
+
+const rail = add('rail'), clip = add('clip'), fill = add('fill', {}, '', clip)
+const glint = add('glow', { width: 44, height: 10, top: -3, background: '#fff' }, '', clip)
+const beacon = glow(END + TRACK, 47, 30)
+dot(END, 47, 12, 'window'); dot(END, 47, 8, 'accent')
+const pips = STOPS.map(s => { dot(END + s.share * TRACK, 47, 10, 'window'); return dot(END + s.share * TRACK, 47, 6, 'line') })
+const pinCut = dot(END + TRACK, 47, 12, 'window')
+const pin = add('dot', { left: END + TRACK, top: 47, width: 8, height: 8, border: U + 'px solid ' + HEX.line })
+const burst = glow(END + TRACK, 47, 28)
+const halo = glow(0, 47, 44)
+const tile = add('tile', { top: 47 }, '<div class="mount"><img src="art/ability_mount_gryphon_01.jpg"></div>')
+const count = add('count'), status = add('t right', { top: 19.4, color: HEX.muted }, 'lands 14:32')
+add('t', { left: 14, top: 61, color: HEX.muted }, 'Ironforge')
+add('t right', { top: 61, color: 'var(--text)' }, 'Southshore, Hillsbrad')
+const lineY = i => HEAD - 6 + 8 + i * 16
+add('', { left: END - .5, top: lineY(0), width: 1, height: 16, background: HEX.line })
+const lines = STOPS.map((s, i) => {
+  dot(END, lineY(i), 10, 'window')
+  return { dot: dot(END, lineY(i), 6, 'line'), name: add('t', { left: 30, top: lineY(i) - 6 }, s.name) }
+})
+const nextIn = add('t right', { color: HEX.accent }), off = add('off t'), rim = add('rim')
+
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v))
+const out = p => 1 - (1 - clamp(p)) ** 2, into = p => clamp(p) ** 2, inOut = p => (1 - Math.cos(Math.PI * clamp(p))) / 2
+const bounce = (s, period) => { const p = (s / period) % 2; return inOut(p < 1 ? p : 2 - p) }
+const clock = s => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0')
+
+// The flight, sped up: 5 of its seconds every 3 frames, easing down to one every 3 for the landing's last 10.
+const FAST = 100 / 3, SLOW = 20 / 3, EASE = .5
+const CRUISE = (SECONDS - 10 - (FAST + SLOW) / 2 * EASE) / FAST, LAND = CRUISE + EASE + 10 / SLOW
+function flown(s) {
+  if (s < CRUISE) return s * FAST
+  const e = Math.min(s - CRUISE, EASE)
+  return CRUISE * FAST + e * FAST - (FAST - SLOW) * e * e / (2 * EASE) + Math.max(0, s - CRUISE - EASE) * SLOW
+}
+const LOOP = 7.6, HOLD = LOOP - LAND - .45 - .1, START = 2.1 // the loop opens in mid-flight, so its first picture says it all
+
+window.frame = t => {
+  const s = (t * LOOP + START + 1e-6) % LOOP, landed = s >= LAND, at = Math.min(flown(s), SECONDS), x = at / SECONDS * TRACK
+  // What the text says changes every third frame, as the card's own does once a second.
+  const said = Math.min(flown(Math.floor(s * 20 / 3 + 1e-6) * 3 / 20), SECONDS)
+  const left = Math.round(SECONDS - said), landing = !landed && left <= 10
+  const next = landed ? 2 : STOPS.filter(p => said >= p.share * SECONDS).length
+
+  card.style.opacity = s < .22 ? out(s / .22) : 1 - into((s - LAND - HOLD) / .45)
+  card.style.height = (HEAD + 34 + (next < 2 ? 36 : 0)) * U + 'px'
+  rail.style.transform = `scaleX(${.02 + .98 * out(s / .5)})`
+  const pop = clamp((s - .32) / .28)
+  for (const e of [pinCut, pin]) {
+    e.style.opacity = out((s - .32) / .2)
+    e.style.transform = `translate(-50%, -50%) scale(${.2 + .8 * out(pop)})`
+  }
+  pin.style.background = landed ? HEX.accent : 'none'
+  pin.style.borderColor = landed ? HEX.accent : HEX.line
+
+  fill.style.transform = `translateX(${(x - TRACK) * U}px)`
+  tile.style.left = halo.style.left = (END + x) * U + 'px'
+  halo.style.opacity = .4 + .45 * bounce(s, 1.1)
+  const g = s % 3
+  glint.style.left = (x - TRACK - 44 + TRACK * inOut(g / 1.9)) * U + 'px'
+  glint.style.opacity = landed || g > 1.9 ? 0 : g < 1 ? .7 * out(g / .35) : .7 * (1 - into((g - 1.55) / .35))
+
+  count.textContent = landed ? 'Landed' : clock(left)
+  count.style.color = landed || landing ? HEX.accent : HEX.bright
+  status.style.visibility = landed ? 'hidden' : ''
+  STOPS.forEach((p, i) => {
+    const color = i < next ? HEX.accent : i === next ? HEX.bright : HEX.line
+    pips[i].style.background = lines[i].dot.style.background = color
+    lines[i].name.style.color = i < next ? HEX.disabled : i === next ? HEX.bright : HEX.muted
+  })
+  nextIn.style.display = off.style.display = next < 2 ? '' : 'none'
+  if (next < 2) {
+    nextIn.textContent = clock(Math.round(STOPS[next].share * SECONDS - said))
+    nextIn.style.top = (lineY(next) - 6) * U + 'px'
+    off.textContent = 'Get off at ' + STOPS[next].name
+  }
+  const since = s - (CRUISE + EASE)
+  rim.style.opacity = landing ? .1 + .9 * bounce(since, .6) : 0
+  beacon.style.opacity = landing ? .15 + .85 * bounce(since, .45) : 0
+  const b = (s - LAND) / .7
+  burst.style.opacity = landed && b < 1 ? .95 * (1 - into(b)) : 0
+  burst.style.transform = `translate(-50%, -50%) scale(${.4 + 2 * out(b)})`
+}
+frame(0)
+</script>
+</html>

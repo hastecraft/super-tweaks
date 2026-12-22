@@ -1,0 +1,70 @@
+<!doctype html>
+<!-- Death Recap's window (Modules/DeathRecap.lua) after an invented death, in the window's own units (620 x 456) and
+     enlarged to the card's width. The headline, the damage sources and the notes are worked out from the events below as
+     BuildRecap works them out. -->
+<html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="kit.css">
+<style>
+  .window { zoom: 1.2742; width: 620px; height: 456px; position: relative; border-radius: 0; font-size: 11px; line-height: 14px; white-space: nowrap; }
+  .i { display: inline-block; background: currentColor; -webkit-mask: var(--m) center / contain no-repeat; }
+  .titlebar { padding: 0 6px 0 11px; font-size: 13px; }
+  .headbtn { width: 30px; height: 36px; margin-left: -6px; display: flex; align-items: center; justify-content: center; color: var(--header); }
+  .counter { color: var(--muted); font-weight: 500; font-size: 11px; margin-left: 4px; flex: 1; }
+  .card { position: absolute; left: 11px; right: 11px; background: var(--card); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .card > p { position: absolute; left: 11px; right: 11px; overflow: hidden; text-overflow: ellipsis; }
+  .row { position: absolute; left: 3px; width: 579px; height: 24px; line-height: 24px; }
+  .row.odd { background: #2a2a2a; }
+  .row.kill::before { content: ""; position: absolute; inset: 0; background: rgba(115, 20, 20, .35); }
+  .row > * { position: absolute; }
+  .row img { left: 52px; top: 4px; width: 16px; height: 16px; object-fit: cover; }
+  .hp { right: 6px; top: 5px; width: 60px; height: 14px; line-height: 14px; background: var(--field); text-align: center; color: var(--muted); }
+  .hp i { position: absolute; left: 1px; top: 1px; bottom: 1px; }
+  .hp b { position: relative; font-weight: 500; }
+  .foot { position: absolute; left: 11px; bottom: 11px; height: 28px; display: flex; align-items: center; gap: 6px; color: var(--muted); }
+  .foot .btn { justify-content: center; padding: 0 12px; font-size: 11px; }
+</style></head><body><div class="stage"><div class="window" id="win"></div></div>
+<script>
+const icon = (name, size, extra = '') => `<i class="i" style="--m:url(art/${name}.png);width:${size}px;height:${size}px;${extra}"></i>`;
+const MOB = 'Teremus the Devourer', MOST = 5200;
+const ART = { 'Flame Breath': 'spell_fire_fire', Melee: 'inv_sword_04', Cleave: 'ability_warrior_cleave', 'Shield Wall': 'ability_warrior_shieldwall' };
+// seconds before death, kind, amount, spell, source, flags
+const events = [
+  [-9.4, 'dmg', 1486, 'Flame Breath', MOB], [-8.6, 'heal', 236, 'HoT', 'Ysolde Fenwick'], [-7.3, 'dmg', 812, 'Melee', MOB],
+  [-6.7, 'heal', 1104, 'Heal', 'Aldric Thorne', 'CRIT'], [-5.6, 'heal', 236, 'HoT', 'Ysolde Fenwick'], [-5.1, 'fade', 0, 'Shield Wall'],
+  [-4.4, 'heal', 548, 'Heal', 'Aldric Thorne'], [-2.3, 'dmg', 1652, 'Melee', MOB, 'CRUSH'], [-1.1, 'dmg', 1068, 'Cleave', MOB],
+  [0, 'dmg', 3240, 'Flame Breath', MOB]];
+const num = n => n.toLocaleString('en-US'), c = (color, t) => `<b style="color:${color};font-weight:500">${t}</b>`;
+let hp = 4916, total = 0, burst = 0, lastHeal = 0, over = 0;
+const by = {};
+const rows = events.map(([dt, kind, amount, spell, source, flags], i) => {
+  const kill = i === events.length - 1;
+  let amt, desc;
+  if (kind === 'dmg') {
+    if (kill) over = amount - hp;
+    hp = Math.max(0, hp - amount); total += amount; by[spell] = (by[spell] || 0) + amount;
+    if (dt >= -2.5) burst += amount;
+    amt = c('#ff5555', '-' + num(amount));
+    desc = `${spell} (${source})${flags ? ' ' + c('#ffcc66', `[${flags}]`) : ''}${kill ? ' ' + c('#ff3333', `(${num(over)} over)`) : ''}`;
+  } else if (kind === 'heal') {
+    hp += amount; lastHeal = -dt;
+    amt = c('#44ee66', '+' + num(amount));
+    desc = `${spell} (${source})${flags ? ' ' + c('#88ff99', '[CRIT]') : ''}`;
+  } else { amt = c('#ffaa33', 'FADE'); desc = spell + ' expired'; }
+  const pct = Math.floor(hp / MOST * 100 + .5);
+  const fill = pct >= 60 ? 'rgba(51,179,77,.45)' : pct >= 30 ? 'rgba(230,179,38,.45)' : 'rgba(230,64,51,.55)';
+  return `<div class="row ${i % 2 ? '' : 'odd'} ${kill ? 'kill' : ''}" style="top:${3 + i * 24}px"><span class="muted" style="left:6px;width:40px;text-align:right">${dt.toFixed(1)}s</span>
+    <img src="art/${ART[spell] || 'spell_holy_flashheal'}.jpg"><span style="left:72px;width:66px;text-align:right">${amt}</span><span style="left:146px">${desc}</span>
+    <span class="hp">${kill ? '' : `<i style="width:${Math.floor(58 * pct / 100 + .5)}px;background:${fill}"></i>`}${kill ? c('#ff4444', 'DEAD') : `<b>${pct}%</b>`}</span></div>`;
+}).join('');
+const sources = Object.entries(by).sort((a, b) => b[1] - a[1]).map(([n, d]) => `${n} ${Math.round(d / total * 100)}%`).join(' &nbsp;·&nbsp; ');
+const last = events[events.length - 1];
+win.innerHTML = `<div class="titlebar">${icon('Logo', 20, 'color:var(--accent)')}<span>Death Recap</span><span class="counter">1 of 3 &nbsp;·&nbsp; 21:47:08</span>
+  <span class="headbtn">${icon('Chevron', 12, 'transform:scaleX(-1)')}</span><span class="headbtn">${icon('Chevron', 12, 'color:#666')}</span>
+  <i style="width:1px;height:14px;background:var(--divider);margin:0 4px 0 -4px"></i>
+  <span class="headbtn">${icon('Chevron', 12, 'transform:rotate(90deg)')}</span><span class="headbtn">${icon('Cog', 16)}</span><span class="headbtn">${icon('Close', 16)}</span></div>
+  <div class="card" style="top:51px;height:84px"><p style="top:6px;font-size:13px;line-height:17px">${c('#ff5555', `Killed by ${MOB}'s ${last[3]} (${num(last[2])} Fire, ${num(over)} overkill)`)}</p>
+    <p class="muted" style="top:26px">${c('#aaa', 'Damage sources:')} ${sources}</p>
+    <p style="top:44px">Heavy burst: ${num(burst)} dmg in last 2.5s (${Math.round(burst / MOST * 100)}% max HP) &nbsp; · &nbsp; Last heal was ${lastHeal.toFixed(1)}s before death</p>
+    <p style="top:62px;color:#f59942">${c('#ffaa33', 'Ready at death:')} Last Stand, Intimidating Shout, Major Healing Potion</p></div>
+  <div class="card" style="top:143px;bottom:49px">${rows}</div>
+  <div class="foot"><span style="margin-right:4px">Share summary</span><span class="btn" style="width:64px">Raid</span><span class="btn" style="width:64px">Party</span><span class="btn" style="width:58px">Say</span></div>`;
+</script></body></html>

@@ -1,0 +1,31 @@
+/* The README previews' shared look: the Graphite theme (Settings/Widgets.lua THEMES.graphite) with the warrior class
+   color as its accent, as the README's other pictures have it. */
+:root {
+  --window: #1b1b1b; --titlebar: #131313; --pane: #2a2a2a; --card: #232323; --field: #191919; --well: #0e0e0e;
+  --border: #313131; --divider: #2d2d2d; --line: #525252;
+  --text: #ebebeb; --bright: #fff; --header: #858585; --body: #bdbdbd; --muted: #999;
+  --accent: #c79c6e; --accent-fill: rgba(199, 156, 110, .5);
+  --gain: #4cc17a; --loss: #e06060; --warning: #f0a83c;
+  --gold: #f0c04a; --silver: #c0c4ca; --copper: #c78a52;
+  --common: #fff; --uncommon: #1eff00; --rare: #0070dd; --epic: #a335ee; --junk: #9d9d9d;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: transparent; color: var(--text); font: 500 13px/1.35 Inter, "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
+/* The card every picture is: 840 wide (or .wide's 1454), near black with a thin edge. */
+.stage { width: 840px; padding: 24px; background: #0d0d0d; border: 1px solid #262626; border-radius: 12px; overflow: hidden; }
+.stage.wide { width: 1454px; padding: 0; background: var(--window); }
+.caption { color: var(--muted); font-size: 12px; margin-bottom: 8px; }
+.window { background: var(--window); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.titlebar { height: 40px; background: var(--titlebar); border-bottom: 1px solid var(--border); display: flex;
+  align-items: center; gap: 8px; padding: 0 12px; color: var(--bright); font-weight: 600; }
+.btn { height: 28px; padding: 0 14px; border-radius: 5px; border: 1px solid #454545; background: var(--pane);
+  display: inline-flex; align-items: center; gap: 6px; color: var(--text); white-space: nowrap; }
+.btn.primary { background: var(--accent-fill); border-color: var(--accent); color: #fff; }
+.key { height: 18px; padding: 0 6px; border-radius: 4px; background: var(--well); border: 1px solid #454545; font-size: 10px;
+  display: inline-flex; align-items: center; color: var(--text); }
+.head { color: var(--header); font-size: 10px; letter-spacing: .04em; text-transform: uppercase; }
+.icon { width: 24px; height: 24px; border-radius: 3px; border: 1px solid #000; object-fit: cover; }
+.g { color: var(--gold); } .s { color: var(--silver); } .c { color: var(--copper); }
+.gain { color: var(--gain); } .loss { color: var(--loss); } .muted { color: var(--muted); }
+.epic { color: var(--epic); } .rare { color: #3d9bff; } .uncommon { color: var(--uncommon); } .junk { color: var(--junk); }

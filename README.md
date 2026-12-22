@@ -2,11 +2,54 @@
 
 Opinionated and highly optimized quality-of-life tweaks for WoW Forever in one neat package.
 
-More than 50 tweaks, from a campfire timer and an XP tracker to better tooltips and automatic junk selling, each one switched on and set up in a single settings window. It also loads on Classic Era.
+More than 50 tweaks, from a full auction house window and a flight timer to better tooltips and automatic junk selling, each one switched on and set up in a single settings window. It also loads on Classic Era.
 
 Type `/hst` in game to open the settings. Each tweak can be turned on or off at any time without a `/reload`. Tweaks that act for you or replace part of the game's interface start off. The full list of tweaks and how each behaves is in [HastesSuperTweaks/README.md](HastesSuperTweaks/README.md).
 
 ## Highlights
+
+### Super Auction House
+
+![Super Auction House](.github/highlights/super-auction-house.png)
+
+A new window for the auction house. It opens on the Desk: your gold, auctions and mail, 30 days of profit, and the deals and price moves across the market.
+
+- **Buy:** shopping lists, the materials for any recipe or enchant, and a sniper, bought with one key.
+- **Sell:** posting rules and price formulas for groups and items, with undercutting done for you.
+- **Auctions:** finds the ones you've been undercut on, and the ones worth cancelling to post again.
+- **Craft:** what each recipe costs and sells for, a crafting queue, and leveling paths from 1 to 300.
+- **Ledger:** what you bought and sold, and for how much.
+- Press `Ctrl+K` to jump to any tab, list or item by typing.
+
+`/ah` opens it anywhere, on your saved prices. With TradeSkillMaster installed, prices can come from it.
+
+![Batch Post Scan](.github/highlights/batch-post-scan.png)
+
+Batch Post Scan prices everything in your bags by your rules, then posts it one key press at a time.
+
+### Flight Timer
+
+![Flight Timer](.github/highlights/flight-timer.gif)
+
+Your flight as a route with every stop on the way, counting down to the landing, even on a route you've never flown. A button gets you off at the next stop, and the taskbar flashes just before you land.
+
+### Death Recap
+
+![Death Recap](.github/highlights/death-recap.png)
+
+What killed you, the hits and heals before it, and the defensives you had ready. Its panel can replace the game's death dialog.
+
+### Alt Dashboard
+
+![Alt Dashboard](.github/highlights/alt-dashboard.png)
+
+Every character's gold, rested XP, profession cooldowns, expiring mail and raid lockouts in one window. `/hst alts` opens it.
+
+### Better Cursor
+
+![Better Cursor](.github/highlights/better-cursor.gif)
+
+An outline or glow around the game's own cursor, in the shape of whichever one it shows, and rings that fill with your global cooldown and casts. Keeps a pointer on screen while you turn the camera.
 
 ### Campfire Helper
 
@@ -30,7 +73,7 @@ A health bar under unit tooltips (in class colors, or green to red by health), b
 
 ![Appearance Collector](.github/highlights/appearance-collector.png)
 
-On WoW Forever, a mark on gear whose look you haven't collected, in your bags, at vendors and in the Loot Window, and a line in item tooltips. Choose a hanger, shirt, sparkle or dot. Sell Clutter keeps that gear.
+On WoW Forever, a mark on gear whose look you haven't collected, in your bags, at vendors and in the loot window, and a line in item tooltips. Choose a hanger, shirt, sparkle or dot. Auto-Sell keeps that gear.
 
 ### Consumable Macros
 
@@ -38,17 +81,17 @@ On WoW Forever, a mark on gear whose look you haven't collected, in your bags, a
 
 Macros that always use your best food, drink, bandage and potions as your bags change, plus one that eats and drinks at once, a hunter's Feed Pet, and ones that put your best stone, oil or poison on each weapon. Drag them onto your action bars from the Macros window.
 
-### Loot Window and Fast Loot
+### Loot
 
-![Loot Window](.github/highlights/loot-window.png)
+![Loot](.github/highlights/loot-window.png)
 
 A compact loot list with a Take All button and hotkey. While you auto loot, it lists what you picked up for a few seconds. Fast Loot takes everything at once and still lets gathering trackers see the loot.
 
-### Sell Junk and Sell Clutter
+### Auto-Sell
 
-![Sell Junk and Sell Clutter](.github/highlights/sell-junk-and-clutter.png)
+![Auto-Sell](.github/highlights/sell-junk-and-clutter.png)
 
-Greys are sold at any vendor. Sell Clutter also sells the items you collect while leveling and won't use:
+Greys are sold at any vendor. It can also sell the clutter you collect while leveling and won't use:
 
 - cooking ingredients and monster parts that none of your professions use
 - other classes' reagents
@@ -77,7 +120,7 @@ Separate scroll areas for damage and healing you take and for notices: entering 
 
 ## All tweaks
 
-**Leveling:** XP Tracker (with optional Kills to Level in mob tooltips), Rep Tracker (the XP bar for a reputation; right-click it to pick the faction), Screenshot Level-Ups, Upgrade Spell Ranks (new spells and ranks go on your bars), Train All, Campfire Helper (a campfire on screen that counts down sitting and your camp buffs), Flight Timer (counts down your flight and flashes the taskbar before you land).
+**Leveling:** XP Tracker (with optional Kills to Level in mob tooltips), Rep Tracker (the XP bar for a reputation; right-click it to pick the faction), Screenshot Level-Ups, Upgrade Spell Ranks (new spells and ranks go on your bars), Train All, Campfire Helper (a campfire on screen that counts down sitting and your camp buffs), Flight Timer (your flight's stops and time left, a button to get off at the next one, and a taskbar flash before you land).
 
 **Quests:** Quest & NPC Automation (auto-accept and turn in quests, and skip NPC chat straight to services), Quest Item Button (one button and key for your current quest's item), Quest Reward Value (marks the reward that sells for the most), Hide Quest Tracker (in dungeons, PvP, combat or always), Quest Marks & Rare Alerts (quest marks on nameplates, and a rare alert).
 
@@ -91,7 +134,7 @@ Separate scroll areas for damage and healing you take and for notices: entering 
 
 **Social, mail and invites:** Guild Message Popup, Chat Filters (hides gold selling, boosting, recruitment, muted guilds and warlock demon chatter), Mail (expiring mail warnings, alt recipient dropdown, and stranger gold guard), Auto-Accept (summons and resurrections), and Auto-Decline (duels, party invites, join requests, guild charters, Battle.net friend requests and shared quests, with friends/guild/community exceptions).
 
-**Interface and sound:** Better Tooltips, Better Breath Meter, Better World Refresh (a countdown bar for WoW Forever's world refresh, with alerts and an automatic refresh at a safe moment), Error Message Filter, Game Settings (camera distance, nameplate range, spell queue window, threat percentage, outlines, quest item sparkle, hiding the ghost effect, map fade and other hidden settings, reapplied at login), Game Menu (move and scale the Escape menu), UI & Bar Snapshots (saves action bars, keybinds, macros and Edit Mode layout backups), Alt Dashboard (every character's gold, rested XP, profession cooldowns, expiring mail, raid lockouts, hourly instance count and tracked inventory with sortable columns and summary footer), Better Cursor (a pointer that stays on screen while you turn the camera, a glow or ring around your cursor, and rings that fill with your global cooldown and casts), Mute Custom Sounds (mount and transport sounds, rain, spell fizzle, anvils, or any sound file ID), and Quest Progress Sounds (when an objective or a whole quest is done).
+**Interface and sound:** Better Tooltips, Better Breath Meter, Better World Refresh (a countdown bar for WoW Forever's world refresh, with alerts and an automatic refresh at a safe moment), Error Message Filter, Game Settings (camera distance, nameplate range, spell queue window, threat percentage, outlines, quest item sparkle, hiding the ghost effect, map fade and other hidden settings, reapplied at login), Game Menu (move and scale the Escape menu), UI & Bar Snapshots (saves action bars, keybinds, macros and Edit Mode layout backups), Alt Dashboard (every character's gold, rested XP, profession cooldowns, expiring mail, raid lockouts, hourly instance count and tracked inventory with sortable columns and summary footer), Better Cursor (a pointer that stays on screen while you turn the camera, a glow or ring around your cursor, an outline in its own shape, and rings that fill with your global cooldown and casts), Mute Custom Sounds (mount and transport sounds, rain, spell fizzle, anvils, or any sound file ID), and Quest Progress Sounds (when an objective or a whole quest is done).
 
 ## Install
 
@@ -110,6 +153,7 @@ Bug reports, ideas and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBU
 - `python tools/check.py` runs the consistency checks CI runs.
 - `python tools/verify.py` runs what CI runs on a pull request: luacheck (when it's installed), the consistency checks and the bench compared with `origin/master`.
 - `python tools/make_art.py` redraws the icons in `HastesSuperTweaks/Art`.
+- `python tools/previews/render.py` redraws this page's newer pictures from the pages beside it (needs Chrome, `websockets`, ffmpeg and ImageMagick).
 
 ## License
 

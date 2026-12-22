@@ -1,0 +1,189 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Super Auction House: the Desk</title>
+<link rel="stylesheet" href="kit.css">
+<link rel="stylesheet" href="auction-house.css">
+<style>
+.stage.wide { border-color: var(--border); }
+/* The window at 1000 units wide, drawn as large as the picture allows. */
+.ah { width: 1000px; height: 631px; zoom: 1.452; }
+.head { position: absolute; inset: 0 0 auto; height: 40px; background: var(--titlebar); border-bottom: 1px solid var(--border);
+  letter-spacing: 0; text-transform: none; font-size: 12px; }
+.tab { position: absolute; top: 13px; }
+.tile { position: absolute; border-radius: 5px; background: var(--card); border: 1px solid var(--btn-rim); overflow: hidden; }
+.tile .fill { position: absolute; inset: 0; }
+</style>
+</head>
+<body>
+<div class="stage wide"><div class="ah" id="w"></div></div>
+<script src="auction-house.js"></script>
+<script>
+const W = 1000, H = 631, G = 10000;
+let h = '';
+
+// The title bar (Window.lua Build, PlaceTabs, LayoutHeader).
+h += '<div class="head">' + at('left:12px;top:10px;line-height:0', glyph('ah-logo', 20, 'background:var(--accent)'));
+let x = 32, first = true;
+for (const name of ['Desk', 'Buy', 'Sell', 'Auctions', 'Craft', 'Ledger']) {
+  const sep = name === 'Buy' || name === 'Ledger';
+  if (sep) { x += 7; h += `<div class="rule v" style="left:${x}px;top:13px;height:14px"></div>`; x += 1; }
+  x += first ? 10 : sep ? 7 : 2;
+  const w = Math.floor(textWidth(name, 12) + 20);
+  h += `<div class="tab" style="left:${x}px;width:${w}px;text-align:center;color:var(${first ? '--bright' : '--muted'})">${name}</div>`;
+  if (first) h += `<div class="abs" style="left:${x + 6}px;width:${w - 12}px;bottom:0;height:2px;background:var(--accent)"></div>`;
+  x += w; first = false;
+}
+const GOLD = 1284 * G + 3672;
+h += at('right:14px;top:12px;line-height:0', glyph('ah-close', 16));
+h += at('right:46px;top:12px;line-height:0', glyph('Cog', 16));
+h += at('right:80px;top:14px;line-height:0', glyph('Chevron', 12, 'transform:rotate(90deg)'));
+h += '<div class="rule v" style="right:107px;top:13px;height:14px"></div>';
+h += at('right:118px;top:13px', money(GOLD), 'bright');
+const dot = 118 + textWidth(money(GOLD), 12) + 7;
+h += at(`right:${dot}px;top:17px;width:6px;height:6px;border-radius:3px;background:var(--gain)`, '');
+h += at(`right:${dot + 18}px;top:6px;width:244px;height:28px;border-radius:5px;background:var(--well);border:1px solid var(--input-rim);display:flex;align-items:center;padding:0 5px 0 9px`,
+  glyph('Search', 13, 'background:var(--muted)') + '<span class="note" style="margin-left:7px">Search or run a command</span><span class="cap" style="margin-left:auto">Ctrl+K</span>');
+h += '</div>';
+
+// The 30 days (Desk.lua LedgerAnalytics): each day's net in gold, and what was spent and paid in fees over them all.
+const NET = [12.4, 0, 21.8, 38.5, 6.2, 0, 27.3, 54.9, 9.6, 3.1, 41.7, 18.2, 0, 72.4, 33.6, 8.9, 24.5, 96.8, 15.3, 0,
+  47.2, 29.4, 11.7, 63.1, 118.6, 22.3, 5.8, 51.9, 142.35, 86.42];
+let cum = 0;
+const days = NET.map(n => ({ net: Math.round(n * G), cum: cum += Math.round(n * G) }));
+const SPENT = 846 * G + 1250, earned = cum + SPENT + 97 * G + 6418;
+const sold = '1,862 sold · ' + money(earned);
+
+// 1. The strip of figures (Build, Layout).
+const w = W - 36, col = [0, Math.floor(w * .28), Math.floor(w * .28) + Math.floor(w * .22)];
+col.push(col[2] + Math.floor(w * .25));
+const figure = (i, title, role, value, note, cls = '', noteCls = '') => {
+  const l = 18 + col[i] + (i ? 12 : 0), top = 50;
+  h += at(`left:${l}px;top:${top + 4}px`, title, 'micro') + at(`left:${l}px;top:${top + (i ? 20 : 17)}px`, value, role + ' ' + cls)
+    + at(`left:${l}px;top:${top + 48}px`, note, 'note ' + noteCls);
+  if (i) h += `<div class="rule v" style="left:${18 + col[i]}px;top:${top + 11}px;height:42px"></div>`;
+};
+figure(0, 'LIQUID GOLD', 'hero', money(GOLD), `Net worth ${money(2917 * G + 418)} (4 chars)`, '', 'gain');
+figure(1, 'EXPOSURE', 'kpi', money(412 * G + 7536), '6 sales in mail · 23 active', '', 'gain');
+figure(2, '30D P&amp;L', 'kpi', '+' + money(cum), sold, 'gain');
+figure(3, 'MARKET PULSE', 'kpi', '+3%', 'Scan 12m ago · 161 deals', 'gain', 'gain');
+{ // K.Spark: the running total over the last 14 days.
+  const v = days.slice(16).map(d => d.cum), lo = Math.min(...v), hi = Math.max(...v);
+  const p = v.map((n, i) => [i * 58 / (v.length - 1), 21 - (n - lo) / (hi - lo) * 20]);
+  h += `<svg class="abs" style="left:${18 + col[3] - 70}px;top:68px;overflow:visible" width="58" height="22"><polyline points="${p.join(' ')}" fill="none" stroke="#66d17a" stroke-width="1.2"/><rect x="${p.at(-1)[0] - 1.5}" y="${p.at(-1)[1] - 1.5}" width="3" height="3" fill="#66d17a"/></svg>`;
+}
+h += `<div class="rule" style="left:18px;right:18px;top:122px"></div>`;
+
+// 2. The action bar.
+const fit = (text, least) => Math.max(least, Math.floor(textWidth(text, 12) + 30));
+const button = (text, least, cls = '') => `<div class="b ${cls}" style="width:${fit(text, least)}px">${text}</div>`;
+h += at('left:18px;top:131px;display:flex;gap:8px;align-items:center', button('Post Scan', 92, 'primary') + pills(['Quick', 'Fair', 'Patient', 'Protected'], 'Fair')
+  + `<span class="note" style="margin-left:2px;color:var(--text);white-space:pre">18/21 bags  ·  ${money(236 * G + 4050)}</span>`);
+h += at('right:18px;top:131px;display:flex;gap:6px', button('Cancel Scan', 96) + button('Market Scan', 96) + button('Deal Radar', 88));
+h += `<div class="rule" style="left:18px;right:18px;top:167px"></div>`;
+
+// 3. The body: two columns.
+const topY = 178, bh = H - 32 - 10 - topY, lw = Math.floor((w - 28) * .56), rx = 18 + lw + 28, rw = w - lw - 28;
+const panel = Math.max(124, Math.min(200, Math.floor(bh * .40)));
+
+// The heatmap (NewModelState, HeatWash, HeatRim, LayoutHeatmap). move, items, deals, turnover in gold.
+const SECTORS = [['Herbs', .18, 63, 9, 49000], ['Alchemy', -.07, 288, 31, 23000], ['Ore &amp; Stone', -.16, 84, 17, 21200], ['Enchanting', .03, 58, 6, 33600],
+  ['Cloth &amp; Leather', .06, 96, 8, 23000], ['Food &amp; Cooking', 0, 231, 14, 7300], ['Recipes', -.02, 812, 45, 1700],
+  ['Gear &amp; BoEs', -.03, 412, 5, 76000], ['Materials', .09, 604, 26, 16000]]
+  .map(([name, change, count, deals, gold]) => ({ name, change, count, deals, area: Math.sqrt(gold * G / 100000) + Math.sqrt(count) * 1.5 }))
+  .sort((a, b) => b.area - a.area);
+const items = SECTORS.reduce((n, s) => n + s.count, 0).toLocaleString('en-US');
+console.assert(SECTORS.reduce((n, s) => n + s.deals, 0) === 161);
+h += at(`left:18px;top:${topY + 4}px`, 'MARKET HEATMAP', 'micro') + at(`left:18px;width:${lw}px;top:${topY + 4}px`, items + ' items · vs 14d avg', 'note right');
+const PICKED = 'Gear &amp; BoEs'; // the tile clicked: its rim takes the accent, and the screener lists that sector alone
+const step = c => { const a = Math.abs(c); return a >= .15 ? [.34, .75] : a >= .05 ? [.22, .58] : a >= .015 ? [.12, .42] : null; };
+const topN = Math.ceil(SECTORS.length / 2), area = l => l.reduce((n, s) => n + s.area, 0);
+const topArea = area(SECTORS.slice(0, topN)), botArea = area(SECTORS.slice(topN));
+const topH = Math.floor(Math.max(panel * .48, Math.min(panel * .60, (panel - 4) * topArea / (topArea + botArea))));
+const tiles = (list, y, rowH, sum) => {
+  let x = 0;
+  list.forEach((s, i) => {
+    const tw = i === list.length - 1 ? lw - x : Math.floor((lw - 4 * (list.length - 1)) * s.area / sum);
+    const k = step(s.change), rgb = s.change > 0 ? '102,209,122' : '242,107,102', big = tw >= 115 && rowH >= 64;
+    h += `<div class="tile" style="left:${18 + x}px;top:${topY + 26 + y}px;width:${tw}px;height:${rowH}px;${s.name === PICKED ? 'border-color:var(--accent)' : k ? `border-color:rgba(${rgb},${k[1]})` : ''}">`
+      + `<div class="fill" style="${k ? `background:rgba(${rgb},${k[0]})` : ''}"></div>`
+      + at('left:7px;top:6px', s.name, 'note bright') + at('left:7px;bottom:18px', percent(s.change), `${big ? 'kpi' : ''} ${k ? s.change > 0 ? 'gain' : 'loss' : 'm'}`)
+      + at('left:7px;bottom:5px', `${s.deals} deals · ${s.count}`, 'micro') + '</div>';
+    x += tw + 4;
+  });
+};
+tiles(SECTORS.slice(0, topN), 0, topH, topArea);
+tiles(SECTORS.slice(topN), topH + 4, panel - 4 - topH, botArea);
+
+// The screener, best deal first (Ingest's score).
+const sy = topY + 26 + panel + 10;
+h += at(`left:18px;top:${sy}px;display:flex;align-items:center;gap:10px`, '<span class="micro">SCREENER</span>' + pills(['Deals', 'Spikes', 'Active', 'Watch'], 'Deals'))
+  + at(`left:18px;width:${lw}px;top:${sy + 8}px;white-space:pre`, PICKED + '  ×', 'micro right accent');
+const deals = [["Edgemaster's Handguards", 'epic', 'inv_gauntlets_30', 980, 1260, 1, 0], ['Krol Blade', 'epic', 'inv_sword_18', 365, 540, 1, 0],
+  ['Skullflame Shield', 'epic', 'inv_shield_01', 790, 940, 1, 1], ["Uther's Strength", 'rare', 'inv_jewelry_talisman_06', 48.5, 71, 3, 0],
+  ['Assassination Blade', 'rare', 'inv_sword_42', 26, 38, 2, 0]]
+  .map(([name, cls, icon, price, ref, avail, age]) => ({ name, cls, icon, price: price * G, avail, age, change: (price - ref) / ref,
+    score: (ref - price) / ref * Math.min((ref - price) * G, 5e6) * Math.min(15, avail) })).sort((a, b) => b.score - a.score);
+h += table({ x: 18, y: sy + 34, w: lw, h: topY + bh - sy - 34 }, [
+  { title: 'Item', fill: 2, icon: r => r.icon, text: r => r.name, cls: r => r.cls },
+  { title: 'Price', width: 104, right: 1, text: r => money(r.price) },
+  { title: 'vs 14d', width: 56, right: 1, text: r => percent(r.change), cls: r => r.change <= -.05 ? 'gain' : r.change >= .05 ? 'loss' : 'm' },
+  { title: 'Vol', width: 52, right: 1, text: r => r.avail, cls: () => 'm' },
+  { title: 'Rate', width: 44, right: 1, text: r => r.age ? r.age + 'd' : 'now', cls: () => 'm' },
+], deals);
+h += `<div class="rule v" style="left:${18 + lw + 14}px;top:${topY}px;height:${bh}px"></div>`;
+
+// The chart (Chart.lua Range, Draw, DrawSeries): bars on the left scale, the running total on its own at the right.
+h += at(`left:${rx}px;top:${topY}px`, pills(['30D P&amp;L', 'Worth'], '30D P&amp;L')) + at(`left:${rx}px;width:${rw}px;top:${topY + 8}px`, sold, 'note right');
+const cw = rw - 12, ch = panel - 12;
+const range = key => {
+  let lo = Math.min(0, ...days.map(d => d[key])), hi = Math.max(0, ...days.map(d => d[key]));
+  const p = (hi - lo) * .08;
+  return [lo ? lo - p : 0, hi ? hi + p : 0];
+};
+const [lo, hi] = range('net'), [rlo, rhi] = range('cum');
+const marks = [lo, (lo + hi) / 2, hi].map(v => money(v));
+const cl = Math.max(...marks.map(m => Math.floor(textWidth(m, 10) + 10))), pw = cw - cl - 8, ph = ch - 16 - 6;
+const Y = (v, a, b) => 6 + ph - (v - a) / (b - a) * ph, X = i => cl + (i + .5) * pw / 30;
+let svg = '', labels = '';
+marks.forEach((m, i) => {
+  const y = 6 + ph - ph * i / 2;
+  svg += `<rect x="${cl}" y="${y - .5}" width="${pw}" height="1" fill="#2d2d2d"/>`;
+  labels += at(`left:0;width:${cl - 6}px;top:${y - 6}px`, m, 'note right');
+});
+const bar = Math.floor(pw / 30 * .7), base = Y(0, lo, hi);
+days.forEach((d, i) => {
+  if (!d.net) return;
+  const y = Y(d.net, lo, hi);
+  svg += `<rect x="${X(i) - bar / 2}" y="${Math.min(y, base)}" width="${bar}" height="${Math.max(1, Math.abs(y - base))}" fill="${d.net >= 0 ? '#66d17a' : '#f26b66'}"/>`;
+});
+svg += `<polyline points="${days.map((d, i) => X(i) + ',' + Y(d.cum, rlo, rhi)).join(' ')}" fill="none" stroke="#c79c6e" stroke-width="1.75"/>`
+  + `<rect x="${cl}" y="${base - .5}" width="${pw}" height="1" fill="#525252"/>`;
+labels += at(`left:${cl}px;top:${ch - 13}px`, 'Nov 22', 'note') + at(`right:8px;top:${ch - 13}px`, 'Dec 21', 'note');
+h += at(`left:${rx}px;top:${topY + 34}px;width:${rw}px;height:${panel}px;border-radius:6px;background:var(--card);border:1px solid #333`,
+  at(`left:5px;top:5px;width:${cw}px;height:${ch}px`, `<svg class="abs" width="${cw}" height="${ch}">${svg}</svg>${labels}`));
+
+// The trades.
+const ty = topY + 34 + panel + 10;
+h += at(`left:${rx}px;top:${ty}px`, pills(['Sales', 'Buys', 'Top Items'], 'Sales')) + at(`left:${rx}px;width:${rw}px;top:${ty + 8}px`, '±6.4% est · 87% sold', 'micro right');
+const sales = [['Runecloth', 'inv_fabric_purplefire_01', 60, 9.12, '4m'], ['Major Mana Potion', 'inv_potion_76', 10, 26.6, '9m'], ['Essence of Fire', 'spell_fire_volcano', 3, 32.775, '26m'],
+  ['Large Brilliant Shard', 'inv_enchant_shardbrilliantlarge', 5, 21.375, '1h'], ['Dreamfoil', 'inv_misc_herb_dreamfoil', 40, 30.4, '2h']]
+  .map(([name, icon, qty, gold, ago]) => ({ name, icon, qty, gold: gold * G, ago }));
+h += table({ x: rx, y: ty + 34, w: rw, h: topY + bh - ty - 34 }, [
+  { title: 'Item', fill: 2, icon: r => r.icon, text: r => r.name },
+  { title: 'Qty', width: 38, right: 1, text: r => r.qty },
+  { title: 'Gold', width: 92, right: 1, text: r => money(r.gold), cls: () => 'gain' },
+  { title: 'Info', width: 56, right: 1, text: r => r.ago, cls: () => 'm' },
+], sales, { total: 30 });
+
+// The bar along the bottom (Window.lua).
+h += `<div class="abs" style="left:0;right:0;bottom:0;height:32px;background:var(--titlebar)"><div class="rule" style="left:0;right:0;top:0"></div>`
+  + at('left:14px;top:10px;white-space:pre', 'Ctrl+K Command  ·  Space Action  ·  Esc Back', 'note')
+  + at('right:22px;top:5px;display:flex;align-items:center;gap:12px', '<span class="note">Scanned 12 minutes ago</span>'
+    + `<div class="b" style="height:22px;padding-left:15px;gap:9px">Scan<span class="auto" style="width:28px">${glyph('ah-bolt', 10, 'background:var(--muted)')}</span></div>`)
+  + at('right:5px;bottom:5px;line-height:0', glyph('Grip', 14)) + '</div>';
+document.getElementById('w').innerHTML = h;
+</script>
+</body>
+</html>
