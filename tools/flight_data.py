@@ -21,6 +21,9 @@ OUT = PROJECT / 'HastesSuperTweaks' / 'Modules' / 'FlightTimerData.lua'
 AGENT = {'User-Agent': 'Mozilla/5.0 (flight_data.py)'}
 # TaxiNodes flags: a flight master of the Alliance, of the Horde.
 SIDES = 1 | 2
+# Flights go at SPEED yards a second, but for the hops to and from these flight masters (Tainted Foothills, Mount Hyjal),
+# timed at 50. Those are written as long as an ordinary flight of the same time would be.
+SPEED, FAST = 30, {3242: 50}
 # A path that starts or ends farther than this from its flight master (yards) isn't a flight between the two.
 NEAR = 300
 
@@ -75,7 +78,9 @@ def hop_lengths(nodes, paths, points):
                for row, node in ((way[0], start), (way[-1], end))):
             continue
         yards = sum(math.dist(point(a, 'Loc', 3), point(b, 'Loc', 3)) for a, b in zip(way, way[1:]))
-        hops[int(start['ID'])][int(end['ID'])] = round(yards)
+        ends = int(start['ID']), int(end['ID'])
+        speed = FAST.get(ends[0]) or FAST.get(ends[1]) or SPEED
+        hops[ends[0]][ends[1]] = round(yards * SPEED / speed)
     return hops
 
 
