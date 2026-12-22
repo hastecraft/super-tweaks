@@ -24,8 +24,8 @@ CHROME = os.environ.get('CHROME', '/Applications/Google Chrome.app/Contents/MacO
 FPS = 20
 WIDTH = 1680
 # The gallery's pictures in order: the page, and when in its loop (t) it shows the most.
-GALLERY = [('super-auction-house', 0), ('batch-post-scan', .44), ('flight-timer', 0), ('death-recap', 0), ('alt-dashboard', 0),
-           ('better-cursor', 0), ('loot-window', 0), ('settings-window', 0), ('campfire-helper', 0), ('xp-tracker', 0),
+GALLERY = [('super-auction-house', 0), ('batch-post-scan', .44), ('group-finder', 0), ('flight-timer', 0), ('death-recap', 0),
+           ('alt-dashboard', 0), ('better-cursor', 0), ('loot-window', 0), ('settings-window', 0), ('campfire-helper', 0), ('xp-tracker', 0),
            ('better-tooltips', 0), ('appearance-collector', 0), ('consumable-macros', 0), ('sell-junk-and-clutter', 0),
            ('better-scrolling-combat-text', 0)]
 # Lays a page out as one: what's on its stage, without the pointer, as large as fits a 1600 x 900 view of the world.
