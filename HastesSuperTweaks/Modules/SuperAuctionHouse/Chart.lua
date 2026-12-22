@@ -104,7 +104,7 @@ end
 --            kind: "line", "steps" (flat to each point, then up or down), "bars" (from zero), "area" (shaded under
 --            the values), "band" (shaded between the point's lo and hi fields)
 --            name: shown in the tooltip and the legend; axis = "right" gives the series a scale of its own
---   format   text for a value (K.Money unless given); a series' own format wins
+--   format   text for a value (money, with a minus sign below zero, unless given); a series' own format wins
 --   label    function(point, index) for the text under the plot's ends and the tooltip's title
 --   tip      function(point, index, tooltip) to fill the tooltip itself; return true once it has
 --   xKey     the points' field holding their place left to right as a number (they're evenly spaced without one);
@@ -115,6 +115,9 @@ end
 ---------------------------------------------------------------------------
 local PAD_TOP, PAD_RIGHT, PAD_BOTTOM, LABEL_GAP, LEGEND = 6, 8, 16, 6, 16
 local Chart = {}
+
+-- K.Money writes an amount's size only. Under half a copper reads "0c", without a sign.
+local function Amount(copper) return copper <= -0.5 and "-" .. K.Money(copper) or K.Money(copper) end
 
 -- The lowest and highest value on one axis, widened so a flat series sits mid-plot and bars stand on zero.
 local function Range(spec, points, n, axis)
@@ -356,7 +359,7 @@ function Chart:Draw()
         self.xlo, self.xhi, self.slots = xlo, xhi, false
     end
     -- The values up the side decide how much room they take.
-    local format = spec.format or K.Money
+    local format = spec.format or Amount
     local grid = max(2, spec.grid or 3)
     local left = spec.padLeft or 6
     local labeled = spec.yLabels ~= false
@@ -484,7 +487,7 @@ local function ShowHover(self, index)
     if not (spec.tip and spec.tip(point, index, tip)) then
         local title = spec.label and spec.label(point, index)
         if title and title ~= "" then tip:SetText(title, 1, 1, 1) end
-        local format = spec.format or K.Money
+        local format = spec.format or Amount
         local body = P.body
         for _, s in ipairs(spec.series) do
             local v = s.name and s.key and point[s.key]

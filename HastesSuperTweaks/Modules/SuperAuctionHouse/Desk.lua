@@ -1465,7 +1465,6 @@ function D.Build(parent)
         zero = true,
         grid = 3,
         empty = "Trade history and account gold appear here.",
-        format = function(v) return K.Money(v) end,
         label = function(pt) return pt.label or "" end,
     })
     equityChart:SetPoint("TOPLEFT", 6, -6)
