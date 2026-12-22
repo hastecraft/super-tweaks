@@ -2,6 +2,12 @@
 
 Generated from `HastesSuperTweaks/PatchNotes.lua` by `tools/changelog.py`; don't edit it by hand. The same notes show in game: click the version beside the settings window's title.
 
+## 7.0.4 (2026-12-22)
+
+### Bug Fixes
+
+- Flight Timer: direct flights no longer show a "no stops" box.
+
 ## 7.0.3 (2026-12-22)
 
 ### Bug Fixes
