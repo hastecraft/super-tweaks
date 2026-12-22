@@ -2,6 +2,12 @@
 
 Generated from `HastesSuperTweaks/PatchNotes.lua` by `tools/changelog.py`; don't edit it by hand. The same notes show in game: click the version beside the settings window's title.
 
+## 7.0.1 (2026-12-21)
+
+### Bug Fixes
+
+- Super Auction House: the Desk's profit chart shows a minus sign for losses.
+
 ## 7.0.0 (2026-12-21)
 
 ### Super Auction House, Rebuilt
