@@ -16,6 +16,13 @@ local HST = ns.HST
 -- that tweak's settings (its page at path, flashing the setting), so name one when it's about one tweak.
 HST.patchNotes = {
     {
+        version = "7.0.3", date = "2026-12-22",
+        fixed = {
+            { "Super Auction House: Batch Post Scan no longer skips gear and recipes the game is still loading, and shows damaged gear that needs repair.", module = "SuperAuctionHouse" },
+            { "Super Auction House: the Quick preset passes over auctions cheap enough to buy and resell instead of matching them, which could list an item for 1c.", module = "SuperAuctionHouse" },
+        },
+    },
+    {
         version = "7.0.2", date = "2026-12-22",
         changed = {
             { "Loot: the loot window is a plain dark box by default. The burnt page is still there under Window > Style.", module = "LootWindow" },
