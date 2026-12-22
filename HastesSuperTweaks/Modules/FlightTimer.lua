@@ -1131,9 +1131,11 @@ local function Tick()
     if not (a and barFrame) then return end
     local now = GetTime()
     if not a.isTest then
-        -- Landed, but PLAYER_CONTROL_GAINED came while the game still had you flying (as it can with the game in the
-        -- background, at a few frames a second): nothing else would end the flight.
-        if not UnitOnTaxi("player") then return StopFlight("landed") end
+        -- PLAYER_CONTROL_GAINED came while the game still had you flying (as it can with the game in the background, at a
+        -- few frames a second), or the time is up: nothing else would end the flight.
+        if (a.regained or a.duration and Progress(a, now) >= a.duration) and not UnitOnTaxi("player") then
+            return StopFlight("landed")
+        end
         ReadPace(a, now)
     end
     local ahead = a.next
@@ -1299,7 +1301,11 @@ ns.Listen(M, { "PLAYER_CONTROL_LOST", "PLAYER_CONTROL_GAINED", "PLAYER_ENTERING_
         C_Timer.After(0.15, TaxiStarted)
     elseif active and not active.isTest then
         -- A loading screen takes you off a flight before it lands (a summons), so that one teaches nothing.
-        if not UnitOnTaxi("player") then StopFlight(event == "PLAYER_CONTROL_GAINED" and "landed" or "cancel") end
+        if not UnitOnTaxi("player") then
+            StopFlight(event == "PLAYER_CONTROL_GAINED" and "landed" or "cancel")
+        elseif event == "PLAYER_CONTROL_GAINED" then
+            active.regained = true -- the next tick looks again
+        end
     elseif event == "PLAYER_ENTERING_WORLD" then
         -- A /reload in the air: a flight is under way, its route not known.
         C_Timer.After(0.15, TaxiStarted)
