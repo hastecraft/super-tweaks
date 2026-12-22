@@ -37,7 +37,7 @@ R.PRESET_ORDER = { "quick", "fair", "patient", "protected" }
 R.PRESETS = {
     quick = {
         key = "quick", name = "Quick", tag = "Fast sell · 12h",
-        desc = "Matches the lowest price (gear goes 1% under it), above what a vendor pays. Posts for 12 hours.",
+        desc = "Matches the lowest price (gear goes 1% under it), above what a vendor pays. Passes over auctions cheap enough to buy and resell. Posts for 12 hours.",
         min = "vendorsell * 1.1",
         normal = "first(fmv, usual)",
         max = "first(fmv, usual) * 200%",
@@ -438,7 +438,8 @@ function R.Evaluate(item, rows, final, same, presetKey, deposit)
     elseif book and book.shelf then
         -- Only jump to the depth shelf when real bait listings (>20% under the shelf) exist; on a normal sloped book
         -- with no bait, match/undercut the actual lowest listing instead of landing behind 5% of total supply.
-        local useShelf = (raw.skipBait ~= false) and (book.baitQty or 0) > 0
+        -- Listings cheap enough to buy and resell are never matched, whatever the preset: the row says to buy them.
+        local useShelf = (raw.skipBait ~= false or book.snipeBait) and (book.baitQty or 0) > 0
         local basePrice = useShelf and book.shelf or book.lowest
         if useShelf then
             baitSkipped = book.baitQty
@@ -535,6 +536,14 @@ function R.Evaluate(item, rows, final, same, presetKey, deposit)
                 source = source, book = book, metrics = metrics, preset = preset.key,
             }
         end
+    end
+
+    if netUnit < 1 then
+        return {
+            action = "HOLD", price = suggested,
+            reason = "At " .. K.Money(suggested) .. " you'd get nothing after the cut",
+            source = source, book = book, metrics = metrics, preset = preset.key,
+        }
     end
 
     -- Compute honest book position bucket for self-grading ledger
