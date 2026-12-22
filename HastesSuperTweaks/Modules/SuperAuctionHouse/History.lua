@@ -1112,8 +1112,6 @@ end
 ---------------------------------------------------------------------------
 -- The chart: what each day earned and spent as bars, and the profit they add up to as a line.
 ---------------------------------------------------------------------------
-local function AxisMoney(copper) return (copper < 0 and "-" or "") .. K.Money(copper) end
-
 local function BarTip(bar, _, tooltip)
     local body, muted = P.body, P.muted
     tooltip:SetText(bar.label, 1, 1, 1)
@@ -2029,7 +2027,7 @@ function H.Build(frame)
             { key = "spent", kind = "bars", color = LOSS, name = "Spent" },
             { key = "sum", kind = "line", axis = "right", color = P.accent, name = "Profit so far" },
         },
-        legend = true, empty = NO_CHART, format = AxisMoney, label = function(bar) return bar.label end, tip = BarTip,
+        legend = true, empty = NO_CHART, label = function(bar) return bar.label end, tip = BarTip,
         onClick = BarClicked,
     })
     H.chart:SetPoint("TOPLEFT", 8, -8)
