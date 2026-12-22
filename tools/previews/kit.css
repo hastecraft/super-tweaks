@@ -1,6 +1,9 @@
 /* The README previews' shared look, as the addon is in game with Inter Semi Bold for the game's font (every text is that
    weight, with the game fonts' one pixel shadow) and money in letters: the Graphite theme (Settings/Widgets.lua THEMES.graphite) with the warrior class
    color as its accent, as the README's other pictures have it. */
+/* The font file the maintainer's game uses. It has one weight, which every weight asked for gets, so no text can come out
+   bolder or lighter than the rest. */
+@font-face { font-family: Game; src: url(art/Inter-SemiBold.ttf); font-weight: 1 1000; }
 :root {
   --window: #1b1b1b; --titlebar: #131313; --pane: #2a2a2a; --card: #232323; --field: #191919; --well: #0e0e0e;
   --border: #313131; --divider: #2d2d2d; --line: #525252;
@@ -11,7 +14,7 @@
   --common: #fff; --uncommon: #1eff00; --rare: #0070dd; --epic: #a335ee; --junk: #9d9d9d;
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
-body { background: transparent; color: var(--text); font: 600 13px/1.35 Inter, "Helvetica Neue", Arial, sans-serif;
+body { background: transparent; color: var(--text); font: 13px/1.35 Game; font-synthesis: none;
   -webkit-font-smoothing: antialiased; text-shadow: 1px 1px 0 #000; }
 /* The card every picture is, the same in all of them: the game's world, with what the picture shows on it and this much
    room around. world.jpg is Elwynn Forest with the interface and players painted out: grass at its foot, behind anything short, and
@@ -33,7 +36,7 @@ body { background: transparent; color: var(--text); font: 600 13px/1.35 Inter, "
 .btn.primary { background: var(--accent-fill); border-color: var(--accent); color: #fff; }
 .key { height: 18px; padding: 0 6px; border-radius: 4px; background: var(--well); border: 1px solid #454545; font-size: 10px;
   display: inline-flex; align-items: center; color: var(--text); }
-.head { color: var(--header); font-size: 10px; letter-spacing: .04em; text-transform: uppercase; }
+.head { color: var(--header); font-size: 10px; text-transform: uppercase; }
 .icon { width: 24px; height: 24px; border-radius: 3px; border: 1px solid #000; object-fit: cover; }
 .g { color: var(--gold); } .s { color: var(--silver); } .c { color: var(--copper); }
 .gain { color: var(--gain); } .loss { color: var(--loss); } .muted { color: var(--muted); }

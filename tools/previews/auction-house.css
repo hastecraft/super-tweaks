@@ -44,3 +44,13 @@
 .b.off { background: var(--quiet); border-color: rgba(235, 235, 235, .065); color: #666; opacity: .65; text-shadow: none; }
 .b:not(.primary).off { background: none; opacity: 1; }
 .cap.down { background: var(--accent-fill); border-color: var(--accent); color: #fff; }
+/* The whole window, 1060 units wide, drawn as wide as the card's room, and the pointer as much larger. */
+.wide .ah { width: 1060px; height: 633px; zoom: 1.279; }
+.head { position: absolute; inset: 0 0 auto; height: 40px; background: var(--titlebar); border-bottom: 1px solid var(--border);
+  text-transform: none; font-size: 12px; }
+.tab { position: absolute; top: 13px; }
+.tile { position: absolute; border-radius: 5px; background: var(--card); border: 1px solid var(--btn-rim); overflow: hidden; }
+.tile .fill { position: absolute; inset: 0; }
+.tile .hover { position: absolute; inset: 0; background: rgba(235, 235, 235, .05); }
+.wide .hand { width: 41px; height: 41px; }
+.b .auto .on { position: absolute; inset: 5px; border-radius: 4px; background: var(--wash); display: flex; align-items: center; justify-content: center; }
