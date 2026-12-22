@@ -6,9 +6,8 @@
 <link rel="stylesheet" href="kit.css">
 <link rel="stylesheet" href="auction-house.css">
 <style>
-.stage.wide { border-color: var(--border); }
-/* The window at 1000 units wide, drawn as large as the picture allows. */
-.ah { width: 1000px; height: 631px; zoom: 1.452; }
+/* The window at its narrowest, 900 units, drawn as wide as the card's room. */
+.ah { width: 900px; height: 633px; zoom: 1.521; }
 .head { position: absolute; inset: 0 0 auto; height: 40px; background: var(--titlebar); border-bottom: 1px solid var(--border);
   letter-spacing: 0; text-transform: none; font-size: 12px; }
 .tab { position: absolute; top: 13px; }
@@ -17,10 +16,10 @@
 </style>
 </head>
 <body>
-<div class="stage wide"><div class="ah" id="w"></div></div>
+<div class="stage wide"><div class="window ah" id="w"></div></div>
 <script src="auction-house.js"></script>
 <script>
-const W = 1000, H = 631, G = 10000;
+const W = 898, H = 631, /* inside the window's edge */ G = 10000;
 let h = '';
 
 // The title bar (Window.lua Build, PlaceTabs, LayoutHeader).
@@ -48,10 +47,10 @@ h += at(`right:${dot + 18}px;top:6px;width:244px;height:28px;border-radius:5px;b
 h += '</div>';
 
 // The 30 days (Desk.lua LedgerAnalytics): each day's net in gold, and what was spent and paid in fees over them all.
-const NET = [12.4, 0, 21.8, 38.5, 6.2, 0, 27.3, 54.9, 9.6, 3.1, 41.7, 18.2, 0, 72.4, 33.6, 8.9, 24.5, 96.8, 15.3, 0,
-  47.2, 29.4, 11.7, 63.1, 118.6, 22.3, 5.8, 51.9, 142.35, 86.42];
+const NET = [9.92, 0, 17.44, 30.8, 4.96, 0, 21.84, 43.92, 7.68, 2.48, 33.36, 14.56, 0, 57.92, 26.88, 7.12,
+  19.6, 77.44, 12.24, 0, 37.76, 23.52, 9.36, 50.48, 94.88, 17.84, 4.64, 41.52, 113.88, 69.14];
 let cum = 0;
-const days = NET.map(n => ({ net: Math.round(n * G), cum: cum += Math.round(n * G) }));
+const days = NET.map(n => { const net = Math.round(n * G); cum += net; return { net, cum }; });
 const SPENT = 846 * G + 1250, earned = cum + SPENT + 97 * G + 6418;
 const sold = '1,862 sold · ' + money(earned);
 
@@ -71,7 +70,7 @@ figure(3, 'MARKET PULSE', 'kpi', '+3%', 'Scan 12m ago · 161 deals', 'gain', 'ga
 { // K.Spark: the running total over the last 14 days.
   const v = days.slice(16).map(d => d.cum), lo = Math.min(...v), hi = Math.max(...v);
   const p = v.map((n, i) => [i * 58 / (v.length - 1), 21 - (n - lo) / (hi - lo) * 20]);
-  h += `<svg class="abs" style="left:${18 + col[3] - 70}px;top:68px;overflow:visible" width="58" height="22"><polyline points="${p.join(' ')}" fill="none" stroke="#66d17a" stroke-width="1.2"/><rect x="${p.at(-1)[0] - 1.5}" y="${p.at(-1)[1] - 1.5}" width="3" height="3" fill="#66d17a"/></svg>`;
+  h += `<svg class="abs" style="left:${18 + col[3] - 70}px;top:68px;overflow:visible" width="58" height="22"><polyline points="${p.join(' ')}" fill="none" stroke="var(--gain)" stroke-width="1.2"/><rect x="${p.at(-1)[0] - 1.5}" y="${p.at(-1)[1] - 1.5}" width="3" height="3" fill="var(--gain)"/></svg>`;
 }
 h += `<div class="rule" style="left:18px;right:18px;top:122px"></div>`;
 
@@ -88,9 +87,9 @@ const topY = 178, bh = H - 32 - 10 - topY, lw = Math.floor((w - 28) * .56), rx =
 const panel = Math.max(124, Math.min(200, Math.floor(bh * .40)));
 
 // The heatmap (NewModelState, HeatWash, HeatRim, LayoutHeatmap). move, items, deals, turnover in gold.
-const SECTORS = [['Herbs', .18, 63, 9, 49000], ['Alchemy', -.07, 288, 31, 23000], ['Ore &amp; Stone', -.16, 84, 17, 21200], ['Enchanting', .03, 58, 6, 33600],
-  ['Cloth &amp; Leather', .06, 96, 8, 23000], ['Food &amp; Cooking', 0, 231, 14, 7300], ['Recipes', -.02, 812, 45, 1700],
-  ['Gear &amp; BoEs', -.03, 412, 5, 76000], ['Materials', .09, 604, 26, 16000]]
+const SECTORS = [['Herbs', .18, 63, 9, 42000], ['Alchemy', -.07, 288, 31, 32000], ['Ore &amp; Stone', -.16, 84, 17, 21200], ['Enchanting', .03, 58, 6, 33600],
+  ['Cloth &amp; Leather', .06, 96, 8, 23000], ['Food &amp; Cooking', 0, 231, 14, 9000], ['Recipes', -.02, 812, 45, 1700],
+  ['Gear &amp; BoEs', -.03, 412, 5, 58000], ['Materials', .09, 604, 26, 16000]]
   .map(([name, change, count, deals, gold]) => ({ name, change, count, deals, area: Math.sqrt(gold * G / 100000) + Math.sqrt(count) * 1.5 }))
   .sort((a, b) => b.area - a.area);
 const items = SECTORS.reduce((n, s) => n + s.count, 0).toLocaleString('en-US');
@@ -105,9 +104,9 @@ const tiles = (list, y, rowH, sum) => {
   let x = 0;
   list.forEach((s, i) => {
     const tw = i === list.length - 1 ? lw - x : Math.floor((lw - 4 * (list.length - 1)) * s.area / sum);
-    const k = step(s.change), rgb = s.change > 0 ? '102,209,122' : '242,107,102', big = tw >= 115 && rowH >= 64;
-    h += `<div class="tile" style="left:${18 + x}px;top:${topY + 26 + y}px;width:${tw}px;height:${rowH}px;${s.name === PICKED ? 'border-color:var(--accent)' : k ? `border-color:rgba(${rgb},${k[1]})` : ''}">`
-      + `<div class="fill" style="${k ? `background:rgba(${rgb},${k[0]})` : ''}"></div>`
+    const k = step(s.change), ink = s.change > 0 ? '--gain' : '--loss', big = tw >= 115 && rowH >= 64;
+    h += `<div class="tile" style="left:${18 + x}px;top:${topY + 26 + y}px;width:${tw}px;height:${rowH}px;${s.name === PICKED ? 'border-color:var(--accent)' : k ? `border-color:color-mix(in srgb, var(${ink}) ${k[1] * 100}%, transparent)` : ''}">`
+      + `<div class="fill" style="${k ? `background:color-mix(in srgb, var(${ink}) ${k[0] * 100}%, transparent)` : ''}"></div>`
       + at('left:7px;top:6px', s.name, 'note bright') + at('left:7px;bottom:18px', percent(s.change), `${big ? 'kpi' : ''} ${k ? s.change > 0 ? 'gain' : 'loss' : 'm'}`)
       + at('left:7px;bottom:5px', `${s.deals} deals · ${s.count}`, 'micro') + '</div>';
     x += tw + 4;
@@ -127,11 +126,11 @@ const deals = [["Edgemaster's Handguards", 'epic', 'inv_gauntlets_30', 980, 1260
     score: (ref - price) / ref * Math.min((ref - price) * G, 5e6) * Math.min(15, avail) })).sort((a, b) => b.score - a.score);
 h += table({ x: 18, y: sy + 34, w: lw, h: topY + bh - sy - 34 }, [
   { title: 'Item', fill: 2, icon: r => r.icon, text: r => r.name, cls: r => r.cls },
-  { title: 'Price', width: 104, right: 1, text: r => money(r.price) },
+  { title: 'Price', width: 98, right: 1, text: r => money(r.price) },
   { title: 'vs 14d', width: 56, right: 1, text: r => percent(r.change), cls: r => r.change <= -.05 ? 'gain' : r.change >= .05 ? 'loss' : 'm' },
   { title: 'Vol', width: 52, right: 1, text: r => r.avail, cls: () => 'm' },
-  { title: 'Rate', width: 44, right: 1, text: r => r.age ? r.age + 'd' : 'now', cls: () => 'm' },
-], deals);
+  { title: 'Rate', width: 48, right: 1, text: r => r.age ? r.age + 'd' : 'now', cls: () => 'm' },
+], deals, { exact: true });
 h += `<div class="rule v" style="left:${18 + lw + 14}px;top:${topY}px;height:${bh}px"></div>`;
 
 // The chart (Chart.lua Range, Draw, DrawSeries): bars on the left scale, the running total on its own at the right.
@@ -144,22 +143,22 @@ const range = key => {
 };
 const [lo, hi] = range('net'), [rlo, rhi] = range('cum');
 const marks = [lo, (lo + hi) / 2, hi].map(v => money(v));
-const cl = Math.max(...marks.map(m => Math.floor(textWidth(m, 10) + 10))), pw = cw - cl - 8, ph = ch - 16 - 6;
+const cl = Math.max(...marks.map(m => Math.floor(textWidth(m, SMALL) + 10))), pw = cw - cl - 8, ph = ch - 16 - 6;
 const Y = (v, a, b) => 6 + ph - (v - a) / (b - a) * ph, X = i => cl + (i + .5) * pw / 30;
 let svg = '', labels = '';
 marks.forEach((m, i) => {
   const y = 6 + ph - ph * i / 2;
-  svg += `<rect x="${cl}" y="${y - .5}" width="${pw}" height="1" fill="#2d2d2d"/>`;
+  svg += `<rect x="${cl}" y="${y - .5}" width="${pw}" height="1" fill="var(--divider)"/>`;
   labels += at(`left:0;width:${cl - 6}px;top:${y - 6}px`, m, 'note right');
 });
 const bar = Math.floor(pw / 30 * .7), base = Y(0, lo, hi);
 days.forEach((d, i) => {
   if (!d.net) return;
   const y = Y(d.net, lo, hi);
-  svg += `<rect x="${X(i) - bar / 2}" y="${Math.min(y, base)}" width="${bar}" height="${Math.max(1, Math.abs(y - base))}" fill="${d.net >= 0 ? '#66d17a' : '#f26b66'}"/>`;
+  svg += `<rect x="${X(i) - bar / 2}" y="${Math.min(y, base)}" width="${bar}" height="${Math.max(1, Math.abs(y - base))}" fill="${d.net >= 0 ? 'var(--gain)' : 'var(--loss)'}"/>`;
 });
-svg += `<polyline points="${days.map((d, i) => X(i) + ',' + Y(d.cum, rlo, rhi)).join(' ')}" fill="none" stroke="#c79c6e" stroke-width="1.75"/>`
-  + `<rect x="${cl}" y="${base - .5}" width="${pw}" height="1" fill="#525252"/>`;
+svg += `<polyline points="${days.map((d, i) => X(i) + ',' + Y(d.cum, rlo, rhi)).join(' ')}" fill="none" stroke="var(--accent)" stroke-width="1.75"/>`
+  + `<rect x="${cl}" y="${base - .5}" width="${pw}" height="1" fill="var(--line)"/>`;
 labels += at(`left:${cl}px;top:${ch - 13}px`, 'Nov 22', 'note') + at(`right:8px;top:${ch - 13}px`, 'Dec 21', 'note');
 h += at(`left:${rx}px;top:${topY + 34}px;width:${rw}px;height:${panel}px;border-radius:6px;background:var(--card);border:1px solid #333`,
   at(`left:5px;top:5px;width:${cw}px;height:${ch}px`, `<svg class="abs" width="${cw}" height="${ch}">${svg}</svg>${labels}`));
@@ -172,10 +171,10 @@ const sales = [['Runecloth', 'inv_fabric_purplefire_01', 60, 9.12, '4m'], ['Majo
   .map(([name, icon, qty, gold, ago]) => ({ name, icon, qty, gold: gold * G, ago }));
 h += table({ x: rx, y: ty + 34, w: rw, h: topY + bh - ty - 34 }, [
   { title: 'Item', fill: 2, icon: r => r.icon, text: r => r.name },
-  { title: 'Qty', width: 38, right: 1, text: r => r.qty },
+  { title: 'Qty', width: 40, right: 1, text: r => r.qty },
   { title: 'Gold', width: 92, right: 1, text: r => money(r.gold), cls: () => 'gain' },
   { title: 'Info', width: 56, right: 1, text: r => r.ago, cls: () => 'm' },
-], sales, { total: 30 });
+], sales, { exact: true, total: 30 });
 
 // The bar along the bottom (Window.lua).
 h += `<div class="abs" style="left:0;right:0;bottom:0;height:32px;background:var(--titlebar)"><div class="rule" style="left:0;right:0;top:0"></div>`

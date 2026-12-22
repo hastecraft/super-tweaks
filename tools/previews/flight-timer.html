@@ -1,38 +1,38 @@
 <!doctype html>
-<!-- Flight Timer's card (Modules/FlightTimer.lua), twice its size, flying the addon's own sample route sped up. Lengths
+<!-- Flight Timer's card (Modules/FlightTimer.lua), at its widest (400) and 1.4 times its size, flying the addon's own sample route sped up. Lengths
      are the card's units as the code has them; --u is one of them. -->
 <html data-seconds="7.6">
 <meta charset="utf-8">
 <link rel="stylesheet" href="kit.css">
 <style>
-  .stage { --u: 2px; height: 380px; position: relative; padding: 0; }
-  .card { position: absolute; left: 180px; top: 36px; width: calc(240 * var(--u)); border-radius: calc(8 * var(--u));
-    background: var(--window); border: var(--u) solid var(--border); overflow: visible; }
-  .card > * { margin: calc(-1 * var(--u)); } /* positions count from the card's outer edge */
+  .room { --u: 1.4px; height: 216px; } /* the card at its tallest: its top stays put, as in game */
+  .card { position: relative; margin: 0 auto; width: calc(400 * var(--u)); border-radius: calc(8 * var(--u));
+    background: var(--window); border: 1px solid var(--border); overflow: visible; }
+  .card > * { margin: -1px; } /* positions count from the card's outer edge */
   .card div, .card img { position: absolute; }
-  .rim { inset: 0; border: var(--u) solid var(--accent); border-radius: calc(8 * var(--u)); }
+  .rim { inset: 0; border: 1px solid var(--accent); border-radius: calc(8 * var(--u)); }
   .t { font-size: calc(10 * var(--u)); line-height: calc(12 * var(--u)); white-space: nowrap; font-weight: 500; }
   .count { left: calc(14 * var(--u)); top: calc(8 * var(--u)); font-size: calc(22 * var(--u)); line-height: calc(26 * var(--u));
     font-weight: 600; letter-spacing: -.01em; }
   .right { right: calc(14 * var(--u)); text-align: right; }
-  .rail, .clip { left: calc(18 * var(--u)); top: calc(45 * var(--u)); width: calc(204 * var(--u)); height: calc(4 * var(--u)); }
+  .rail, .clip { left: calc(18 * var(--u)); top: calc(45 * var(--u)); width: calc(364 * var(--u)); height: calc(4 * var(--u)); }
   .rail { background: #3c3c3c; border-radius: 99px; transform-origin: left; }
   .clip { overflow: hidden; border-radius: 99px; }
   .fill { inset: 0; background: linear-gradient(90deg, rgba(199, 156, 110, .12), rgb(199, 156, 110)); }
   .dot { border-radius: 50%; transform: translate(-50%, -50%); }
-  .glow { background: var(--accent); -webkit-mask: url(art/CampfireGlow.png) center / 100% 100%; mix-blend-mode: plus-lighter; }
+  .glow { background: var(--accent); -webkit-mask: url(art/campfire-glow.png) center / 100% 100%; mix-blend-mode: plus-lighter; }
   .tile { width: calc(22 * var(--u)); height: calc(22 * var(--u)); border-radius: calc(5 * var(--u)); background: var(--accent);
     transform: translate(-50%, -50%); overflow: hidden; }
   .mount { left: calc(2 * var(--u)); top: calc(2 * var(--u)); width: calc(18 * var(--u)); height: calc(18 * var(--u)); overflow: hidden; }
   .mount img { width: 119.05%; height: 119.05%; left: -9.52%; top: -9.52%; }
   .off { left: calc(14 * var(--u)); right: calc(14 * var(--u)); bottom: calc(10 * var(--u)); height: calc(28 * var(--u));
-    border-radius: calc(5 * var(--u)); border: var(--u) solid #454545; background: var(--pane); color: var(--text);
+    border-radius: calc(5 * var(--u)); border: 1px solid #454545; background: var(--pane); color: var(--text);
     display: flex; align-items: center; justify-content: center; }
 </style>
-<div class="stage"><div class="card" id="card"></div></div>
-<img src="art/CampfireGlow.png" hidden>
+<div class="stage"><div class="room"><div class="card" id="card"></div></div></div>
+<img src="art/campfire-glow.png" hidden>
 <script>
-const U = 2, END = 18, TRACK = 204, HEAD = 84, SECONDS = 145, HEX = { accent: '#c79c6e', bright: '#fff', line: '#525252',
+const U = 1.4, END = 18, TRACK = 364, HEAD = 84, SECONDS = 145, HEX = { accent: '#c79c6e', bright: '#fff', line: '#525252',
   muted: '#999', disabled: '#666', window: '#1b1b1b' }
 const STOPS = [{ name: 'Thelsamar', share: .28 }, { name: 'Menethil Harbor', share: .7 }]
 const card = document.getElementById('card')
@@ -51,12 +51,12 @@ const beacon = glow(END + TRACK, 47, 30)
 dot(END, 47, 12, 'window'); dot(END, 47, 8, 'accent')
 const pips = STOPS.map(s => { dot(END + s.share * TRACK, 47, 10, 'window'); return dot(END + s.share * TRACK, 47, 6, 'line') })
 const pinCut = dot(END + TRACK, 47, 12, 'window')
-const pin = add('dot', { left: END + TRACK, top: 47, width: 8, height: 8, border: U + 'px solid ' + HEX.line })
+const pin = add('dot', { left: END + TRACK, top: 47, width: 8, height: 8, border: '1px solid ' + HEX.line })
 const burst = glow(END + TRACK, 47, 28)
 const halo = glow(0, 47, 44)
 const tile = add('tile', { top: 47 }, '<div class="mount"><img src="art/ability_mount_gryphon_01.jpg"></div>')
 const count = add('count'), status = add('t right', { top: 19.4, color: HEX.muted }, 'lands 14:32')
-add('t', { left: 14, top: 61, color: HEX.muted }, 'Ironforge')
+add('t', { left: 14, top: 61, color: HEX.muted }, 'Ironforge, Dun Morogh')
 add('t right', { top: 61, color: 'var(--text)' }, 'Southshore, Hillsbrad')
 const lineY = i => HEAD - 6 + 8 + i * 16
 add('', { left: END - .5, top: lineY(0), width: 1, height: 16, background: HEX.line })

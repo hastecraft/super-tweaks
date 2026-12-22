@@ -3,7 +3,7 @@
      and enlarged to the card's width. Its text is written from the records below as M:RefreshUI writes it. -->
 <html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="kit.css">
 <style>
-  .window { zoom: 1.0395; width: 760px; height: 444px; position: relative; border-radius: 0; font-size: 11.5px; line-height: 14px; white-space: nowrap; }
+  .window { zoom: 1.0395; width: 760px; height: 444px; position: relative; font-size: 11.5px; line-height: 14px; white-space: nowrap; }
   .i { display: inline-block; background: currentColor; -webkit-mask: var(--m) center / contain no-repeat; }
   .titlebar { padding: 0 6px 0 11px; font-size: 13px; }
   .headbtn { width: 30px; height: 36px; margin-left: -6px; display: flex; align-items: center; justify-content: center; color: var(--header); }
@@ -15,6 +15,7 @@
   .row span.r { text-align: right; }
   .head-row { left: 3px; top: 0; }
   .head-row span { color: var(--muted); font-size: 11px; }
+  .window b { font-weight: 500; }
   .rule { position: absolute; left: 0; right: 0; top: 28px; height: 1px; background: #383838; }
   .x { position: absolute; right: 9px; top: 8px; }
   .foot { position: absolute; left: 11px; right: 11px; bottom: 11px; height: 28px; display: flex; align-items: center; justify-content: space-between; color: var(--muted); }
@@ -31,7 +32,7 @@ const chars = [
   ['Perrin Oakhurst', 'HUNTER', 37, 'Stranglethorn Vale', 382480, 92, [1], 0, [0, 0]],
   ['Nella Brightwater', 'DRUID', 22, 'Duskwood', 41860, 64, [5, '3d 9h'], 0, [0, 0]]];
 const pad = n => String(n).padStart(2, '0');
-const money = c => `${Math.floor(c / 1e4)}<b style="color:#ffd700;font-weight:500">g</b> ${pad(Math.floor(c / 100) % 100)}<b style="color:#c7c7cf;font-weight:500">s</b> ${pad(c % 100)}<b style="color:#eda55f;font-weight:500">c</b>`;
+const money = c => `${Math.floor(c / 1e4)}<b class="g">g</b> ${pad(Math.floor(c / 100) % 100)}<b class="s">s</b> ${pad(c % 100)}<b class="c">c</b>`;
 const green = t => `<b style="color:#44ff66;font-weight:500">${t}</b>`, orange = t => `<b style="color:#ff6644;font-weight:500">${t}</b>`;
 const cols = [['Character', 10, 180, ''], ['Zone', 198, 112, ''], ['Gold v', 318, 94, 'r'], ['Rested', 420, 66, 'r'], ['Mail', 494, 76, 'r'], ['Lockouts / CDs', 578, 111, 'r']];
 const line = (cells, colors) => cols.map(([, x, w, r], i) => `<span class="${r}" style="left:${x}px;width:${w}px;color:${colors[i]}">${cells[i]}</span>`).join('');

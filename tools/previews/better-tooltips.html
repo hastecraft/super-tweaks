@@ -1,0 +1,25 @@
+<!doctype html>
+<!-- Better Tooltips on a guildmate's tooltip (Modules/Tooltip.lua, TooltipExtras.lua, TooltipAllies.lua), as its settings
+     preview draws one, at the size of the game's tooltips. The names are invented. -->
+<html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="kit.css">
+<style>
+  .tip { position: relative; width: 268px; margin: 0 auto; padding: 9px 11px; background: #050505; border: 1px solid #3fc7eb;
+    font-size: 13px; line-height: 18px; color: #fff; white-space: nowrap; }
+  .tip div { display: flex; justify-content: space-between; }
+  .tip .name { font-size: 14px; line-height: 20px; font-weight: 600; color: #3fc7eb; }
+  .logo { position: absolute; right: 6px; top: 6px; height: 32px; opacity: .35; }
+  .bar { position: relative; width: 268px; height: 16px; margin: 3px auto 0; border: 1px solid #000; background: #090b0f;
+    outline: 1px solid #1c1c1c; font-size: 12px; font-weight: 600; line-height: 14px; text-align: center; color: #fff; }
+  .bar i { position: absolute; left: 0; top: 0; bottom: 0; width: 83%; background: #3fc7eb; }
+  .bar span { position: relative; -webkit-text-stroke: 2.5px #000; paint-order: stroke fill; }
+</style></head><body><div class="stage"><div class="tip">
+  <img class="logo" src="art/faction-alliance.png">
+  <div class="name">Orrin Duskwell</div>
+  <div><span><span style="color:#66ccff">&lt;Ember Watch&gt;</span> <span style="color:#b3b3b3">Officer</span></span></div>
+  <div>Level 60 Mage</div>
+  <div>Gnome (Player)</div>
+  <div><span class="muted">Note</span><span>Enchanter</span></div>
+  <div><span class="muted">Officer note</span><span>Alt of Maren Holloway</span></div>
+  <div style="justify-content:flex-start;align-items:center;gap:4px"><img src="art/recent-ally-pin.png" style="width:13px;height:13px"><span>Blackrock Depths · 2 days ago</span></div>
+  <div><span class="muted">Target</span><span style="color:#ff4040">You</span></div>
+</div><div class="bar"><i></i><span>83%</span></div></div></body></html>

@@ -6,25 +6,24 @@
 <meta charset="utf-8">
 <link rel="stylesheet" href="kit.css">
 <style>
-  .stage { padding: 0; }
-  canvas { display: block; }
+  canvas { display: block; width: 792px; height: 154px; }
   img { display: none; }
 </style>
-<div class="stage"><canvas id="scene" width="838" height="214"></canvas></div>
+<div class="stage"><canvas id="scene" width="1584" height="308"></canvas></div>
 <img id="point" src="art/cursor_point.png"><img id="attack" src="art/cursor_attack.png"><img id="buy" src="art/cursor_buy.png">
 <img id="mine" src="art/cursor_mine.png"><img id="mail" src="art/cursor_mail.png">
-<img id="glow" src="art/CampfireGlow.png"><img id="thin" src="art/CampfireRingThin.png"><img id="thick" src="art/CampfireRingThick.png">
+<img id="glow" src="art/campfire-glow.png"><img id="thin" src="art/campfire-ring-thin.png"><img id="thick" src="art/campfire-ring-thick.png">
 <img id="enemy" src="art/inv_misc_head_gnoll_01.jpg"><img id="vendor" src="art/inv_misc_coin_01.jpg">
 <img id="ore" src="art/inv_ore_copper_01.jpg"><img id="mailbox" src="art/inv_letter_15.jpg">
 <script>
 const SIZE = 64, OUTLINE = 3, GLOW = 10, GCD_SIZE = 88, CAST_SIZE = 110
 const CLASS = '#c79c6e', GCD = 'rgba(255,255,255,.85)', CAST = 'rgba(255,199,38,.9)'
-const TILE = 80, TOP = 72, CAPTION = 54
+const TILE = 80, ICON = 44, TOP = 30, CAPTION = 14
 const TARGETS = [
-  { icon: 'enemy', cursor: 'attack', x: 131, caption: 'Enemy', ring: 'Global cooldown' },
-  { icon: 'vendor', cursor: 'buy', x: 323, caption: 'Vendor' },
-  { icon: 'ore', cursor: 'mine', x: 515, caption: 'Ore', ring: 'Casting' },
-  { icon: 'mailbox', cursor: 'mail', x: 707, caption: 'Mailbox' },
+  { icon: 'enemy', cursor: 'attack', x: 90, caption: 'Enemy', ring: 'Global cooldown' },
+  { icon: 'vendor', cursor: 'buy', x: 294, caption: 'Vendor' },
+  { icon: 'ore', cursor: 'mine', x: 498, caption: 'Ore', ring: 'Casting' },
+  { icon: 'mailbox', cursor: 'mail', x: 702, caption: 'Mailbox' },
 ]
 const ctx = document.getElementById('scene').getContext('2d')
 const $ = id => document.getElementById(id)
@@ -36,25 +35,25 @@ const made = {}
 function art(id, size, color) {
   const key = id + size + (color || '')
   if (made[key]) return made[key]
-  const c = document.createElement('canvas'); c.width = c.height = size
+  const c = document.createElement('canvas'); c.width = c.height = size * 2
   const g = c.getContext('2d')
   g.imageSmoothingQuality = 'high'
-  g.drawImage($(id), 0, 0, size, size)
-  if (color) { g.globalCompositeOperation = 'source-in'; g.fillStyle = color; g.fillRect(0, 0, size, size) }
+  g.drawImage($(id), 0, 0, size * 2, size * 2)
+  if (color) { g.globalCompositeOperation = 'source-in'; g.fillStyle = color; g.fillRect(0, 0, size * 2, size * 2) }
   return made[key] = c
 }
 
 // Where the pointer goes: at rest in the middle, to the right, over the top to the left, and back.
-const REST = [390, 120], over = i => [TARGETS[i].x + 4, 120]
+const REST = [364, 78], over = i => [TARGETS[i].x + 4, 78]
 const MOVES = [ // from, to (seconds), where to, how far it swings up on the way
-  [.6, 1.05, over(2), 0], [3.5, 3.95, over(3), 0], [4.85, 5.8, over(0), 150], [7.6, 8.05, over(1), 0], [8.85, 9.2, REST, 0]]
+  [.6, 1.05, over(2), 0], [3.5, 3.95, over(3), 0], [4.85, 5.8, over(0), 68], [7.6, 8.05, over(1), 0], [8.85, 9.2, REST, 0]]
 function pointer(s) {
   let from = REST
   for (const [a, b, to, up] of MOVES) {
     if (s < a) break
     if (s < b) {
       const p = ease((s - a) / (b - a))
-      return [from[0] + (to[0] - from[0]) * p, from[1] + (to[1] - from[1]) * p - up * Math.min(1, 4 * p * (1 - p)) * .68]
+      return [from[0] + (to[0] - from[0]) * p, from[1] + (to[1] - from[1]) * p - up * Math.min(1, 4 * p * (1 - p))]
     }
     from = to
   }
@@ -67,7 +66,7 @@ function ring(id, size, color, x, y, from, to) {
   ctx.beginPath(); ctx.moveTo(x, y)
   ctx.arc(x, y, size, from * 2 * Math.PI - Math.PI / 2, to * 2 * Math.PI - Math.PI / 2)
   ctx.closePath(); ctx.clip()
-  ctx.drawImage(art(id, size, color), x - size / 2, y - size / 2)
+  ctx.drawImage(art(id, size, color), x - size / 2, y - size / 2, size, size)
   ctx.restore()
 }
 function caption(text, x, alpha) {
@@ -78,25 +77,27 @@ function caption(text, x, alpha) {
 window.frame = t => {
   const s = t * 9.4
   ctx.globalCompositeOperation = 'source-over'
-  ctx.fillStyle = '#0d0d0d'; ctx.fillRect(0, 0, 838, 214)
-  ctx.font = '500 13px Inter, "Helvetica Neue", Arial, sans-serif'; ctx.textAlign = 'center'
-  const [px, py] = pointer(s), x = Math.round(px), y = Math.round(py)
+  ctx.setTransform(2, 0, 0, 2, 0, 0); ctx.imageSmoothingQuality = 'high'
+  ctx.fillStyle = '#060606'; ctx.fillRect(0, 0, 792, 154)
+  ctx.font = '500 12px Inter, "Helvetica Neue", Arial, sans-serif'; 
+  const [px, py] = pointer(s), x = Math.round(px * 2) / 2, y = Math.round(py * 2) / 2
   const shares = [(s - GCD_AT) / GCD_FOR, , (s - CAST_AT) / CAST_FOR]
   let cursor = 'point'
   TARGETS.forEach((o, i) => {
     const left = o.x - TILE / 2
     ctx.beginPath(); ctx.roundRect(left + .5, TOP + .5, TILE - 1, TILE - 1, 8)
     ctx.fillStyle = '#1b1b1b'; ctx.fill(); ctx.strokeStyle = '#313131'; ctx.lineWidth = 1; ctx.stroke()
-    ctx.drawImage($(o.icon), left + 12, TOP + 12)
+    ctx.drawImage(art(o.icon, ICON), left + (TILE - ICON) / 2, TOP + (TILE - ICON) / 2, ICON, ICON)
     if (x >= left && x < left + TILE && y >= TOP && y < TOP + TILE) cursor = o.cursor
     const since = o.ring ? shares[i] * (i ? CAST_FOR : GCD_FOR) : -1, last = i ? CAST_FOR : GCD_FOR
     const told = o.ring ? clamp(Math.min(since / .15, (last + .15 - since) / .15)) : 0
-    caption(o.caption, o.x, clamp(1 - 2 * told)); if (o.ring) caption(o.ring, o.x, clamp(2 * told - 1))
+    caption(o.caption, left, clamp(1 - 2 * told)); if (o.ring) caption(o.ring, left, clamp(2 * told - 1))
   })
   const around = (radius, alpha, blend) => {
     ctx.globalCompositeOperation = blend; ctx.globalAlpha = alpha
     for (let i = 1; i <= 8; i++) {
-      ctx.drawImage(art(cursor, SIZE, CLASS), x + Math.cos(i * Math.PI / 4) * radius, y - Math.sin(i * Math.PI / 4) * radius)
+      ctx.drawImage(art(cursor, SIZE, CLASS), x + Math.cos(i * Math.PI / 4) * radius, y - Math.sin(i * Math.PI / 4) * radius,
+        SIZE, SIZE)
     }
     ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1
   }
@@ -107,11 +108,12 @@ window.frame = t => {
     ring('thick', CAST_SIZE, CAST, x, y, 0, cast)
     const a = cast * 2 * Math.PI, path = CAST_SIZE / 2 * .77, spark = CAST_SIZE * .4
     ctx.globalCompositeOperation = 'lighter'
-    ctx.drawImage(art('glow', spark, 'rgb(255,199,38)'), x + Math.sin(a) * path - spark / 2, y - Math.cos(a) * path - spark / 2)
+    ctx.drawImage(art('glow', spark, 'rgb(255,199,38)'), x + Math.sin(a) * path - spark / 2, y - Math.cos(a) * path - spark / 2,
+      spark, spark)
     ctx.globalCompositeOperation = 'source-over'
   }
-  ctx.drawImage(art(cursor, SIZE), x, y)
+  ctx.drawImage(art(cursor, SIZE), x, y, SIZE, SIZE)
 }
-addEventListener('load', () => document.fonts.load('500 13px Inter').then(() => frame(0)))
+addEventListener('load', () => document.fonts.load('500 12px Inter').then(() => frame(0)))
 </script>
 </html>

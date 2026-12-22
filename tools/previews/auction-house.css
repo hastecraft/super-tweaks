@@ -1,15 +1,14 @@
 /* What the Super Auction House pictures share: S.Kit's parts (Kit.lua, Parts.lua) at the game's own sizes, in units. */
-:root { --gain: #66d17a; --loss: #f26b66; --warning: #f59942; --hairline: rgba(235, 235, 235, .09); --btn-rim: #454545;
+:root { --hairline: rgba(235, 235, 235, .09); --btn-rim: #454545;
   --input-rim: #3b3b3b; --quiet: rgba(235, 235, 235, .09); --pill-rim: rgba(235, 235, 235, .24); --wash: rgba(199, 156, 110, .12); }
-.ah { position: relative; background: var(--window); font-size: 12px; line-height: 14px; white-space: nowrap; }
+.ah { position: relative; font-size: 12px; line-height: 14px; white-space: nowrap; }
 .ah .abs { position: absolute; }
-.micro, .note { font-size: 10px; line-height: 12px; }
-.micro, .note, .m { color: var(--muted); }
+.micro, .note { font-size: 10.3px; line-height: 12px; }
+:where(.micro, .note, .m) { color: var(--muted); }
 .kpi { font-size: 16px; line-height: 18px; color: var(--bright); }
 .hero { font-size: 20px; line-height: 22px; color: var(--bright); }
 .right { text-align: right; }
-.gain { color: var(--gain); } .loss { color: var(--loss); } .bright { color: var(--bright); } .accent { color: var(--accent); }
-.g { color: #ffd700; } .s { color: #c7c7cf; } .c { color: #eda55f; }
+.bright { color: var(--bright); } .accent { color: var(--accent); }
 .rule { position: absolute; background: var(--hairline); height: 1px; } .rule.v { height: auto; width: 1px; }
 .glyph { display: inline-block; flex: none; background: var(--header); -webkit-mask: var(--art) center / contain no-repeat; }
 .b { height: 28px; border-radius: 5px; border: 1px solid var(--btn-rim); background: var(--quiet); display: flex; align-items: center;
@@ -18,7 +17,7 @@
 .b .auto { align-self: stretch; display: flex; align-items: center; justify-content: center; margin-left: auto; position: relative; }
 .b .auto::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 1px; background: var(--btn-rim); }
 .cap { height: 18px; min-width: 18px; padding: 0 6px; border-radius: 4px; background: var(--well); border: 1px solid var(--btn-rim);
-  font-size: 10px; line-height: 16px; color: var(--text); text-shadow: none; text-align: center; }
+  font-size: 10.3px; line-height: 16px; color: var(--text); text-shadow: none; text-align: center; }
 .pills { height: 28px; border-radius: 5px; background: var(--well); box-shadow: inset 0 0 0 1px var(--btn-rim); display: flex; }
 .pills span { padding: 0 13px; min-width: 56px; line-height: 28px; text-align: center; color: var(--muted); border-radius: 5px; }
 .pills .on { background: var(--pane); box-shadow: inset 0 0 0 1px #5a5a5a; color: var(--bright); }

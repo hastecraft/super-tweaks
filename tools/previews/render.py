@@ -1,7 +1,8 @@
 """Draws the README's previews (.github/highlights) from the pages in this folder, with headless Chrome.
 
-A page is NAME.html, showing one .stage. A still becomes NAME.png at twice its size. A page whose <html> has data-seconds
-is animated: it defines window.frame(t), t from 0 to 1 over one loop, and becomes NAME.gif (needs ffmpeg and ImageMagick).
+A page is NAME.html, showing one .stage, drawn at twice its size: as NAME.png, or, when its <html> has data-seconds, as
+NAME.gif (needs ffmpeg and ImageMagick). An animated page defines window.frame(t), t from 0 to 1 over one loop. The
+banner (.github/banner.png) shows the other pictures, so draw it after them.
 
 Usage: python tools/previews/render.py [NAME ...]     (CHROME: the browser, when it isn't in its usual place)
 """
@@ -63,8 +64,7 @@ async def draw(names):
                     page = HERE / f'{name}.html'
                     found = re.search(r'<html[^>]*data-seconds="([\d.]+)"', page.read_text(encoding='utf-8'))
                     seconds = float(found.group(1)) if found else 0
-                    scale = 1 if seconds else 2
-                    await call('Emulation.setDeviceMetricsOverride', width=1600, height=1400, deviceScaleFactor=scale,
+                    await call('Emulation.setDeviceMetricsOverride', width=1600, height=1400, deviceScaleFactor=2,
                                mobile=False)
                     await call('Page.navigate', url=page.as_uri())
                     await asyncio.sleep(0.6)
@@ -78,7 +78,8 @@ async def draw(names):
                         return base64.b64decode(data)
 
                     if not seconds:
-                        (OUT / f'{name}.png').write_bytes(await shot())
+                        folder = OUT.parent if name == 'banner' else OUT
+                        (folder / f'{name}.png').write_bytes(await shot())
                     else:
                         frames = Path(profile) / name
                         frames.mkdir()
@@ -87,7 +88,7 @@ async def draw(names):
                             await run(f'window.frame({i / total}), true')
                             (frames / f'{i:04}.png').write_bytes(await shot())
                         subprocess.run(['ffmpeg', '-v', 'error', '-y', '-framerate', str(FPS), '-i', str(frames / '%04d.png'),
-                                        '-vf', 'split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];'
+                                        '-vf', 'split[a][b];[a]palettegen=max_colors=256:stats_mode=diff[p];'
                                         '[b][p]paletteuse=dither=none:diff_mode=rectangle', str(OUT / f'{name}.gif')],
                                        check=True)
                         # With see-through corners ffmpeg stores every frame whole: keep only what changes. Without
@@ -102,4 +103,4 @@ async def draw(names):
 
 
 if __name__ == '__main__':
-    asyncio.run(draw(sys.argv[1:] or sorted(p.stem for p in HERE.glob('*.html'))))
+    asyncio.run(draw(sys.argv[1:] or sorted((p.stem for p in HERE.glob('*.html')), key=lambda n: (n == 'banner', n))))
