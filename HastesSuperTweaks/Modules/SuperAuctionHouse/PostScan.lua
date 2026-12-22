@@ -49,6 +49,12 @@ local postedTotal = 0
 local filterAction = "all"
 local selectedRow
 local presetKey
+-- An item the game hasn't loaded yet reads as not sellable, as gear and recipes do soon after you log in. Those are
+-- asked for, and the bags read once they're here or LOAD_WAIT seconds have passed, looking every LOAD_STEP. unread:
+-- how many never came; excludedKeys: the items kept out of the queue, held over from the last scan's rows.
+local LOAD_WAIT, LOAD_STEP = 4, 0.2
+local unread = 0
+local excludedKeys
 
 local ACTION_ORDER = { SNIPE_BAIT = 1, POST = 2, HOLD = 3, VENDOR = 4, DISENCHANT = 5, CAPPED = 6, SKIP = 7, SCANNING = 8, DONE = 9 }
 local ACTION_LABEL = {
@@ -114,8 +120,24 @@ local function EachSellable(skip, each)
     end
 end
 
--- Locked items are on their way somewhere; damaged gear can't be sold.
-local function LockedOrDamaged(info, bag, slot) return info.isLocked or IsDamaged(bag, slot) end
+-- How many of the items in the bags the game hasn't loaded; ask: request them too.
+local function CountUnloaded(ask)
+    slotLoc = slotLoc or ItemLocation:CreateEmpty()
+    local count = 0
+    for bag = 0, LAST_BAG do
+        for slot = 1, C_Container.GetContainerNumSlots(bag) do
+            if C_Container.GetContainerItemInfo(bag, slot) then
+                slotLoc:SetBagAndSlot(bag, slot)
+                if C_Item.DoesItemExist(slotLoc) and not C_Item.IsItemDataCached(slotLoc) then
+                    count = count + 1
+                    if ask then C_Item.RequestLoadItemData(slotLoc) end
+                end
+            end
+        end
+    end
+    return count
+end
+
 local function BoundOrDamaged(info, bag, slot) return info.isBound or IsDamaged(bag, slot) end
 local function Never() return false end
 
@@ -123,13 +145,14 @@ local function GatherBagItems()
     local byKey, list = {}, {}
     local commodityEnum = Enum.ItemCommodityStatus and Enum.ItemCommodityStatus.Commodity or 2
     local unknownEnum = Enum.ItemCommodityStatus and Enum.ItemCommodityStatus.Unknown or 0
-    EachSellable(LockedOrDamaged, function(bag, slot, info, loc)
+    local function Add(bag, slot, info, loc, damaged)
         local itemKey = AH.GetItemKeyFromItem(loc)
         if not itemKey then return end
         local ks = N.KeyString(itemKey)
         local existing = byKey[ks]
         if existing then
-            existing.count = existing.count + (info.stackCount or 1)
+            -- A damaged one beside a sound one says nothing: the row is for what can be posted.
+            if existing.damaged or not damaged then existing.count = existing.count + (info.stackCount or 1) end
             return
         end
         local name, _, quality, ilvl, _, _, _, _, _, icon, vendor, classID = C_Item.GetItemInfo(info.hyperlink)
@@ -159,15 +182,32 @@ local function GatherBagItems()
             action = "SCANNING",
             reason = "Queued...",
             enabled = true,
+            damaged = damaged,
         }
         byKey[ks] = entry
         list[#list + 1] = entry
-    end)
+    end
+    -- Locked items are on their way somewhere. Damaged gear can't be sold until it's repaired: it's listed after the
+    -- rest, saying so.
+    local worn
+    EachSellable(function(info, bag, slot)
+        if info.isLocked then return true end
+        if not IsDamaged(bag, slot) then return false end
+        if not info.isBound then
+            worn = worn or {}
+            worn[#worn + 1] = { bag = bag, slot = slot, info = info }
+        end
+        return true
+    end, Add)
+    for i = 1, worn and #worn or 0 do
+        local w = worn[i]
+        Add(w.bag, w.slot, w.info, ItemLocation:CreateFromBagAndSlot(w.bag, w.slot), true)
+    end
 
     -- Compute post quantities (respecting keep-in-bags and keep-on-sale caps) and sort highest value first.
     for i = 1, #list do
         local item = list[i]
-        local maxAvail = AH.GetAvailablePostCount(item.location) or item.count
+        local maxAvail = not item.damaged and AH.GetAvailablePostCount(item.location) or item.count
         item.max = maxAvail
         -- The item's own rules, read the way the Selling tab reads them: its floor, and the number to keep on sale.
         S.Selling.ReadRules(item)
@@ -196,6 +236,8 @@ local function GatherBagItems()
                 item.reason = "Nothing left to post"
             end
             item.enabled = false
+        elseif item.damaged then
+            item.action, item.enabled, item.reason = "HOLD", false, "Damaged. Repair it to sell it."
         end
         item.postQty = postQty
         item.estTotal = item.estUnit * max(1, postQty)
@@ -441,7 +483,8 @@ ScanNext = function()
         scanning = false
         scannedVisit = true
         activeReq = nil
-        Status("Post Scan complete: " .. scanDoneCount .. " items analyzed.")
+        Status("Post Scan complete: " .. scanDoneCount .. " items analyzed."
+            .. (unread > 0 and (" " .. unread .. " didn't load: scan again for those.") or ""))
         RefreshUI(true)
         -- A row the press refused for being old was promised another look once the scan was done. This is done.
         local waiting = NextReady()
@@ -524,6 +567,35 @@ function PS.Stop()
     RefreshUI(true)
 end
 
+-- The bags read into rows and the scan of them begun, once what they hold has loaded (see LOAD_WAIT). Bags with items
+-- in them and none to sell are looked at again too: the game may not be ready to say.
+local function Begin(token, giveUp)
+    if not scanning or token ~= scanToken then return end
+    unread = CountUnloaded()
+    local found = unread == 0 and GatherBagItems()
+    if GetTime() < giveUp and not (found and #found > 0) then
+        return C_Timer.After(LOAD_STEP, function() Begin(token, giveUp) end)
+    end
+    rows = found or GatherBagItems()
+    for i = 1, excludedKeys and #rows or 0 do
+        if excludedKeys[rows[i].key] then rows[i].excluded, rows[i].enabled = true, false end
+    end
+    excludedKeys = nil
+    for i = 1, #rows do
+        if rows[i].action == "SCANNING" and rows[i].postQty > 0 then
+            scanQueue[#scanQueue + 1] = rows[i]
+        end
+    end
+    if #scanQueue == 0 then
+        scanning = false
+        Status(#rows == 0 and "No sellable items found in bags." or "Nothing to scan: every item is capped or needs repair.")
+        return RefreshUI(false)
+    end
+    Status("Post Scan started: " .. #scanQueue .. " items, highest value first.")
+    RefreshUI(false)
+    ScanNext()
+end
+
 function PS.Start(preset)
     if not S.Window.IsLive() then
         return Status("Open the auction house to run a Post Scan.")
@@ -539,35 +611,20 @@ function PS.Start(preset)
     if view.presets then view.presets:Choose(presetKey) end
     postedCount, postedTotal = 0, 0
     -- Items you took out of the queue stay out across a rescan: a new preset is no reason to offer them again.
-    local wasExcluded
     for i = 1, #rows do
         if rows[i].excluded then
-            wasExcluded = wasExcluded or {}
-            wasExcluded[rows[i].key] = true
+            excludedKeys = excludedKeys or {}
+            excludedKeys[rows[i].key] = true
         end
     end
-    rows = GatherBagItems()
-    if wasExcluded then
-        for i = 1, #rows do
-            if wasExcluded[rows[i].key] then rows[i].excluded, rows[i].enabled = true, false end
-        end
-    end
+    rows = {}
     wipe(scanQueue)
     scanIdx, scanDoneCount = 0, 0
-    for i = 1, #rows do
-        if rows[i].action == "SCANNING" and rows[i].postQty > 0 then
-            scanQueue[#scanQueue + 1] = rows[i]
-        end
-    end
-    if #scanQueue == 0 then
-        Status(#rows == 0 and "No sellable items found in bags." or "All bag items are capped on the auction house.")
-        RefreshUI(false)
-        return
-    end
     scanning = true
-    Status("Post Scan started: " .. #scanQueue .. " items, highest value first.")
+    CountUnloaded(true)
+    Status("Reading your bags...")
     RefreshUI(false)
-    ScanNext()
+    Begin(scanToken, GetTime() + LOAD_WAIT)
 end
 
 ---------------------------------------------------------------------------
@@ -1168,6 +1225,7 @@ end
 function PS.OnClose()
     PS.Stop()
     scannedVisit = false
+    excludedKeys = nil
     -- The prices were right when the auction house was open. Next visit is a new market, so nothing is ready until
     -- it has been scanned again. Emptied first, so settling a post below has no next row to look at again.
     wipe(rows)
