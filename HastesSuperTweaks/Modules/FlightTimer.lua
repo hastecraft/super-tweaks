@@ -21,8 +21,7 @@ local M = HST:NewFeature("FlightTimer", {
 })
 ns.FlightTimer = M
 
-local floor, ceil, max, min, abs = math.floor, math.ceil, math.max, math.min, math.abs
-local IsSecret = ns.IsSecret
+local floor, ceil, max, min = math.floor, math.ceil, math.max, math.min
 
 ns.Configure(M, {
     warnSeconds = 5,
@@ -694,13 +693,12 @@ end
 ---------------------------------------------------------------------------
 -- Routes
 ---------------------------------------------------------------------------
--- Yards a second, until flights have taught it (db.global.speed). The hops' lengths run from point to point, so this is
--- a little under the speed the game itself gives.
-local SPEED = 30.4
+-- Yards a second, by the hops' lengths. Every flight goes at it: against published times of 277 hops, a hop's length at
+-- this speed is within 2 seconds for all but 3 (the few hops the game flies faster count as shorter:
+-- tools/flight_data.py).
+local SPEED = 30
 -- A saved time this far from what the route's length says was cut short or held up: it isn't used, nor saved.
 local LEAST, MOST = 0.7, 1.5
-
-local function Speed() return M.db.global.speed or SPEED end
 
 -- The yards from one taxi node to the next, or nil for a hop the data lacks (FlightTimerData.lua: one text, searched
 -- here when a flight starts and never taken apart).
@@ -711,21 +709,21 @@ local function HopYards(from, to)
 end
 
 -- How far along the route each stop is (share[i] for stop i, the last one the destination's, 1) and its length in
--- yards. A hop the data lacks counts by the time it took when flown alone (then `exact` is false); nil without either.
+-- yards. A hop the data lacks counts by the time it took when flown alone; nil without either.
 local function Measure(route)
-    local names, nodes, share, total, exact = route.names, route.nodes, {}, 0, true
+    local names, nodes, share, total = route.names, route.nodes, {}, 0
     for i = 2, #names do
         local yards = HopYards(nodes[i - 1], nodes[i])
         if not yards then
             local seconds = M.db.global.times[names[i - 1] .. " -> " .. names[i]]
             if not seconds then return nil end
-            yards, exact = seconds * Speed(), false
+            yards = seconds * SPEED
         end
         total = total + yards
         share[i - 1] = total
     end
     for i = 1, #share do share[i] = share[i] / total end
-    return share, total, exact
+    return share, total
 end
 
 -- A flight along a route, `seconds` long at its ordinary speed (nil: not known).
@@ -862,12 +860,12 @@ end
 -- The timer in play
 ---------------------------------------------------------------------------
 local pendingRoute, pendingAt
-local active = nil -- the flight (see Stops), with key, known, estimate, yards, exact, perk, early, asked, alerted, isTest
+local active = nil -- the flight (see Stops), with key, known, estimate, yards, perk, early, asked, alerted, isTest
 local barFrame, hookedTaxi, hookedLanding
 local tickQueued = false
 
--- The legacy perk Frequent Flier (spell 1225490) makes a character's flights 20% faster. Saved times and the speed are
--- shared by all your characters, so both are kept as they'd be without it.
+-- The legacy perk Frequent Flier (spell 1225490) makes a character's flights 20% faster. Saved times are shared by all
+-- your characters, so they're kept as they'd be without it.
 local ADVENTURE_TREE, FREQUENT_FLIER, FLIER_PACE = 1188, 110300, 1.2
 local function Perk()
     if not (C_Traits and C_Traits.GetConfigIDByTreeID and C_Traits.GetNodeInfo) then return 1 end
@@ -894,40 +892,6 @@ local function DressBar(a) Dress(barFrame, a, M.db.profile.width or 240) end
 local function Resync()
     Loops(barFrame, active)
     Draw(barFrame, active, GetTime())
-end
-
--- The server can change a flight's speed on the way: read once a second, it sets the pace of what's left. The ordinary
--- speed is what flights before this one read (db.global.cruise), or this one's first steady reading. Two readings have
--- to agree, and a change of less than PACE_STEP is left alone, so the countdown never jitters. The reading can be a
--- hidden value, or 0: the pace then stays as it was.
-local PACE_STEP, STEADY = 0.05, 0.02
-local TAKEOFF, SETTLED = 3, 8 -- seconds: no reading counts before the first; one until the second is from the start
-local function ReadPace(a, now)
-    if not GetUnitSpeed then return end
-    local speed = GetUnitSpeed("player")
-    if IsSecret(speed) or type(speed) ~= "number" or speed < 8 or speed > 200 then
-        a.speed = nil
-        return
-    end
-    local last, flown = a.speed, now - a.startedAt
-    a.speed = speed
-    if not last or abs(speed - last) > last * STEADY or flown < TAKEOFF then return end
-    if not a.cruise then
-        a.cruise = speed / a.perk
-        return
-    end
-    local pace = speed / a.cruise
-    if abs(pace - a.perk) <= a.perk * PACE_STEP then pace = a.perk end
-    if abs(pace - a.pace) <= a.pace * PACE_STEP then return end
-    -- Off from the first reading: it flew at this pace all along.
-    if flown < SETTLED then
-        a.base = flown * pace
-    else
-        a.base, a.varied = Progress(a, now), true
-    end
-    a.baseAt, a.pace = now, pace
-    SetEta(a, now)
-    Status(barFrame, a)
 end
 
 -- Makes stop i (past the last one: the route's end) where the flight lands.
@@ -1081,12 +1045,8 @@ local function Learn(a, now)
     if a.early or a.isTest or not a.key or took < 5 or took > 1800 then return false end
     local g = M.db.global
     if a.yards then
-        local ratio = took * Speed() / a.yards
+        local ratio = took * SPEED / a.yards
         if ratio < LEAST or ratio > MOST then return false end
-        if a.exact and took >= 30 then g.speed = Speed() * 0.8 + a.yards / took * 0.2 end
-    end
-    if a.cruise and a.speed and not a.varied and a.pace == a.perk then
-        g.cruise = a.cruise * 0.8 + a.speed / a.perk * 0.2
     end
     g.times[a.key] = floor((a.known and (a.known + took) / 2 or took) + 0.5)
     return not a.known
@@ -1114,7 +1074,7 @@ local function StopFlight(how)
     end
 end
 
--- Once a second while flying, on the second: the pace, then the card (Draw), the button gone or renamed after a stop,
+-- Once a second while flying, on the second: the card (Draw), the button gone or renamed after a stop,
 -- the alert, and a test flight's end. Each tick asks for the next on the countdown's next whole second (the time
 -- flown's, with no landing known), so it never drifts.
 local TEST_LEARN = 8
@@ -1130,7 +1090,6 @@ local function Tick()
         if (a.regained or a.duration and Progress(a, now) >= a.duration) and not UnitOnTaxi("player") then
             return StopFlight("landed")
         end
-        ReadPace(a, now)
     end
     local ahead = a.next
     local rem = Draw(barFrame, a, now)
@@ -1173,16 +1132,16 @@ function M:StartFlight(origin, dest, seconds, isTest, route)
     local a
     if route then
         local key = table.concat(route.names, " -> ")
-        local share, yards, exact
+        local share, yards
         if isTest then
             share = seconds and SAMPLE_SHARE
         else
-            share, yards, exact = Measure(route)
+            share, yards = Measure(route)
         end
-        local length = yards and yards / Speed()
+        local length = yards and yards / SPEED
         local known = not isTest and SavedTime(route.names, key, length) or nil
         a = Flight(route, seconds or known or length, share)
-        a.key, a.known, a.yards, a.exact = key, known, yards, exact
+        a.key, a.known, a.yards = key, known, yards
         a.estimate = not (seconds or known) and length ~= nil
     else
         local now = GetTime()
@@ -1190,7 +1149,7 @@ function M:StartFlight(origin, dest, seconds, isTest, route)
     end
     a.isTest = isTest or false
     a.perk = isTest and 1 or Perk()
-    a.pace, a.cruise = a.perk, self.db.global.cruise
+    a.pace = a.perk
     SetEta(a, a.startedAt)
     active = a
     local f = BuildBar()
