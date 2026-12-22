@@ -1,0 +1,58 @@
+<!doctype html>
+<!-- Alt Dashboard's window (Modules/AltDashboard.lua) with invented characters, in the window's own units (760 x 444)
+     and enlarged to the card's width. Its text is written from the records below as M:RefreshUI writes it. -->
+<html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="kit.css">
+<style>
+  .window { zoom: 1.0395; width: 760px; height: 444px; position: relative; border-radius: 0; font-size: 11.5px; line-height: 14px; white-space: nowrap; }
+  .i { display: inline-block; background: currentColor; -webkit-mask: var(--m) center / contain no-repeat; }
+  .titlebar { padding: 0 6px 0 11px; font-size: 13px; }
+  .headbtn { width: 30px; height: 36px; margin-left: -6px; display: flex; align-items: center; justify-content: center; color: var(--header); }
+  .total { color: var(--muted); font-weight: 500; font-size: 11.5px; margin-left: 4px; flex: 1; }
+  .card { position: absolute; left: 11px; right: 11px; top: 51px; bottom: 47px; background: var(--card); border: 1px solid var(--border); border-radius: 8px; }
+  .row { position: absolute; left: 3px; width: 719px; height: 28px; }
+  .row.odd { background: #2a2a2a; }
+  .row span { position: absolute; top: 7px; overflow: hidden; }
+  .row span.r { text-align: right; }
+  .head-row { left: 3px; top: 0; }
+  .head-row span { color: var(--muted); font-size: 11px; }
+  .rule { position: absolute; left: 0; right: 0; top: 28px; height: 1px; background: #383838; }
+  .x { position: absolute; right: 9px; top: 8px; }
+  .foot { position: absolute; left: 11px; right: 11px; bottom: 11px; height: 28px; display: flex; align-items: center; justify-content: space-between; color: var(--muted); }
+</style></head><body><div class="stage"><div class="window" id="win"></div></div>
+<script>
+const icon = (name, size, extra = '') => `<i class="i" style="--m:url(art/${name}.png);width:${size}px;height:${size}px;${extra}"></i>`;
+const CLASS = { MAGE: '#3FC7EB', WARRIOR: '#C69B6D', ROGUE: '#FFF468', PRIEST: '#FFFFFF', HUNTER: '#AAD372', DRUID: '#FF7C0A' };
+// name, class, level, zone, copper, rested %, [mails, time left on the soonest when it's within the warning], raids, [cooldowns ready, waiting]
+const chars = [
+  ['Orrin Duskwell', 'MAGE', 60, 'Stormwind City', 12840752, 0, [2], 0, [1, 0]],
+  ['Maren Holloway', 'WARRIOR', 60, 'Blackrock Mountain', 8624109, 0, [0], 3, [0, 0]],
+  ['Tobin Ashgrove', 'ROGUE', 60, 'Ironforge', 4310036, 0, [3, '1d 4h'], 1, [1, 0]],
+  ['Ysolde Fenwick', 'PRIEST', 48, 'Feralas', 967215, 150, [0], 0, [0, 1]],
+  ['Perrin Oakhurst', 'HUNTER', 37, 'Stranglethorn Vale', 382480, 92, [1], 0, [0, 0]],
+  ['Nella Brightwater', 'DRUID', 22, 'Duskwood', 41860, 64, [5, '3d 9h'], 0, [0, 0]]];
+const pad = n => String(n).padStart(2, '0');
+const money = c => `${Math.floor(c / 1e4)}<b style="color:#ffd700;font-weight:500">g</b> ${pad(Math.floor(c / 100) % 100)}<b style="color:#c7c7cf;font-weight:500">s</b> ${pad(c % 100)}<b style="color:#eda55f;font-weight:500">c</b>`;
+const green = t => `<b style="color:#44ff66;font-weight:500">${t}</b>`, orange = t => `<b style="color:#ff6644;font-weight:500">${t}</b>`;
+const cols = [['Character', 10, 180, ''], ['Zone', 198, 112, ''], ['Gold v', 318, 94, 'r'], ['Rested', 420, 66, 'r'], ['Mail', 494, 76, 'r'], ['Lockouts / CDs', 578, 111, 'r']];
+const line = (cells, colors) => cols.map(([, x, w, r], i) => `<span class="${r}" style="left:${x}px;width:${w}px;color:${colors[i]}">${cells[i]}</span>`).join('');
+const muted = 'var(--muted)';
+let ready = 0, warn = 0, locks = 0, total = 0;
+const rows = chars.map(([name, cls, lv, zone, copper, rest, [mails, soon], raids, [now, wait]], i) => {
+  ready += now; warn += soon ? 1 : 0; locks += raids; total += copper;
+  const parts = [];
+  if (raids) parts.push(`${raids} raid${raids === 1 ? '' : 's'}`);
+  if (now) parts.push(green(`${now} CD ready`)); else if (wait) parts.push(`${wait} CD`);
+  return `<div class="row ${i % 2 ? '' : 'odd'}" style="top:${29 + i * 28}px">` + line([
+    `<b style="color:${CLASS[cls]};font-weight:500">${name}</b>&nbsp; <b style="color:#888;font-weight:500">Lv ${lv}</b>`, zone, money(copper),
+    lv >= 60 ? '<b style="color:#666;font-weight:500">Max</b>' : rest >= 149.5 ? green('150% MAX') : `<b style="color:#66bbff;font-weight:500">${rest}%</b>`,
+    soon ? orange(`${mails} (${soon})`) : mails ? `${mails} mail` : '', parts.join(' · ')],
+    ['#fff', muted, 'var(--text)', muted, muted, muted]) + icon('Close', 12, 'position:absolute;right:9px;top:8px;color:var(--muted)') + '</div>';
+}).join('');
+win.innerHTML = `<div class="titlebar">${icon('Logo', 20, 'color:var(--accent)')}<span>Alt Dashboard</span>
+  <span class="total">${chars.length} characters &nbsp;·&nbsp; Total: ${money(total)}</span>
+  <span class="headbtn">${icon('Chevron', 12, 'transform:rotate(90deg)')}</span><span class="headbtn">${icon('Cog', 16)}</span><span class="headbtn">${icon('Close', 16)}</span></div>
+  <div class="card"><div class="row head-row">${line(cols.map(c => c[0].toUpperCase().replace(' V', ' v')), cols.map(c => c[0] === 'Gold v' ? 'var(--accent)' : muted))}</div>
+    <div class="rule"></div>${rows}</div>
+  <div class="foot"><span>${green(`${ready} CDs ready`)} &nbsp;·&nbsp; ${orange(`${warn} expiring mail`)} &nbsp;·&nbsp; ${locks} lockouts &nbsp;·&nbsp; <b style="color:#ccc;font-weight:500">2/5 instances/hr (38m)</b></span>
+    <span class="btn" style="padding:0 12px">This Realm</span></div>`;
+</script></body></html>

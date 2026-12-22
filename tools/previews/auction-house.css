@@ -1,0 +1,38 @@
+/* What the Super Auction House pictures share: S.Kit's parts (Kit.lua, Parts.lua) at the game's own sizes, in units. */
+:root { --gain: #66d17a; --loss: #f26b66; --warning: #f59942; --hairline: rgba(235, 235, 235, .09); --btn-rim: #454545;
+  --input-rim: #3b3b3b; --quiet: rgba(235, 235, 235, .09); --pill-rim: rgba(235, 235, 235, .24); --wash: rgba(199, 156, 110, .12); }
+.ah { position: relative; background: var(--window); font-size: 12px; line-height: 14px; white-space: nowrap; }
+.ah .abs { position: absolute; }
+.micro, .note { font-size: 10px; line-height: 12px; }
+.micro, .note, .m { color: var(--muted); }
+.kpi { font-size: 16px; line-height: 18px; color: var(--bright); }
+.hero { font-size: 20px; line-height: 22px; color: var(--bright); }
+.right { text-align: right; }
+.gain { color: var(--gain); } .loss { color: var(--loss); } .bright { color: var(--bright); } .accent { color: var(--accent); }
+.g { color: #ffd700; } .s { color: #c7c7cf; } .c { color: #eda55f; }
+.rule { position: absolute; background: var(--hairline); height: 1px; } .rule.v { height: auto; width: 1px; }
+.glyph { display: inline-block; flex: none; background: var(--header); -webkit-mask: var(--art) center / contain no-repeat; }
+.b { height: 28px; border-radius: 5px; border: 1px solid var(--btn-rim); background: var(--quiet); display: flex; align-items: center;
+  justify-content: center; gap: 6px; color: var(--text); }
+.b.primary { background: var(--accent-fill); border-color: var(--accent); color: #fff; text-shadow: 0 1px 0 rgba(0, 0, 0, .45); opacity: .97; }
+.b .auto { align-self: stretch; display: flex; align-items: center; justify-content: center; margin-left: auto; position: relative; }
+.b .auto::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 1px; background: var(--btn-rim); }
+.cap { height: 18px; min-width: 18px; padding: 0 6px; border-radius: 4px; background: var(--well); border: 1px solid var(--btn-rim);
+  font-size: 10px; line-height: 16px; color: var(--text); text-shadow: none; text-align: center; }
+.pills { height: 28px; border-radius: 5px; background: var(--well); box-shadow: inset 0 0 0 1px var(--btn-rim); display: flex; }
+.pills span { padding: 0 13px; min-width: 56px; line-height: 28px; text-align: center; color: var(--muted); border-radius: 5px; }
+.pills .on { background: var(--pane); box-shadow: inset 0 0 0 1px #5a5a5a; color: var(--bright); }
+.table { position: absolute; overflow: hidden; }
+.table .th { position: absolute; left: 0; right: 10px; top: 0; height: 29px; background: rgba(235, 235, 235, .035);
+  border-bottom: 1px solid rgba(235, 235, 235, .12); }
+.table .cell { position: absolute; overflow: hidden; text-overflow: ellipsis; }
+.table .body { position: absolute; left: 0; right: 10px; top: 29px; bottom: 0; overflow: hidden; }
+.table .row { position: absolute; left: 0; right: 0; height: 28px; line-height: 28px; }
+.table .row.sel { background: rgba(235, 235, 235, .10); }
+.table .row.sel::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--accent); }
+.table .row.dim > * { opacity: .45; }
+.table .track { position: absolute; right: 1px; width: 5px; top: 31px; bottom: 2px; background: rgba(255, 255, 255, .04); }
+.table .thumb { width: 5px; background: rgba(82, 82, 82, .7); }
+.ic { position: absolute; top: 3px; width: 22px; height: 22px; border-radius: 4px; background: var(--well); border: 1px solid var(--btn-rim); overflow: hidden; }
+.ic i { position: absolute; inset: 1px; background-size: 119%; background-position: center; }
+.ah b { font-weight: inherit; }
