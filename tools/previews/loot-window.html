@@ -35,7 +35,8 @@ u { text-decoration: none; }
   <div><div class="caption">While auto looting</div><div class="loot" id="list" style="margin-left:-10px"></div></div>
 </div>
 <script src="motion.js"></script>
-<script>
+<script type="module">
+await document.fonts.load('12px Game'); // it's measured with
 // L.samples, drawn as L:Layout and FillRow do with the default look: a plain box, 28-unit icons, 2 apart.
 const QUALITY = ['junk', 'common', 'uncommon', 'rare', 'epic'], EDGE = 5, EXTRA = 1, TOP = EXTRA + 32 + 2, ROW = 30, FOOT = 26 + EXTRA;
 const money = copper => (copper >= 100 ? `${Math.floor(copper / 100)}<u class="s">s</u> ${String(copper % 100).padStart(2, '0')}` : copper) + '<u class="c">c</u>';
@@ -45,7 +46,7 @@ const row = (y, icon, quality, name, o = {}) => `<div class="row" style="top:${y
 const footer = (y, text, alpha = 1) => `<div class="abs" style="left:12px;top:${y}px;line-height:26px;color:#fff;opacity:${alpha}">${text}</div>`;
 // The window: inset, icon, gap, the widest name, 18 and inset again.
 const pen = document.createElement('canvas').getContext('2d');
-const wide = names => { pen.font = '600 14px Inter'; return Math.ceil(10 + 28 + 8 + Math.max(...names.map(n => pen.measureText(n).width)) + 18 + 10); };
+const wide = names => { pen.font = '14px Game'; return Math.ceil(10 + 28 + 8 + Math.max(...names.map(n => pen.measureText(n).width)) + 18 + 10); };
 const put = (e, html) => { if (e.shown !== html) e.innerHTML = e.shown = html; };
 const size = (e, w, h) => { e.style.width = w + 'px'; e.style.height = h + 'px'; };
 
