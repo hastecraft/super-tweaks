@@ -1,42 +1,68 @@
 <!doctype html>
-<html>
+<!-- Auto-Sell (Modules/SellClutter.lua, ns.VendorSale in Automation.lua): the bags fill, a vendor visit empties them. -->
+<html data-seconds="8">
 <head>
 <meta charset="utf-8">
-<title>Auto-Sell: the bags after a vendor visit</title>
+<title>Auto-Sell: a vendor visit</title>
 <link rel="stylesheet" href="kit.css">
+<link rel="stylesheet" href="motion.css">
 <style>
 /* The settings' own sketch of a backpack (Widgets.lua W.BagPreview, W.Slot), 1.6 times its size. */
 .bag { width: 256px; height: 112px; margin: 0 auto; position: relative; background: #050505; border: 1px solid #595959; }
 .bag .title { position: absolute; left: 12px; top: 8px; font-size: 13px; line-height: 16px; color: #ffd100; }
 .slot { position: absolute; width: 32px; height: 32px; background: #141414; border: 1px solid #474747; }
 .slot i { position: absolute; inset: 0; background-size: 116%; background-position: center; }
-.slot b { position: absolute; right: 2px; bottom: 1px; font-size: 11px; line-height: 13px; font-weight: 600; color: #fff;
+.slot b { position: absolute; right: 2px; bottom: 1px; font-size: 11px; line-height: 13px; color: #fff;
   text-shadow: 1px 0 #000, -1px 0 #000, 0 1px #000, 0 -1px #000; }
-.chat { width: max-content; margin: 18px auto 0; font-size: 13px; line-height: 20px; color: #fff; white-space: nowrap; }
+.chat { width: max-content; margin: 18px auto 0; font-size: 13px; line-height: 20px; color: #fff; white-space: nowrap;
+  text-shadow: 1px 0 #000, -1px 0 #000, 0 1px #000, 0 -1px #000, 0 1px 3px #000; }
 .chat i { font-style: normal; color: #ffcc66; }
 u { text-decoration: none; }
+.hand { display: none; }
 </style>
 </head>
 <body>
 <div class="stage">
   <div class="bag" id="bag"><div class="title">Backpack</div></div>
-  <div class="chat">
+  <div class="chat" id="chat">
     <div><i>HST:</i> Sold 4 junk items for 3<u class="s">s</u> 42<u class="c">c</u>.</div>
     <div><i>HST:</i> Sold 4 items you won't use for 2<u class="s">s</u> 68<u class="c">c</u>: cooking ingredients 2, monster parts 1, gear your class can't use 1.</div>
     <div><i>HST:</i> Sold [Stringy Wolf Meat]x5 [Goretusk Liver]x2 [Sharp Claw]x3 [Light Mail Leggings]</div>
   </div>
 </div>
+<script src="motion.js"></script>
 <script>
-// A mage's backpack after a vendor visit: eight things sold (Junk:Sold, S:Sold), and what stays: cloth (kept unless its
-// setting is on), a drink she has mana for, her Hearthstone and her fishing pole.
+// A mage's backpack. What stays: cloth (kept unless its setting is on), a drink she has mana for, her Hearthstone and her
+// fishing pole. The rest sells: the greys first, then the clutter, each in bag order (Sale:Find).
 const KEPT = { 0: ['inv_misc_rune_01'], 3: ['inv_fabric_linen_01', 12], 7: ['inv_drink_milk_01', 5], 10: ['inv_fishingpole_02'] };
-let html = '';
-for (let i = 0; i < 12; i++) {
-  const k = KEPT[i];
-  html += `<div class="slot" style="left:${20 + i % 6 * 37}px;top:${31 + Math.floor(i / 6) * 37}px">`
-    + (k ? `<i style="background-image:url(art/${k[0]}.jpg)"></i>${k[1] ? `<b>${k[1]}</b>` : ''}` : '') + '</div>';
-}
-document.getElementById('bag').insertAdjacentHTML('beforeend', html);
+const JUNK = { 2: ['inv_misc_bone_humanskull_01', 2], 5: ['inv_misc_pelt_wolf_01'], 8: ['inv_misc_monsterclaw_04', 4], 11: ['inv_misc_bone_01', 3] };
+const CLUTTER = { 1: ['inv_misc_food_14', 5], 4: ['inv_misc_organ_04', 2], 6: ['inv_misc_monsterclaw_03', 3], 9: ['inv_pants_03'] };
+const ITEMS = { ...KEPT, ...JUNK, ...CLUTTER }, SOLD = [...Object.keys(JUNK), ...Object.keys(CLUTTER)].map(Number);
+const LOOTED = SOLD.toSorted((a, b) => a - b); // loot goes to the first free slot
+const slots = Array.from({ length: 12 }, (_, i) => {
+  const [icon, count] = ITEMS[i], e = document.createElement('div');
+  e.className = 'slot';
+  e.style.cssText = `left:${20 + i % 6 * 37}px;top:${31 + Math.floor(i / 6) * 37}px`;
+  e.innerHTML = `<div><i style="background-image:url(art/${icon}.jpg)"></i>${count ? `<b>${count}</b>` : ''}</div>`;
+  document.getElementById('bag').append(e);
+  return e.firstChild;
+});
+
+// The last visit's lines fade as the game's chat does, the bags fill again, and the next vendor gets one item every 0.1
+// seconds (Sale.step): the game greys each while the sale is under way, then its slot is empty. The lines come once
+// all of them went (Sale:Confirm).
+const LOOP = 8, FADE = 1.9, LOOT = 2.6, VENDOR = 4.5, STEP = .1, ANSWER = .25;
+const TOLD = VENDOR + STEP * SOLD.length + .3;
+window.frame = t => {
+  const s = t * LOOP + 1e-6;
+  SOLD.forEach((slot, i) => {
+    const sent = VENDOR + STEP * (i + 1);
+    slots[slot].style.visibility = s >= LOOT + LOOTED.indexOf(slot) * .15 && s < sent + ANSWER ? '' : 'hidden';
+    slots[slot].parentNode.style.filter = s >= sent ? 'grayscale(1)' : '';
+  });
+  document.getElementById('chat').style.opacity = s >= TOLD ? 1 : 1 - clamp((s - FADE) / .5);
+};
+frame(0);
 </script>
 </body>
 </html>
