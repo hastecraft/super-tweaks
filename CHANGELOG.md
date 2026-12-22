@@ -2,6 +2,13 @@
 
 Generated from `HastesSuperTweaks/PatchNotes.lua` by `tools/changelog.py`; don't edit it by hand. The same notes show in game: click the version beside the settings window's title.
 
+## 7.0.3 (2026-12-22)
+
+### Bug Fixes
+
+- Super Auction House: Batch Post Scan no longer skips gear and recipes the game is still loading, and shows damaged gear that needs repair.
+- Super Auction House: the Quick preset passes over auctions cheap enough to buy and resell instead of matching them, which could list an item for 1c.
+
 ## 7.0.2 (2026-12-22)
 
 ### Changes
