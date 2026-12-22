@@ -2,33 +2,48 @@
 <!-- Better Cursor (Modules/BetterCursor.lua) at its own size, with settings it offers: the game's own cursors at 64x64,
      Outline & glow in the class color (3 wide, glow 10), the global cooldown ring (88) over an enemy and the cast ring
      (110) over ore, in their default styles and colors. -->
-<html data-seconds="9.4">
+<html data-seconds="8.8">
 <meta charset="utf-8">
 <link rel="stylesheet" href="kit.css">
 <style>
-  canvas { display: block; width: 792px; height: 154px; }
-  img { display: none; }
+  .room { position: relative; height: 150px; }
+  canvas { position: absolute; left: -28px; top: -28px; width: 838px; height: 206px; } /* the whole card: nothing is cut off */
+  .add { mix-blend-mode: plus-lighter; }
+  .target { position: absolute; top: 0; width: 52px; }
+  .target .icon { position: absolute; left: 0; top: 36px; width: 52px; height: 52px; }
+  .caption { position: absolute; white-space: nowrap; }
 </style>
-<div class="stage"><canvas id="scene" width="1584" height="308"></canvas></div>
-<img id="point" src="art/cursor_point.png"><img id="attack" src="art/cursor_attack.png"><img id="buy" src="art/cursor_buy.png">
-<img id="mine" src="art/cursor_mine.png"><img id="mail" src="art/cursor_mail.png">
-<img id="glow" src="art/campfire-glow.png"><img id="thin" src="art/campfire-ring-thin.png"><img id="thick" src="art/campfire-ring-thick.png">
-<img id="enemy" src="art/inv_misc_head_gnoll_01.jpg"><img id="vendor" src="art/inv_misc_coin_01.jpg">
-<img id="ore" src="art/inv_ore_copper_01.jpg"><img id="mailbox" src="art/inv_letter_15.jpg">
+<div class="stage"><div class="room" id="room"></div></div>
+<img id="point" src="art/cursor_point.png" hidden><img id="attack" src="art/cursor_attack.png" hidden>
+<img id="buy" src="art/cursor_buy.png" hidden><img id="mine" src="art/cursor_mine.png" hidden>
+<img id="mail" src="art/cursor_mail.png" hidden><img id="glow" src="art/campfire-glow.png" hidden>
+<img id="thin" src="art/campfire-ring-thin.png" hidden><img id="thick" src="art/campfire-ring-thick.png" hidden>
 <script>
+const LOOP = 8.8, START = 2.4 // the loop opens on the cast ring, so its first picture says the most
 const SIZE = 64, OUTLINE = 3, GLOW = 10, GCD_SIZE = 88, CAST_SIZE = 110
 const CLASS = '#c79c6e', GCD = 'rgba(255,255,255,.85)', CAST = 'rgba(255,199,38,.9)'
-const TILE = 80, ICON = 44, TOP = 30, CAPTION = 14
-const TARGETS = [
-  { icon: 'enemy', cursor: 'attack', x: 90, caption: 'Enemy', ring: 'Global cooldown' },
-  { icon: 'vendor', cursor: 'buy', x: 294, caption: 'Vendor' },
-  { icon: 'ore', cursor: 'mine', x: 498, caption: 'Ore', ring: 'Casting' },
-  { icon: 'mailbox', cursor: 'mail', x: 702, caption: 'Mailbox' },
+const ICON = 52, TOP = 36
+const TARGETS = [ // ring: from, how long, what the caption says meanwhile
+  { icon: 'inv_misc_head_gnoll_01', cursor: 'attack', x: 90, caption: 'Enemy', ring: [5.6, 1.5, 'Global cooldown'] },
+  { icon: 'inv_misc_coin_01', cursor: 'buy', x: 291, caption: 'Vendor' },
+  { icon: 'inv_ore_copper_01', cursor: 'mine', x: 491, caption: 'Ore', ring: [1.2, 2, 'Casting'] },
+  { icon: 'inv_letter_15', cursor: 'mail', x: 692, caption: 'Mailbox' },
 ]
-const ctx = document.getElementById('scene').getContext('2d')
-const $ = id => document.getElementById(id)
+const $ = id => document.getElementById(id), room = $('room')
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v))
-const ease = p => { p = clamp(p); return p < .5 ? 4 * p ** 3 : 1 - (2 - 2 * p) ** 3 / 2 }
+for (const o of TARGETS) {
+  room.insertAdjacentHTML('beforeend', `<div class="target" style="left: ${o.x - ICON / 2}px"><div class="caption">${o.caption}</div>
+    <div class="caption">${o.ring ? o.ring[2] : ''}</div><img class="icon" src="art/${o.icon}.jpg"></div>`)
+  o.captions = room.lastElementChild.querySelectorAll('.caption')
+}
+// Bottom to top: the outline's glow, the outline and the rings, the spark, and the game's cursor over them all.
+const [glow, lines, spark, hand] = ['add', '', 'add', ''].map(name => {
+  const c = document.createElement('canvas')
+  c.width = 1676; c.height = 412; c.className = name; room.append(c)
+  const g = c.getContext('2d')
+  g.setTransform(2, 0, 0, 2, 56, 56); g.imageSmoothingQuality = 'high'
+  return g
+})
 
 // An image at a size, in one color if given one.
 const made = {}
@@ -44,76 +59,74 @@ function art(id, size, color) {
 }
 
 // Where the pointer goes: at rest in the middle, to the right, over the top to the left, and back.
-const REST = [364, 78], over = i => [TARGETS[i].x + 4, 78]
+const REST = [360, 72], over = i => [TARGETS[i].x + 4, 72]
 const MOVES = [ // from, to (seconds), where to, how far it swings up on the way
-  [.6, 1.05, over(2), 0], [3.5, 3.95, over(3), 0], [4.85, 5.8, over(0), 68], [7.6, 8.05, over(1), 0], [8.85, 9.2, REST, 0]]
+  [.5, 1.05, over(2), 0], [3.4, 3.95, over(3), 0], [4.5, 5.45, over(0), 62], [7.25, 7.8, over(1), 0], [8.25, 8.65, REST, 0]]
 function pointer(s) {
   let from = REST
   for (const [a, b, to, up] of MOVES) {
     if (s < a) break
     if (s < b) {
-      const p = ease((s - a) / (b - a))
-      return [from[0] + (to[0] - from[0]) * p, from[1] + (to[1] - from[1]) * p - up * Math.min(1, 4 * p * (1 - p))]
+      let p = (s - a) / (b - a)
+      p = p < .5 ? 4 * p ** 3 : 1 - (2 - 2 * p) ** 3 / 2
+      return [from[0] + (to[0] - from[0]) * p, from[1] + (to[1] - from[1]) * p - up * 4 * p * (1 - p)]
     }
     from = to
   }
   return from
 }
-const GCD_AT = 5.95, GCD_FOR = 1.5, CAST_AT = 1.25, CAST_FOR = 2
+
+// The outline's opacity, 60 times a second: it fades while the cursor moves fast (FadeOutline), here on a screen 1440 high.
+const shades = []
+for (let i = 1, speed = 0, shade = 1, n = Math.round(LOOP * 60), dt = 1 / 60; i <= 2 * n; i++) {
+  const [ax, ay] = pointer((i - 1) % n * dt), [bx, by] = pointer(i % n * dt)
+  const now = Math.hypot(bx - ax, by - ay) / 1440 / dt
+  speed += (now - speed) * Math.min(1, dt / (now > speed ? .03 : .12))
+  shade = Math.max(shade - dt / .07, Math.min(shade + dt / .15, clamp((2.2 - speed) / 1.4)))
+  shades[i % n] = shade
+}
 
 function ring(id, size, color, x, y, from, to) {
-  ctx.save()
-  ctx.beginPath(); ctx.moveTo(x, y)
-  ctx.arc(x, y, size, from * 2 * Math.PI - Math.PI / 2, to * 2 * Math.PI - Math.PI / 2)
-  ctx.closePath(); ctx.clip()
-  ctx.drawImage(art(id, size, color), x - size / 2, y - size / 2, size, size)
-  ctx.restore()
-}
-function caption(text, x, alpha) {
-  if (alpha <= 0) return
-  ctx.globalAlpha = alpha; ctx.fillStyle = '#999'; ctx.fillText(text, x, CAPTION); ctx.globalAlpha = 1
+  lines.save()
+  lines.beginPath(); lines.moveTo(x, y)
+  lines.arc(x, y, size, from * 2 * Math.PI - Math.PI / 2, to * 2 * Math.PI - Math.PI / 2)
+  lines.closePath(); lines.clip()
+  lines.drawImage(art(id, size, color), x - size / 2, y - size / 2, size, size)
+  lines.restore()
 }
 
 window.frame = t => {
-  const s = t * 9.4
-  ctx.globalCompositeOperation = 'source-over'
-  ctx.setTransform(2, 0, 0, 2, 0, 0); ctx.imageSmoothingQuality = 'high'
-  ctx.fillStyle = '#060606'; ctx.fillRect(0, 0, 792, 154)
-  ctx.font = '500 12px Inter, "Helvetica Neue", Arial, sans-serif'; 
-  const [px, py] = pointer(s), x = Math.round(px * 2) / 2, y = Math.round(py * 2) / 2
-  const shares = [(s - GCD_AT) / GCD_FOR, , (s - CAST_AT) / CAST_FOR]
+  const s = (t * LOOP + START + 1e-6) % LOOP
+  const [x, y] = pointer(s).map(v => Math.round(v * 2) / 2)
+  for (const g of [glow, lines, spark, hand]) g.clearRect(-28, -28, 838, 206)
   let cursor = 'point'
-  TARGETS.forEach((o, i) => {
-    const left = o.x - TILE / 2
-    ctx.beginPath(); ctx.roundRect(left + .5, TOP + .5, TILE - 1, TILE - 1, 8)
-    ctx.fillStyle = '#1b1b1b'; ctx.fill(); ctx.strokeStyle = '#313131'; ctx.lineWidth = 1; ctx.stroke()
-    ctx.drawImage(art(o.icon, ICON), left + (TILE - ICON) / 2, TOP + (TILE - ICON) / 2, ICON, ICON)
-    if (x >= left && x < left + TILE && y >= TOP && y < TOP + TILE) cursor = o.cursor
-    const since = o.ring ? shares[i] * (i ? CAST_FOR : GCD_FOR) : -1, last = i ? CAST_FOR : GCD_FOR
-    const told = o.ring ? clamp(Math.min(since / .15, (last + .15 - since) / .15)) : 0
-    caption(o.caption, left, clamp(1 - 2 * told)); if (o.ring) caption(o.ring, left, clamp(2 * told - 1))
-  })
-  const around = (radius, alpha, blend) => {
-    ctx.globalCompositeOperation = blend; ctx.globalAlpha = alpha
-    for (let i = 1; i <= 8; i++) {
-      ctx.drawImage(art(cursor, SIZE, CLASS), x + Math.cos(i * Math.PI / 4) * radius, y - Math.sin(i * Math.PI / 4) * radius,
-        SIZE, SIZE)
-    }
-    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1
+  for (const o of TARGETS) {
+    if (Math.abs(x - o.x) < ICON / 2 && y >= TOP && y < TOP + ICON) cursor = o.cursor
+    const [from, long] = o.ring || [0, 0]
+    const told = o.ring ? clamp(Math.min(s - from, from + long + .15 - s) / .15) : 0
+    o.captions[0].style.opacity = clamp(1 - 2 * told); o.captions[1].style.opacity = clamp(2 * told - 1)
   }
-  around(GLOW, .2, 'lighter'); around(GLOW / 2, .2, 'lighter'); around(OUTLINE, 1, 'source-over')
-  const [gcd, , cast] = shares
+  // The outline: eight copies of the cursor's shape in the class color, moved a little each way.
+  const around = (g, radius, alpha) => {
+    g.globalAlpha = alpha
+    for (let i = 1; i <= 8; i++) {
+      g.drawImage(art(cursor, SIZE, CLASS), x + Math.cos(i * Math.PI / 4) * radius, y - Math.sin(i * Math.PI / 4) * radius, SIZE, SIZE)
+    }
+    g.globalAlpha = 1
+  }
+  const shade = shades[Math.floor(s * 60) % shades.length]
+  glow.globalCompositeOperation = 'lighter'
+  around(glow, GLOW, .2); around(glow, GLOW / 2, .2); around(lines, OUTLINE, 1)
+  glow.canvas.style.opacity = lines.canvas.style.opacity = shade // no ring runs while it moves fast
+  const gcd = (s - TARGETS[0].ring[0]) / TARGETS[0].ring[1], cast = (s - TARGETS[2].ring[0]) / TARGETS[2].ring[1]
   if (gcd >= 0 && gcd < 1) ring('thin', GCD_SIZE, GCD, x, y, gcd, 1) // drains
   if (cast >= 0 && cast < 1) { // fills, a spark at its end
     ring('thick', CAST_SIZE, CAST, x, y, 0, cast)
-    const a = cast * 2 * Math.PI, path = CAST_SIZE / 2 * .77, spark = CAST_SIZE * .4
-    ctx.globalCompositeOperation = 'lighter'
-    ctx.drawImage(art('glow', spark, 'rgb(255,199,38)'), x + Math.sin(a) * path - spark / 2, y - Math.cos(a) * path - spark / 2,
-      spark, spark)
-    ctx.globalCompositeOperation = 'source-over'
+    const a = cast * 2 * Math.PI, path = CAST_SIZE / 2 * .77, size = CAST_SIZE * .4
+    spark.drawImage(art('glow', size, 'rgb(255,199,38)'), x + Math.sin(a) * path - size / 2, y - Math.cos(a) * path - size / 2, size, size)
   }
-  ctx.drawImage(art(cursor, SIZE), x, y, SIZE, SIZE)
+  hand.drawImage(art(cursor, SIZE), x, y, SIZE, SIZE)
 }
-addEventListener('load', () => document.fonts.load('500 12px Inter').then(() => frame(0)))
+addEventListener('load', () => frame(0))
 </script>
 </html>

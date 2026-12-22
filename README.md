@@ -10,7 +10,7 @@ Type `/hst` in game to open the settings. Each tweak can be turned on or off at 
 
 ### Super Auction House
 
-![Super Auction House](.github/highlights/super-auction-house.png)
+![Super Auction House](.github/highlights/super-auction-house.gif)
 
 A new window for the auction house. It opens on the Desk: your gold, auctions and mail, 30 days of profit, and the deals and price moves across the market.
 
@@ -23,7 +23,7 @@ A new window for the auction house. It opens on the Desk: your gold, auctions an
 
 `/ah` opens it anywhere, on your saved prices. With TradeSkillMaster installed, prices can come from it.
 
-![Batch Post Scan](.github/highlights/batch-post-scan.png)
+![Batch Post Scan](.github/highlights/batch-post-scan.gif)
 
 Batch Post Scan prices everything in your bags by your rules, then posts it one key press at a time.
 
@@ -35,13 +35,13 @@ Your flight as a route with every stop on the way, counting down to the landing,
 
 ### Death Recap
 
-![Death Recap](.github/highlights/death-recap.png)
+![Death Recap](.github/highlights/death-recap.gif)
 
 What killed you, the hits and heals before it, and the defensives you had ready. Its panel can replace the game's death dialog.
 
 ### Alt Dashboard
 
-![Alt Dashboard](.github/highlights/alt-dashboard.png)
+![Alt Dashboard](.github/highlights/alt-dashboard.gif)
 
 Every character's gold, rested XP, profession cooldowns, expiring mail and raid lockouts in one window. `/hst alts` opens it.
 
@@ -59,37 +59,37 @@ On WoW Forever, a campfire on screen shows when you're near a fire, counts down 
 
 ### XP Tracker
 
-![XP Tracker](.github/highlights/xp-tracker.png)
+![XP Tracker](.github/highlights/xp-tracker.gif)
 
 An XP bar with rested XP, XP from completed quests, XP per hour and time to level. Mob tooltips optionally say roughly how many more kills of that mob you need to level.
 
 ### Better Tooltips
 
-![Better Tooltips](.github/highlights/better-tooltips.png)
+![Better Tooltips](.github/highlights/better-tooltips.gif)
 
 A health bar under unit tooltips (in class colors, or green to red by health), borders in class colors, guild ranks and notes, and who the unit is targeting. On WoW Forever, your Recent Allies show where and when you last played together. Item tooltips can say how many you have in your bags and banks, and item, spell and NPC IDs are optional. Works with tooltip styles from other addons.
 
 ### Appearance Collector
 
-![Appearance Collector](.github/highlights/appearance-collector.png)
+![Appearance Collector](.github/highlights/appearance-collector.gif)
 
 On WoW Forever, a mark on gear whose look you haven't collected, in your bags, at vendors and in the loot window, and a line in item tooltips. Choose a hanger, shirt, sparkle or dot. Auto-Sell keeps that gear.
 
 ### Consumable Macros
 
-![Consumable Macros](.github/highlights/consumable-macros.png)
+![Consumable Macros](.github/highlights/consumable-macros.gif)
 
 Macros that always use your best food, drink, bandage and potions as your bags change, plus one that eats and drinks at once, a hunter's Feed Pet, and ones that put your best stone, oil or poison on each weapon. Drag them onto your action bars from the Macros window.
 
 ### Loot
 
-![Loot](.github/highlights/loot-window.png)
+![Loot](.github/highlights/loot-window.gif)
 
 A compact loot list with a Take All button and hotkey. While you auto loot, it lists what you picked up for a few seconds. Fast Loot takes everything at once and still lets gathering trackers see the loot.
 
 ### Auto-Sell
 
-![Auto-Sell](.github/highlights/sell-junk-and-clutter.png)
+![Auto-Sell](.github/highlights/sell-junk-and-clutter.gif)
 
 Greys are sold at any vendor. It can also sell the clutter you collect while leveling and won't use:
 
@@ -108,7 +108,7 @@ Separate scroll areas for damage and healing you take and for notices: entering 
 
 ## Settings window
 
-![Settings window](.github/highlights/settings-window.png)
+![Settings window](.github/highlights/settings-window.gif)
 
 - Point at a tweak in the list to see its description, a preview and its main settings beside it.
 - Search finds any tweak or setting by name, description or menu choice. Switches work in the results, and Enter jumps to the setting.

@@ -1,0 +1,8 @@
+/* The game's pointer, and its tooltip in the game's own frame (Tooltip-NineSlice, art/tooltip.png). */
+.hand { position: absolute; width: 32px; height: 32px; z-index: 9; }
+.tip { width: max-content; border: 7px solid transparent; border-image: url(art/tooltip.png) 7 / 7px; padding: 3px 5px;
+  background: rgba(9, 9, 19, .92) content-box; background-clip: border-box; background-origin: border-box; border-radius: 5px;
+  font-size: 13px; line-height: 17px; color: #fff; white-space: nowrap; }
+.tip .two { display: flex; justify-content: space-between; gap: 18px; }
+.tip > div:first-child { font-size: 14px; line-height: 18px; }
+.stage > .tip { position: absolute; z-index: 8; }

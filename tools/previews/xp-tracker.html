@@ -1,31 +1,55 @@
 <!doctype html>
 <!-- XP Tracker's bar (Modules/XPTracker.lua) with the numbers its Preview shows, its XP fill in class color, "Total played"
-     on, and the bar as wide as the card. -->
-<html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="kit.css">
+     on, and the bar as wide as the card. A kill, then a quest handed in: the numbers change at once and the fills sweep
+     after them. Then it goes as "Hide in combat" has it go, at once, and the loop starts over. -->
+<html lang="en" data-seconds="7"><head><meta charset="utf-8"><link rel="stylesheet" href="kit.css">
 <style>
   .line { display: flex; justify-content: space-between; position: relative; height: 16px; font-size: 13px; line-height: 16px;
-    font-weight: 600; color: #ccd1db; white-space: pre; }
-  .line b { color: var(--accent); font-weight: 600; }
+    color: #ccd1db; white-space: pre; }
+  .line b { color: var(--accent); }
   .line .rested { color: #66b3ff; }
   .line .quest { color: #ff9e33; }
   .line .mid { position: absolute; left: 0; right: 0; text-align: center; }
   .bar { position: relative; height: 28px; margin: 8px 0; border: 1px solid #000; background: rgba(9, 11, 15, .9);
-    outline: 1px solid #1c1c1c; font-weight: 600; font-size: 14px; line-height: 26px; color: #edf2ff; }
+    font-size: 14px; line-height: 26px; color: #edf2ff; }
   .fills { position: absolute; inset: 1px; }
   .fills i { position: absolute; top: 0; bottom: 0; }
-  .bar span { position: absolute; -webkit-text-stroke: 2.5px #000; paint-order: stroke fill; }
-</style></head><body><div class="stage">
-  <div class="line"><span><b>28.0k</b> XP/hr  |  Level in <b>7m 30s</b></span><span>Rested <b class="rested">2.2k</b>  |  Quests <b class="quest">1.2k</b></span></div>
+  .bar span, .line { -webkit-text-stroke: 2.5px #000; paint-order: stroke fill; }
+  .bar span { position: absolute; }
+</style></head><body><div class="stage"><div id="all">
+  <div class="line"><span><b id="rate"></b> XP/hr  |  Level in <b id="ttl"></b></span><span>Rested <b class="rested" id="rested"></b>  |  Quests <b class="quest" id="quest"></b></span></div>
   <div class="bar"><div class="fills" id="fills"></div><span style="left:9px">Lv 32</span>
-    <span style="left:0;right:0;text-align:center">6.5k / 10.0k</span><span style="right:9px">65.0%</span></div>
-  <div class="line"><span>Session <b>30m 00s</b>  |  +<b>14.0k</b> XP</span><span class="mid">Played <b>100h 50m</b></span><span>This level <b>1h 30m</b></span></div>
-</div><script>
-// 6,500 of 10,000 XP, then 2,200 rested and 1,200 from completed quests, side by side; nine ticks and the spark.
-const add = (left, width, color, shift = 0) => fills.insertAdjacentHTML('beforeend',
-  `<i style="left:${left}%;width:${width};margin-left:${shift}px;background:${color}"></i>`);
-add(0, '65%', 'var(--accent)');
-add(65, '22%', 'rgba(46, 133, 245, .65)');
-add(87, '12%', 'rgba(255, 166, 41, .85)');
-for (let i = 1; i < 10; i++) add(i * 10, '1px', 'rgba(0, 0, 0, .32)');
-add(65, '2px', 'rgba(255, 255, 255, .65)', -1);
+    <span style="left:0;right:0;text-align:center" id="xp"></span><span style="right:9px" id="percent"></span></div>
+  <div class="line"><span>Session <b id="session"></b>  |  +<b id="gained"></b> XP</span><span class="mid">Played <b id="played"></b></span><span>This level <b id="level"></b></span></div>
+</div></div><script>
+const LOOP = 7, HIDE = 6.6, CAP = 10000, SWEEP = .5;
+// When, the XP it gives, and what of it comes off the rested and the quest XP: a kill (half of it rested), a quest.
+const GAINS = [[1.5, 420, 420, 0], [3.2, 1200, 0, 1200]];
+const $ = id => document.getElementById(id), outCubic = p => 1 - (1 - Math.min(1, Math.max(0, p))) ** 3;
+const short = n => (n / 1000).toFixed(1) + 'k', two = n => String(n).padStart(2, '0');
+const time = s => s >= 3600 ? `${Math.floor(s / 3600)}h ${two(Math.floor(s / 60) % 60)}m` : `${Math.floor(s / 60)}m ${two(Math.floor(s % 60))}s`;
+const add = color => fills.appendChild(Object.assign(document.createElement('i'), { style: 'background:' + color }));
+const bars = ['var(--accent)', 'rgba(46, 133, 245, .65)', 'rgba(255, 166, 41, .85)'].map(add);
+for (let i = 1; i < 10; i++) add('rgba(0, 0, 0, .32)').style.cssText += `;left:${i * 10}%;width:1px`;
+const spark = add('rgba(255, 255, 255, .65)'); spark.style.width = '2px';
+
+window.frame = t => {
+  const s = t * LOOP, second = Math.floor(s + 1e-6);
+  let now = [6500, 2200, 1200], shown = now, gained = 14000; // XP, rested, quests: as written, and as the fills are
+  for (const [at, xp, rested, quest] of GAINS) if (s >= at - 1e-6) {
+    const p = outCubic((s - at) / SWEEP), next = [now[0] + xp, now[1] - rested, now[2] - quest];
+    shown = now.map((v, i) => v + (next[i] - v) * p); now = next; gained += xp;
+  }
+  const rate = gained / (1800 + second) * 3600;
+  $('xp').textContent = `${short(now[0])} / ${short(CAP)}`; $('percent').textContent = (now[0] / CAP * 100).toFixed(1) + '%';
+  $('rate').textContent = short(rate); $('ttl').textContent = time((CAP - now[0]) / rate * 3600);
+  $('rested').textContent = short(now[1]); $('quest').textContent = now[2] ? short(now[2]) : '0';
+  $('session').textContent = time(1800 + second); $('gained').textContent = short(gained);
+  $('played').textContent = time(363000); $('level').textContent = time(5400);
+  let left = 0;
+  shown.forEach((v, i) => { bars[i].style.left = left / CAP * 100 + '%'; bars[i].style.width = v / CAP * 100 + '%'; left += v; });
+  spark.style.left = `calc(${shown[0] / CAP * 100}% - 1px)`;
+  $('all').style.visibility = s < HIDE ? '' : 'hidden';
+};
+frame(0);
 </script></body></html>
