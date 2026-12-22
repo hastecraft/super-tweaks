@@ -1,4 +1,5 @@
-/* The README previews' shared look: the Graphite theme (Settings/Widgets.lua THEMES.graphite) with the warrior class
+/* The README previews' shared look, as the addon is in game with Inter Semi Bold for the game's font (every text is that
+   weight, with the game fonts' one pixel shadow) and money in letters: the Graphite theme (Settings/Widgets.lua THEMES.graphite) with the warrior class
    color as its accent, as the README's other pictures have it. */
 :root {
   --window: #1b1b1b; --titlebar: #131313; --pane: #2a2a2a; --card: #232323; --field: #191919; --well: #0e0e0e;
@@ -10,18 +11,23 @@
   --common: #fff; --uncommon: #1eff00; --rare: #0070dd; --epic: #a335ee; --junk: #9d9d9d;
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
-body { background: transparent; color: var(--text); font: 500 13px/1.35 Inter, "Helvetica Neue", Arial, sans-serif;
-  -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
-/* The card every picture is, the same in all of them: near black with a thin edge, and what it shows laid on it with this
-   much room around it. Pages don't change it. .wide is for whole windows: it's shown at 840 like the others, so its room,
-   edge and corners are as much bigger as it is. */
-.stage { width: 840px; padding: 24px; background: #060606; border: 1px solid #2e2e2e; border-radius: 12px; overflow: hidden; }
-.stage.wide { width: 1454px; padding: 41.5px; border-width: 1.73px; border-radius: 20.8px; }
-.caption { color: var(--muted); font-size: 12px; line-height: 16px; margin-bottom: 8px; }
+body { background: transparent; color: var(--text); font: 600 13px/1.35 Inter, "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased; text-shadow: 1px 1px 0 #000; }
+/* The card every picture is, the same in all of them: the game's world, with what the picture shows on it and this much
+   room around. world.jpg is Elwynn Forest with the interface and players painted out: grass at its foot, behind anything short, and
+   trees round a whole window.
+   Pages don't change this. .wide is for whole windows: it's shown at 840 like the others, so its room, edge and corners
+   are as much bigger as it is. */
+.stage { width: 840px; padding: 28px; border: 1px solid #000; border-radius: 12px; overflow: hidden;
+  background: #56602c url(art/world.jpg) center bottom / 150% auto; }
+.stage.wide { width: 1454px; padding: 48px; border-width: 1.73px; border-radius: 20.8px; }
+/* Text straight on the world, outlined as the game's is. */
+.caption { color: #fff; font-size: 12px; line-height: 16px; margin-bottom: 8px;
+  text-shadow: 1px 0 #000, -1px 0 #000, 0 1px #000, 0 -1px #000, 0 1px 3px #000; }
 /* Windows have square corners in game, in every theme; the cards, buttons and fields in them are round in Graphite. */
-.window { background: var(--window); border: 1px solid var(--border); overflow: hidden; }
+.window { background: var(--window); border: 1px solid var(--border); overflow: hidden; box-shadow: 0 0 0 1px rgba(0, 0, 0, .6); }
 .titlebar { height: 40px; background: var(--titlebar); border-bottom: 1px solid var(--border); display: flex;
-  align-items: center; gap: 8px; padding: 0 12px; color: var(--bright); font-weight: 600; }
+  align-items: center; gap: 8px; padding: 0 12px; color: var(--bright); }
 .btn { height: 28px; padding: 0 14px; border-radius: 5px; border: 1px solid #454545; background: var(--pane);
   display: inline-flex; align-items: center; gap: 6px; color: var(--text); white-space: nowrap; }
 .btn.primary { background: var(--accent-fill); border-color: var(--accent); color: #fff; }

@@ -1,24 +1,38 @@
 <!doctype html>
-<!-- Appearance Collector's marks on a backpack and its line in an item's tooltip (Modules/Appearances.lua), as its settings
-     preview draws them. The backpack is the one in sell-junk-and-clutter.html, its marks sized as MarkSize has them. -->
-<html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="kit.css">
+<!-- Appearance Collector's marks on a backpack and its line in the items' tooltips (Modules/Appearances.lua). The backpack
+     is the one in sell-junk-and-clutter.html, its marks sized as MarkSize has them; the items are the game's, and their
+     tooltips stand where the game puts a bag's: over the slot, to its left. -->
+<html lang="en" data-seconds="8"><head><meta charset="utf-8"><link rel="stylesheet" href="kit.css"><link rel="stylesheet" href="motion.css">
 <style>
-  .panel { width: 256px; margin: 0 auto; padding: 9px 12px; background: #050505; border: 1px solid #595959; font-size: 13px;
-    line-height: 18px; color: #fff; }
-  .bag { display: grid; grid-template-columns: repeat(6, 32px); gap: 5px; margin: 6px 0 0 8px; }
-  .slot { position: relative; height: 32px; background: #141414; border: 1px solid #474747; }
+  .stage { height: 300px; }
+  .bag { position: absolute; left: 360px; top: 160px; width: 256px; height: 112px; background: #050505; border: 1px solid #595959;
+    font-size: 13px; line-height: 16px; color: #ffd100; padding: 8px 12px; }
+  .slot { position: absolute; width: 32px; height: 32px; background: #141414; border: 1px solid #474747; }
   .slot div { position: absolute; inset: 0; overflow: hidden; }
   .slot div img { position: absolute; left: -8.14%; top: -8.14%; width: 116.28%; height: 116.28%; }
   .slot .mark { position: absolute; right: 1px; top: 1px; width: 12px; height: 12px; }
-</style></head><body><div class="stage">
-  <div class="panel" style="margin-bottom:10px;height:112px;padding-top:7px"><span style="color:#ffd100">Backpack</span><div class="bag" id="bag"></div></div>
-  <div class="panel"><div class="uncommon" style="font-size:14px;line-height:20px;font-weight:600">Brigand's Vest</div>
-    <div style="display:flex;justify-content:space-between"><span>Chest</span><span>Leather</span></div>
-    <div style="color:#87abff">New appearance</div></div>
-</div><script>
-// Icon, and whether its look is new to you.
-const items = [['inv_chest_leather_09', 1], ['inv_fabric_linen_01'], ['inv_sword_04', 1], ['inv_misc_food_14'], ['inv_boots_05'], ['inv_potion_51'],
-  ['inv_helmet_03'], ['inv_ore_copper_01'], ['inv_chest_chain_05', 1], ['inv_drink_07'], [], []];
-bag.innerHTML = items.map(([icon, look]) => `<div class="slot">${icon ? `<div><img src="art/${icon}.jpg"></div>` : ''}`
-  + `${look ? '<img class="mark" src="art/mark-new.png">' : ''}</div>`).join('');
+  .slot.on::after { content: ""; position: absolute; inset: 0; background: rgba(120, 170, 255, .22); box-shadow: inset 0 0 3px 1px rgba(150, 195, 255, .7); }
+</style></head><body><div class="stage"><div class="bag" id="bag">Backpack</div><div class="tip" id="tip"></div></div>
+<script src="motion.js"></script><script>
+// Icon, whether its look is new to you, and its tooltip.
+const green = t => `<span class="uncommon">${t}</span>`, price = (s, c) => 'Sell Price: ' + (s ? `${s}<b class="s">s</b> ` : '') + `${c}<b class="c">c</b>`;
+const items = [
+  ['inv_chest_leather_09', 1, [green('Embossed Leather Vest'), 'Binds when equipped', ['Chest', 'Leather'], '62 Armor', '+2 Stamina', 'Durability 60 / 60', 'Requires Level 7', price(1, 92)]],
+  ['inv_fabric_linen_01', 0, ['Linen Cloth', price(0, 13)]],
+  ['inv_sword_04', 1, [green('Notched Shortsword'), 'Binds when equipped', ['One-Hand', 'Sword'], ['8 - 15 Damage', 'Speed 2.10'], '(5.48 damage per second)', 'Durability 40 / 40', 'Requires Level 5', price(2, 44)]],
+  ['inv_misc_food_14'], ['inv_boots_05'], ['inv_potion_51'], ['inv_helmet_03'], ['inv_ore_copper_01'],
+  ['inv_chest_chain_05', 1, [green('Cadet Vest'), 'Binds when equipped', ['Chest', 'Mail'], '144 Armor', 'Durability 75 / 75', 'Requires Level 10', price(4, 6)]],
+  ['inv_drink_07'], [], []];
+bag.insertAdjacentHTML('beforeend', items.map(([icon, look], i) => `<div class="slot" style="left:${20 + i % 6 * 37}px;top:${31 + Math.floor(i / 6) * 37}px">`
+  + (icon ? `<div><img src="art/${icon}.jpg"></div>` : '') + (look ? '<img class="mark" src="art/mark-new.png">' : '') + '</div>').join(''));
+const slots = [...bag.querySelectorAll('.slot')], LOOP = 8;
+const at = (i, dx, dy) => { const b = boxOf(slots[i]); return [b.x + dx, b.y + dy]; };
+// Over the vest, along the linen to the sword, down to the mail, and back the same way.
+const MOVES = [[2, 2.7, ...at(2, 14, 17), -4], [4.2, 4.6, ...at(8, 16, 15)], [6.2, 7, ...at(0, 17, 15), 34]];
+window.frame = t => {
+  const p = pointAt(MOVES, t * LOOP), i = slots.findIndex((e, n) => items[n][2] && over(p, e));
+  slots.forEach((e, n) => e.classList.toggle('on', !!items[n][0] && over(p, e)));
+  tooltip(tip, slots[i], 'left', i < 0 ? [] : items[i][2].concat(items[i][1] ? '<span style="color:#87abff">New appearance</span>' : []));
+};
+frame(0);
 </script></body></html>

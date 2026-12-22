@@ -1,0 +1,136 @@
+<!doctype html>
+<!-- Better Cursor (Modules/BetterCursor.lua) at its own size, with settings it offers: the game's own cursors at 64x64,
+     Outline & glow in the class color (3 wide, glow 10), the global cooldown ring (88) over an enemy and the cast ring
+     (110) over ore, in their default styles and colors. -->
+<html>
+<meta charset="utf-8">
+<link rel="stylesheet" href="kit.css">
+<style>
+  .room { position: relative; height: 150px; }
+  canvas { position: absolute; left: -28px; top: -28px; width: 838px; height: 206px; } /* the whole card: nothing is cut off */
+  .add { mix-blend-mode: plus-lighter; }
+  .target { position: absolute; top: 0; width: 52px; }
+  .target .icon { position: absolute; left: 0; top: 36px; width: 52px; height: 52px; }
+  .caption { position: absolute; white-space: nowrap; }
+</style>
+<div class="stage"><div class="room" id="room"></div></div>
+<img id="point" src="art/cursor_point.png" hidden><img id="attack" src="art/cursor_attack.png" hidden>
+<img id="buy" src="art/cursor_buy.png" hidden><img id="mine" src="art/cursor_mine.png" hidden>
+<img id="mail" src="art/cursor_mail.png" hidden><img id="glow" src="art/campfire-glow.png" hidden>
+<img id="thin" src="art/campfire-ring-thin.png" hidden><img id="thick" src="art/campfire-ring-thick.png" hidden>
+<script>
+const LOOP = 8.8, START = 2.4 // the loop opens on the cast ring, so its first picture says the most
+const SIZE = 64, OUTLINE = 3, GLOW = 10, GCD_SIZE = 88, CAST_SIZE = 110
+const CLASS = '#c79c6e', GCD = 'rgba(255,255,255,.85)', CAST = 'rgba(255,199,38,.9)'
+const ICON = 52, TOP = 36
+const TARGETS = [ // ring: from, how long, what the caption says meanwhile
+  { icon: 'inv_misc_head_gnoll_01', cursor: 'attack', x: 90, caption: 'Enemy', ring: [5.6, 1.5, 'Global cooldown'] },
+  { icon: 'inv_misc_coin_01', cursor: 'buy', x: 291, caption: 'Vendor' },
+  { icon: 'inv_ore_copper_01', cursor: 'mine', x: 491, caption: 'Ore', ring: [1.2, 2, 'Casting'] },
+  { icon: 'inv_letter_15', cursor: 'mail', x: 692, caption: 'Mailbox' },
+]
+const $ = id => document.getElementById(id), room = $('room')
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v))
+for (const o of TARGETS) {
+  room.insertAdjacentHTML('beforeend', `<div class="target" style="left: ${o.x - ICON / 2}px"><div class="caption">${o.caption}</div>
+    <div class="caption">${o.ring ? o.ring[2] : ''}</div><img class="icon" src="art/${o.icon}.jpg"></div>`)
+  o.captions = room.lastElementChild.querySelectorAll('.caption')
+}
+// Bottom to top: the outline's glow, the outline and the rings, the spark, and the game's cursor over them all.
+const [glow, lines, spark, hand] = ['add', '', 'add', ''].map(name => {
+  const c = document.createElement('canvas')
+  c.width = 1676; c.height = 412; c.className = name; room.append(c)
+  const g = c.getContext('2d')
+  g.setTransform(2, 0, 0, 2, 56, 56); g.imageSmoothingQuality = 'high'
+  return g
+})
+
+// An image at a size, in one color if given one.
+const made = {}
+function art(id, size, color) {
+  const key = id + size + (color || '')
+  if (made[key]) return made[key]
+  const c = document.createElement('canvas'); c.width = c.height = size * 2
+  const g = c.getContext('2d')
+  g.imageSmoothingQuality = 'high'
+  g.drawImage($(id), 0, 0, size * 2, size * 2)
+  if (color) { g.globalCompositeOperation = 'source-in'; g.fillStyle = color; g.fillRect(0, 0, size * 2, size * 2) }
+  return made[key] = c
+}
+
+// Where the pointer goes: at rest in the middle, to the right, over the top to the left, and back.
+const REST = [360, 72], over = i => [TARGETS[i].x + 4, 72]
+const MOVES = [ // from, to (seconds), where to, how far it swings up on the way
+  [.5, 1.05, over(2), 0], [3.4, 3.95, over(3), 0], [4.5, 5.45, over(0), 62], [7.25, 7.8, over(1), 0], [8.25, 8.65, REST, 0]]
+function pointer(s) {
+  let from = REST
+  for (const [a, b, to, up] of MOVES) {
+    if (s < a) break
+    if (s < b) {
+      let p = (s - a) / (b - a)
+      p = p < .5 ? 4 * p ** 3 : 1 - (2 - 2 * p) ** 3 / 2
+      return [from[0] + (to[0] - from[0]) * p, from[1] + (to[1] - from[1]) * p - up * 4 * p * (1 - p)]
+    }
+    from = to
+  }
+  return from
+}
+
+// The outline's opacity, 60 times a second: it fades while the cursor moves fast (FadeOutline), here on a screen 1440 high.
+const shades = []
+for (let i = 1, speed = 0, shade = 1, n = Math.round(LOOP * 60), dt = 1 / 60; i <= 2 * n; i++) {
+  const [ax, ay] = pointer((i - 1) % n * dt), [bx, by] = pointer(i % n * dt)
+  const now = Math.hypot(bx - ax, by - ay) / 1440 / dt
+  speed += (now - speed) * Math.min(1, dt / (now > speed ? .03 : .12))
+  shade = Math.max(shade - dt / .07, Math.min(shade + dt / .15, clamp((2.2 - speed) / 1.4)))
+  shades[i % n] = shade
+}
+
+function ring(id, size, color, x, y, from, to) {
+  lines.save()
+  lines.beginPath(); lines.moveTo(x, y)
+  lines.arc(x, y, size, from * 2 * Math.PI - Math.PI / 2, to * 2 * Math.PI - Math.PI / 2)
+  lines.closePath(); lines.clip()
+  lines.drawImage(art(id, size, color), x - size / 2, y - size / 2, size, size)
+  lines.restore()
+}
+
+window.frame = t => {
+  const s = (t * LOOP + START + 1e-6) % LOOP
+  const [x, y] = pointer(s).map(v => Math.round(v * 2) / 2)
+  for (const g of [glow, lines, spark, hand]) g.clearRect(-28, -28, 838, 206)
+  let cursor = 'point'
+  for (const o of TARGETS) {
+    if (Math.abs(x - o.x) < ICON / 2 && y >= TOP && y < TOP + ICON) cursor = o.cursor
+    const [from, long] = o.ring || [0, 0]
+    const told = o.ring ? clamp(Math.min(s - from, from + long + .15 - s) / .15) : 0
+    o.captions[0].style.opacity = clamp(1 - 2 * told); o.captions[1].style.opacity = clamp(2 * told - 1)
+  }
+  // The outline: eight copies of the cursor's shape in the class color, moved a little each way.
+  const around = (g, radius, alpha) => {
+    g.globalAlpha = alpha
+    for (let i = 1; i <= 8; i++) {
+      g.drawImage(art(cursor, SIZE, CLASS), x + Math.cos(i * Math.PI / 4) * radius, y - Math.sin(i * Math.PI / 4) * radius, SIZE, SIZE)
+    }
+    g.globalAlpha = 1
+  }
+  const shade = shades[Math.floor(s * 60) % shades.length]
+  glow.globalCompositeOperation = 'lighter'
+  around(glow, GLOW, .2); around(glow, GLOW / 2, .2); around(lines, OUTLINE, 1)
+  glow.canvas.style.opacity = lines.canvas.style.opacity = shade // no ring runs while it moves fast
+  const gcd = (s - TARGETS[0].ring[0]) / TARGETS[0].ring[1], cast = (s - TARGETS[2].ring[0]) / TARGETS[2].ring[1]
+  if (gcd >= 0 && gcd < 1) ring('thin', GCD_SIZE, GCD, x, y, gcd, 1) // drains
+  if (cast >= 0 && cast < 1) { // fills, a spark at its end
+    ring('thick', CAST_SIZE, CAST, x, y, 0, cast)
+    const a = cast * 2 * Math.PI, path = CAST_SIZE / 2 * .77, size = CAST_SIZE * .4
+    spark.drawImage(art('glow', size, 'rgb(255,199,38)'), x + Math.sin(a) * path - size / 2, y - Math.cos(a) * path - size / 2, size, size)
+  }
+  hand.drawImage(art(cursor, SIZE), x, y, SIZE, SIZE)
+}
+addEventListener('load', () => frame(0))
+</script>
+</html>
+<script>addEventListener('load',()=>setTimeout(()=>{ if(window.frame) window.frame(0); const st=document.querySelector('.stage');
+const r=st.getBoundingClientRect(), pad=parseFloat(getComputedStyle(st).paddingTop), h=r.height+pad*0.6, W=Math.max(r.width, h*16/9), H=W*9/16;
+const inner=document.createElement('div'); inner.style.cssText=getComputedStyle(st).display==='flex'?`display:flex;justify-content:center;gap:${getComputedStyle(st).columnGap}`:''; inner.style.width=(r.width-2*pad)+'px'; inner.append(...st.childNodes); st.append(inner);
+st.style.cssText=`width:${W}px;height:${H}px;padding:0;border:0;border-radius:0;display:flex;align-items:center;justify-content:center;background-size:195% auto`; },250))</script>

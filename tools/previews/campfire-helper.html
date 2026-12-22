@@ -2,31 +2,34 @@
 <!-- Campfire Helper's campfire (Modules/CampfireHelper.lua) with Size 90, Time size 18 and Status size 14: a fire nearby,
      the minute of sitting by it, then the camp buffs' hour, down to the 30 minutes where a fire nearby shows again. Its
      art is the addon's own (tools/make_art.py), drawn larger. -->
-<html data-seconds="5.35">
+<html data-seconds="6.4">
 <meta charset="utf-8">
 <link rel="stylesheet" href="kit.css">
 <style>
   .room { height: 160px; position: relative; text-align: center; }
   .room div { position: absolute; }
-  .ring, .swipe { left: 351px; top: 12px; width: 90px; height: 90px; -webkit-mask: url(art/campfire-ring.png) center / 100% 100%; }
-  .glow { left: 324px; top: -11.4px; width: 144px; height: 144px; background: rgba(255, 128, 31, .8); mix-blend-mode: plus-lighter;
+  .back { left: calc(50% - 47.25px); top: 9.75px; width: 94.5px; height: 94.5px; background: rgba(0, 0, 0, .6);
     -webkit-mask: url(art/campfire-glow.png) center / 100% 100%; }
-  .fire { left: 362.7px; top: 20.1px; width: 66.6px; height: 66.6px; background: url(art/campfire-fire.png) 0 0 / 400% 400%; }
-  .time, .label { left: 0; right: 0; white-space: nowrap; }
-  .time { top: 107px; font-size: 18px; line-height: 22px; font-weight: 700; color: rgb(255, 230, 179); }
+  .ring, .swipe { left: calc(50% - 45px); top: 12px; width: 90px; height: 90px; -webkit-mask: url(art/campfire-ring.png) center / 100% 100%; }
+  .glow { left: calc(50% - 72px); top: -11.4px; width: 144px; height: 144px; background: rgba(255, 128, 31, .8); mix-blend-mode: plus-lighter;
+    -webkit-mask: url(art/campfire-glow.png) center / 100% 100%; }
+  .fire { left: calc(50% - 33.3px); top: 20.1px; width: 66.6px; height: 66.6px; background: url(art/campfire-fire.png) 0 0 / 400% 400%; }
+  .time, .label { left: 0; right: 0; white-space: nowrap; -webkit-text-stroke: 3px #000; paint-order: stroke; } /* its Outline */
+  .time { top: 107px; font-size: 18px; line-height: 22px; color: rgb(255, 230, 179); }
   .label { top: 130px; font-size: 14px; line-height: 18px; color: rgb(217, 199, 173); }
 </style>
 <div class="stage"><div class="room">
-  <div class="glow" id="glow"></div><div class="ring" id="track"></div><div class="fire" id="fire"></div>
+  <div class="back"></div><div class="glow" id="glow"></div><div class="ring" id="track"></div><div class="fire" id="fire"></div>
   <div class="swipe" id="swipe"></div><div class="time" id="time"></div><div class="label" id="label"></div>
 </div></div>
 <img src="art/campfire-ring.png" hidden><img src="art/campfire-glow.png" hidden><img src="art/campfire-fire.png" hidden>
 <script>
-const LOOP = 5.35, FLAMES = 64, NEARBY = .9, SITTING = 2.85
+// Two breaths of the glow a loop, which opens while you sit, so its first picture says the most.
+const LOOP = 6.4, FLAMES = 80, NEARBY = 1.2, SITTING = 3.4, START = 2.4
 const $ = id => document.getElementById(id)
 const RING = 'url(art/campfire-ring.png) center / 100% 100%'
 window.frame = t => {
-  const s = t * LOOP + 1e-6, flame = Math.floor(t * FLAMES + 1e-6) % 16
+  const s = (t * LOOP + START + 1e-6) % LOOP, flame = Math.floor(t * FLAMES + 1e-6) % 16
   $('fire').style.backgroundPosition = `${flame % 4 / 3 * 100}% ${Math.floor(flame / 4) / 3 * 100}%`
   $('glow').style.opacity = .775 - .225 * Math.cos(t * 4 * Math.PI)
   let main = 'Campfire nearby', under = 'Sit down for camp buffs', share = 0, color = ''

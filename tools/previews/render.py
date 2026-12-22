@@ -1,7 +1,7 @@
 """Draws the README's previews (.github/highlights) from the pages in this folder, with headless Chrome.
 
-A page is NAME.html, showing one .stage, drawn at twice its size: as NAME.png, or, when its <html> has data-seconds, as
-NAME.gif (needs ffmpeg and ImageMagick). An animated page defines window.frame(t), t from 0 to 1 over one loop. The
+A page is NAME.html, showing one .stage: as NAME.png at twice its size, or, when its <html> has data-seconds, as NAME.gif
+WIDTH wide, twice what the README shows (needs ffmpeg and ImageMagick). An animated page defines window.frame(t), t from 0 to 1 over one loop. The
 banner (.github/banner.png) shows the other pictures, so draw it after them.
 
 Usage: python tools/previews/render.py [NAME ...]     (CHROME: the browser, when it isn't in its usual place)
@@ -21,6 +21,7 @@ HERE = Path(__file__).resolve().parent
 OUT = HERE.parent.parent / '.github' / 'highlights'
 CHROME = os.environ.get('CHROME', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
 FPS = 20
+WIDTH = 1680
 
 
 async def draw(names):
@@ -77,6 +78,9 @@ async def draw(names):
                         data = (await call('Page.captureScreenshot', format='png', clip=box))['data']
                         return base64.b64decode(data)
 
+                    if seconds:
+                        await call('Emulation.setDeviceMetricsOverride', width=1600, height=1400,
+                                   deviceScaleFactor=WIDTH / box['width'], mobile=False)
                     if not seconds:
                         folder = OUT.parent if name == 'banner' else OUT
                         (folder / f'{name}.png').write_bytes(await shot())
@@ -88,8 +92,8 @@ async def draw(names):
                             await run(f'window.frame({i / total}), true')
                             (frames / f'{i:04}.png').write_bytes(await shot())
                         subprocess.run(['ffmpeg', '-v', 'error', '-y', '-framerate', str(FPS), '-i', str(frames / '%04d.png'),
-                                        '-vf', 'split[a][b];[a]palettegen=max_colors=256:stats_mode=diff[p];'
-                                        '[b][p]paletteuse=dither=none:diff_mode=rectangle', str(OUT / f'{name}.gif')],
+                                        '-vf', 'split[a][b];[a]palettegen=max_colors=256[p];'
+                                        '[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle', str(OUT / f'{name}.gif')],
                                        check=True)
                         # With see-through corners ffmpeg stores every frame whole: keep only what changes. Without
                         # +dither the colors shift.

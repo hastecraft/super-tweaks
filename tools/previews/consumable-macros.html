@@ -1,19 +1,43 @@
 <!doctype html>
 <!-- Consumable Macros' nine macros on two bars, with what each holds (Modules/ConsumableMacros.lua: M.KINDS and its settings
-     preview). -->
-<html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="kit.css">
+     preview). The last two Major Healing Potions are drunk; with none left, the Heal macro turns to the next best 0.3
+     seconds later (M:Queue). Then more of the best land in your bags and it turns back, in the preview's own glow. The
+     potions' two minutes of cooldown are sped up. -->
+<html lang="en" data-seconds="8.4"><head><meta charset="utf-8"><link rel="stylesheet" href="kit.css"><link rel="stylesheet" href="motion.css">
 <style>
   .bar { display: flex; gap: 13px; width: max-content; margin: 0 auto; padding: 11px 13px 7px; background: #050505; border: 1px solid #595959; }
   .macro { width: 32px; text-align: center; font-size: 12px; line-height: 16px; color: var(--muted); }
   .slot { position: relative; height: 32px; margin-bottom: 4px; background: #141414; border: 1px solid #474747; }
   .slot div { position: absolute; inset: 0; overflow: hidden; }
   .slot img { position: absolute; left: -8.14%; top: -8.14%; width: 116.28%; height: 116.28%; }
-  .slot span { position: absolute; right: 2px; bottom: 1px; font-size: 11px; line-height: 13px; font-weight: 600; color: #fff;
+  .slot span { position: absolute; right: 2px; bottom: 1px; font-size: 11px; line-height: 13px; color: #fff;
     text-shadow: 1px 0 #000, -1px 0 #000, 0 1px #000, 0 -1px #000; }
+  .slot.on::after { content: ""; position: absolute; inset: 0; background: rgba(120, 170, 255, .22); box-shadow: inset 0 0 3px 1px rgba(150, 195, 255, .7); }
+  .slot.down { filter: brightness(.72); }
 </style></head><body><div class="stage"><div class="bar" id="one" style="margin-bottom:10px"></div><div class="bar" id="two"></div></div>
-<script>
-const macro = ([icon, count, name]) => `<div class="macro"><div class="slot"><div><img src="art/${icon}.jpg"></div><span>${count}</span></div>${name}</div>`;
-one.innerHTML = [['inv_misc_food_15', 20, 'Food'], ['inv_drink_07', 18, 'Drink'], ['inv_misc_bandage_15', 12, 'Aid'], ['inv_potion_54', 5, 'Heal'],
+<script src="motion.js"></script><script>
+const macro = ([icon, count, name]) => `<div class="macro"><div class="slot"><div><img src="art/${icon}.jpg"></div><div class="cool"></div><span>${count}</span></div>${name}</div>`;
+one.innerHTML = [['inv_misc_food_15', 20, 'Food'], ['inv_drink_07', 18, 'Drink'], ['inv_misc_bandage_15', 12, 'Aid'], ['inv_potion_54', 2, 'Heal'],
   ['inv_potion_76', 3, 'Mana'], ['inv_misc_fork_knife', 20, 'Eat']].map(macro).join('');
 two.innerHTML = [['inv_misc_food_14', 18, 'Pet'], ['inv_stone_sharpeningstone_05', 9, 'Main'], ['ability_poisons', 15, 'Off']].map(macro).join('');
+const LOOP = 8.4, DRINK = [1.6, 3.9], COOL = 1.9, NEXT = 4.2, LOOTED = 7.3;
+const slots = [...document.querySelectorAll('.slot')], heal = slots[3], icon = heal.querySelector('img'), count = heal.querySelector('span');
+const next = heal.querySelector('div').appendChild(icon.cloneNode()); next.src = 'art/inv_potion_53.jpg';
+const glow = heal.insertBefore(document.createElement('div'), count); glow.style.cssText = 'background:#ffd100;mix-blend-mode:plus-lighter';
+// Potions share their cooldown, so it sweeps over both.
+const cools = [heal, slots[4]].map(e => e.querySelector('.cool'));
+const home = boxOf(heal), MOVES = [[.7, 1.35, home.x + 9, home.y + 29, -14], [5.4, 6.1, home.x + 190, home.y + 88, 14]];
+window.frame = t => {
+  const s = t * LOOP + 1e-6, p = pointAt(MOVES, s), better = s >= LOOTED, other = s >= NEXT && !better;
+  slots.forEach(e => e.classList.toggle('on', over(p, e)));
+  heal.classList.toggle('down', DRINK.some(at => s >= at - .1 && s < at));
+  next.style.display = other ? '' : 'none';
+  count.textContent = other ? 8 : better ? 2 : 2 - DRINK.filter(at => s >= at).length;
+  const since = Math.min(...DRINK.map(at => s >= at ? (s - at) / COOL : 9)), gone = since * 360;
+  for (const c of cools) c.style.background = since < 1
+    ? `conic-gradient(transparent ${gone - 2}deg, rgba(255, 245, 200, .7) ${gone}deg, rgba(0, 0, 0, .72) ${gone + 1}deg)` : '';
+  // W.Ease over 0.6 seconds, from 0.6.
+  const e = clamp((s - LOOTED) / .6); glow.style.opacity = better ? .6 * (1 - e * e * (3 - 2 * e)) : 0;
+};
+frame(0);
 </script></body></html>

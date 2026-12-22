@@ -1,0 +1,106 @@
+<!doctype html>
+<!-- Alt Dashboard's window (Modules/AltDashboard.lua) with invented characters, in the window's own units (760 x 444)
+     and enlarged to the card's width. Its text is written from the records below as M:RefreshUI writes it. "This Realm"
+     is clicked: every realm's characters show and the total rolls up to their gold (W.Roll); one is pointed at; then
+     back to this realm. -->
+<html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="kit.css"><link rel="stylesheet" href="motion.css">
+<style>
+  .window { zoom: 1.0395; width: 760px; height: 444px; position: relative; font-size: 11.5px; line-height: 14px; white-space: nowrap; }
+  .i { display: inline-block; background: currentColor; -webkit-mask: var(--m) center / contain no-repeat; }
+  .titlebar { padding: 0 6px 0 11px; font-size: 13px; }
+  .headbtn { width: 30px; height: 36px; margin-left: -6px; display: flex; align-items: center; justify-content: center; color: var(--header); }
+  .total { color: var(--muted); font-size: 11.5px; margin-left: 4px; flex: 1; }
+  .card { position: absolute; left: 11px; right: 11px; top: 51px; bottom: 47px; background: var(--card); border: 1px solid var(--border); border-radius: 8px; }
+  .row { position: absolute; left: 3px; width: 719px; height: 28px; }
+  .row.odd { background: #2a2a2a; }
+  .row.on { background: #313131; }
+  .row span { position: absolute; top: 7px; overflow: hidden; }
+  .row span.r { text-align: right; }
+  .head-row { left: 3px; top: 0; }
+  .head-row span { color: var(--muted); font-size: 11px; }
+  .rule { position: absolute; left: 0; right: 0; top: 28px; height: 1px; background: #383838; }
+  .x { position: absolute; right: 9px; top: 8px; }
+  .foot { position: absolute; left: 11px; right: 11px; bottom: 11px; height: 28px; display: flex; align-items: center; justify-content: space-between; color: var(--muted); }
+</style></head><body><div class="stage"><div class="window" id="win"></div><div class="tip" id="tip"></div></div>
+<script src="motion.js"></script><script>
+const icon = (name, size, extra = '') => `<i class="i" style="--m:url(art/${name}.png);width:${size}px;height:${size}px;${extra}"></i>`;
+const CLASS = { MAGE: '#3FC7EB', WARRIOR: '#C69B6D', ROGUE: '#FFF468', PRIEST: '#FFFFFF', HUNTER: '#AAD372', DRUID: '#FF7C0A', PALADIN: '#F48CBA', WARLOCK: '#8788EE' };
+// name, class, level, zone, copper, rested %, [mails, time left on the soonest when it's within the warning], raids, [cooldowns ready, waiting],
+// and whether it's on another realm
+const chars = [
+  ['Orrin Duskwell', 'MAGE', 60, 'Stormwind City', 12840752, 0, [2], 0, [1, 0]],
+  ['Maren Holloway', 'WARRIOR', 60, 'Blackrock Mountain', 8624109, 0, [0], 3, [0, 0]],
+  ['Corin Vale', 'PALADIN', 60, 'Eastern Plaguelands', 5128830, 0, [0], 1, [0, 0], 1],
+  ['Tobin Ashgrove', 'ROGUE', 60, 'Ironforge', 4310036, 0, [3, '1d 4h'], 1, [1, 0]],
+  ['Ysolde Fenwick', 'PRIEST', 48, 'Feralas', 967215, 150, [0], 0, [0, 1]],
+  ['Elspeth Marrow', 'WARLOCK', 41, 'Dustwallow Marsh', 613377, 118, [1], 0, [0, 0], 1],
+  ['Perrin Oakhurst', 'HUNTER', 37, 'Stranglethorn Vale', 382480, 92, [1], 0, [0, 0]],
+  ['Nella Brightwater', 'DRUID', 22, 'Duskwood', 41860, 64, [5, '3d 9h'], 0, [0, 0]]];
+const pad = n => String(n).padStart(2, '0');
+const money = c => `${Math.floor(c / 1e4)}<b class="g">g</b> ${pad(Math.floor(c / 100) % 100)}<b class="s">s</b> ${pad(c % 100)}<b class="c">c</b>`;
+const green = t => `<b style="color:#44ff66;">${t}</b>`, orange = t => `<b style="color:#ff6644;">${t}</b>`;
+const cols = [['Character', 10, 180, ''], ['Zone', 198, 112, ''], ['Gold v', 318, 94, 'r'], ['Rested', 420, 66, 'r'], ['Mail', 494, 76, 'r'], ['Lockouts / CDs', 578, 111, 'r']];
+const line = (cells, colors) => cols.map(([, x, w, r], i) => `<span class="${r}" style="left:${x}px;width:${w}px;color:${colors[i]}">${cells[i]}</span>`).join('');
+const muted = 'var(--muted)';
+// The table and footer for a list of characters.
+function table(list) {
+  let ready = 0, warn = 0, locks = 0;
+  const rows = list.map(([name, cls, lv, zone, copper, rest, [mails, soon], raids, [now, wait]], i) => {
+    ready += now; warn += soon ? 1 : 0; locks += raids;
+    const parts = [];
+    if (raids) parts.push(`${raids} raid${raids === 1 ? '' : 's'}`);
+    if (now) parts.push(green(`${now} CD ready`)); else if (wait) parts.push(`${wait} CD`);
+    return `<div class="row body ${i % 2 ? '' : 'odd'}" style="top:${29 + i * 28}px">` + line([
+      `<b style="color:${CLASS[cls]}">${name}</b>&nbsp; <b style="color:#888">Lv ${lv}</b>`, zone, money(copper),
+      lv >= 60 ? '<b style="color:#666">Max</b>' : rest >= 149.5 ? green('150% MAX') : `<b style="color:#66bbff">${rest}%</b>`,
+      soon ? orange(`${mails} (${soon})`) : mails ? `${mails} mail` : '', parts.join(' · ')],
+      ['#fff', muted, 'var(--text)', muted, muted, muted]) + icon('Close', 12, 'position:absolute;right:9px;top:8px;color:var(--muted)') + '</div>';
+  }).join('');
+  return [rows, `${green(`${ready} CDs ready`)} &nbsp;·&nbsp; ${orange(`${warn} expiring mail`)} &nbsp;·&nbsp; ${locks} lockouts &nbsp;·&nbsp; <b style="color:#ccc">2/5 instances/hr (38m)</b>`];
+}
+const here = chars.filter(c => !c[9]), sum = list => list.reduce((n, c) => n + c[4], 0), views = [table(here), table(chars)];
+win.innerHTML = `<div class="titlebar">${icon('Logo', 20, 'color:var(--accent)')}<span>Alt Dashboard</span><span class="total" id="total"></span>
+  <span class="headbtn">${icon('Chevron', 12, 'transform:rotate(90deg)')}</span><span class="headbtn">${icon('Cog', 16)}</span><span class="headbtn">${icon('Close', 16)}</span></div>
+  <div class="card"><div class="row head-row">${line(cols.map(c => c[0].toUpperCase().replace(' V', ' v')), cols.map(c => c[0] === 'Gold v' ? 'var(--accent)' : muted))}</div>
+    <div class="rule"></div><div id="rows"></div></div>
+  <div class="foot"><span id="sums"></span><span class="btn" id="realm" style="padding:0;width:84px;justify-content:center"></span></div>`;
+
+const LOOP = 8.6, ALL = 1.5, BACK = 7.3, SEEN = 5; // the clicks, and the row pointed at
+// What pointing at a row says (CreateRow's OnEnter), for the rows the pointer meets.
+const tint = (color, t) => `<b style="color:${color}">${t}</b>`, gold = t => tint('#ffd100', t), grey = t => tint('#ccc', t);
+const about = (name, who, realm, xp, seen, ...more) => {
+  const [, , lv, zone, copper, rest, [mails, soon]] = chars.find(c => c[0] === name);
+  return [name, [gold(`${name} (${who} · Lv ${lv})`), grey('Realm: ' + realm), grey('Zone: ' + zone), 'Gold: ' + money(copper),
+    tint('#66ccff', `XP: ${xp}%  ·  Rested: ${rest}% (Resting)`),
+    ...(mails ? [tint('#ffcc66', `Mail: ${mails}${soon ? ` (earliest expires in ${soon})` : ''}`)] : []), tint('#a6a6a6', `Last seen: ${seen} ago`), ...more]];
+};
+const LINES = Object.fromEntries([
+  about('Ysolde Fenwick', 'Night Elf Priest', 'Normal', 37, '6d 4h', '', gold('Profession Cooldowns:'), tint('#e6e6e6', '&nbsp; Mooncloth: 1d 6h')),
+  about('Elspeth Marrow', 'Gnome Warlock', 'Hardcore', 12, '4d 2h'), about('Perrin Oakhurst', 'Night Elf Hunter', 'Normal', 71, '2d 9h'),
+  about('Nella Brightwater', 'Night Elf Druid', 'Normal', 8, '1d 5h')]);
+let written = -1;
+function show(all) {
+  if (written === all) return;
+  written = all; [rows.innerHTML, sums.innerHTML] = views[all]; realm.textContent = all ? 'All Realms' : 'This Realm';
+}
+show(1);
+const button = boxOf(realm), seen = boxOf(document.querySelectorAll('.body')[SEEN - 1]);
+const MOVES = [[2.7, 3.5, seen.x + 470, seen.y + 15, 40], [6.2, 7, button.x + 52, button.y + 17, -40]];
+window.frame = t => {
+  const s = t * LOOP + 1e-6, all = s >= ALL && s < BACK ? 1 : 0, p = pointAt(MOVES, s);
+  show(all);
+  const from = sum(all ? here : chars), to = sum(all ? chars : here);
+  total.innerHTML = `${(all ? chars : here).length} characters &nbsp;·&nbsp; Total: ${money(s < ALL ? to : roll(s - (all ? ALL : BACK), from, to))}`;
+  const lit = over(p, realm);
+  realm.style.background = lit ? '#353535' : ''; realm.style.borderColor = lit ? 'var(--accent)' : ''; realm.style.color = lit ? '#fff' : '';
+  const list = [...document.querySelectorAll('.body')], at = list.findIndex(e => over(p, e));
+  list.forEach((e, i) => e.classList.toggle('on', i === at));
+  const lines = at >= 0 && LINES[(all ? chars : here)[at][0]];
+  tooltip(tip, lines ? list[at] : null, 'right', lines || []);
+};
+frame(0);
+</script></body></html>
+<script>addEventListener('load',()=>setTimeout(()=>{ if(window.frame) window.frame(0); const st=document.querySelector('.stage');
+const r=st.getBoundingClientRect(), pad=parseFloat(getComputedStyle(st).paddingTop), h=r.height+pad*0.6, W=Math.max(r.width, h*16/9), H=W*9/16;
+const inner=document.createElement('div'); inner.style.cssText=getComputedStyle(st).display==='flex'?`display:flex;justify-content:center;gap:${getComputedStyle(st).columnGap}`:''; inner.style.width=(r.width-2*pad)+'px'; inner.append(...st.childNodes); st.append(inner);
+st.style.cssText=`width:${W}px;height:${H}px;padding:0;border:0;border-radius:0;display:flex;align-items:center;justify-content:center;background-size:195% auto`; },250))</script>

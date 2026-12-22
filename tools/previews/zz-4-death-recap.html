@@ -1,0 +1,109 @@
+<!doctype html>
+<!-- Death Recap's panel (Modules/DeathRecap.lua) after an invented death, in its own units (460 wide), 1.16 times its size.
+     Its texts are worked out from the events below as BuildRecap works them out. A hit is pointed at, the panel's Release
+     Spirit clicked (it fades), and the next death brings it back as OpenPanel and OpenRecapCard do. -->
+<html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="kit.css"><link rel="stylesheet" href="motion.css">
+<style>
+  .stage { height: 548px; }
+  #panel { zoom: 1.16; position: absolute; left: 92px; top: 24px; width: 460px; font-size: 10.6px; line-height: 14px; white-space: nowrap; }
+  .i { display: inline-block; background: currentColor; -webkit-mask: var(--m) center / contain no-repeat; }
+  .box { position: absolute; left: 0; width: 460px; background: var(--window); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .box > *, .list > *, .row > * { position: absolute; }
+  .fit { overflow: hidden; text-overflow: ellipsis; }
+  .btn { justify-content: center; padding: 0; font-size: 10.6px; }
+  .row { left: 0; width: 427px; height: 24px; line-height: 24px; }
+  .row.odd { background: #2a2a2a; }
+  .row.on { background: #313131; }
+  .row.kill::before { content: ""; position: absolute; inset: 0; background: rgba(115, 20, 20, .35); }
+  .row img { left: 52px; top: 4px; width: 16px; height: 16px; }
+  .hp { right: 6px; top: 5px; width: 60px; height: 14px; line-height: 14px; background: var(--field); text-align: center; color: var(--muted); }
+  .hp i { position: absolute; left: 1px; top: 1px; bottom: 1px; }
+  .hp b { position: relative; }
+</style></head><body><div class="stage"><div id="panel"></div><div class="tip" id="tip"></div></div>
+<script src="motion.js"></script><script>
+const LOOP = 8.6, HOVER = [1.5, 2.2], LEAVE = 4.7, CLICK = 5.65, DEATH = 6.35;
+const MOB = 'Teremus the Devourer', MOST = 5200, CARD = 266;
+const ART = { 'Flame Breath': 'spell_fire_fire', Melee: 'inv_sword_04', Cleave: 'ability_warrior_cleave', 'Shield Wall': 'ability_warrior_shieldwall' };
+// seconds before death, kind, amount, spell, source, flags
+const events = [
+  [-9.4, 'dmg', 1486, 'Flame Breath', MOB], [-8.6, 'heal', 236, 'HoT', 'Ysolde Fenwick'], [-7.3, 'dmg', 812, 'Melee', MOB],
+  [-6.7, 'heal', 1104, 'Heal', 'Aldric Thorne', 'CRIT'], [-5.6, 'heal', 236, 'HoT', 'Ysolde Fenwick'], [-5.1, 'fade', 0, 'Shield Wall'],
+  [-4.4, 'heal', 548, 'Heal', 'Aldric Thorne'], [-2.3, 'dmg', 1652, 'Melee', MOB, 'CRUSH'], [-1.1, 'dmg', 1068, 'Cleave', MOB],
+  [0, 'dmg', 3240, 'Flame Breath', MOB]];
+const num = n => n.toLocaleString('en-US'), c = (color, t) => `<b style="color:${color}">${t}</b>`;
+let hp = 4916, burst = 0, lastHeal = 0, over_ = 0;
+const rows = events.map(([dt, kind, amount, spell, source, flags], i) => {
+  const kill = i === events.length - 1;
+  let amt, desc;
+  if (kind === 'dmg') {
+    if (kill) over_ = amount - hp;
+    hp = Math.max(0, hp - amount);
+    if (dt >= -2.5) burst += amount;
+    amt = c('#ff5555', '-' + num(amount));
+    desc = `${spell} (${source})${flags ? ' ' + c('#ffcc66', `[${flags}]`) : ''}${kill ? ' ' + c('#ff3333', `(${num(over_)} over)`) : ''}`;
+  } else if (kind === 'heal') {
+    hp += amount; lastHeal = -dt;
+    amt = c('#44ee66', '+' + num(amount));
+    desc = `${spell} (${source})${flags ? ' ' + c('#88ff99', '[CRIT]') : ''}`;
+  } else { amt = c('#ffaa33', 'FADE'); desc = spell + ' expired'; }
+  const pct = Math.floor(hp / MOST * 100 + .5);
+  const fill = pct >= 60 ? 'rgba(51,179,77,.45)' : pct >= 30 ? 'rgba(230,179,38,.45)' : 'rgba(230,64,51,.55)';
+  // The tooltip of a hit without a spell of its own (RowEnter).
+  const grey = t => c('#b3b3b3', t);
+  events[i].tip = kind === 'dmg' && [spell, [grey('Source'), source], [grey('Damage'), c('#ff5959', `-${num(amount)} Physical`)],
+    ...(flags ? [[grey('Flags'), c('#ffd159', flags)]] : []), [grey('Health'), `${num(hp)} / ${num(MOST)} (${pct}%)`]];
+  // The list shows its last five rows: it's scrolled down to the killing blow.
+  return i < 5 ? '' : `<div class="row ${i % 2 ? '' : 'odd'} ${kill ? 'kill' : ''}" style="top:${(i - 5) * 24}px"><span class="muted" style="left:6px;width:40px;text-align:right">${dt.toFixed(1)}s</span>
+    <img src="art/${ART[spell] || 'spell_holy_flashheal'}.jpg"><span style="left:72px;width:66px;text-align:right">${amt}</span><span class="fit" style="left:146px;width:207px">${desc}</span>
+    <span class="hp">${kill ? '' : `<i style="width:${Math.floor(58 * pct / 100 + .5)}px;background:${fill}"></i>`}${kill ? c('#ff4444', 'DEAD') : `<b>${pct}%</b>`}</span></div>`;
+}).join('');
+const icon = (name, size, extra = '') => `<i class="i" style="--m:url(art/${name}.png);width:${size}px;height:${size}px;${extra}"></i>`;
+const note = (y, text) => `<i style="left:15px;top:${y + 5}px;width:5px;height:5px;border-radius:3px;background:#f25c5c"></i><span style="left:28px;top:${y}px">${text}</span>`;
+panel.innerHTML = `<div class="box" id="hero" style="top:0;height:150px">
+    <span style="left:15px;top:14px;font-size:16px;line-height:20px;color:#f25c5c">You died</span>
+    <span class="muted" style="right:41px;top:17px">21:47 &nbsp;·&nbsp; Blasted Lands</span>${icon('Chevron', 12, 'right:15px;top:18px;transform:rotate(-90deg);color:var(--header)')}
+    <span class="fit" style="left:15px;right:15px;top:43px;font-size:11.4px;line-height:16px;color:#fff">Killed by ${MOB}'s Flame Breath (3,240 Fire, ${num(over_)} overkill)</span>
+    <span class="muted" style="left:15px;top:67px">You release automatically in</span><span id="clock" style="right:15px;top:66px;font-size:12px;color:#fff"></span>
+    <div style="left:15px;right:15px;top:87px;height:4px;background:var(--divider)"></div><div id="bar" style="left:15px;top:87px;height:4px;background:#f25c5c"></div>
+    <span class="btn primary" id="release" style="left:15px;top:105px;width:132px">Release Spirit</span></div>
+  <div class="box" id="card" style="top:158px;height:${CARD}px">
+    ${note(13, `Heavy burst: ${num(burst)} dmg in last 2.5s (${Math.round(burst / MOST * 100)}% max HP)`)}${note(31, `Last heal was ${lastHeal.toFixed(1)}s before death`)}
+    <div style="left:15px;right:15px;top:53px;height:1px;background:#383838"></div>
+    <span style="left:15px;top:64px;color:var(--header)">READY AT DEATH</span><span style="left:117px;top:64px;color:var(--warning)">Last Stand, Intimidating Shout, Major Healing Potion</span>
+    <div class="list" style="left:11px;top:91px;width:436px;height:120px">${rows}
+      <div style="left:431px;top:2px;width:5px;height:116px;background:rgba(255,255,255,.04)"></div><div style="left:431px;top:60px;width:5px;height:58px;background:rgba(82,82,82,.7)"></div></div>
+    <div style="left:15px;right:15px;top:223px;height:28px;display:flex;align-items:center;gap:6px;color:var(--muted)"><span style="margin-right:4px">Share</span>
+      <span class="btn" style="width:56px">Raid</span><span class="btn" style="width:56px">Party</span><span class="btn" style="width:56px">Say</span>
+      <span class="btn" style="width:88px;margin-left:auto">Full recap</span></div></div>`;
+const list = [...document.querySelectorAll('.row')], hero = document.getElementById('hero');
+const hit = boxOf(list[2]), button = boxOf(release);
+const MOVES = [[HOVER[0], HOVER[1], hit.x + 330, hit.y + 13, -30], [LEAVE, 5.4, button.x + 96, button.y + 16, -40], [5.8, 6.5, 790, 480, 60]];
+
+window.frame = t => {
+  const s = t * LOOP, dead = (s - DEATH + LOOP) % LOOP, gone = s >= CLICK && s < DEATH; // seconds since the death shown
+  const p = pointAt(MOVES, s), up = !gone, still = up && dead > .5; // still: nothing moves under the pointer
+  // ClosePanel fades it out over 0.18 seconds. Under a tenth it's left out: too faint to see, and a whole picture to store.
+  const faint = gone ? 1 - outCubic((s - CLICK) / .18) : 1;
+  panel.style.opacity = faint < .1 ? 0 : faint;
+  const h = up ? unroll(dead, 150, .22) : { height: 150, opacity: 1 }, r = up ? unroll(dead - .24, CARD, .26) : { height: CARD, opacity: 1 };
+  hero.style.height = h.height + 'px'; hero.style.opacity = h.opacity;
+  card.style.top = h.height + 8 + 'px'; card.style.height = r.height + 'px';
+  card.style.opacity = up && dead < .24 - 1e-6 ? 0 : r.opacity;
+  list.forEach((e, i) => {
+    e.style.opacity = up ? arrive(dead - .24, Math.min(i + 5, 12) * .025) : 1;
+    e.classList.toggle('on', still && over(p, e));
+  });
+  const left = 360 - (gone ? s + LOOP - DEATH : dead);
+  clock.textContent = `${Math.floor(Math.ceil(left) / 60)}:${String(Math.ceil(left) % 60).padStart(2, '0')}`;
+  bar.style.width = Math.round(428 * left / 360 * (up ? outCubic(dead / .6) : 1)) + 'px';
+  const lit = still && over(p, release);
+  release.style.background = lit ? 'rgba(199, 156, 110, .66)' : ''; release.style.borderColor = lit ? '#fff' : '';
+  const at = still ? list.findIndex(e => over(p, e)) : -1, lines = at >= 0 && events[at + 5].tip;
+  tooltip(tip, lines ? list[at] : null, 'right', lines || []);
+};
+frame(0);
+</script></body></html>
+<script>addEventListener('load',()=>setTimeout(()=>{ if(window.frame) window.frame(0); const st=document.querySelector('.stage');
+const r=st.getBoundingClientRect(), pad=parseFloat(getComputedStyle(st).paddingTop), h=r.height+pad*0.6, W=Math.max(r.width, h*16/9), H=W*9/16;
+const inner=document.createElement('div'); inner.style.cssText=getComputedStyle(st).display==='flex'?`display:flex;justify-content:center;gap:${getComputedStyle(st).columnGap}`:''; inner.style.width=(r.width-2*pad)+'px'; inner.append(...st.childNodes); st.append(inner);
+st.style.cssText=`width:${W}px;height:${H}px;padding:0;border:0;border-radius:0;display:flex;align-items:center;justify-content:center;background-size:195% auto`; },250))</script>

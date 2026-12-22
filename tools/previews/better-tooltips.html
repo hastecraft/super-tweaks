@@ -1,19 +1,19 @@
 <!doctype html>
-<!-- Better Tooltips on a guildmate's tooltip (Modules/Tooltip.lua, TooltipExtras.lua, TooltipAllies.lua), as its settings
-     preview draws one, at the size of the game's tooltips. The names are invented. -->
-<html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="kit.css">
+<!-- Better Tooltips on a guildmate's tooltip (Modules/Tooltip.lua, TooltipExtras.lua, TooltipAllies.lua), in the game's own
+     frame in his class color. Its bar shows "Both" and is colored "By health": every hit and heal changes it at once, as
+     the health events do, and the target line follows. Then the tooltip fades as the game fades it. Invented names. -->
+<html lang="en" data-seconds="8"><head><meta charset="utf-8"><link rel="stylesheet" href="kit.css"><link rel="stylesheet" href="motion.css">
 <style>
-  .tip { position: relative; width: 268px; margin: 0 auto; padding: 9px 11px; background: #050505; border: 1px solid #3fc7eb;
-    font-size: 13px; line-height: 18px; color: #fff; white-space: nowrap; }
-  .tip div { display: flex; justify-content: space-between; }
-  .tip .name { font-size: 14px; line-height: 20px; font-weight: 600; color: #3fc7eb; }
-  .logo { position: absolute; right: 6px; top: 6px; height: 32px; opacity: .35; }
-  .bar { position: relative; width: 268px; height: 16px; margin: 3px auto 0; border: 1px solid #000; background: #090b0f;
-    outline: 1px solid #1c1c1c; font-size: 12px; font-weight: 600; line-height: 14px; text-align: center; color: #fff; }
-  .bar i { position: absolute; left: 0; top: 0; bottom: 0; width: 83%; background: #3fc7eb; }
+  #all { width: 276px; margin: 0 auto; }
+  .tip { position: relative; width: 276px; border-image-source: url(art/tooltip-mage.png); line-height: 18px; }
+  .tip > div { display: flex; justify-content: space-between; }
+  .tip .name { color: #3fc7eb; line-height: 20px; }
+  .logo { position: absolute; right: 1px; top: 1px; height: 32px; opacity: .35; }
+  .bar { position: relative; height: 18px; margin-top: 2px; border: 1px solid #000; background: #090b0f;
+    font-size: 12px; line-height: 16px; text-align: center; color: #fff; }
+  .bar i { position: absolute; left: 0; top: 0; bottom: 0; }
   .bar span { position: relative; -webkit-text-stroke: 2.5px #000; paint-order: stroke fill; }
-</style></head><body><div class="stage"><div class="tip">
-  <img class="logo" src="art/faction-alliance.png">
+</style></head><body><div class="stage"><div id="all"><div class="tip">
   <div class="name">Orrin Duskwell</div>
   <div><span><span style="color:#66ccff">&lt;Ember Watch&gt;</span> <span style="color:#b3b3b3">Officer</span></span></div>
   <div>Level 60 Mage</div>
@@ -21,5 +21,21 @@
   <div><span class="muted">Note</span><span>Enchanter</span></div>
   <div><span class="muted">Officer note</span><span>Alt of Maren Holloway</span></div>
   <div style="justify-content:flex-start;align-items:center;gap:4px"><img src="art/recent-ally-pin.png" style="width:13px;height:13px"><span>Blackrock Depths · 2 days ago</span></div>
-  <div><span class="muted">Target</span><span style="color:#ff4040">You</span></div>
-</div><div class="bar"><i></i><span>83%</span></div></div></body></html>
+  <div><span class="muted">Target</span><span id="target"></span></div>
+  <img class="logo" src="art/faction-alliance.png">
+</div><div class="bar"><i id="fill"></i><span id="health"></span></div></div></div><script>
+const LOOP = 8, FADE = [6.8, .7], MOST = 5100;
+const HEALTH = [[0, 4215], [1.9, 3120], [2.6, 1985], [3.4, 1020], [4.4, 2940], [5.2, 4215]]; // when, and what's left
+const TARGETS = [[0, 'You'], [1.3, 'Teremus the Devourer'], [5.6, 'You']];
+const $ = id => document.getElementById(id), last = (list, s) => list.filter(e => e[0] <= s + 1e-6).pop()[1];
+window.frame = t => {
+  const s = t * LOOP, health = last(HEALTH, s), target = last(TARGETS, s), part = health / MOST, p = Math.round(part * 100) / 100;
+  $('fill').style.width = part * 100 + '%';
+  // HealthColor: red when low, yellow at half, green when full.
+  $('fill').style.background = p < .5 ? `rgb(255, ${510 * p}, 0)` : `rgb(${510 * (1 - p)}, 255, 0)`;
+  $('health').textContent = `${health} / ${MOST} (${Math.round(part * 100)}%)`;
+  $('target').textContent = target; $('target').style.color = target === 'You' ? '#ff4040' : '#fff';
+  $('all').style.opacity = Math.max(0, 1 - Math.max(0, s - FADE[0]) / FADE[1]);
+};
+frame(0);
+</script></body></html>

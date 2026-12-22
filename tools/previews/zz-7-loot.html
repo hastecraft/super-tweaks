@@ -1,0 +1,100 @@
+<!doctype html>
+<!-- Loot (Modules/Loot.lua): a corpse looted by hand with the Take All key, and the list of what auto looting picks up. -->
+<html>
+<head>
+<meta charset="utf-8">
+<title>Loot: the window and the auto-loot list</title>
+<link rel="stylesheet" href="kit.css">
+<link rel="stylesheet" href="motion.css">
+<style>
+/* W.INGAME (Widgets.lua): what the addon's windows over the game world are drawn with, whatever the theme. */
+.stage { --ink: #dbc4a6; --rim: #403629; --key-rim: #80694d; --key-ink: #ffcc66; --slot: #090807;
+  display: flex; justify-content: center; gap: 96px; }
+.loot { position: relative; font-size: 14px; line-height: 30px; white-space: nowrap;
+  text-shadow: 1px 0 #000, -1px 0 #000, 0 1px #000, 0 -1px #000; }
+.box { background: rgba(15, 15, 15, .92); box-shadow: inset 0 0 0 1px #474747; } /* LOOK's background and border */
+.box, .abs, .row { position: absolute; }
+.row { left: 10px; height: 30px; }
+.slot { position: absolute; left: 0; top: 1px; width: 28px; height: 28px; background: var(--slot); border: 1px solid var(--rim); }
+.slot i { position: absolute; inset: 0; background-size: 116%; background-position: center; }
+.slot img { position: absolute; inset: 0; width: 26px; height: 26px; }
+.slot b { position: absolute; right: 1px; bottom: 0; font-size: 11px; line-height: 13px; color: #fff; }
+.key-e { left: 10px; top: 8px; width: 18px; height: 18px; background: var(--slot); border: 1px solid var(--key-rim); color: var(--key-ink);
+  font-size: 10px; line-height: 16px; text-align: center; text-shadow: none; }
+.key-e.down { background: var(--key-rim); border-color: var(--key-ink); color: #fff; }
+.name { position: absolute; left: 36px; }
+.ink { color: var(--ink); }
+.common { color: var(--common); }
+.hand { display: none; } /* the key does it */
+u { text-decoration: none; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div><div class="caption">Looting by hand</div><div class="loot" id="take"></div></div>
+  <div><div class="caption">While auto looting</div><div class="loot" id="list" style="margin-left:-10px"></div></div>
+</div>
+<script src="motion.js"></script>
+<script>
+// L.samples, drawn as L:Layout and FillRow do with the default look: a plain box, 28-unit icons, 2 apart.
+const QUALITY = ['junk', 'common', 'uncommon', 'rare', 'epic'], EDGE = 5, EXTRA = 1, TOP = EXTRA + 32 + 2, ROW = 30, FOOT = 26 + EXTRA;
+const money = copper => (copper >= 100 ? `${Math.floor(copper / 100)}<u class="s">s</u> ${String(copper % 100).padStart(2, '0')}` : copper) + '<u class="c">c</u>';
+const row = (y, icon, quality, name, o = {}) => `<div class="row" style="top:${y}px;opacity:${o.alpha ?? 1}"><div class="slot" style="${quality > 1 ? `border-color:var(--${QUALITY[quality]})` : ''}">`
+  + `<i style="background-image:url(art/${icon}.jpg)"></i>${o.quest ? '<img src="art/questbang.png">' : ''}${o.count ? `<b>${o.count}</b>` : ''}</div>`
+  + `<span class="name ${QUALITY[quality]}">${name}</span></div>`;
+const footer = (y, text, alpha = 1) => `<div class="abs" style="left:12px;top:${y}px;line-height:26px;color:#fff;opacity:${alpha}">${text}</div>`;
+// The window: inset, icon, gap, the widest name, 18 and inset again.
+const pen = document.createElement('canvas').getContext('2d');
+const wide = names => { pen.font = '600 14px Inter'; return Math.ceil(10 + 28 + 8 + Math.max(...names.map(n => pen.measureText(n).width)) + 18 + 10); };
+const put = (e, html) => { if (e.shown !== html) e.innerHTML = e.shown = html; };
+const size = (e, w, h) => { e.style.width = w + 'px'; e.style.height = h + 'px'; };
+
+const ITEMS = [['inv_sword_04', 4, 'Blade of the Fallen'], ['inv_misc_gem_pearl_03', 3, 'Shimmering Pearl', { count: 2 }],
+  ['inv_fabric_linen_01', 1, 'Linen Cloth', { count: 6 }], ['inv_misc_bone_09', 1, 'Kobold Candle', { quest: true }]];
+const take = document.getElementById('take'), list = document.getElementById('list');
+const width = items => Math.max(200, wide(items.map(i => i[2])));
+size(take, width(ITEMS), TOP + ITEMS.length * ROW + EDGE + FOOT);
+size(list, wide(['+3 Junk items  21c']), EDGE + 3 * ROW + EDGE + FOOT);
+
+// Take All (E): the money and each item go as the server answers, and the window closes on the last. The next corpse
+// opens it again, its rows coming in one after another (ShowManual).
+const PRESS = 3, ANSWER = .15, EACH = .1, OPEN = 4.5;
+function takeAt(s) {
+  const gone = s >= OPEN ? 0 : Math.max(0, Math.floor((s - PRESS - ANSWER) / EACH + 1 + 1e-6)), items = ITEMS.slice(Math.max(0, gone - 1));
+  if (!items.length) return '';
+  const since = s >= OPEN ? n => arrive(s - OPEN, n * .035) : () => 1, coin = gone === 0;
+  const h = TOP + items.length * ROW + EDGE + (coin ? FOOT : 0), down = s >= PRESS && s < PRESS + .15;
+  return `<div class="box" style="width:${width(items)}px;height:${h}px"></div><div class="abs key-e${down ? ' down' : ''}">E</div>`
+    + `<div class="abs ink" style="left:34px;top:${EXTRA + 1}px;font-size:12px">Take All</div>`
+    + items.map((i, n) => row(TOP + n * ROW, i[0], i[1], i[2], { ...i[3], alpha: since(n) })).join('')
+    + (coin ? footer(h - FOOT, money(240), since(ITEMS.length)) : '');
+}
+
+// The auto-loot list (Notify, NotifyMoney, PlaceNotices): it grows upward from its bottom edge, a new line fading in
+// where it lands. More of what's listed counts up, greys share a line with what they sell for, and the list stays its
+// 5 seconds after the last arrival, then fades as one.
+const LOOP = 8, LINEN = 2.5, PELT = 3.3, JUNK = 4.1, MORE = 4.9, STAY = 5, IN = .25, OUT = .2;
+const LAST = MORE + STAY - OUT - LOOP; // when it fades, in the loop after
+function listAt(s) {
+  if (s < LINEN) { list.style.opacity = 1 - outCubic((s - LAST) / OUT); s += LOOP; } else list.style.opacity = 1;
+  const junk = roll(s - MORE, 2, 3), linen = roll(s - MORE, 2, 4);
+  const got = [[JUNK, 'inv_misc_bone_humanskull_01', 0, `<span class="ink">+${junk} </span>Junk items&nbsp; <span class="ink">${money(Math.floor((s < MORE ? 16 : 21) * junk / (s < MORE ? 2 : 3) + .5))}</span>`],
+    [PELT, 'inv_misc_pelt_wolf_01', 2, '<span class="ink">+1 </span>Ruined Pelt'], [LINEN, 'inv_fabric_linen_01', 1, `<span class="ink">+${linen} </span>Linen Cloth`]];
+  const coins = s < PELT ? 85 : s < MORE ? roll(s - PELT, 85, 160) : roll(s - MORE, 160, 240);
+  return got.map(([at, icon, quality, name], n) => s < at ? '' : row(EDGE + n * ROW, icon, quality, name, { alpha: arrive(s - at, 0, IN) })).join('')
+    + footer(EDGE + 3 * ROW + EDGE, '+' + money(coins));
+}
+
+window.frame = t => {
+  const s = t * LOOP + 1e-6;
+  put(take, takeAt(s));
+  put(list, listAt(s));
+};
+frame(0);
+</script>
+</body>
+</html>
+<script>addEventListener('load',()=>setTimeout(()=>{ if(window.frame) window.frame(0); const st=document.querySelector('.stage');
+const r=st.getBoundingClientRect(), pad=parseFloat(getComputedStyle(st).paddingTop), h=r.height+pad*0.6, W=Math.max(r.width, h*16/9), H=W*9/16;
+const inner=document.createElement('div'); inner.style.cssText=getComputedStyle(st).display==='flex'?`display:flex;justify-content:center;gap:${getComputedStyle(st).columnGap}`:''; inner.style.width=(r.width-2*pad)+'px'; inner.append(...st.childNodes); st.append(inner);
+st.style.cssText=`width:${W}px;height:${H}px;padding:0;border:0;border-radius:0;display:flex;align-items:center;justify-content:center;background-size:195% auto`; },250))</script>
