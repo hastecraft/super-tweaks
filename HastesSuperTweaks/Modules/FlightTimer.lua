@@ -53,7 +53,7 @@ ns.Configure(M, {
                         .. "one." }),
                 showGetOff = option("toggle", "showGetOff", "Show get off button", 4,
                     { desc = "Adds a button that lands you at the next stop on the way, instead of at the end of "
-                        .. "the route." }),
+                        .. "the route. A direct flight has none, and says so." }),
                 width = option("range", "width", "Width", 5, { min = 180, max = 400, step = 10 }),
                 scale = option("range", "scale", "Scale", 6, { min = 0.6, max = 1.6, step = 0.05 }),
                 test = { type = "execute", name = "Show test flight", order = 7,
@@ -755,11 +755,15 @@ local function Sample()
     return a
 end
 
--- What the button says: nil for none. It shows while a stop lies ahead, and when it can't be known whether one does
--- (a route never seen being taken, as after a /reload in the air); once pressed, it says where you'll land.
+-- What the button says, and whether it's only saying it: nil for no button. It shows while a stop lies ahead, and when
+-- it can't be known whether one does (a route never seen being taken, as after a /reload in the air); once pressed, it
+-- says where you'll land. A flight with no stops says so: the game lands you early only at a flight master on the way.
+local DIRECT = "Direct flight, no stops"
 local function GetOffText(a)
     if a.asked then
-        return "Landing at " .. (a.duration and ShortNode(a.dest) or "next stop")
+        return "Landing at " .. (a.duration and ShortNode(a.dest) or "next stop"), true
+    elseif a.count == 0 and a.dest then
+        return DIRECT, true
     elseif a.next then
         return a.next <= a.count and "Get off at " .. ShortNode(a.names[a.next + 1]) or nil
     elseif a.count and a.count > 0 or not a.dest then
@@ -784,8 +788,9 @@ end
 -- Lays a flight out on the card with the settings in use.
 local function Dress(v, a, width)
     local p = M.db.profile
-    local text = p.showGetOff and (a.isTest or TaxiRequestEarlyLanding) and GetOffText(a) or nil
-    if text then ButtonText(v, text, a.asked == true) end
+    local text, disabled
+    if p.showGetOff and (a.isTest or TaxiRequestEarlyLanding) then text, disabled = GetOffText(a) end
+    if text then ButtonText(v, text, disabled == true) end
     local listed = p.showStops and a.count or 0
     Layout(v, width, p.showRoute == false, listed, text ~= nil)
     SetRoute(v, a.origin or "", a.dest or "Unknown route")
@@ -1027,8 +1032,9 @@ local function BuildBar()
     f:SetScript("OnLeave", function(self) W.HideTooltip(self) end)
     f.off:SetScript("OnClick", OnGetOff)
     f.off:HookScript("OnEnter", function(self)
-        W.ShowTooltip(self, f.offText, not f.offDisabled
-            and "Lands at the next flight master on the way. You can't take it back." or nil)
+        W.ShowTooltip(self, f.offText, f.offText == DIRECT
+            and "You can only get off at a flight master on the way, and this flight passes none."
+            or not f.offDisabled and "Lands at the next flight master on the way. You can't take it back." or nil)
     end)
     f.off:HookScript("OnLeave", function(self) W.HideTooltip(self) end)
     barFrame = f
@@ -1124,7 +1130,12 @@ local function Tick()
     local a = active
     if not (a and barFrame) then return end
     local now = GetTime()
-    if not a.isTest then ReadPace(a, now) end
+    if not a.isTest then
+        -- Landed, but PLAYER_CONTROL_GAINED came while the game still had you flying (as it can with the game in the
+        -- background, at a few frames a second): nothing else would end the flight.
+        if not UnitOnTaxi("player") then return StopFlight("landed") end
+        ReadPace(a, now)
+    end
     local ahead = a.next
     local rem = Draw(barFrame, a, now)
     if a.next ~= ahead then DressBar(a) end
