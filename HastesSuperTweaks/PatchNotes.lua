@@ -16,6 +16,12 @@ local HST = ns.HST
 -- that tweak's settings (its page at path, flashing the setting), so name one when it's about one tweak.
 HST.patchNotes = {
     {
+        version = "7.0.5", date = "2026-12-22",
+        fixed = {
+            { "Flight Timer: the countdown on routes you haven't flown yet is accurate, usually to the second. It ran out a few seconds early.", module = "FlightTimer" },
+        },
+    },
+    {
         version = "7.0.4", date = "2026-12-22",
         fixed = {
             { "Flight Timer: direct flights no longer show a \"no stops\" box.", module = "FlightTimer" },

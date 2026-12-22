@@ -2,6 +2,12 @@
 
 Generated from `HastesSuperTweaks/PatchNotes.lua` by `tools/changelog.py`; don't edit it by hand. The same notes show in game: click the version beside the settings window's title.
 
+## 7.0.5 (2026-12-22)
+
+### Bug Fixes
+
+- Flight Timer: the countdown on routes you haven't flown yet is accurate, usually to the second. It ran out a few seconds early.
+
 ## 7.0.4 (2026-12-22)
 
 ### Bug Fixes
