@@ -1,0 +1,31 @@
+<!doctype html>
+<!-- XP Tracker's bar (Modules/XPTracker.lua) with the numbers its Preview shows, its XP fill in class color, "Total played"
+     on, and the bar as wide as the card. -->
+<html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="kit.css">
+<style>
+  .line { display: flex; justify-content: space-between; position: relative; height: 16px; font-size: 13px; line-height: 16px;
+    font-weight: 600; color: #ccd1db; white-space: pre; }
+  .line b { color: var(--accent); font-weight: 600; }
+  .line .rested { color: #66b3ff; }
+  .line .quest { color: #ff9e33; }
+  .line .mid { position: absolute; left: 0; right: 0; text-align: center; }
+  .bar { position: relative; height: 28px; margin: 8px 0; border: 1px solid #000; background: rgba(9, 11, 15, .9);
+    outline: 1px solid #1c1c1c; font-weight: 600; font-size: 14px; line-height: 26px; color: #edf2ff; }
+  .fills { position: absolute; inset: 1px; }
+  .fills i { position: absolute; top: 0; bottom: 0; }
+  .bar span { position: absolute; -webkit-text-stroke: 2.5px #000; paint-order: stroke fill; }
+</style></head><body><div class="stage">
+  <div class="line"><span><b>28.0k</b> XP/hr  |  Level in <b>7m 30s</b></span><span>Rested <b class="rested">2.2k</b>  |  Quests <b class="quest">1.2k</b></span></div>
+  <div class="bar"><div class="fills" id="fills"></div><span style="left:9px">Lv 32</span>
+    <span style="left:0;right:0;text-align:center">6.5k / 10.0k</span><span style="right:9px">65.0%</span></div>
+  <div class="line"><span>Session <b>30m 00s</b>  |  +<b>14.0k</b> XP</span><span class="mid">Played <b>100h 50m</b></span><span>This level <b>1h 30m</b></span></div>
+</div><script>
+// 6,500 of 10,000 XP, then 2,200 rested and 1,200 from completed quests, side by side; nine ticks and the spark.
+const add = (left, width, color, shift = 0) => fills.insertAdjacentHTML('beforeend',
+  `<i style="left:${left}%;width:${width};margin-left:${shift}px;background:${color}"></i>`);
+add(0, '65%', 'var(--accent)');
+add(65, '22%', 'rgba(46, 133, 245, .65)');
+add(87, '12%', 'rgba(255, 166, 41, .85)');
+for (let i = 1; i < 10; i++) add(i * 10, '1px', 'rgba(0, 0, 0, .32)');
+add(65, '2px', 'rgba(255, 255, 255, .65)', -1);
+</script></body></html>

@@ -1,4 +1,5 @@
 // What the Super Auction House pictures share: the money format, tables and columns as S.Kit draws them (Kit.lua).
+const SMALL = 10.3; // the game's small font: 10, a touch larger so a whole window's small text reads at the README's width
 const pad = n => String(n).padStart(2, '0');
 // K.Money: every unit from the largest down, in colored letters.
 function money(copper) {
@@ -26,7 +27,7 @@ const at = (style, html, cls = '') => `<div class="abs ${cls}" style="${style}">
 function table(box, columns, rows, o = {}) {
   const width = box.w - 10, last = columns.length - 1;
   columns.forEach((c, i) => {
-    c.need = Math.floor(textWidth(c.title.toUpperCase(), 10) + (i ? 8 : 12) + (i === last ? 12 : 8) + 18);
+    c.need = Math.floor(textWidth(c.title.toUpperCase(), SMALL) + (i ? 8 : 12) + (i === last ? 12 : 8) + 18);
     if (!c.fill) c.w = o.exact ? c.width : Math.max(c.width, c.need);
   });
   const left = width - columns.reduce((n, c) => n + (c.fill ? 0 : c.w), 0), weight = columns.reduce((n, c) => n + (c.fill || 0), 0);
@@ -37,7 +38,7 @@ function table(box, columns, rows, o = {}) {
   columns.forEach((c, i) => {
     const [l, w] = span(c, i), title = c.title.toUpperCase();
     html += `<div class="cell micro${c.right ? ' right' : ''}${c.sorted ? ' accent' : ''}" style="left:${l}px;width:${w}px;top:8px">${title}</div>`;
-    if (c.sorted) html += `<div class="abs" style="left:${l + textWidth(title, 10) + 5}px;top:9px;line-height:0">${glyph('Chevron', 10, 'background:var(--accent);transform:rotate(-90deg)')}</div>`;
+    if (c.sorted) html += `<div class="abs" style="left:${l + textWidth(title, SMALL) + 5}px;top:9px;line-height:0">${glyph('Chevron', 10, 'background:var(--accent);transform:rotate(-90deg)')}</div>`;
   });
   html += '</div><div class="body">';
   rows.forEach((r, n) => {

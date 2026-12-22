@@ -1,0 +1,91 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Loot: the window and the auto-loot list</title>
+<link rel="stylesheet" href="kit.css">
+<style>
+/* W.INGAME (Widgets.lua): what the addon's windows over the game world are drawn with, whatever the theme. */
+.stage { --ink: #dbc4a6; --rim: #403629; --key-rim: #80694d; --key-ink: #ffcc66; --slot: #090807;
+  display: flex; justify-content: center; gap: 96px; }
+.loot { position: relative; font-size: 14px; line-height: 30px; white-space: nowrap;
+  text-shadow: 1px 0 #000, -1px 0 #000, 0 1px #000, 0 -1px #000; }
+.loot canvas { position: absolute; left: 0; top: 0; }
+.abs { position: absolute; }
+.row { position: absolute; left: 10px; height: 30px; }
+.slot { position: absolute; left: 0; top: 1px; width: 28px; height: 28px; background: var(--slot); border: 1px solid var(--rim); }
+.slot i { position: absolute; inset: 0; background-size: 116%; background-position: center; }
+.slot img { position: absolute; inset: 0; width: 26px; height: 26px; }
+.slot b { position: absolute; right: 1px; bottom: 0; font-size: 11px; line-height: 13px; font-weight: 600; color: #fff; }
+.name { position: absolute; left: 36px; }
+.ink { color: var(--ink); }
+.common { color: var(--common); } .rare { color: var(--rare); }
+u { text-decoration: none; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div><div class="caption">Looting by hand</div><div class="loot" id="take"></div></div>
+  <div><div class="caption">While auto looting</div><div class="loot" id="list" style="margin-left:-10px"></div></div>
+</div>
+<script>
+// L.samples (Loot.lua), drawn as L:Layout and FillRow do with the default look: the burnt page, 28-unit icons, 2 apart.
+const QUALITY = ['junk', 'common', 'uncommon', 'rare', 'epic'], EDGE = 5, EXTRA = 1, TOP = EXTRA + 32 + 2;
+const MONEY = '2<u class="s">s</u> 40<u class="c">c</u>';
+const row = (y, icon, quality, name, o = {}) => `<div class="row" style="top:${y}px"><div class="slot" style="${quality > 1 ? `border-color:var(--${QUALITY[quality]})` : ''}">`
+  + `<i style="background-image:url(art/${icon}.jpg)"></i>${o.quest ? '<img src="art/questbang.png">' : ''}${o.count ? `<b>${o.count}</b>` : ''}</div>`
+  + `<span class="name ${QUALITY[quality]}">${name}</span></div>`;
+const money = (y, text) => `<div class="abs" style="left:12px;top:${y}px;line-height:26px;color:#fff">${text}</div>`;
+// The window: inset, icon, gap, the widest name, 18 and inset again.
+const pen = document.createElement('canvas').getContext('2d');
+const wide = names => { pen.font = '500 14px Inter'; return Math.ceil(10 + 28 + 8 + Math.max(...names.map(n => pen.measureText(n).width)) + 18 + 10); };
+
+const items = [['inv_sword_04', 4, 'Blade of the Fallen'], ['inv_misc_gem_pearl_03', 3, 'Shimmering Pearl', { count: 2 }],
+  ['inv_fabric_linen_01', 1, 'Linen Cloth', { count: 6 }], ['inv_misc_bone_09', 1, 'Kobold Candle', { quest: true }]];
+const W = Math.max(200, wide(items.map(i => i[2]))), H = TOP + items.length * 30 + EDGE + 26 + EXTRA;
+const take = document.getElementById('take');
+take.style.cssText = `width:${W}px;height:${H}px`;
+take.innerHTML = `<canvas width="${W * 2}" height="${H * 2}" style="width:${W}px;height:${H}px"></canvas>`
+  + `<div class="abs" style="left:10px;top:${EXTRA + 7}px;width:18px;height:18px;background:var(--slot);border:1px solid var(--key-rim);color:var(--key-ink);font-size:10px;line-height:16px;text-align:center;text-shadow:none">E</div>`
+  + `<div class="abs ink" style="left:34px;top:${EXTRA + 1}px;font-size:12px">Take All</div>`
+  + items.map((i, n) => row(TOP + n * 30, i[0], i[1], i[2], i[3])).join('') + money(H - EXTRA - 26, MONEY);
+
+// What was picked up, newest first as the list grows upward; the greys are one line, with what they sell for.
+const got = [['inv_misc_bone_humanskull_01', 0, 3, 'Junk items', '&nbsp; <span class="ink">21<u class="c">c</u></span>'],
+  ['inv_misc_pelt_wolf_01', 2, 1, 'Ruined Pelt', ''], ['inv_fabric_linen_01', 1, 4, 'Linen Cloth', '']];
+const LH = EDGE + got.length * 30 + EDGE + 26 + EXTRA, list = document.getElementById('list');
+list.style.cssText += `;width:${wide(['+3 Junk items  21c'])}px;height:${LH}px`;
+list.innerHTML = got.map((g, n) => row(EDGE + n * 30, g[0], g[1], `<span class="ink">+${g[2]} </span>${g[3]}${g[4]}`)).join('') + money(LH - EXTRA - 26, '+' + MONEY);
+
+// The burnt page (PaintBackground): the paper and its scorched edge, each tinted, nine-slice with a 20-unit rim and a
+// middle that tiles. The scorch takes the best item's color.
+const RIM = 20, ART = 272, MID = ART - RIM * 2;
+function slice(image, color, alpha) {
+  const tint = document.createElement('canvas');
+  tint.width = tint.height = ART;
+  const t = tint.getContext('2d');
+  t.drawImage(image, 0, 0);
+  t.globalCompositeOperation = 'multiply';
+  t.fillStyle = color;
+  t.fillRect(0, 0, ART, ART);
+  t.globalCompositeOperation = 'destination-in';
+  t.drawImage(image, 0, 0);
+  const c = take.querySelector('canvas').getContext('2d');
+  c.setTransform(2, 0, 0, 2, 0, 0);
+  c.imageSmoothingQuality = 'high';
+  c.globalAlpha = alpha;
+  const parts = size => { // [from, to, length] along one side
+    const out = [[0, 0, RIM]];
+    for (let at = RIM; at < size - RIM; at += MID) out.push([RIM, at, Math.min(MID, size - RIM - at)]);
+    return [...out, [ART - RIM, size - RIM, RIM]];
+  };
+  for (const [sx, dx, w] of parts(W)) for (const [sy, dy, h] of parts(H)) c.drawImage(tint, sx, sy, w, h, dx, dy, w, h);
+}
+const load = src => new Promise(done => { const i = new Image(); i.onload = () => done(i); i.src = src; });
+Promise.all([load('art/LootPage.png'), load('art/LootScorch.png')]).then(([page, scorch]) => {
+  slice(page, 'rgb(84,66,48)', .5);
+  slice(scorch, getComputedStyle(document.documentElement).getPropertyValue('--epic'), .6);
+});
+</script>
+</body>
+</html>

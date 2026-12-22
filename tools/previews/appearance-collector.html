@@ -1,0 +1,24 @@
+<!doctype html>
+<!-- Appearance Collector's marks on a backpack and its line in an item's tooltip (Modules/Appearances.lua), as its settings
+     preview draws them. The backpack is the one in sell-junk-and-clutter.html, its marks sized as MarkSize has them. -->
+<html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="kit.css">
+<style>
+  .panel { width: 256px; margin: 0 auto; padding: 9px 12px; background: #050505; border: 1px solid #595959; font-size: 13px;
+    line-height: 18px; color: #fff; }
+  .bag { display: grid; grid-template-columns: repeat(6, 32px); gap: 5px; margin: 6px 0 0 8px; }
+  .slot { position: relative; height: 32px; background: #141414; border: 1px solid #474747; }
+  .slot div { position: absolute; inset: 0; overflow: hidden; }
+  .slot div img { position: absolute; left: -8.14%; top: -8.14%; width: 116.28%; height: 116.28%; }
+  .slot .mark { position: absolute; right: 1px; top: 1px; width: 12px; height: 12px; }
+</style></head><body><div class="stage">
+  <div class="panel" style="margin-bottom:10px;height:112px;padding-top:7px"><span style="color:#ffd100">Backpack</span><div class="bag" id="bag"></div></div>
+  <div class="panel"><div class="uncommon" style="font-size:14px;line-height:20px;font-weight:600">Brigand's Vest</div>
+    <div style="display:flex;justify-content:space-between"><span>Chest</span><span>Leather</span></div>
+    <div style="color:#87abff">New appearance</div></div>
+</div><script>
+// Icon, and whether its look is new to you.
+const items = [['inv_chest_leather_09', 1], ['inv_fabric_linen_01'], ['inv_sword_04', 1], ['inv_misc_food_14'], ['inv_boots_05'], ['inv_potion_51'],
+  ['inv_helmet_03'], ['inv_ore_copper_01'], ['inv_chest_chain_05', 1], ['inv_drink_07'], [], []];
+bag.innerHTML = items.map(([icon, look]) => `<div class="slot">${icon ? `<div><img src="art/${icon}.jpg"></div>` : ''}`
+  + `${look ? '<img class="mark" src="art/mark-new.png">' : ''}</div>`).join('');
+</script></body></html>

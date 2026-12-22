@@ -153,7 +153,7 @@ Bug reports, ideas and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBU
 - `python tools/check.py` runs the consistency checks CI runs.
 - `python tools/verify.py` runs what CI runs on a pull request: luacheck (when it's installed), the consistency checks and the bench compared with `origin/master`.
 - `python tools/make_art.py` redraws the icons in `HastesSuperTweaks/Art`.
-- `python tools/previews/render.py` redraws this page's newer pictures from the pages beside it (needs Chrome, `websockets`, ffmpeg and ImageMagick).
+- `python tools/previews/render.py` redraws this page's banner and pictures from the pages beside it (needs Chrome, `websockets`, ffmpeg and ImageMagick).
 
 ## License
 

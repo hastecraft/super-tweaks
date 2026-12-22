@@ -1,0 +1,50 @@
+<!doctype html>
+<!-- Better Scrolling Combat Text (Modules/CombatText.lua) in its default sizes, colors, times and motion: damage and
+     healing taken rising on the left, a spell alert in the middle, and numbers thrown up from an enemy's nameplate. -->
+<html data-seconds="3.6">
+<meta charset="utf-8">
+<link rel="stylesheet" href="kit.css">
+<style>
+  .room { height: 170px; position: relative; }
+  .text { position: absolute; left: 0; top: 0; white-space: nowrap; font-weight: 700; line-height: 1; will-change: auto;
+    -webkit-text-stroke: 2px #000; paint-order: stroke; }
+  .plate { position: absolute; left: 610px; top: 152px; width: 104px; height: 12px; border: 1px solid var(--border); background: var(--well);
+    z-index: 1; } /* numbers go behind nameplates */
+  .plate div { height: 100%; width: 69%; background: rgb(204, 38, 26); }
+</style>
+<div class="stage"><div class="room" id="room"><div class="plate"><div></div></div></div></div>
+<script>
+const LOOP = 3.6, LEFT = 130, MIDDLE = 396, PLATE = 662, RISE = 140
+const RED = 'rgb(255, 38, 38)', GREEN = 'rgb(51, 255, 51)', WHITE = '#fff', GOLD = 'rgb(255, 209, 0)'
+// When, where, what: a scroll area's texts rise and last 2.5 seconds, a nameplate's are thrown to a side and last 1.6,
+// and a critical spell alert stays put for 3.
+const TEXTS = [
+  { at: 0, text: '+1250', color: GREEN, x: LEFT, size: 18, lasts: 2.5 },
+  { at: 1.2, text: '-342', color: RED, x: LEFT, size: 18, lasts: 2.5 },
+  { at: 2.4, text: 'Dodge', color: WHITE, x: LEFT, size: 18, lasts: 2.5 },
+  { at: 3.2, text: 'Overpower!', color: GOLD, x: MIDDLE, y: 80, size: 18, lasts: 3, crit: true },
+  { at: .1, text: '870', color: WHITE, x: PLATE, size: 20, lasts: 1.6, side: -.55 },
+  { at: 1.7, text: '2480', color: GOLD, x: PLATE, size: 20, lasts: 1.6, side: .5, crit: true },
+]
+for (const o of TEXTS) {
+  o.el = document.createElement('div')
+  o.el.className = 'text'; o.el.textContent = o.text; o.el.style.color = o.color
+  document.getElementById('room').append(o.el)
+}
+window.frame = p => {
+  for (const o of TEXTS) {
+    const age = (p * LOOP + .6 - o.at + 2 * LOOP + 1e-6) % LOOP, t = age / o.lasts
+    o.el.style.display = t < 1 ? '' : 'none'
+    if (t >= 1) continue
+    let x = o.x, y = o.y
+    if (o.side) { x += o.side * 120 * t; y = 98 - 120 * (3 * t - 3.5 * t * t) } // Fountain
+    else if (!o.y) y = 158 - RISE * t
+    const scale = (o.crit ? 1.5 : 1) * (o.crit && age < .15 ? 2 - age / .15 : 1)
+    o.el.style.fontSize = o.size * scale + 'px'
+    o.el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%)`
+    o.el.style.opacity = Math.min(1, (1 - t) / .25, age < .08 ? .5 + .5 * age / .08 : 1)
+  }
+}
+frame(0)
+</script>
+</html>

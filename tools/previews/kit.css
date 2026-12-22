@@ -5,18 +5,21 @@
   --border: #313131; --divider: #2d2d2d; --line: #525252;
   --text: #ebebeb; --bright: #fff; --header: #858585; --body: #bdbdbd; --muted: #999;
   --accent: #c79c6e; --accent-fill: rgba(199, 156, 110, .5);
-  --gain: #4cc17a; --loss: #e06060; --warning: #f0a83c;
-  --gold: #f0c04a; --silver: #c0c4ca; --copper: #c78a52;
+  --gain: #66d17a; --loss: #f26b66; --warning: #f59942; /* Chart.lua K.GAIN and K.LOSS, the theme's warning */
+  --gold: #ffd700; --silver: #c7c7cf; --copper: #eda55f; /* the letters after an amount (ns.Money) */
   --common: #fff; --uncommon: #1eff00; --rare: #0070dd; --epic: #a335ee; --junk: #9d9d9d;
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 body { background: transparent; color: var(--text); font: 500 13px/1.35 Inter, "Helvetica Neue", Arial, sans-serif;
   -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
-/* The card every picture is: 840 wide (or .wide's 1454), near black with a thin edge. */
-.stage { width: 840px; padding: 24px; background: #0d0d0d; border: 1px solid #262626; border-radius: 12px; overflow: hidden; }
-.stage.wide { width: 1454px; padding: 0; background: var(--window); }
-.caption { color: var(--muted); font-size: 12px; margin-bottom: 8px; }
-.window { background: var(--window); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+/* The card every picture is, the same in all of them: near black with a thin edge, and what it shows laid on it with this
+   much room around it. Pages don't change it. .wide is for whole windows: it's shown at 840 like the others, so its room,
+   edge and corners are as much bigger as it is. */
+.stage { width: 840px; padding: 24px; background: #060606; border: 1px solid #2e2e2e; border-radius: 12px; overflow: hidden; }
+.stage.wide { width: 1454px; padding: 41.5px; border-width: 1.73px; border-radius: 20.8px; }
+.caption { color: var(--muted); font-size: 12px; line-height: 16px; margin-bottom: 8px; }
+/* Windows have square corners in game, in every theme; the cards, buttons and fields in them are round in Graphite. */
+.window { background: var(--window); border: 1px solid var(--border); overflow: hidden; }
 .titlebar { height: 40px; background: var(--titlebar); border-bottom: 1px solid var(--border); display: flex;
   align-items: center; gap: 8px; padding: 0 12px; color: var(--bright); font-weight: 600; }
 .btn { height: 28px; padding: 0 14px; border-radius: 5px; border: 1px solid #454545; background: var(--pane);
@@ -28,4 +31,4 @@ body { background: transparent; color: var(--text); font: 500 13px/1.35 Inter, "
 .icon { width: 24px; height: 24px; border-radius: 3px; border: 1px solid #000; object-fit: cover; }
 .g { color: var(--gold); } .s { color: var(--silver); } .c { color: var(--copper); }
 .gain { color: var(--gain); } .loss { color: var(--loss); } .muted { color: var(--muted); }
-.epic { color: var(--epic); } .rare { color: #3d9bff; } .uncommon { color: var(--uncommon); } .junk { color: var(--junk); }
+.epic { color: var(--epic); } .rare { color: var(--rare); } .uncommon { color: var(--uncommon); } .junk { color: var(--junk); }
