@@ -1,12 +1,14 @@
--- Better Ready Check: when a ready check starts, a window lists everyone in the group with their answer, food, flask or
--- elixirs, the raid buffs the group's classes can give, Soulstones and (when chosen) world buffs, with how many lack each above its
--- column; a click on a column says who lacks it in group chat. Buffs about to run out show their minutes left. Members
--- with this tweak on send their gear's durability (the most worn item) and resistances in an addon message as the check
--- starts. "/hst ready check" opens the window without a check.
+-- Better Ready Check: when a ready check starts, a window lists everyone in the group with their answer, food, flask,
+-- elixirs, the raid buffs the group's classes can give, Soulstones and (when chosen) world buffs, with how many lack
+-- each above its column; a click on a column says who lacks it in group chat, one on a member whispers them what they
+-- lack. Buffs about to run out show their minutes left. Members with this tweak on send their gear's durability (the
+-- most worn item), resistances and weapon buffs in addon messages as the check starts: the game shows nobody else's.
+-- "/hst ready check" opens the window without a check.
 -- A column for a class's buff shows only with that class in the group; Divine Spirit, Shadow Protection, world buffs
--- and Soulstones only once someone has them; durability only once someone else has sent theirs, resistance only for the
--- school chosen. Intellect and Spirit count only for classes with mana. Auras are read when the window opens and again as they change. Where the game hides them (a fight, a dungeon, a raid) the row says so, and members
--- out of sight have none to read, so neither counts as missing anything.
+-- and Soulstones only once someone has them; durability and weapon buffs only once someone else has sent theirs,
+-- resistance only for the school chosen. Intellect and Spirit count only for classes with mana. Auras are read when the
+-- window opens and again as they change. Where the game hides them (a fight, a dungeon, a raid) the row says so, and
+-- members out of sight have none to read, so neither counts as missing anything.
 -- While no window shows this costs the three ready check events. While one shows it listens to aura, roster, addon
 -- message and durability events, and runs an OnUpdate for its countdown and a once-a-second redraw.
 -- SPDX-License-Identifier: MPL-2.0
@@ -17,16 +19,18 @@ local floor, ceil, max, min = math.floor, math.ceil, math.max, math.min
 
 local R = HST:NewFeature("ReadyCheck", {
     name = "Better Ready Check", category = "pvp", order = 1.7, command = "ready", enabledByDefault = false,
-    summary = "Shows who's ready in a ready check, with food, flasks and buffs.",
+    summary = "Shows who's ready in a ready check, with food, flasks, elixirs and buffs.",
     examples = { "showFor", "expiring", "share" },
-    description = "When a ready check starts, shows each member's answer, food, flask and raid buffs. Click a column to "
-        .. "say who's missing it in chat. /hst ready check opens it without a ready check. Move it in Edit Mode.",
+    description = "When a ready check starts, shows each member's answer, food, flask, elixirs and raid buffs. Click a "
+        .. "column to say who's missing it in chat, or a member to whisper them what they're missing. /hst ready check "
+        .. "opens it without a ready check. Move it in Edit Mode.",
 })
 ns.ReadyCheck = R
 
 local defaults = {
     showFor = "all", party = true, keep = 10, expiring = 5, share = true,
-    food = true, flask = true, fort = true, spirit = true, shadow = true, mark = true, intellect = true,
+    food = true, flask = true, elixirs = true, weapon = true,
+    fort = true, spirit = true, shadow = true, mark = true, intellect = true,
     blessings = true, world = false, soulstone = true, resist = "", durability = true,
     font = "Inter Semi Bold", fontSize = 12, outline = "", background = 0.88, x = 0, y = 300, minimized = false,
 }
@@ -51,18 +55,20 @@ local GREY = { 0.62, 0.62, 0.62, 1 }
 -- What's checked. Each column: key (its setting), name, icon (a spell's) or texture; spells: the buffs that count, by
 -- spell ID; byName: buffs that count at any rank, matched by name; class: the class that gives it (the column shows
 -- only with one in the group); mana: counts only for classes with mana; seen: shows only once someone has it; info:
--- never missing; say: what a click says in chat before the names. The flask column counts a flask, or else elixirs.
--- A column with multi shows an icon for each of those buffs a member has (each a spell ID, or a list of them); its
--- buffs are numbered from its base.
+-- never missing; own: up to the member themselves (what a whisper names); say: what a click says in chat before the
+-- names. A column with multi shows an icon for each of those buffs a member has (each a spell ID, or a list of them);
+-- its buffs are numbered from its base. The elixirs column shows an icon for each elixir.
 ---------------------------------------------------------------------------
--- The buffs, by spell ID, read from the game's own tables (wago.tools wowf 1.60.1.71542: each flask's and elixir's use
+-- The buffs, by spell ID, read from the game's own tables (wago.tools wowf 1.60.1.71619: each flask's and elixir's use
 -- spell). WoW Forever adds its own: the four Flasks of Natural Accuracy, Aggression, Precision and Swiftness, and a
 -- whole line of elixirs (Cleric's, Mageblood, Spirit, the Endless ones and more). Utility draughts (water breathing,
 -- detection, tongues) and the Endless elixirs of Growth and Experience aren't combat buffs and aren't listed.
+-- One flask at a time, and beside it any elixirs that raise different stats, so each has its own column. Jujus,
+-- firewater, Zanza's potions and the Blasted Lands ones take an elixir's place and count as one.
 local FLASKS = { 17626, 17627, 17628, 17629, 17624, 1293740, 1293741, 1293742, 1293743 }
 local ELIXIRS = {
     17538, 11405, 17537, 11334, 11328, 11396, 17535, 3593, 11348, 11349, 17539, 11390, 11474, 26276, 7844, 21920,
-    24361, 24363, 11371, 24382, 24383, 24417, 17038, 16323, 16329, 10669, 10667, 10668, 10692, 10693,
+    24361, 24363, 11371, 24382, 24383, 24417, 17038, 16323, 16327, 16329, 10669, 10667, 10668, 10692, 10693,
     -- The lesser vanilla elixirs: Minor Strength, Minor Agility, Minor Fortitude, the three Troll's Blood, Wisdom,
     -- Lesser Defense, Lesser Agility, Ogre Strength, Minor Defense.
     2367, 2374, 2378, 3219, 3222, 3223, 3166, 3220, 3160, 3164, 673,
@@ -74,12 +80,20 @@ local ELIXIRS = {
     1250931, 1250932, 1250940, 1250941, 1250942, 1250944, 1250948, 1250972, 1250974, 1250976, 1250978, 1250979,
     1250981, 1250984, 1250985, 1250986, 1250988, 1250989, 1327736, 1327737, 1327738, 1327751, 1327753, 1328032,
 }
+-- Those with a much stronger version by HIGH_LEVEL: from there on they show faded and don't count. Fire and Frost Power
+-- are low level too, but the only ones of their school most can get.
+local LOW_ELIXIRS = {}
+for _, id in ipairs({ 2367, 3219, 673, 2374, 2378, 3166, 3222, 3220, 3160, 3164, 3593, 3223, 1245244, 1245249, 439959,
+    1250922, 1250924, 1250942, 1250944, 1250971, 1250974, 1250976, 1250988 }) do LOW_ELIXIRS[id] = true end
+local HIGH_LEVEL = 55
+local FLASK_LEVEL = 50 -- the lowest a flask can be drunk at
 -- Each blessing: its single and greater versions. Might, Wisdom, Kings, Salvation, Light, Sanctuary.
 local BLESSINGS = { { 19740, 25782 }, { 19742, 25894 }, { 20217, 25898 }, { 1038, 25895 }, { 19977, 25890 },
     { 20911, 25899 } }
--- World buffs: Rallying Cry of the Dragonslayer, Warchief's Blessing, Spirit of Zandalar, Songflower Serenade, Dire
--- Maul's three tribute buffs and the Darkmoon Faire's fortunes.
-local WORLD = { 22888, 16609, 24425, 15366, 22817, 22818, 22820, 23768, 23766, 23738, 23737, 23735, 23736, 23767, 23769 }
+-- World buffs: Rallying Cry of the Dragonslayer, Warchief's Blessing (Might of Stormwind for the Alliance), Spirit of
+-- Zandalar, Songflower Serenade, Dire Maul's three tribute buffs and the Darkmoon Faire's fortunes.
+local WORLD = { 22888, { 16609, 460940 }, 24425, 15366, 22817, 22818, 22820, 23768, 23766, 23738, 23737, 23735, 23736,
+    23767, 23769 }
 -- Resistances members share: the game's number for each school, its name and an icon.
 local SCHOOLS = {
     fire = { 2, "Fire resistance", "Interface\\Icons\\Spell_Fire_FireArmor" },
@@ -89,9 +103,13 @@ local SCHOOLS = {
     arcane = { 6, "Arcane resistance", "Interface\\Icons\\Spell_Nature_StarFall" },
 }
 local COLUMNS = {
-    { key = "food", name = "Food", icon = 19705, byName = { 19705 }, say = "Missing food",
-        spells = { 19706, 19708, 19709, 19710, 19711, 24799, 18194, 22730, 25661, 18125, 18141, 25804 } },
-    { key = "flask", name = "Flask or elixirs", icon = 17626, say = "No flask or elixirs" },
+    -- "Well Fed", and the foods whose buff has a name of its own. Alcohol goes with food, and isn't it.
+    { key = "food", name = "Food", icon = 19705, byName = { 19705 }, own = true, say = "Missing food",
+        spells = { 19706, 19708, 19709, 19710, 19711, 24799, 18191, 18192, 18194, 18222, 22730, 25661, 18125, 18141,
+            470361, 470367 } },
+    { key = "flask", name = "Flask", icon = 17626, own = true, say = "No flask" },
+    { key = "elixirs", name = "Elixirs", icon = 17538, own = true, say = "No elixirs" },
+    { key = "weapon", name = "Weapon buff", texture = "Interface\\Icons\\INV_Stone_SharpeningStone_05", info = true },
     { key = "fort", name = "Fortitude", icon = 21562, class = "PRIEST", byName = { 1243, 21562 } },
     { key = "spirit", name = "Divine Spirit", icon = 27681, class = "PRIEST", mana = true, seen = true,
         byName = { 14752, 27681 } },
@@ -114,7 +132,10 @@ local STATUS = {
     ready = "Interface\\RaidFrame\\ReadyCheck-Ready",
     notready = "Interface\\RaidFrame\\ReadyCheck-NotReady",
     waiting = "Interface\\RaidFrame\\ReadyCheck-Waiting",
+    -- Still waiting when the check ended.
+    silent = "Interface\\RaidFrame\\ReadyCheck-Waiting",
 }
+local ANSWERS = { ready = "Ready", notready = "Not ready", waiting = "Hasn't answered", silent = "Didn't answer" }
 local STATES = { offline = "Offline", dead = "Dead", far = "Out of range", hidden = "Buffs hidden" }
 
 -- Spell ID to what it counts for (a column's key, "elixir", or the number of a multi column's buff), and the same by
@@ -151,15 +172,23 @@ local function Build()
 end
 
 ---------------------------------------------------------------------------
--- Members. A row: unit, guid, name, class, group, me; status (the ready check answer); state (offline, dead, far or
--- hidden, when its buffs can't be read); durability; t[kind] = when that buff runs out (0: never), icon[kind] and
--- label[kind] its icon and name; elixirs (how many), elixirNames; multi[n] = when a multi column's buff n runs out,
--- multiIcon[n], multiName[n], count[column key] (how many it has); resist (shared resistances, by school number);
--- inst[auraInstanceID] for the auras counted, to know which changes matter.
+-- Members. A row: unit, guid, name, class, level, group, me; status (the ready check answer); state (offline, dead, far
+-- or hidden, when its buffs can't be read); partial (the game hid some of its buffs); durability; t[kind] = when that
+-- buff runs out (0: never), icon[kind] and label[kind] its icon and name; elixirs (how many) and strong (those not
+-- low for its level), and for each elixirEnds, elixirIcons, elixirNames and elixirLow; multi[n] = when a multi
+-- column's buff n runs out, multiIcon[n], multiName[n], count[column key] (how many it has); resist (shared
+-- resistances, by school number); weapon (shared weapon buffs: main and off, when each runs out, 0 for none, nil
+-- without a weapon there; icon); inst[auraInstanceID] for the auras counted, to know which changes matter.
 ---------------------------------------------------------------------------
 local function NewRow()
     return { t = {}, icon = {}, label = {}, inst = {}, multi = {}, multiIcon = {}, multiName = {}, count = {},
-        elixirNames = {}, elixirs = 0 }
+        elixirEnds = {}, elixirIcons = {}, elixirNames = {}, elixirLow = {}, elixirs = 0, strong = 0 }
+end
+
+-- Forgets a row's buffs.
+local function Clear(row)
+    wipe(row.t); wipe(row.inst); wipe(row.multi); wipe(row.count)
+    row.elixirs, row.strong, row.partial = 0, 0, nil
 end
 
 local function Soonest(a, b)
@@ -168,15 +197,17 @@ local function Soonest(a, b)
     return min(a, b)
 end
 
--- One member's buffs. The game hides auras under a restriction, and a single spell can be marked always-secret
--- whatever the restriction: a hidden value errors on any test, index or join, so this whole read is guarded once
--- by its caller rather than every value in it being asked about, on a path that runs for every member.
-local function ReadSlots(row, t, icon, label, inst, multi, count)
+-- One member's buffs; true when the game hid any of them. It hides all auras under a restriction, and a single spell
+-- can be marked always secret whatever the restriction: a hidden value errors on any test, index or join. So this is
+-- run guarded by its caller, and only once that failed again with careful, which asks about each first.
+local function ReadSlots(row, t, icon, label, inst, multi, count, careful)
+    local hidden = false
     for i = 1, 40 do
         local aura = GetAura(row.unit, i, "HELPFUL")
-        if not aura then return end
+        if not aura then return hidden end
         local id, name = aura.spellId, aura.name
-        local kind = byID[id] or byName[name]
+        local kind
+        if careful and (IsSecret(id) or IsSecret(name)) then hidden = true else kind = byID[id] or byName[name] end
         if kind then
             local expires, file, instance = aura.expirationTime, aura.icon, aura.auraInstanceID
             if IsSecret(expires) or type(expires) ~= "number" then expires = 0 end
@@ -187,29 +218,54 @@ local function ReadSlots(row, t, icon, label, inst, multi, count)
                 if not multi[kind] then count[key] = (count[key] or 0) + 1 end
                 multi[kind], row.multiIcon[kind], row.multiName[kind] = expires, file, name
             elseif kind == "elixir" then
-                row.elixirs = row.elixirs + 1
-                row.elixirNames[row.elixirs] = name
-                if row.elixirs == 1 or Soonest(t.elixir, expires) ~= t.elixir then
-                    t.elixir, icon.elixir = expires, file
-                end
+                local n = row.elixirs + 1
+                local low = LOW_ELIXIRS[id] and (row.level or 0) >= HIGH_LEVEL or false
+                row.elixirs = n
+                row.elixirEnds[n], row.elixirIcons[n], row.elixirNames[n], row.elixirLow[n] = expires, file or false,
+                    name, low
+                if not low then row.strong = row.strong + 1 end
             else
                 t[kind], icon[kind], label[kind] = expires, file, name
             end
         end
     end
+    return hidden
 end
 
--- Reads a member's buffs again. Where the game hides them, the row shows that it's hidden.
+-- Reads a member's buffs again. Where the game hides them, the row shows that it's hidden; where it hid only some, what
+-- was read stays.
 local function Scan(row)
     row.dirty, row.hidden = nil, nil
+    Clear(row)
     local t, icon, label, inst, multi, count = row.t, row.icon, row.label, row.inst, row.multi, row.count
-    wipe(t); wipe(inst); wipe(multi); wipe(count); wipe(row.elixirNames)
-    row.elixirs = 0
-    if not pcall(ReadSlots, row, t, icon, label, inst, multi, count) then
-        -- One of them was hidden: what was read before it is dropped, and the row says so.
-        wipe(t); wipe(inst); wipe(multi); wipe(count); wipe(row.elixirNames)
-        row.elixirs, row.hidden = 0, true
+    if pcall(ReadSlots, row, t, icon, label, inst, multi, count) then return end
+    Clear(row)
+    local ok, hidden = pcall(ReadSlots, row, t, icon, label, inst, multi, count, true)
+    if not ok or hidden and AurasAreHidden() then
+        Clear(row)
+        row.hidden = true
+    elseif hidden then
+        row.partial = true
     end
+end
+
+-- Whether any buff counted here is one the game hides by itself: only then can a buff hidden in a member's list be one
+-- of these, and what seems missing may not be. Asked once a window, and only when a list had one hidden.
+local countedHidden
+local function AnyCountedHidden()
+    for id in pairs(byID) do
+        local hidden = C_Secrets.ShouldSpellAuraBeSecret(id)
+        if IsSecret(hidden) or hidden then return true end
+    end
+    return false
+end
+local function MayBeHidden(row)
+    if not row.partial then return false end
+    if countedHidden == nil then
+        local ok, any = pcall(AnyCountedHidden)
+        countedHidden = not ok or any
+    end
+    return countedHidden
 end
 
 -- Why a member's buffs can't be read right now, or nil.
@@ -241,6 +297,23 @@ local function MyResistance(school)
     return max(tonumber(a) or 0, tonumber(b) or 0)
 end
 
+-- The buff on your weapon in a slot (an oil, stone, poison or imbue): seconds left and its icon, 0 with none, or nil
+-- without a weapon there. Classic Era has only the older call, for both hands at once.
+local MAIN_SLOT, OFF_SLOT = 16, 17
+local function MyWeapon(slot)
+    local item = GetInventoryItemID("player", slot)
+    if not item or select(6, C_Item.GetItemInfoInstant(item)) ~= 2 then return nil end
+    if C_Item.GetWeaponEnchantInfo then
+        for _, enchant in ipairs(C_Item.GetWeaponEnchantInfo(slot - MAIN_SLOT)) do
+            if enchant.hasEnchant then return floor((enchant.timeLeft or 0) / 1000), enchant.enchantIconID end
+        end
+        return 0
+    end
+    local main, mainLeft, _, _, off, offLeft = GetWeaponEnchantInfo()
+    if slot == OFF_SLOT then main, mainLeft = off, offLeft end
+    return main and floor((mainLeft or 0) / 1000) or 0
+end
+
 -- The chat channel that reaches your whole group, or nil outside one.
 local function GroupChannel()
     if LE_PARTY_CATEGORY_INSTANCE and IsInGroup(LE_PARTY_CATEGORY_INSTANCE) and not IsInGroup(LE_PARTY_CATEGORY_HOME) then
@@ -253,7 +326,7 @@ end
 -- Whether a member lacks what a column counts.
 local function Needed(row, c) return not (c.mana and not MANA[row.class]) end
 local function Missing(row, c, ctx)
-    if row.state or c.info then return false end
+    if row.state or c.info or MayBeHidden(row) then return false end
     local key = c.key
     if key == "blessings" then
         -- A blessing the class has no use for isn't expected, and having it doesn't make up for another.
@@ -264,29 +337,33 @@ local function Missing(row, c, ctx)
         end
         return have < expected
     end
-    if key == "flask" then return not row.t.flask and row.elixirs == 0 end
+    if key == "elixirs" then return row.strong == 0 end
+    if key == "flask" and row.level and row.level < FLASK_LEVEL then return false end
     return not row.t[key] and Needed(row, c)
 end
 
 -- The columns shown for these rows, in ctx.cols; ctx.shown[key] for each; ctx.classes counts each class, ctx.seen the
 -- buffs anyone has; ctx.blessExpected is how many blessings each member should have; ctx.slots[key] how many icons a
--- multi column has room for; ctx.school the resistance shown; ctx.mask tells layouts apart.
+-- column with several has room for; ctx.school the resistance shown; ctx.mask tells layouts apart.
 local function Context(rows, p, ctx)
     local classes, seen, shown, cols = ctx.classes, ctx.seen, ctx.shown, ctx.cols
     wipe(classes); wipe(seen); wipe(shown); wipe(cols)
-    local others, blessings, world = false, 1, 1
+    local others, weapons, blessings, world, elixirs = false, false, 1, 1, 1
     for i = 1, #rows do
         local row = rows[i]
         if row.class then classes[row.class] = (classes[row.class] or 0) + 1 end
         for kind in pairs(row.t) do seen[kind] = true end
         for key in pairs(row.count) do seen[key] = true end
         if row.durability and not row.me then others = true end
+        if row.weapon and not row.me then weapons = true end
         blessings = max(blessings, row.count.blessings or 0)
         world = max(world, row.count.world or 0)
+        elixirs = max(elixirs, row.elixirs)
     end
     ctx.blessExpected = min(classes.PALADIN or 0, 4)
     ctx.slots.blessings = min(max(blessings, ctx.blessExpected), 6)
     ctx.slots.world = min(world, 6)
+    ctx.slots.elixirs = min(elixirs, 6)
     local school = SCHOOLS[p.resist]
     ctx.school = school and school[1]
     local mask = 0
@@ -297,13 +374,15 @@ local function Context(rows, p, ctx)
             on = school ~= nil
             if on then c.name, c.file = school[2], school[3] end
         end
-        if on and (not c.class or classes[c.class]) and (not c.seen or seen[key]) and (key ~= "durability" or others) then
+        if on and (not c.class or classes[c.class]) and (not c.seen or seen[key]) and (key ~= "durability" or others)
+            and (key ~= "weapon" or weapons) then
             cols[#cols + 1] = c
             shown[key] = true
             mask = mask + 2 ^ (i - 1)
         end
     end
-    ctx.mask = mask + ctx.slots.blessings * 2 ^ 12 + ctx.slots.world * 2 ^ 15 + (ctx.school or 0) * 2 ^ 18
+    ctx.mask = mask + ctx.slots.blessings * 2 ^ 14 + ctx.slots.world * 2 ^ 17 + ctx.slots.elixirs * 2 ^ 20
+        + (ctx.school or 0) * 2 ^ 23
 end
 
 local function NewContext() return { classes = {}, seen = {}, shown = {}, cols = {}, slots = {} } end
@@ -392,6 +471,27 @@ local function Left(expires, now)
     return ns.Duration(minutes * 60)
 end
 
+-- What a member lacks that's up to them, as a whisper names it ("Food, Elixirs, Repairs (23%)"), or nil.
+local REPAIR_BELOW = 30
+local function Lacks(row, columns)
+    local text
+    for _, c in ipairs(columns.cols) do
+        local lacks = c.own and Missing(row, c, columns) and c.name or nil
+        if c.key == "durability" and row.durability and row.durability < REPAIR_BELOW then
+            lacks = "Repairs (" .. row.durability .. "%)"
+        end
+        if lacks then text = text and text .. ", " .. lacks or lacks end
+    end
+    return text
+end
+
+local function WeaponLine(name, expires, now)
+    if not expires then return end
+    local none = expires == 0
+    GameTooltip:AddDoubleLine(name, none and "No buff" or Left(expires, now), 1, 1, 1, none and GREY[1] or 1,
+        none and GREY[2] or 1, none and GREY[3] or 1)
+end
+
 -- A member's tooltip: each column's buff and the time it has left, or that it's missing.
 local function LineEnter(l)
     local row, v = l.row, l.view
@@ -399,6 +499,9 @@ local function LineEnter(l)
     local now = GetTime()
     GameTooltip:SetOwner(l, "ANCHOR_RIGHT")
     GameTooltip:AddLine(row.name, ClassColor(row.class))
+    if v.count.hstShown and ANSWERS[row.status] then
+        GameTooltip:AddLine(ANSWERS[row.status], GREY[1], GREY[2], GREY[3])
+    end
     if row.state then
         GameTooltip:AddLine(STATES[row.state], GREY[1], GREY[2], GREY[3])
     else
@@ -409,6 +512,18 @@ local function LineEnter(l)
             elseif key == "resist" then
                 local value = row.resist and row.resist[v.ctx.school]
                 if value then GameTooltip:AddDoubleLine(c.name, value, 1, 1, 1, 1, 1, 1) end
+            elseif key == "weapon" then
+                if row.weapon then
+                    WeaponLine("Main hand", row.weapon.main, now)
+                    WeaponLine("Off hand", row.weapon.off, now)
+                end
+            elseif key == "elixirs" then
+                for i = 1, row.elixirs do
+                    local shade = row.elixirLow[i] and GREY[1] or 1
+                    GameTooltip:AddDoubleLine(row.elixirNames[i] .. (row.elixirLow[i] and " (low level)" or ""),
+                        Left(row.elixirEnds[i], now), shade, shade, shade, shade, shade, shade)
+                end
+                if Missing(row, c, v.ctx) then GameTooltip:AddDoubleLine(c.name, "Missing", 1, 1, 1, RED[1], RED[2], RED[3]) end
             elseif c.multi then
                 for _, kind in ipairs(c.kinds) do
                     if row.multi[kind] then
@@ -416,13 +531,14 @@ local function LineEnter(l)
                     end
                 end
                 if Missing(row, c, v.ctx) then GameTooltip:AddDoubleLine(c.name, "Missing", 1, 1, 1, RED[1], RED[2], RED[3]) end
-            elseif key == "flask" and not row.t.flask and row.elixirs > 0 then
-                for i = 1, row.elixirs do GameTooltip:AddLine(row.elixirNames[i], 1, 1, 1) end
             elseif row.t[key] then
                 GameTooltip:AddDoubleLine(row.label[key] or c.name, Left(row.t[key], now), 1, 1, 1, 1, 1, 1)
             elseif Missing(row, c, v.ctx) then
                 GameTooltip:AddDoubleLine(c.name, "Missing", 1, 1, 1, RED[1], RED[2], RED[3])
             end
+        end
+        if v.canReport and not row.me and Lacks(row, v.ctx) then
+            GameTooltip:AddLine("Click to whisper them what they're missing.", GREY[1], GREY[2], GREY[3])
         end
     end
     GameTooltip:Show()
@@ -437,6 +553,8 @@ local function HeadEnter(head)
     local key = c.key
     if key == "durability" then
         GameTooltip:AddLine("The most worn item. Shows for members with this tweak on.", 1, 1, 1, true)
+    elseif key == "weapon" then
+        GameTooltip:AddLine("Oils, stones, poisons and imbues. Shows for members with this tweak on.", 1, 1, 1, true)
     elseif key == "resist" then
         GameTooltip:AddLine("Shows for members with this tweak on.", 1, 1, 1, true)
     elseif c.info then
@@ -464,6 +582,10 @@ local function HideTooltip(frame) if GameTooltip:IsOwned(frame) then GameTooltip
 
 local function HeadClick(head, button)
     if button == "LeftButton" and head.view.canReport then R:Report(head.col) end
+end
+
+local function LineClick(l, button)
+    if button == "LeftButton" and l.view.canReport and l.row then R:Tell(l.row) end
 end
 
 local function PaintWindowChrome(v, p)
@@ -516,6 +638,7 @@ local function Line(v, i)
     l:EnableMouse(true)
     l:SetScript("OnEnter", LineEnter)
     l:SetScript("OnLeave", HideTooltip)
+    l:SetScript("OnMouseUp", LineClick)
     v.lines[i] = l
     return l
 end
@@ -622,7 +745,7 @@ local function Layout(v, rows, ctx)
     v.colX, v.colW = colX, colW
     for _, c in ipairs(ctx.cols) do
         local w = rowH + 3
-        if c.multi then w = ctx.slots[c.key] * (small + 1) + 3
+        if ctx.slots[c.key] then w = max(w, ctx.slots[c.key] * (small + 1) + 3)
         elseif c.key == "durability" then w = fs * 3 + 4
         elseif c.key == "resist" then w = fs * 2 + 6 end
         colX[c.key], colW[c.key] = x, w
@@ -671,34 +794,37 @@ local function Layout(v, rows, ctx)
         for _, c in ipairs(ctx.cols) do
             local key = c.key
             local cell = Cell(v, l, key)
-            local cx, w = colX[key] - 1, colW[key]
-            cell.tint:ClearAllPoints()
-            cell.tint:SetPoint("TOPLEFT", l, "TOPLEFT", cx, -1)
-            cell.tint:SetSize(w, rowH - 2)
-            cell.icon:SetSize(iconSize, iconSize)
-            cell.icon:ClearAllPoints()
-            cell.icon:SetPoint("CENTER", l, "LEFT", cx + w / 2, 0)
-            cell.text:ClearAllPoints()
-            if key == "durability" or key == "resist" then
-                cell.text:SetPoint("CENTER", l, "LEFT", cx + w / 2, 0)
-            elseif c.multi then
-                local slots = ctx.slots[key]
-                cell.text:SetPoint("BOTTOMRIGHT", l, "BOTTOMLEFT", cx + w + 1, -1)
-                for j = 1, slots do
-                    local icon = cell.icons[j]
-                    if not icon then
-                        icon = l:CreateTexture(nil, "ARTWORK")
-                        icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-                        icon:Hide()
-                        cell.icons[j] = icon
+            local cx, w, slots = colX[key] - 1, colW[key], ctx.slots[key]
+            -- Placed within its line: only when its column moved or changed size, or the font did.
+            if cell.x ~= cx or cell.w ~= w or cell.rowH ~= rowH or cell.slots ~= slots then
+                cell.x, cell.w, cell.rowH, cell.slots = cx, w, rowH, slots
+                cell.tint:ClearAllPoints()
+                cell.tint:SetPoint("TOPLEFT", l, "TOPLEFT", cx, -1)
+                cell.tint:SetSize(w, rowH - 2)
+                cell.icon:SetSize(iconSize, iconSize)
+                cell.icon:ClearAllPoints()
+                cell.icon:SetPoint("CENTER", l, "LEFT", cx + w / 2, 0)
+                cell.text:ClearAllPoints()
+                if key == "durability" or key == "resist" then
+                    cell.text:SetPoint("CENTER", l, "LEFT", cx + w / 2, 0)
+                elseif slots then
+                    cell.text:SetPoint("BOTTOMRIGHT", l, "BOTTOMLEFT", cx + w + 1, -1)
+                    for j = 1, slots do
+                        local icon = cell.icons[j]
+                        if not icon then
+                            icon = l:CreateTexture(nil, "ARTWORK")
+                            icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+                            icon:Hide()
+                            cell.icons[j] = icon
+                        end
+                        icon:SetSize(small, small)
+                        icon:ClearAllPoints()
+                        icon:SetPoint("LEFT", l, "LEFT", cx + 2 + (j - 1) * (small + 1), 0)
                     end
-                    icon:SetSize(small, small)
-                    icon:ClearAllPoints()
-                    icon:SetPoint("LEFT", l, "LEFT", cx + 2 + (j - 1) * (small + 1), 0)
+                    for j = slots + 1, #cell.icons do ShowTexture(cell.icons[j], nil) end
+                else
+                    cell.text:SetPoint("BOTTOMRIGHT", cell.icon, "BOTTOMRIGHT", 3, -2)
                 end
-                for j = slots + 1, #cell.icons do ShowTexture(cell.icons[j], nil) end
-            else
-                cell.text:SetPoint("BOTTOMRIGHT", cell.icon, "BOTTOMRIGHT", 3, -2)
             end
         end
         l:SetShown(not v.min)
@@ -720,6 +846,31 @@ local function PaintCell(cell, row, c, now, p, ctx)
         ShowNumber(cell.text, row.resist and row.resist[ctx.school], WHITE)
         return
     end
+    if key == "weapon" then
+        local w = row.weapon
+        local expires = w and Soonest(w.main, w.off)
+        local buffed = expires and expires ~= 0
+        ShowTexture(cell.icon, buffed and (w.icon or c.file) or nil)
+        ShowNumber(cell.text, buffed and MinutesLeft(expires, now, p) or nil, YELLOW)
+        return
+    end
+    if key == "elixirs" then
+        local soonest
+        for j = 1, cell.slots do
+            local icon = cell.icons[j]
+            local has = j <= row.elixirs
+            ShowTexture(icon, has and (row.elixirIcons[j] or c.file) or nil)
+            local low = has and row.elixirLow[j] or false
+            if icon.hstLow ~= low then
+                icon.hstLow = low
+                icon:SetAlpha(low and 0.35 or 1)
+            end
+            if has and not low then soonest = Soonest(soonest, row.elixirEnds[j]) end
+        end
+        ShowNumber(cell.text, MinutesLeft(soonest, now, p), YELLOW)
+        ShowFlag(cell.tint, Missing(row, c, ctx))
+        return
+    end
     if c.multi then
         local n, soonest = 0, nil
         for _, kind in ipairs(c.kinds) do
@@ -736,16 +887,10 @@ local function PaintCell(cell, row, c, now, p, ctx)
         ShowFlag(cell.tint, Missing(row, c, ctx))
         return
     end
-    local expires, file, number, color = row.t[key], nil, nil, YELLOW
-    if expires then
-        file = row.icon[key] or c.file
-        number = MinutesLeft(expires, now, p)
-    elseif key == "flask" and row.elixirs > 0 then
-        file, number, color = row.icon.elixir or c.file, row.elixirs, WHITE
-    end
-    ShowTexture(cell.icon, file)
-    ShowNumber(cell.text, number, color)
-    ShowFlag(cell.tint, not file and Missing(row, c, ctx))
+    local expires = row.t[key]
+    ShowTexture(cell.icon, expires and (row.icon[key] or c.file) or nil)
+    ShowNumber(cell.text, MinutesLeft(expires, now, p), YELLOW)
+    ShowFlag(cell.tint, Missing(row, c, ctx))
 end
 
 -- Draws rows (laid out by Layout) as they are now. title, when given, replaces the title.
@@ -786,26 +931,31 @@ end
 
 ---------------------------------------------------------------------------
 -- Samples: a group of ten for Play sample and Edit Mode, the first five for the settings preview. Each: name, class,
--- group, its answer and when (seconds into the check), its buffs (minutes left), blessings and durability.
+-- group, its answer and when (seconds into the check), its buffs (minutes left), how many elixirs (low: a leveling one),
+-- its weapon buffs (minutes, 0 for none), blessings and durability.
 ---------------------------------------------------------------------------
 local PHYSICAL, CASTER = { 3, 1, 4, 5 }, { 3, 2, 4, 5 }
 local SAMPLES = {
-    { "Aldric", "WARRIOR", 1, "ready", 1, food = 41, flask = 95, fort = 48, mark = 52, bless = 4, world = 2,
-        resist = 214, durability = 92 },
-    { "Brenna", "PRIEST", 1, "ready", 2, food = 38, elixirs = 2, fort = 48, spirit = 30, mark = 52, intellect = 3,
-        bless = 3, world = 3, soulstone = 28, durability = 100 },
-    { "Corwin", "MAGE", 1, "notready", 4, elixirs = 1, fort = 48, intellect = 55, bless = 2, durability = 23 },
-    { "Daela", "DRUID", 1, "ready", 3, food = 40, flask = 80, fort = 2, spirit = 30, mark = 52, intellect = 55,
+    { "Aldric", "WARRIOR", 1, "ready", 1, food = 14, flask = 95, elixirs = 3, main = 26, off = 26, fort = 48, mark = 52,
+        bless = 4, world = 2, resist = 214, durability = 92 },
+    { "Brenna", "PRIEST", 1, "ready", 2, food = 12, elixirs = 2, main = 41, fort = 48, spirit = 30, mark = 52,
+        intellect = 3, bless = 3, world = 3, soulstone = 28, durability = 100 },
+    { "Corwin", "MAGE", 1, "notready", 4, elixirs = 1, low = true, main = 0, fort = 48, intellect = 55, bless = 2,
+        durability = 23 },
+    { "Daela", "DRUID", 1, "ready", 3, food = 13, flask = 80, fort = 2, spirit = 30, mark = 52, intellect = 55,
         bless = 4, world = 1, resist = 96, durability = 77 },
-    { "Eamon", "PALADIN", 1, "waiting", nil, food = 22, fort = 48, mark = 52, intellect = 55, bless = 3, durability = 54 },
-    { "Fenna", "ROGUE", 2, "ready", 2, food = 44, elixirs = 2, fort = 48, mark = 50, bless = 3, durability = 88 },
+    { "Eamon", "PALADIN", 1, "waiting", nil, food = 4, elixirs = 2, main = 18, fort = 48, mark = 52, intellect = 55,
+        bless = 3, durability = 54 },
+    { "Fenna", "ROGUE", 2, "ready", 2, food = 14, flask = 60, elixirs = 2, main = 25, off = 25, fort = 48, mark = 50,
+        bless = 3, durability = 88 },
     { "Garrick", "HUNTER", 2, "ready", 5, mark = 50, intellect = 55, bless = 4, durability = 45 },
     { "Hollis", "WARLOCK", 2, "waiting", nil, state = "offline" },
-    { "Isolde", "PRIEST", 2, "ready", 6, food = 39, flask = 70, fort = 48, spirit = 30, mark = 50, intellect = 55,
-        bless = 4, durability = 81 },
+    { "Isolde", "PRIEST", 2, "ready", 6, food = 11, flask = 70, elixirs = 1, main = 41, fort = 48, spirit = 30,
+        mark = 50, intellect = 55, bless = 4, durability = 81 },
     { "Jorund", "WARRIOR", 2, "ready", 3, state = "far" },
 }
-local ELIXIR_SAMPLES = { 17538, 17539 }
+-- Mongoose, Greater Strength and firewater; Greater Arcane, the Owl and Greater Mageblood; Minor Fortitude.
+local PHYSICAL_ELIXIRS, CASTER_ELIXIRS, LOW_SAMPLE = { 17538, 11405, 17038 }, { 17539, 1250940, 1250948 }, 2378
 local WORLD_SAMPLES = { 101, 104, 103 } -- Rallying Cry, Songflower Serenade, Spirit of Zandalar
 
 -- Sample rows as they'd be at the start of a check (answered: as at its end), their buffs counted from now.
@@ -817,20 +967,23 @@ local function SampleRows(list, count, now, answered)
         row.name, row.class, row.group, row.answer, row.at = s[1], s[2], s[3], s[4], s[5]
         row.status = answered and s[4] or (s[5] == 0 and s[4]) or "waiting"
         row.state, row.durability, row.me, row.sample = s.state, s.durability, i == 1, true
-        wipe(row.t); wipe(row.multi); wipe(row.count); wipe(row.elixirNames)
+        Clear(row)
         for _, c in ipairs(COLUMNS) do
             local minutes = s[c.key]
-            if minutes and not c.multi and (not c.info or c.key == "soulstone") then
+            if minutes and not c.multi and c.key ~= "elixirs" and (not c.info or c.key == "soulstone") then
                 row.t[c.key], row.icon[c.key], row.label[c.key] = now + minutes * 60, c.file, nil
             end
         end
         if s.flask then row.icon.flask = SpellIcon(17626) or nil end
-        row.elixirs = s.elixirs or 0
+        local caster = MANA[s[2]]
+        row.elixirs, row.strong = s.elixirs or 0, s.low and 0 or s.elixirs or 0
         for j = 1, row.elixirs do
-            row.elixirNames[j] = SpellName(ELIXIR_SAMPLES[j]) or "Elixir"
-            row.t.elixir, row.icon.elixir = now + 50 * 60, SpellIcon(ELIXIR_SAMPLES[1])
+            local id = s.low and LOW_SAMPLE or (caster and CASTER_ELIXIRS or PHYSICAL_ELIXIRS)[j]
+            row.elixirNames[j], row.elixirIcons[j] = SpellName(id) or "Elixir", SpellIcon(id) or false
+            row.elixirEnds[j], row.elixirLow[j] = now + (40 + j * 5) * 60, s.low or false
         end
-        local kinds = MANA[s[2]] and CASTER or PHYSICAL
+        row.weapon = s.main and { main = s.main > 0 and now + s.main * 60 or 0, off = s.off and now + s.off * 60 } or nil
+        local kinds = caster and CASTER or PHYSICAL
         for j = 1, s.bless or 0 do
             local kind = kinds[j]
             row.multi[kind] = now + (j == 1 and 12 or 40) * 60
@@ -870,6 +1023,7 @@ local pool = {}
 local ctx = NewContext()
 R.durability = {}      -- [guid] = percent, from this check's messages and your own
 R.resist = {}          -- [guid] = resistances by school number, the same way
+R.weapons = {}         -- [guid] = weapon buffs (see Members, above), the same way
 
 local function SortRows(a, b)
     if a.group ~= b.group then return a.group < b.group end
@@ -878,9 +1032,9 @@ end
 
 local function Release(row)
     row.status, row.state, row.hidden, row.durability, row.resist, row.sample, row.me = nil, nil, nil, nil, nil, nil, nil
+    row.weapon, row.level = nil, nil
     -- The next member to get the row may not be read at once (offline, dead, far).
-    wipe(row.t); wipe(row.inst); wipe(row.multi); wipe(row.count); wipe(row.elixirNames)
-    row.elixirs = 0
+    Clear(row)
     pool[#pool + 1] = row
 end
 
@@ -917,6 +1071,8 @@ function R:Roster()
             row.name = not IsSecret(name) and name or row.name or "?"
             local _, class = UnitClass(unit)
             row.class = not IsSecret(class) and class or nil
+            local level = UnitLevel(unit)
+            row.level = not IsSecret(level) and level and level > 0 and level or nil
             local group = 1
             if raid then
                 local _, _, subgroup = GetRaidRosterInfo(i)
@@ -972,7 +1128,7 @@ function R:Refresh()
                 Scan(row)
                 if row.hidden then row.state = "hidden" elseif row.state == "hidden" then row.state = nil end
             end
-            row.durability, row.resist = durability[row.guid], self.resist[row.guid]
+            row.durability, row.resist, row.weapon = durability[row.guid], self.resist[row.guid], self.weapons[row.guid]
         end
     end
     Context(rows, p, ctx)
@@ -1011,7 +1167,8 @@ local function OnUpdate(f, elapsed)
 end
 
 local LIVE_EVENTS = { "UNIT_AURA", "GROUP_ROSTER_UPDATE", "CHAT_MSG_ADDON", "UPDATE_INVENTORY_DURABILITY",
-    "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "ADDON_RESTRICTION_STATE_CHANGED", "PLAYER_ENTERING_WORLD" }
+    "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "ADDON_RESTRICTION_STATE_CHANGED", "PLAYER_ENTERING_WORLD",
+    "WEAPON_ENCHANT_CHANGED" }
 function R:ListenLive(on)
     if (self.live or false) == on or not self.events then return end
     self.live = on
@@ -1062,6 +1219,22 @@ function R:Minimize(on)
     if f:IsShown() then self:Refresh() end
 end
 
+-- A member's weapon buffs, from the seconds left on each (0: none, nil: no weapon there) and an icon.
+function R:SetWeapon(guid, main, off, icon)
+    local now = GetTime()
+    local weapon = self.weapons[guid] or {}
+    weapon.main = main and (main > 0 and now + main or 0)
+    weapon.off = off and (off > 0 and now + off or 0)
+    weapon.icon = icon
+    self.weapons[guid] = weapon
+end
+
+function R:MyWeapons(me)
+    local main, icon = MyWeapon(MAIN_SLOT)
+    local off, offIcon = MyWeapon(OFF_SLOT)
+    self:SetWeapon(me, main, off, icon or offIcon)
+end
+
 -- Your own durability and resistances, as members with this tweak on send theirs.
 function R:Mine(me)
     self.durability[me] = MyDurability()
@@ -1083,7 +1256,11 @@ function R:Open(mode, initiator, seconds)
         -- Where auras are hidden, the aura event's own payload is hidden with them (see Aura).
         self.restricted = AurasAreHidden()
         local me = UnitGUID("player")
-        if not IsSecret(me) and me then self:Mine(me) end
+        if not IsSecret(me) and me then
+            self:Mine(me)
+            self:MyWeapons(me)
+        end
+        countedHidden = nil
         self:Roster()
         self:UpdateStates()
     else
@@ -1125,12 +1302,13 @@ function R:Close()
     if self.editMode and self:IsEnabled() then self:Open("edit") end
 end
 
--- The check ended: whoever didn't answer isn't ready. The window stays as long as chosen, and while pointed at.
+-- The check ended: whoever didn't answer keeps the question mark. The window stays as long as chosen, and while pointed
+-- at.
 function R:Finish()
     if not self.checking then return end
     self.checking = false
     for _, row in ipairs(rows) do
-        if row.status == "waiting" then row.status = "notready" end
+        if row.status == "waiting" then row.status = "silent" end
     end
     if self.frame then self.frame.bar:Hide() end
     self.closeAt = GetTime() + self.db.profile.keep
@@ -1152,13 +1330,30 @@ function R:ShouldShow()
     return true
 end
 
--- Sends your durability and resistances (fire, nature, frost, shadow, arcane) to the group, for their windows.
+-- Sends your weapon buffs to the group, for their windows: seconds left on each hand's (0: none, -1: no weapon there)
+-- and an icon.
+local function SendWeapons(me, channel)
+    local main, icon = MyWeapon(MAIN_SLOT)
+    local off, offIcon = MyWeapon(OFF_SLOT)
+    pcall(C_ChatInfo.SendAddonMessage, PREFIX, ("w:%s:%d:%d:%d"):format(me, main or -1, off or -1,
+        icon or offIcon or 0), channel)
+end
+function R:ShareWeapons()
+    if not self.db.profile.share then return end
+    local me, channel = UnitGUID("player"), GroupChannel()
+    if IsSecret(me) or not me or not channel then return end
+    SendWeapons(me, channel)
+end
+
+-- Sends your durability and resistances (fire, nature, frost, shadow, arcane) to the group, for their windows, then
+-- your weapon buffs.
 function R:Share()
     if not self.db.profile.share then return end
     local me, channel = UnitGUID("player"), GroupChannel()
     if IsSecret(me) or not me or not channel then return end
     pcall(C_ChatInfo.SendAddonMessage, PREFIX, ("d:%s:%d:%d:%d:%d:%d:%d"):format(me, MyDurability(), MyResistance(2),
         MyResistance(3), MyResistance(4), MyResistance(5), MyResistance(6)), channel)
+    SendWeapons(me, channel)
 end
 
 -- Says in group chat who lacks what a column counts (outside a group, or for a sample, in your own chat). Chat lines
@@ -1185,6 +1380,18 @@ function R:Report(c)
     end
 end
 
+-- Whispers a member what they lack that's up to them.
+function R:Tell(row)
+    if row.me or row.state or not (self.mode == "check" or self.mode == "buffs") then return end
+    local lacks = Lacks(row, ctx)
+    local name, second = UnitName(row.unit)
+    if not lacks or IsSecret(name) or IsSecret(second) or not name then return end
+    local full = ns.FullName(name, second)
+    -- On Classic Era the second name is another realm.
+    if full == name and second and second ~= "" and not ns.RegionalNames() then full = name .. "-" .. second end
+    pcall(C_ChatInfo.SendChatMessage, "You're missing: " .. lacks, "WHISPER", nil, full)
+end
+
 function R:Start(initiator, seconds)
     self:Share()
     if not self:ShouldShow() then return end
@@ -1194,6 +1401,7 @@ function R:Start(initiator, seconds)
     end
     wipe(self.durability)
     wipe(self.resist)
+    wipe(self.weapons)
     self:Open("check", initiator, seconds)
 end
 
@@ -1253,6 +1461,14 @@ end
 
 function R:Message(prefix, text)
     if IsSecret(prefix) or prefix ~= PREFIX or IsSecret(text) or type(text) ~= "string" then return end
+    local who, main, off, icon = text:match("^w:([^:]+):(%-?%d+):(%-?%d+):(%d+)$")
+    if who then
+        if not rowByGuid[who] then return end
+        main, off, icon = tonumber(main), tonumber(off), tonumber(icon)
+        self:SetWeapon(who, main >= 0 and main or nil, off >= 0 and off or nil, icon > 0 and icon or nil)
+        self.dirty = true
+        return
+    end
     local guid, percent, fire, nature, frost, shadow, arcane =
         text:match("^d:([^:]+):(%d+):(%d+):(%d+):(%d+):(%d+):(%d+)$")
     if not (guid and rowByGuid[guid]) then return end
@@ -1289,6 +1505,14 @@ ns.Listen(R, { "READY_CHECK", "READY_CHECK_CONFIRM", "READY_CHECK_FINISHED" }, f
         self:Statuses()
     elseif event == "CHAT_MSG_ADDON" then
         self:Message(a, b)
+    elseif event == "WEAPON_ENCHANT_CHANGED" then
+        -- An oil or stone put on during the check: the others' windows show it too.
+        local me = UnitGUID("player")
+        if not IsSecret(me) and me then
+            self:MyWeapons(me)
+            self.dirty = true
+        end
+        if self.checking then self:ShareWeapons() end
     elseif event == "UPDATE_INVENTORY_DURABILITY" then
         local me = UnitGUID("player")
         if not IsSecret(me) and me then
@@ -1423,7 +1647,7 @@ function R:BuildOptions()
                 sorting = { "", "fire", "nature", "frost", "shadow", "arcane" },
                 desc = "Shows for members with this tweak on." })
         else
-            columns[c.key] = option("toggle", c.key, c.name, i, c.key == "durability"
+            columns[c.key] = option("toggle", c.key, c.name, i, (c.key == "durability" or c.key == "weapon")
                 and { desc = "Shows for members with this tweak on." } or nil)
         end
     end
@@ -1440,8 +1664,9 @@ function R:BuildOptions()
                 expiring = option("range", "expiring", "Low Buff Warn (min)", 4,
                     { min = 0, max = 30, step = 1,
                         desc = "Shows remaining minutes on buffs with less than this time left. 0: never." }),
-                share = option("toggle", "share", "Share Durability", 5,
-                    { desc = "Group members with this tweak on see it in their window." }),
+                share = option("toggle", "share", "Share your gear", 5,
+                    { desc = "Group members with this tweak on see your durability, resistances and weapon buffs in their "
+                        .. "window." }),
                 sample = { type = "execute", name = "Play sample", order = 6, func = function() R:PlaySample() end },
                 check = { type = "execute", name = "Check Buffs", order = 7, func = function() R:CheckBuffs() end },
             }),
