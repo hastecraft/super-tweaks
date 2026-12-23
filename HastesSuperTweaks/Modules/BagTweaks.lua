@@ -156,7 +156,10 @@ function B:HookBags()
     end)
     -- The game shows (or hides) its own Clean Up button on the combined bags as it updates them.
     if f.UpdateSearchBox then hooksecurefunc(f, "UpdateSearchBox", function() B:UpdateSortButton() end) end
-    f:HookScript("OnHide", function() if B.sortButton then B.sortButton:Hide() end end)
+    f:HookScript("OnHide", function(frame)
+        if frame:IsShown() then return end -- the whole UI hidden (Alt+Z): it comes back with the bags
+        if B.sortButton then B.sortButton:Hide() end
+    end)
 end
 
 ---------------------------------------------------------------------------
@@ -301,17 +304,21 @@ local function SlotsPattern()
     return "^" .. format:gsub("%%d", "(%%d+)"):gsub("%%s", ".-") .. "$"
 end
 local slotsPattern
+-- A bag's slots (0 when its tooltip doesn't say), or nil while the game hasn't loaded it.
 function B:BagSize(itemID)
     local size = self.sizes[itemID]
     if size then return size end
     slotsPattern = slotsPattern or SlotsPattern()
-    for _, line in ipairs(ns.ItemTooltipLines(itemID) or {}) do
+    local lines = ns.ItemTooltipLines(itemID)
+    if not lines then return nil end
+    for _, line in ipairs(lines) do
         size = tonumber(line:match(slotsPattern))
         if size then
             self.sizes[itemID] = size
             return size
         end
     end
+    return 0
 end
 
 local loose = {}
@@ -345,19 +352,29 @@ function B:BagAllowed(id, info)
     return not binds or self.db.profile.autoEquipBoe, binds
 end
 
+-- The biggest new bag, and whether one of them is still loading. A bag whose size isn't known yet counts as the
+-- smallest: it goes in an empty bag slot, or waits (loading) until it is.
 function B:BestBag()
-    local best, possible = nil, {}
+    local best, loading, possible = nil, false, {}
     for bag = 0, NumBagSlots() do
         for slot = 1, C_Container.GetContainerNumSlots(bag) do
             local id = C_Container.GetContainerItemID(bag, slot)
             if id and self.pending[id] then
                 local info = C_Container.GetContainerItemInfo(bag, slot)
                 local allowed, binds
-                if info and not info.isLocked then allowed, binds = self:BagAllowed(id, info) end
+                local size
+                if info and not info.isLocked then
+                    allowed, binds = self:BagAllowed(id, info)
+                    size = allowed and self:BagSize(id)
+                    if allowed == nil or allowed and not size then
+                        loading = true
+                        ItemInfo(id) -- asks the game for it
+                    end
+                end
                 if allowed ~= false then possible[id] = true end
-                local size = allowed and (self:BagSize(id) or 0)
-                if size and (not best or size > best.size) then
-                    best = { bag = bag, slot = slot, id = id, size = size, binds = binds, link = info.hyperlink }
+                if allowed and (not best or (size or 0) > best.size) then
+                    best = { bag = bag, slot = slot, id = id, size = size or 0, loading = not size, binds = binds,
+                        link = info.hyperlink }
                 end
             end
         end
@@ -365,7 +382,15 @@ function B:BestBag()
     for id in pairs(self.pending) do
         if not possible[id] then self.pending[id] = nil end
     end
-    return best
+    return best, loading
+end
+
+-- A new bag's details arriving: listened to only while one waits for them.
+function B:AwaitBag(on)
+    if on == (self.awaiting or false) then return end
+    self.awaiting = on
+    if on then self.events:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+    else self.events:UnregisterEvent("GET_ITEM_INFO_RECEIVED") end
 end
 
 function B:TargetBag(new)
@@ -416,10 +441,14 @@ function B:EquipBag()
     if InCombatLockdown() then self.blocked = true; return self.events:RegisterEvent("PLAYER_REGEN_ENABLED") end
     if GetCursorInfo() then self.blocked = true; return self.events:RegisterEvent("CURSOR_CHANGED") end
     self.events:UnregisterEvent("CURSOR_CHANGED")
-    local new = self:BestBag()
+    local new, loading = self:BestBag()
+    self:AwaitBag(loading)
     if not new then return end
     local target, old, oldSize = self:TargetBag(new)
-    if not target then self.pending[new.id] = nil; return end
+    if not target then
+        if not new.loading then self.pending[new.id] = nil end
+        return
+    end
     if target == new.bag then
         local bag, slot = FreeBagSlot(target)
         if self.moved == new.id or not bag then self.pending[new.id] = nil; return end
@@ -452,8 +481,9 @@ function B:UpdateAutoBags()
         if count > (found[id] or 0) then pending[id] = found[id] end
     end
     if self.done then self:ReportBag() end
-    if next(pending) then self:EquipBag()
-    elseif self.blocked then
+    if next(pending) then return self:EquipBag() end
+    self:AwaitBag(false)
+    if self.blocked then
         self.blocked = nil
         self.events:UnregisterEvent("CURSOR_CHANGED")
         self.events:UnregisterEvent("PLAYER_REGEN_ENABLED")
@@ -475,6 +505,7 @@ function B:SyncAutoBags()
         self.autoEquipping = nil
         self.generation, self.cursorQueued = (self.generation or 0) + 1, nil
         self.pending = {}
+        self:AwaitBag(false)
         self.events:UnregisterEvent("BAG_UPDATE_DELAYED")
         self.events:UnregisterEvent("CURSOR_CHANGED")
         self.events:UnregisterEvent("PLAYER_REGEN_ENABLED")
@@ -503,10 +534,12 @@ function B:Apply()
 end
 
 -- Only the first entering the world after login matters; later ones are loading screens.
-ns.Listen(B, { "PLAYER_ENTERING_WORLD" }, function(self, event, initial)
+ns.Listen(B, { "PLAYER_ENTERING_WORLD" }, function(self, event, arg, success)
     if event == "PLAYER_ENTERING_WORLD" then
         self.events:UnregisterEvent("PLAYER_ENTERING_WORLD")
-        if initial then self:SetDirections() end
+        if arg then self:SetDirections() end
+    elseif event == "GET_ITEM_INFO_RECEIVED" then
+        if success ~= false and self.pending[arg] then self:EquipBag() end
     elseif event == "CURSOR_CHANGED" then
         if self.cursorQueued then return end
         self.cursorQueued = true
