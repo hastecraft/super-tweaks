@@ -304,22 +304,29 @@ function A:Refresh()
 end
 
 -- Item details, or the game's answer about a source, arriving: listened to only while a mark waits for them. The
--- game is asked for the item's details too.
+-- game is asked for the item's details too. Details arrive for every item anyone asks about (other addons ask for
+-- hundreds): only those a mark waits for (awaiting, by item ID) matter.
 local WAIT_EVENTS = { "GET_ITEM_INFO_RECEIVED", "TRANSMOG_SOURCE_COLLECTABILITY_UPDATE" }
+local awaiting = {}
 function A:Wait(item)
     RequestItem(item)
-    if self.waiting then return end
-    self.waiting = true
-    for _, event in ipairs(WAIT_EVENTS) do pcall(self.events.RegisterEvent, self.events, event) end
+    if next(awaiting) == nil then
+        for _, event in ipairs(WAIT_EVENTS) do pcall(self.events.RegisterEvent, self.events, event) end
+    end
+    awaiting[type(item) == "number" and item or tonumber(item:match("item:(%d+)"))] = true
 end
 
 ns.Listen(A, { "TRANSMOG_COLLECTION_SOURCE_ADDED", "TRANSMOG_COLLECTION_SOURCE_REMOVED", "TRANSMOG_COLLECTION_UPDATED" },
-    function(self, event, _, success)
-        -- An item the game can't load would be asked for again by the marks it's drawn on, over and over.
-        if event == "GET_ITEM_INFO_RECEIVED" and success == false then return end
+    function(self, event, id, success)
         if event == "GET_ITEM_INFO_RECEIVED" or event == "TRANSMOG_SOURCE_COLLECTABILITY_UPDATE" then
-            self.waiting = nil
-            for _, wait in ipairs(WAIT_EVENTS) do self.events:UnregisterEvent(wait) end
+            if event == "TRANSMOG_SOURCE_COLLECTABILITY_UPDATE" then wipe(awaiting)
+            elseif awaiting[id] then awaiting[id] = nil
+            else return end
+            if next(awaiting) == nil then
+                for _, wait in ipairs(WAIT_EVENTS) do self.events:UnregisterEvent(wait) end
+            end
+            -- An item the game can't load would be asked for again by the marks it's drawn on, over and over.
+            if success == false and event == "GET_ITEM_INFO_RECEIVED" then return end
         else
             ForgetStates()
         end
@@ -331,7 +338,7 @@ function A:OnListen()
     self:Refresh()
 end
 function A:OnUnlisten()
-    self.waiting = nil -- its events went with the rest
+    wipe(awaiting) -- its events went with the rest
     ForgetStates()
     HideAll()
 end

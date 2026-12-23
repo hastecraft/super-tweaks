@@ -336,7 +336,7 @@ function U.Stats(link)
     local stats = statCache[key]
     if stats == nil then
         stats = ReadStats(key)
-        if not stats then U:Wait(); return nil end
+        if not stats then U:Wait(key); return nil end
         statCache[key] = stats
         Room()
     end
@@ -670,15 +670,17 @@ local function Walk(c, link, compare)
         -- Each of the two slots gives its own gain, and both are handed back: an item taken for the second slot has to
         -- be worth it against what's worn THERE, not against whichever of the pair is weaker.
         local deltaA, deltaB, pctA, pctB
+        -- Worn in either slot already: the tooltip compares nothing, and one you can wear only once gains nothing.
+        for slot = first, first + 1 do
+            local worn = GetInventoryItemLink("player", slot)
+            if not IsSecret(worn) and worn and Plain(worn) == key and (compare or WearOnce(link)) then return nil end
+        end
         for slot = first, first + 1 do
             local worn, wornStats = Worn(slot)
             if worn and not wornStats then return nil, WAIT end
             -- Already wearing this very item in this slot: there is nothing to gain here. The other slot is still
-            -- judged, since a second one of a ring you can wear twice belongs there; one you can wear only once
-            -- has nothing to offer either slot.
-            if worn and Plain(worn) == key then
-                if compare or WearOnce(link) then return nil end
-            else
+            -- judged, since a second one of a ring you can wear twice belongs there.
+            if not (worn and Plain(worn) == key) then
                 local new, old = Swap(c, stats, "MH", wornStats, "MH")
                 local delta = new - old
                 local pct = worn and Percent(new, old) or huge
@@ -1017,7 +1019,7 @@ function U:Remark()
     -- EllesmereUI Bags' slots, with the items they had when last painted.
     for button in pairs(ellesmere) do
         local link = self.db.profile.bags and arrowLinks[button] or nil
-        SetArrow(button, link and self:IsUpgrade(link) and button:IsVisible(), ellesmere[button])
+        SetArrow(button, link and button:IsVisible() and self:IsUpgrade(link), ellesmere[button])
     end
     self:MarkQuest()
 end
@@ -1051,21 +1053,26 @@ function U:Hook()
     end
 end
 
--- Item details arriving: listened to only while an item waits for them.
-function U:Wait()
-    if self.waiting or not self.events then return end
-    self.waiting = true
-    self.events:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+-- Item details arriving: listened to only while an item waits for them. They arrive for every item anyone asks about
+-- (other addons ask for hundreds): only those waited for here (awaiting, by item ID) matter.
+local awaiting = {}
+function U:Wait(link)
+    local id = tonumber(match(link, "item:(%d+)"))
+    if not id or awaiting[id] or not self.events then return end
+    if next(awaiting) == nil then self.events:RegisterEvent("GET_ITEM_INFO_RECEIVED") end
+    awaiting[id] = true
 end
 
 local CHANGES = { "PLAYER_EQUIPMENT_CHANGED", "PLAYER_LEVEL_UP", "TRAIT_CONFIG_UPDATED", "PLAYER_TALENT_UPDATE",
     "CHARACTER_POINTS_CHANGED", "ACTIVE_TALENT_GROUP_CHANGED" }
-ns.Listen(U, CHANGES, function(self, event)
+ns.Listen(U, CHANGES, function(self, event, id, success)
     if event == "GET_ITEM_INFO_RECEIVED" then
-        self.waiting = nil
-        self.events:UnregisterEvent("GET_ITEM_INFO_RECEIVED")
-        -- Comparisons that waited on it are worked out again (they weren't kept).
-        self:QueueRemark()
+        if not awaiting[id] then return end
+        awaiting[id] = nil
+        if next(awaiting) == nil then self.events:UnregisterEvent("GET_ITEM_INFO_RECEIVED") end
+        -- Comparisons that waited on it are worked out again (they weren't kept). An item the game can't load would
+        -- be asked for again by the slot it's in, over and over.
+        if success ~= false then self:QueueRemark() end
         return
     end
     -- Several come together (a gear set, a talent reset): once, a frame later.
@@ -1082,7 +1089,7 @@ function U:OnListen()
     self:Changed()
 end
 function U:OnUnlisten()
-    self.waiting = nil
+    wipe(awaiting)
     Ellesmere(false)
     HideArrows()
 end
