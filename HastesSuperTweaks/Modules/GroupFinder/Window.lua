@@ -252,6 +252,27 @@ function List:PaintHeaders()
     end
 end
 
+-- Makes the rows the view takes a few at a time, a frame apart, while what they'll show is on its way: made all at once
+-- as it arrives, they're a stall in that frame.
+local PREPARE = 2 -- rows a frame
+local function PrepareRows(self)
+    self.preparing = false
+    if not self.laidOut or not self:IsVisible() then return end
+    local _, height = self:AreaSize()
+    local missing = floor(height / self.rowHeight) + 2 - #self.rows
+    for _ = 1, min(missing, PREPARE) do
+        local row = NewRow(self)
+        if self.place then self.place(row, self) end
+        HideRow(row)
+    end
+    if missing > PREPARE then self:Prepare() end
+end
+function List:Prepare()
+    if self.preparing then return end
+    self.preparing = true
+    C_Timer.After(0, function() PrepareRows(self) end)
+end
+
 function List:Render()
     local entries, area = self.entries, self.area
     local width, height = self:AreaSize()
