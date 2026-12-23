@@ -1,12 +1,10 @@
--- The Desk: market terminal and account overview, read from saved and app-synced data with zero auction house queries.
---   1. Top portfolio & market pulse strip: liquid/account gold, active exposure & mail, 30-day P&L with sparkline, and
---      realm market pulse (tracked items, weighted move vs 14-day market, active deals, data freshness).
---   2. Compact execution bar: bag appraisal with sell preset pills + Post Scan, Cancel Scan, Market Scan, Deal Radar.
---   3. Main 2-column split:
---        Left:  Interactive market sector heatmap (click a tile to filter) over an opportunity screener (Deals, Spikes,
---               Active, Watch).
---        Right: Interactive 30-day P&L / Account Gold chart over recent executions and top-earning items (Sales, Buys,
---               Top Items).
+-- The Desk: your gold, your sales and the market's prices at a glance, read from saved and app-synced data with no
+-- auction house queries. It's made of blocks the player can hide, move and resize (DeskEdit.lua):
+--   figures      your gold, what's on sale, profit over 30 days, how today's prices compare
+--   the scan bar Post Scan with its presets, Cancel Scan, Market Scan, Sniper
+--   big blocks   in two columns: prices by category (click one to filter the deals), the deals (with spikes, the
+--                busiest items and the watched ones), the profit or gold chart, and sales, buys and top items
+-- A block is built the first time it shows, and a hidden one isn't filled.
 -- SPDX-License-Identifier: MPL-2.0
 local ADDON, ns = ...
 local S = ns.SuperAuctionHouse
@@ -24,9 +22,10 @@ local EXPIRING = 2 * 3600
 local UNKNOWN = "Unknown item"
 
 local frame
+local shown = {} -- the blocks showing now, by key (see Layout)
 local kpis = {}
 local launch = {}
-local heatmapFrame, heatmapNote, heatmapEmpty
+local heatmapFrame, heatmapEmpty, comparePick, compareLabel
 local tiles = {}
 local screenerPills, screenerFilterTag, screenerTable
 local chartPills, equityChart, chartNote
@@ -48,7 +47,7 @@ local SECTORS = {
     { key = "cloth",   name = "Cloth & Leather" },
     { key = "cooking", name = "Food & Cooking" },
     { key = "recipes", name = "Recipes" },
-    { key = "gear",    name = "Gear & BoEs" },
+    { key = "gear",    name = "Gear" },
     { key = "trade",   name = "Materials" },
 }
 local SECTOR_NAME = {}
@@ -351,7 +350,30 @@ local function AccountGold()
 end
 
 ---------------------------------------------------------------------------
--- Market model: sectors (for the heatmap) + opportunity lists (for the screener).
+-- What prices are compared with: the compareDays setting, 1, 3, 7 or 14 days. An item's price now is held against its
+-- average daily low over that many days before it (S.Prices.Past), and against the last 7 days in a column of its own.
+-- With TSM's data 14 days is TSM's market value; fewer days are the player's own scans, and while those are old or
+-- have no earlier day yet, TSM's 14 days stand in and the picker says so.
+---------------------------------------------------------------------------
+local WEEK, TSM_DAYS, OLD_SCAN = 7, 14, 3 * DAY
+local VS = { [1] = "vs 1 day ago", [3] = "vs the last 3 days", [7] = "vs the last 7 days", [14] = "vs the last 14 days" }
+local VS_TITLE = { [1] = "vs 1 day", [3] = "vs 3 days", [7] = "vs 7 days", [14] = "vs 14 days" }
+local VS_TSM = "vs TSM's last 14 days"
+local STAND_IN = "Last 14 days (TSM)"
+local OWN_LEAST = 0.05 -- the least share of the items the player's own scans must know an earlier price of
+
+local function CompareDays()
+    local days = S.db.profile.compareDays
+    return S.COMPARE_DAYS[days] and days or 1
+end
+
+-- Whether the last scan is too old to say what prices were a few days ago.
+local function OldScan() return time() - (S.Prices.LastScan() or 0) > OLD_SCAN end
+
+local function VsText(days, byTSM) return byTSM and VS_TSM or VS[days] end
+
+---------------------------------------------------------------------------
+-- Market model: sectors (for the category tiles) + the lists of deals, spikes and busiest items.
 -- Read a moment each frame (S.Market.Each) when the market snapshot or the saved scan changes, then kept in memory.
 -- A price write marks it stale; it's read again once writes have been quiet for MODEL_SETTLE seconds, and a read
 -- under way is never restarted. Until the first one is ready the panels it feeds show a loader.
@@ -359,11 +381,12 @@ end
 local TOP_N = 120
 local MODEL_SETTLE = 1
 local marketModel
-local sigSnap, sigCount, sigScan -- what the model (or the read under way) was read from
+local sigSnap, sigCount, sigScan, sigDays -- what the model (or the read under way) was read from
 local modelJob, modelSerial, modelDirty = nil, 0, false
 local lastPriceWrite, settleQueued = 0, false
 
 local function SameSource(snap)
+    if sigDays ~= CompareDays() then return false end
     if snap then return sigSnap == snap end
     return sigSnap == false and sigCount == (S.Prices.SavedCount() or 0) and sigScan == (S.Prices.LastScan() or 0)
 end
@@ -404,14 +427,18 @@ end
 
 local function ByScore(a, b) return a.score > b.score end
 
-local function NewEntry(id, secKey, minP, ref, change, avail, spd, rate, age, score)
+local function NewEntry(id, secKey, minP, ref, change, week, avail, spd, rate, age, score)
     return {
-        key = id, sector = secKey, price = minP, ref = ref, change = change,
+        key = id, sector = secKey, price = minP, ref = ref, change = change, week = week,
         avail = avail, spd = spd, rate = rate, age = age, score = score,
     }
 end
 
-local function NewModelState(snap)
+-- How far a price is from another: -0.3 is 30% under. Nil without one.
+local function ChangeFrom(price, ref) return ref and ref > 0 and (price - ref) / ref or nil end
+
+-- days, byTSM: what its prices are compared with. compared: how many items had something to compare with.
+local function NewModelState(snap, days, byTSM)
     local secMap = {}
     for i = 1, #SECTORS do
         local s = SECTORS[i]
@@ -423,13 +450,14 @@ local function NewModelState(snap)
         }
     end
     return {
-        snap = snap, secMap = secMap,
+        snap = snap, secMap = secMap, days = days, byTSM = byTSM, compared = 0,
         deals = {}, spikes = {}, active = {},
         totalItems = 0, totalDeals = 0, pulseWSum = 0, pulseWChg = 0,
     }
 end
 
-local function Ingest(st, id, minP, ref, avail, spd, rate, age)
+-- ref: the item's price over the days compared with; weekRef: over the last 7.
+local function Ingest(st, id, minP, ref, weekRef, avail, spd, rate, age)
     if not (minP and minP > 0) then return end
     local snap = st.snap
     st.totalItems = st.totalItems + 1
@@ -437,12 +465,13 @@ local function Ingest(st, id, minP, ref, avail, spd, rate, age)
     local sec = st.secMap[secKey]
     sec.count = sec.count + 1
 
-    local change = (ref and ref > 0) and ((minP - ref) / ref) or nil
+    local change, week = ChangeFrom(minP, ref), ChangeFrom(minP, weekRef)
     local vol = spd or avail or 0
     local turnover = vol * (ref or minP)
     sec.turnover = sec.turnover + turnover
 
     if change then
+        st.compared = st.compared + 1
         -- Clamp per-item swing so a single outlier listing never distorts a sector average.
         local clamped = max(-0.60, min(0.60, change))
         local w = log(1 + max(1, turnover / 10000))
@@ -461,7 +490,7 @@ local function Ingest(st, id, minP, ref, avail, spd, rate, age)
             local score = abs(change) * min(spread, 5000000) * min(15, max(0.5, spd or avail or 1))
             local inAll, inSec = Admits(st.deals, TOP_N, score), Admits(sec.dips, 3, score)
             if inAll or inSec then
-                local entry = NewEntry(id, secKey, minP, ref, change, avail, spd, rate, age, score)
+                local entry = NewEntry(id, secKey, minP, ref, change, week, avail, spd, rate, age, score)
                 if inAll then HeapPush(st.deals, TOP_N, entry) end
                 if inSec then HeapPush(sec.dips, 3, entry) end
             end
@@ -469,7 +498,7 @@ local function Ingest(st, id, minP, ref, avail, spd, rate, age)
             local score = min(change, 2.0) * log(1 + max(1, turnover / 1000))
             local inAll, inSec = Admits(st.spikes, TOP_N, score), Admits(sec.surges, 2, score)
             if inAll or inSec then
-                local entry = NewEntry(id, secKey, minP, ref, change, avail, spd, rate, age, score)
+                local entry = NewEntry(id, secKey, minP, ref, change, week, avail, spd, rate, age, score)
                 if inAll then HeapPush(st.spikes, TOP_N, entry) end
                 if inSec then HeapPush(sec.surges, 2, entry) end
             end
@@ -477,7 +506,7 @@ local function Ingest(st, id, minP, ref, avail, spd, rate, age)
     end
 
     if turnover > 0 and minP >= 100 and Admits(st.active, TOP_N, turnover) then
-        HeapPush(st.active, TOP_N, NewEntry(id, secKey, minP, ref, change, avail, spd, rate, age, turnover))
+        HeapPush(st.active, TOP_N, NewEntry(id, secKey, minP, ref, change, week, avail, spd, rate, age, turnover))
     end
 end
 
@@ -506,6 +535,7 @@ local function ModelOf(st)
 
     return {
         source = snap and "tsm" or "local",
+        days = st.days, byTSM = st.byTSM, compared = st.compared > 0,
         updatedAt = snap and snap.updatedAt or (S.Prices.LastScan() or 0),
         totalItems = st.totalItems,
         totalDeals = st.totalDeals,
@@ -526,17 +556,25 @@ local function Over(n, step, done)
     return S.Market.Each(n, step, done)
 end
 
--- Starts reading the model. finished(model) runs when it's ready, possibly before this returns.
-local function StartModel(snap, finished)
+-- Starts reading the model. finished(model) runs when it's ready, possibly before this returns. standIn: compare with
+-- TSM's 14 days whatever the setting says.
+local function StartModel(snap, finished, standIn)
     modelSerial = modelSerial + 1
     local serial = modelSerial
     modelDirty = false
     sigSnap = snap or false
     sigCount, sigScan = S.Prices.SavedCount() or 0, S.Prices.LastScan() or 0
-    local st = NewModelState(snap)
+    local days = CompareDays()
+    sigDays = days
+    local byTSM = snap ~= nil and (standIn or days == TSM_DAYS or OldScan())
+    if byTSM then days = TSM_DAYS end
+    local Past, today = S.Prices.Past, S.Prices.Today()
+    local st = NewModelState(snap, days, byTSM)
     local function Done()
         if serial ~= modelSerial then return end
         modelJob = nil
+        -- The player's own scans know too few of the items' earlier prices to go by.
+        if snap and not byTSM and st.compared < st.totalItems * OWN_LEAST then return StartModel(snap, finished, true) end
         marketModel = ModelOf(st)
         finished(marketModel)
     end
@@ -544,26 +582,31 @@ local function StartModel(snap, finished)
         local list = snap.list
         modelJob = Over(#list, function(i)
             local r = list[i]
-            Ingest(st, r.id, r.min, r.mkt or r.hist or r.rMkt, r.avail, r.spd, r.rate, 0)
+            local ref, weekRef = Past(r.id, today, days, WEEK)
+            if byTSM then ref = r.mkt or r.hist or r.rMkt end
+            Ingest(st, r.id, r.min, ref, weekRef, r.avail, r.spd, r.rate, 0)
         end, Done)
         return
     end
-    -- Saved scan: the market index (Market.lua) already holds each item's usual price, count on sale and day.
+    -- Saved scan: the market index (Market.lua) already holds each item's count on sale and day.
     modelJob = true
     S.Market.Ensure(function()
         if serial ~= modelSerial then return end
         local realm = S.Prices.Realm()
         local prices = realm and realm.p
         if not prices then return Done() end
-        local keys, usual, avail, days, count = S.Market.Index()
-        local today = S.Prices.Today()
+        local keys, _, avail, seen, count = S.Market.Index()
         modelJob = Over(count, function(i)
             local key = keys[i]
             if type(key) == "number" then
-                local price = prices[key]
+                local price, day = prices[key], seen[i]
                 if price and price > 0 then
-                    local u, d = usual[i], days[i]
-                    Ingest(st, key, price, u > 0 and u or nil, avail[i], nil, nil, d > 0 and max(0, today - d) or nil)
+                    local ref, weekRef, age
+                    if day > 0 then
+                        ref, weekRef = Past(key, day, days, WEEK)
+                        age = max(0, today - day)
+                    end
+                    Ingest(st, key, price, ref, weekRef, avail[i], nil, nil, age)
                 end
             end
         end, Done)
@@ -616,7 +659,9 @@ local function MarketModel()
         return marketModel
     end
     if marketModel and not modelDirty and SameSource(snap) then return marketModel end
-    if marketModel and (lastPriceWrite + MODEL_SETTLE > GetTime() or modelDirty and S.Scan.IsRunning()) then
+    -- Another choice of days doesn't wait for the prices to settle.
+    if marketModel and sigDays == CompareDays()
+        and (lastPriceWrite + MODEL_SETTLE > GetTime() or modelDirty and S.Scan.IsRunning()) then
         if not settleQueued then
             settleQueued = true
             C_Timer.After(MODEL_SETTLE, Settle)
@@ -629,28 +674,39 @@ local function MarketModel()
     return marketModel
 end
 
+-- A row for a watched item, its price compared as the model does the market's: TSM's price is today's, a saved one is
+-- from the day it was last seen.
+local function WatchRow(key, name, quality, icon, days, byTSM)
+    local price, tsm = S.Prices.Get(key), S.Compat.TSMData(key)
+    local ref, weekRef
+    local now = S.Compat.TSMFirst() and S.Compat.TSMPrice(key) and S.Prices.Today() or S.Prices.LastDay(key)
+    if now then ref, weekRef = S.Prices.Past(key, now, days, WEEK) end
+    if byTSM then ref = S.Compat.TSMValue(key) end
+    return {
+        key = key, name = name or UNKNOWN, known = name ~= nil, quality = quality, icon = icon, price = price, ref = ref,
+        change = price and ChangeFrom(price, ref), week = price and ChangeFrom(price, weekRef),
+        spd = tsm and tsm.soldPerDay, rate = tsm and tsm.saleRate, age = S.Prices.Age(key),
+    }
+end
+
+-- The list's rows, and what they're compared with: how many days, and whether that's TSM's market value.
 local function ScreenerRows(model)
     if screenerMode == "watch" then
+        local days = CompareDays()
+        local byTSM = S.Compat.TSMFirst()
+            and (days == TSM_DAYS or OldScan() or marketModel ~= nil and marketModel.byTSM) or false
+        if byTSM then days = TSM_DAYS end
         local out, seen = {}, {}
         local watch = S.Watch.All()
         if watch then
             for key, entry in pairs(watch) do
                 seen[key] = true
-                local known = (entry.n and entry.n ~= "" and entry.n) or nil
                 local name, quality, icon = ItemNameAndIcon(key)
-                name = known or name
-                local m = S.Prices.Metrics(key)
-                local price = S.Prices.Get(key)
-                local ref = m and m.valid and m.fmv or (m and m.usual)
-                local diff = (price and ref and ref > 0) and ((price - ref) / ref) or nil
-                local tsm = S.Compat.TSMData(key)
-                local hit = (entry.below and price and price <= entry.below) or (entry.above and price and price >= entry.above)
-                out[#out + 1] = {
-                    key = key, name = name or UNKNOWN, known = name ~= nil, quality = quality, icon = icon,
-                    price = price, ref = ref, change = diff,
-                    spd = tsm and tsm.soldPerDay, rate = tsm and tsm.saleRate,
-                    age = m and m.age, hit = hit,
-                }
+                if entry.n and entry.n ~= "" then name = entry.n end
+                local row = WatchRow(key, name, quality, icon, days, byTSM)
+                local price = row.price
+                row.hit = (entry.below and price and price <= entry.below) or (entry.above and price and price >= entry.above)
+                out[#out + 1] = row
             end
         end
         for _, saved in pairs(S.db.global.favourites or {}) do
@@ -659,19 +715,8 @@ local function ScreenerRows(model)
             if key and not seen[key] then
                 seen[key] = true
                 local name, quality, icon = ItemNameAndIcon(key)
-                name = name or (type(saved) == "table" and saved.name)
-                if name then
-                    local m = S.Prices.Metrics(key)
-                    local price = S.Prices.Get(key)
-                    local ref = m and m.valid and m.fmv or (m and m.usual)
-                    local diff = (price and ref and ref > 0) and ((price - ref) / ref) or nil
-                    local tsm = S.Compat.TSMData(key)
-                    out[#out + 1] = {
-                        key = key, name = name, known = true, quality = quality, icon = icon,
-                        price = price, ref = ref, change = diff,
-                        spd = tsm and tsm.soldPerDay, rate = tsm and tsm.saleRate, age = m and m.age,
-                    }
-                end
+                name = name or saved.name
+                if name then out[#out + 1] = WatchRow(key, name, quality, icon, days, byTSM) end
             end
         end
         table.sort(out, function(a, b)
@@ -680,7 +725,7 @@ local function ScreenerRows(model)
             if xa ~= xb then return xa > xb end
             return a.name < b.name
         end)
-        return out
+        return out, days, byTSM
     end
 
     local pool = screenerMode == "spikes" and model.spikes
@@ -693,17 +738,17 @@ local function ScreenerRows(model)
             local name, quality, icon = ItemNameAndIcon(src.key)
             out[#out + 1] = {
                 key = src.key, name = name or UNKNOWN, known = name ~= nil, quality = quality, icon = icon,
-                price = src.price, ref = src.ref, change = src.change,
+                price = src.price, ref = src.ref, change = src.change, week = src.week,
                 avail = src.avail, spd = src.spd, rate = src.rate, age = src.age,
             }
             if #out >= 60 then break end
         end
     end
-    return out
+    return out, model.days, model.byTSM
 end
 
 ---------------------------------------------------------------------------
--- Heatmap rendering (2-row proportional treemap)
+-- The category tiles, in two rows (one when the block is short), each as wide as its share of the market
 ---------------------------------------------------------------------------
 local function HeatWash(change)
     if not change then return P.clear end
@@ -746,15 +791,24 @@ local function TileRim(sec, hovered)
     return HeatRim(sec.change, hovered)
 end
 
+-- With TSM's data the deals list shows how many sell a day and how often they do; without it, how many were on sale and
+-- how long ago that was. Its columns' titles follow (SyncColumns).
+local tsmRows = false
+
 local function FormatVol(e)
-    if e.spd and e.spd >= 0.05 then
+    if tsmRows then
         local v = e.spd
-        if v >= 1000 then return string.format("%.1fk/d", v / 1000) end
-        if v >= 10 then return string.format("%d/d", floor(v + 0.5)) end
-        return string.format("%.1f/d", v)
+        if not v or v < 0.05 then return "" end
+        if v >= 1000 then return string.format("%.1fk", v / 1000) end
+        if v >= 10 then return tostring(floor(v + 0.5)) end
+        return string.format("%.1f", v)
     end
-    if e.avail and e.avail > 0 then return tostring(e.avail) end
-    return ""
+    return e.avail and e.avail > 0 and tostring(e.avail) or ""
+end
+
+local function FormatRate(e)
+    if tsmRows then return e.rate and floor(e.rate * 100 + 0.5) .. "%" or "" end
+    return e.age and (e.age == 0 and "today" or e.age .. "d ago") or ""
 end
 
 local function ShowSectorTooltip(tile)
@@ -762,13 +816,13 @@ local function ShowSectorTooltip(tile)
     if not sec then return end
     GameTooltip:SetOwner(tile, "ANCHOR_RIGHT")
     GameTooltip:SetText(sec.name, 1, 1, 1)
-    local pctText = K.ColorCode(HeatInk(sec.change)) .. K.Percent(sec.change) .. "|r vs 14d market"
-    GameTooltip:AddDoubleLine("Sector move", pctText, P.muted[1], P.muted[2], P.muted[3], 1, 1, 1)
-    GameTooltip:AddDoubleLine("Tracked items", FormatLargeNumber(sec.count) .. " (" .. sec.deals .. " deals)",
+    GameTooltip:AddDoubleLine("Prices " .. VsText(marketModel.days, marketModel.byTSM),
+        K.ColorCode(HeatInk(sec.change)) .. K.Percent(sec.change) .. "|r", P.muted[1], P.muted[2], P.muted[3], 1, 1, 1)
+    GameTooltip:AddDoubleLine("Items with a price", FormatLargeNumber(sec.count),
         P.muted[1], P.muted[2], P.muted[3], P.bright[1], P.bright[2], P.bright[3])
     if #sec.dips > 0 then
         GameTooltip:AddLine(" ")
-        GameTooltip:AddLine("Top Deals (below 14d avg)", K.GAIN[1], K.GAIN[2], K.GAIN[3])
+        GameTooltip:AddLine("Best deals", K.GAIN[1], K.GAIN[2], K.GAIN[3])
         for i = 1, #sec.dips do
             local d = sec.dips[i]
             local name = ItemNameAndIcon(d.key) or ("Item " .. tostring(d.key))
@@ -778,7 +832,7 @@ local function ShowSectorTooltip(tile)
     end
     if #sec.surges > 0 then
         GameTooltip:AddLine(" ")
-        GameTooltip:AddLine("Top Spikes (above 14d avg)", K.LOSS[1], K.LOSS[2], K.LOSS[3])
+        GameTooltip:AddLine("Biggest spikes", K.LOSS[1], K.LOSS[2], K.LOSS[3])
         for i = 1, #sec.surges do
             local s = sec.surges[i]
             local name = ItemNameAndIcon(s.key) or ("Item " .. tostring(s.key))
@@ -786,9 +840,11 @@ local function ShowSectorTooltip(tile)
                 P.text[1], P.text[2], P.text[3], 1, 1, 1)
         end
     end
-    GameTooltip:AddLine(" ")
-    GameTooltip:AddLine(selectedSector == sec.key and "Click to show all sectors." or "Click to filter screener to this sector.",
-        P.muted[1], P.muted[2], P.muted[3])
+    if shown.deals then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine(selectedSector == sec.key and "Click to list every category."
+            or "Click to list only this category.", P.muted[1], P.muted[2], P.muted[3])
+    end
     GameTooltip:Show()
 end
 
@@ -828,41 +884,43 @@ local function AcquireTile(idx)
         if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
     end)
     t:SetScript("OnClick", function(self)
-        if not self.sector then return end
+        -- A tile filters the deals list: with that hidden there's nothing to filter.
+        if not (self.sector and shown.deals) then return end
         W.Play("IG_MAINMENU_OPTION_CHECKBOX_ON")
         if selectedSector == self.sector.key then
             selectedSector = nil
         else
             selectedSector = self.sector.key
         end
-        if screenerMode == "watch" and selectedSector then
-            screenerMode = "deals"
-            screenerPills:Choose(screenerMode)
-        end
+        if screenerMode == "watch" and selectedSector then screenerMode = "deals" end
         D.Refresh()
     end)
     tiles[idx] = t
     return t
 end
 
-local function LayoutHeatmap(sectors)
-    local w = heatmapFrame:GetWidth() or 0
-    local h = heatmapFrame:GetHeight() or 0
+-- w, h: the room for the tiles.
+local TILE_W, TILE_H = 48, 36 -- the least of a tile that fits its name over its change
+local function LayoutHeatmap(sectors, w, h)
     if w <= 10 or h <= 10 then return end
+    local GAP = 4
     local n = sectors and #sectors or 0
     heatmapEmpty:SetShown(n == 0)
+    -- One row in a block too short for two: the biggest categories, as many as fit.
+    local oneRow = h < TILE_H * 2 + GAP
+    if oneRow then n = min(n, floor((w + GAP) / (TILE_W + GAP))) end
     for i = n + 1, #tiles do tiles[i]:Hide() end
     if n == 0 then return end
 
-    local GAP = 4
-    local topN = n <= 4 and n or ceil(n / 2)
+    local topN = (n <= 4 or oneRow) and n or ceil(n / 2)
     local botN = n - topN
 
     local topArea, botArea = 0, 0
     for i = 1, topN do topArea = topArea + sectors[i].area end
     for i = topN + 1, n do botArea = botArea + sectors[i].area end
 
-    local topH = botN == 0 and h or floor(max(h * 0.48, min(h * 0.60, (h - GAP) * topArea / max(1, topArea + botArea))))
+    local topH = botN == 0 and h or min(h - GAP - TILE_H,
+        floor(max(h * 0.48, min(h * 0.60, (h - GAP) * topArea / max(1, topArea + botArea)))))
     local botH = botN > 0 and max(1, h - GAP - topH) or 0
 
     local function PlaceRow(from, to, yOff, rowH, rowArea)
@@ -871,7 +929,10 @@ local function LayoutHeatmap(sectors)
         local x = 0
         for i = from, to do
             local sec = sectors[i]
-            local tw = (i == to) and max(1, w - x) or max(48, floor(availW * sec.area / max(1, rowArea)))
+            local tw = w - x
+            if i < to then
+                tw = min(max(TILE_W, floor(availW * sec.area / max(1, rowArea))), tw - (to - i) * (TILE_W + GAP))
+            end
             local tile = AcquireTile(i)
             tile.sector = sec
             tile:ClearAllPoints()
@@ -887,9 +948,8 @@ local function LayoutHeatmap(sectors)
             W.Paint(tile.pct, HeatInk(sec.change))
             if rowH >= 52 then
                 tile.sub:Show()
-                tile.sub:SetText(sec.deals > 0
-                    and (sec.deals .. K.Plural(sec.deals, " deal", " deals") .. " · " .. sec.count)
-                    or (sec.count .. " items"))
+                tile.sub:SetText(sec.deals > 0 and sec.deals .. K.Plural(sec.deals, " deal", " deals")
+                    or sec.count .. K.Plural(sec.count, " item", " items"))
                 tile.pct:ClearAllPoints()
                 tile.pct:SetPoint("BOTTOMLEFT", 8, 19)
             else
@@ -920,25 +980,37 @@ local function SetHeatmapLoading(on)
 end
 
 ---------------------------------------------------------------------------
--- Refresh
+-- The blocks: name (what edit mode calls it) and kind ("figure", "bar" or "big"). A big one has the least height it
+-- takes, and the least once its column can't hold even that (four of them in the smallest window). One with a head
+-- stands as tall as that and its panel in the standard layout; the others share what's left of their column.
 ---------------------------------------------------------------------------
+local BLOCKS = {
+    gold = { name = "Your gold", kind = "figure" },
+    sale = { name = "On sale", kind = "figure" },
+    profit = { name = "Profit, 30 days", kind = "figure" },
+    prices = { name = "Prices today", kind = "figure" },
+    bar = { name = "Scan buttons", kind = "bar" },
+    tiles = { name = "Prices by category", kind = "big", least = 102, tight = 66, head = 26 },
+    deals = { name = "Deals", kind = "big", least = 91, tight = 88 },
+    chart = { name = "Chart", kind = "big", least = 104, tight = 76, head = 34 },
+    sales = { name = "Sales", kind = "big", least = 91, tight = 88 },
+}
+D.BLOCKS, D.shown = BLOCKS, shown
+
+---------------------------------------------------------------------------
+-- Refresh: each showing block is filled, and only what those need is read.
+---------------------------------------------------------------------------
+-- A scan running: its progress is in the bar along the window's foot, so here only the button changes.
 function D.RefreshScanLine()
-    if not (frame and frame:IsVisible() and launch.scanBtn) then return end
-    local text = S.Scan.ProgressText()
-    if launch.scanText ~= text then
-        launch.scanText = text
-        kpis.pulse:SetNote(text, P.accent)
-    end
-    if not launch.scanRunning then
-        launch.scanRunning = true
-        launch.scanBtn:SetText("Stop Scan")
-    end
+    if not (shown.bar and frame:IsVisible()) or launch.scanRunning then return end
+    launch.scanRunning = true
+    launch.scanBtn:SetText("Stop Scan")
 end
 
 -- The chart's series, tips and marks: made once, as the palette's colors are the theme's own tables.
 local NO_POINTS = {}
 local chartSpecs
-local goldTipLabel = "Account gold"
+local goldTipLabel = "Gold on all characters"
 
 local function NetColor(pt) return (pt.net or 0) >= 0 and K.GAIN or K.LOSS end
 
@@ -957,9 +1029,9 @@ local function PnlTip(pt, _, tip)
         tip:AddDoubleLine("Spent", K.Money(pt.spent), P.muted[1], P.muted[2], P.muted[3], K.LOSS[1], K.LOSS[2], K.LOSS[3])
     end
     local nc = (pt.net or 0) >= 0 and K.GAIN or K.LOSS
-    tip:AddDoubleLine("Net", ((pt.net or 0) >= 0 and "+" or "-") .. K.Money(abs(pt.net or 0)),
+    tip:AddDoubleLine("Profit", ((pt.net or 0) >= 0 and "+" or "-") .. K.Money(abs(pt.net or 0)),
         P.muted[1], P.muted[2], P.muted[3], nc[1], nc[2], nc[3])
-    tip:AddDoubleLine("30d Cumulative", ((pt.cum or 0) >= 0 and "+" or "-") .. K.Money(abs(pt.cum or 0)),
+    tip:AddDoubleLine("All 30 days so far", ((pt.cum or 0) >= 0 and "+" or "-") .. K.Money(abs(pt.cum or 0)),
         P.muted[1], P.muted[2], P.muted[3], P.bright[1], P.bright[2], P.bright[3])
     return true
 end
@@ -969,22 +1041,24 @@ local function ChartSpecs()
     chartSpecs = {
         gold = {
             { key = "gold", kind = "area", color = P.accent, alpha = 0.16 },
-            { key = "gold", kind = "line", color = P.accent, name = "Account Gold", thick = 2 },
+            { key = "gold", kind = "line", color = P.accent, name = "Gold on all characters", thick = 2 },
         },
         worth = {
             { key = "gold", kind = "area", color = P.accent, alpha = 0.16 },
-            { key = "gold", kind = "line", color = P.accent, name = "Net Worth", thick = 2 },
+            { key = "gold", kind = "line", color = P.accent, name = "Net worth", thick = 2 },
         },
         pnl = {
-            { key = "net", kind = "bars", name = "Daily Net", colorOf = NetColor },
-            { key = "cum", kind = "line", axis = "right", color = P.accent, name = "Cumulative", thick = 1.75 },
+            { key = "net", kind = "bars", name = "Profit", colorOf = NetColor },
+            { key = "cum", kind = "line", axis = "right", color = P.accent, name = "All 30 days so far", thick = 1.75 },
         },
         zeroMarks = { { y = 0, color = P.line } },
     }
     return chartSpecs
 end
 
-local function ApplyChart(ledger, acct)
+local function SoldText(ledger) return FormatLargeNumber(ledger.soldCount) .. " sold for " .. K.Money(ledger.earned) end
+
+local function FillChart(ledger, acct)
     if not chartMode then
         chartMode = ledger.daily and "pnl" or (acct.series and "gold" or "pnl")
     end
@@ -992,228 +1066,304 @@ local function ApplyChart(ledger, acct)
     local isWorth = acct.worth == true
     if chartPills.worthLabel ~= isWorth then
         chartPills.worthLabel = isWorth
-        chartPills:SetLabel("gold", isWorth and "Worth" or "Gold")
+        chartPills:SetLabel("gold", isWorth and "Net worth" or "Gold")
     end
     chartPills:Choose(chartMode)
-    local specs = ChartSpecs()
+    local specs, spec = ChartSpecs(), equityChart.spec
+    local note, color = "", P.muted
 
     if chartMode == "gold" then
-        equityChart.spec.series = isWorth and specs.worth or specs.gold
-        equityChart.spec.zero = false
-        goldTipLabel = isWorth and "Net worth" or "Account gold"
-        equityChart.spec.tip = GoldTip
+        spec.series = isWorth and specs.worth or specs.gold
+        spec.zero = false
+        goldTipLabel = isWorth and "Net worth" or "Gold on all characters"
+        spec.tip = GoldTip
+        equityChart.none:SetText("Your gold is noted once a day and shows here.")
         equityChart:SetMarks(nil)
         equityChart:SetData(acct.series or NO_POINTS)
         if acct.series and #acct.series >= 2 then
             local delta = (acct.series[#acct.series].gold or 0) - (acct.series[1].gold or 0)
-            local sign = delta >= 0 and "+" or "-"
-            chartNote:SetText("30d: " .. sign .. K.Money(delta))
-            W.Paint(chartNote, delta > 0 and K.GAIN or delta < 0 and K.LOSS or P.muted)
-        else
-            chartNote:SetText(isWorth and "Tracks worth across alts" or "Tracks gold across alts")
-            W.Paint(chartNote, P.muted)
+            note = (delta >= 0 and "+" or "-") .. K.Money(abs(delta)) .. " in 30 days"
+            color = delta > 0 and K.GAIN or delta < 0 and K.LOSS or P.muted
         end
     else
-        equityChart.spec.series = specs.pnl
-        equityChart.spec.zero = true
-        equityChart.spec.tip = PnlTip
+        spec.series = specs.pnl
+        spec.zero = true
+        spec.tip = PnlTip
+        equityChart.none:SetText("What you sell and buy shows here once you open your mail.")
         equityChart:SetMarks(specs.zeroMarks)
         equityChart:SetData(ledger.daily or NO_POINTS)
-        if ledger.daily then
-            chartNote:SetText(FormatLargeNumber(ledger.soldCount) .. " sold · " .. K.Money(ledger.earned))
-            W.Paint(chartNote, P.muted)
-        else
-            chartNote:SetText("No trades in 30 days")
-            W.Paint(chartNote, P.muted)
-        end
+        -- Said under the profit figure while that shows.
+        if ledger.soldCount > 0 and not shown.profit then note = SoldText(ledger) end
+    end
+    chartNote:SetText(note)
+    W.Paint(chartNote, color)
+end
+
+local function FillGold(acct, live)
+    local c, myGold = kpis.gold, GetMoney() or 0
+    S.Anim.RollMoney(c.value, myGold)
+    if acct.charCount > 1 and acct.totalGold > myGold then
+        c:SetNote((acct.worth and "Net worth " or "") .. K.Money(acct.totalGold) .. " on " .. acct.charCount .. " characters",
+            live and K.GAIN or P.muted)
+    else
+        c:SetNote("On this character")
+    end
+end
+
+local function FillSale(activeCount, listedAsk, pendingGold, pendingCount, undercut, expiring)
+    local c = kpis.sale
+    S.Anim.RollMoney(c.value, listedAsk + pendingGold)
+    local inMail = pendingCount .. K.Plural(pendingCount, " sale", " sales") .. " in mail"
+    if undercut > 0 then
+        c:SetNote(undercut .. (pendingCount > 0 and " undercut, " .. inMail or " of " .. activeCount .. " undercut"), P.warning)
+    elseif pendingGold > 0 then
+        c:SetNote(inMail .. ", " .. activeCount .. " on sale", K.GAIN)
+    elseif activeCount > 0 then
+        c:SetNote(activeCount .. K.Plural(activeCount, " auction", " auctions")
+            .. (expiring > 0 and ", " .. expiring .. " ending soon" or ""))
+    else
+        c:SetNote("No auctions or sales in mail")
+    end
+end
+
+local function FillProfit(ledger)
+    local c = kpis.profit
+    S.Anim.RollMoney(c.value, ledger.net, S.Anim.SIGNED)
+    W.Paint(c.value, ledger.net > 0 and K.GAIN or ledger.net < 0 and K.LOSS or P.bright)
+    c:SetNote(ledger.soldCount > 0 and SoldText(ledger)
+        or ledger.buyCount > 0 and FormatLargeNumber(ledger.buyCount) .. " bought"
+        or "Nothing sold or bought")
+    c.spark:SetValues(ledger.spark, ledger.net < 0 and K.LOSS or K.GAIN)
+end
+
+-- model: nil while the first one is still being read.
+local function FillPrices(model)
+    local c = kpis.prices
+    if not (model and model.totalItems > 0) then
+        c.value:SetText("--")
+        W.Paint(c.value, P.muted)
+        c:SetNote(model and "Run a Market Scan to see prices" or "Reading prices")
+        return
+    end
+    if model.pulseChange then
+        c.value:SetText(K.Percent(model.pulseChange))
+        W.Paint(c.value, HeatInk(model.pulseChange))
+    else
+        c.value:SetText(FormatLargeNumber(model.totalItems))
+        W.Paint(c.value, P.bright)
+    end
+    local note = model.totalDeals .. K.Plural(model.totalDeals, " deal", " deals")
+    if not model.pulseChange then
+        note = K.Plural(model.totalItems, "item", "items") .. " with a price"
+    elseif model.source == "tsm" and model.updatedAt > 0 then
+        -- The window's foot says how old your own scan is.
+        note = note .. ", TSM prices " .. K.Time(max(0, time() - model.updatedAt)) .. " old"
+    else
+        note = note .. " in " .. FormatLargeNumber(model.totalItems) .. K.Plural(model.totalItems, " item", " items")
+    end
+    c:SetNote(note, model.totalDeals > 0 and K.GAIN or P.muted)
+end
+
+local function FillBar(live, undercut, noPrices)
+    local worth, priced, total = S.PostScan.AppraiseBags()
+    launch.bagsPriced, launch.bagsTotal = priced, total
+    launch.bags.label:SetText(total > 0 and "Bags worth " .. K.Money(worth) or "Nothing to sell in your bags")
+    W.Paint(launch.bags.label, total > 0 and P.text or P.muted)
+    launch.postPresets:Choose(S.db.profile.sellPreset or "fair")
+    launch.scanRunning = S.Scan.IsRunning() or nil
+    launch.scanBtn:SetText(launch.scanRunning and "Stop Scan" or "Market Scan")
+
+    local primary = live and undercut > 0 and "cancel" or live and total > 0 and "post"
+        or noPrices and not S.Compat.TSMFirst() and "scan"
+    launch.cancelBtn:SetStyle(primary == "cancel" and "primary" or nil)
+    launch.postBtn:SetStyle(primary == "post" and "primary" or nil)
+    launch.scanBtn:SetStyle(primary == "scan" and "primary" or nil)
+    launch.cancelBtn:SetDisabled(not live)
+    launch.postBtn:SetDisabled(not live)
+    launch.scanBtn:SetDisabled(not live)
+    launch.sniperBtn:SetDisabled(not live)
+end
+
+-- The tiles, in the room their block leaves under its head.
+local function DrawTiles()
+    local block = BLOCKS.tiles
+    LayoutHeatmap(marketModel.sectors, block.w, block.h - block.head)
+end
+
+local function StandsIn(model) return model ~= nil and model.byTSM and CompareDays() ~= TSM_DAYS end
+
+local function FillTiles(model)
+    local text = StandsIn(model) and STAND_IN or S.COMPARE_DAYS[CompareDays()]
+    if comparePick.label:GetText() ~= text then comparePick:SetText(text) end
+    SetHeatmapLoading(not model)
+    if model then DrawTiles() end
+end
+
+-- Gives a column another title: K.Table writes them as the table is made. Returns whether it changed; the caller lays
+-- the table out again.
+local function Retitle(t, column, title)
+    if column.title == title then return false end
+    column.title = title
+    t.headerOf[column].label:SetText(title)
+    return true
+end
+
+-- The deals list's titles for what its rows show, and its last-7-days column while a row has one to show.
+local weekOn, listDays, listByTSM = false, 1, false
+local WEEK_ROOM = 540 -- the narrowest list with room for both comparisons
+local function SyncColumns(rows, days, byTSM)
+    if not days then return end
+    listDays, listByTSM = days, byTSM
+    local week = false
+    if days ~= WEEK then
+        for i = 1, #rows do if rows[i].week then week = true; break end end
+    end
+    local columns = screenerTable.byKey
+    local changed = Retitle(screenerTable, columns.change, VS_TITLE[days])
+    changed = Retitle(screenerTable, columns.vol, tsmRows and "Sold a day" or "On sale") or changed
+    changed = Retitle(screenerTable, columns.rate, tsmRows and "Sells" or "Seen") or changed
+    if week ~= weekOn then weekOn, changed = week, true end
+    if changed then screenerTable:Layout() end
+end
+
+local function EmptyText(model)
+    if screenerMode == "watch" then return "Right-click an item and pick Watch to see it here." end
+    if model and model.totalItems == 0 then return "Run a Market Scan to see items here." end
+    if model and not model.compared and screenerMode ~= "active" then
+        return "This needs prices from two different days: scan again tomorrow."
+    end
+    return "Nothing right now."
+end
+
+-- The category the list is filtered to, cut short where the pills leave too little room.
+local function FitFilterTag()
+    local tag = screenerFilterTag
+    tag:SetWidth(max(24, min(ceil(K.TextWidth(tag.label)) + 16, BLOCKS.deals.w - screenerPills:GetWidth() - 10)))
+end
+
+local function FillDeals(model)
+    screenerPills:Choose(screenerMode)
+    local filter = screenerMode ~= "watch" and selectedSector or nil
+    if filter then
+        screenerFilterTag.label:SetText(SECTOR_NAME[filter] or filter)
+        FitFilterTag()
+    end
+    screenerFilterTag:SetShown(filter ~= nil)
+    -- The watch list reads saved prices directly; the other lists wait for the model.
+    local waits = not model and screenerMode ~= "watch"
+    if screenerTable.loading ~= waits then screenerTable:SetLoading(waits) end
+    if waits then return screenerTable:SetEntries(NO_POINTS, true) end
+    if screenerMode == "watch" then tsmRows = S.Compat.TSMEnabled() else tsmRows = model.source == "tsm" end
+    local rows, days, byTSM = ScreenerRows(model)
+    SyncColumns(rows, days, byTSM)
+    local empty = EmptyText(model)
+    if screenerTable.empty ~= empty then screenerTable:SetEmpty(empty) end
+    screenerTable:SetEntries(rows, true)
+end
+
+local function FillSales(ledger)
+    tapePills:Choose(tapeMode)
+    if Retitle(tapeTable, tapeTable.byKey.meta, tapeMode == "top" and "Sales" or "Ago") then tapeTable:Layout() end
+    tapeTable:SetEntries(tapeMode == "buys" and ledger.buys or tapeMode == "top" and ledger.topItems or ledger.sales, true)
+
+    local grades = R.Grades()
+    local ended = grades and ((grades.sold or 0) + (grades.expired or 0)) or 0
+    local rate = ended > 0 and floor(grades.sold * 100 / ended + 0.5) or -1
+    if accLine.rate ~= rate then
+        accLine.rate = rate
+        accLine.label:SetText(rate >= 0 and rate .. "% of auctions sold" or "")
     end
 end
 
 function D.Refresh()
-    if not (frame and frame:IsVisible()) then return end
+    if not (frame and frame:IsVisible()) or next(shown) == nil then return end
     local live = S.Window.IsLive()
+    if not shown.deals then selectedSector = nil end
 
-    -- 1. Top portfolio & market pulse strip.
-    local myGold = GetMoney() or 0
-    local acct = AccountGold()
-    S.Anim.RollMoney(kpis.gold.value, myGold)
-    if acct and acct.charCount > 1 and acct.totalGold > myGold then
-        kpis.gold:SetNote((acct.worth and "Net worth " or "Account ") .. K.Money(acct.totalGold)
-            .. " (" .. acct.charCount .. " chars)", live and K.GAIN or P.muted)
+    local acct = (shown.gold or shown.chart) and AccountGold() or nil
+    local ledger = (shown.profit or shown.chart or shown.sales) and LedgerAnalytics() or nil
+    local model, noPrices
+    if shown.prices or shown.tiles or shown.deals and screenerMode ~= "watch" then
+        model = MarketModel()
+        noPrices = model ~= nil and model.totalItems == 0
     else
-        kpis.gold:SetNote(live and "Live auction house" or "Offline saved view", live and K.GAIN or P.muted)
+        StopModel()
+        noPrices = shown.bar and S.Prices.SavedCount() == 0
     end
 
-    local activeCount, listedAsk, pendingGold, pendingCount, undercut, expiring = OwnedSummary()
-    local exposure = listedAsk + pendingGold
-    S.Anim.RollMoney(kpis.exposure.value, exposure)
-    if undercut > 0 then
-        local tail = pendingCount > 0
-            and (" · " .. pendingCount .. " in mail")
-            or (" · " .. activeCount .. " active")
-        kpis.exposure:SetNote(undercut .. " undercut" .. tail, P.warning)
-    elseif pendingGold > 0 then
-        kpis.exposure:SetNote(pendingCount .. K.Plural(pendingCount, " sale", " sales") .. " in mail · " .. activeCount .. " active", K.GAIN)
-    elseif activeCount > 0 then
-        local expTxt = expiring > 0 and (" · " .. expiring .. " expiring") or ""
-        kpis.exposure:SetNote(activeCount .. " active" .. expTxt, P.muted)
-    else
-        kpis.exposure:SetNote("No listings or mail", P.muted)
+    local undercut = 0
+    if shown.sale or shown.bar then
+        local active, ask, gold, sold, expiring
+        active, ask, gold, sold, undercut, expiring = OwnedSummary()
+        if shown.sale then FillSale(active, ask, gold, sold, undercut, expiring) end
     end
+    if shown.gold then FillGold(acct, live) end
+    if shown.profit then FillProfit(ledger) end
+    if shown.prices then FillPrices(model) end
+    if shown.bar then FillBar(live, undercut, noPrices) end
+    if shown.tiles then FillTiles(model) end
+    if shown.deals then FillDeals(model) end
+    if shown.chart then FillChart(ledger, acct) end
+    if shown.sales then FillSales(ledger) end
+end
 
-    local ledger = LedgerAnalytics()
-    S.Anim.RollMoney(kpis.flow.value, ledger.net, S.Anim.SIGNED)
-    W.Paint(kpis.flow.value, ledger.net > 0 and K.GAIN or ledger.net < 0 and K.LOSS or P.bright)
-    kpis.flow:SetNote(
-        ledger.soldCount > 0 and (FormatLargeNumber(ledger.soldCount) .. " sold · " .. K.Money(ledger.earned))
-            or (ledger.buyCount > 0 and (FormatLargeNumber(ledger.buyCount) .. " bought") or "No trades in 30 days"),
-        P.muted)
-    kpis.flow.spark:SetValues(ledger.spark, ledger.net < 0 and K.LOSS or K.GAIN)
-
-    -- nil while the first model is still being read.
-    local model = MarketModel()
-    launch.scanRunning = S.Scan.IsRunning() or nil
-    if model and model.totalItems > 0 then
-        if model.pulseChange then
-            kpis.pulse.value:SetText(K.Percent(model.pulseChange))
-            W.Paint(kpis.pulse.value, HeatInk(model.pulseChange))
-        else
-            kpis.pulse.value:SetText(FormatLargeNumber(model.totalItems))
-            W.Paint(kpis.pulse.value, P.bright)
-        end
-        if launch.scanRunning then
-            launch.scanText = S.Scan.ProgressText()
-            kpis.pulse:SetNote(launch.scanText, P.accent)
-        else
-            launch.scanText = nil
-            local age = model.updatedAt and model.updatedAt > 0 and (K.Time(max(0, time() - model.updatedAt)) .. " ago") or ""
-            local src = model.source == "tsm" and "TSM App" or "Scan"
-            local note = FormatLargeNumber(model.totalItems) .. " items · " .. model.totalDeals .. " deals"
-            if age ~= "" then note = src .. " " .. age .. " · " .. model.totalDeals .. " deals" end
-            kpis.pulse:SetNote(note, model.totalDeals > 0 and K.GAIN or P.muted)
-        end
-    else
-        kpis.pulse.value:SetText("--")
-        W.Paint(kpis.pulse.value, P.muted)
-        kpis.pulse:SetNote(model and "Run a Market Scan to populate" or "Reading market data", P.muted)
-    end
-
-    -- 2. Single-row execution strip.
-    local bagEst, bagPriced, bagTotal = S.PostScan.AppraiseBags()
-    if bagTotal > 0 then
-        launch.postInfo:SetText(bagPriced .. "/" .. bagTotal .. " bags  ·  " .. K.Money(bagEst))
-        W.Paint(launch.postInfo, P.text)
-    else
-        launch.postInfo:SetText("Bags empty")
-        W.Paint(launch.postInfo, P.muted)
-    end
-    launch.postPresets:Choose(S.db.profile.sellPreset or "fair")
-    launch.cancelBtn:SetText(undercut > 0 and ("Cancel (" .. undercut .. ")") or "Cancel Scan")
-    launch.scanBtn:SetText(launch.scanRunning and "Stop Scan" or "Market Scan")
-
-    local primary = (live and undercut > 0) and "cancel"
-        or (live and bagTotal > 0) and "post"
-        or (not S.Compat.TSMFirst() and model and model.totalItems == 0) and "scan"
-    launch.cancelBtn:SetStyle(primary == "cancel" and "primary" or nil)
-    launch.postBtn:SetStyle(primary == "post" and "primary" or nil)
-    launch.scanBtn:SetStyle(primary == "scan" and "primary" or nil)
-    launch.radarBtn:SetStyle(nil)
-    launch.cancelBtn:SetDisabled(not live)
-    launch.postBtn:SetDisabled(not live)
-    launch.scanBtn:SetDisabled(not live)
-    launch.radarBtn:SetDisabled(not live)
-
-    -- 3. Heatmap + Screener (left column).
-    if not model then
-        heatmapNote:SetText("Reading market data")
-    elseif model.totalItems > 0 then
-        heatmapNote:SetText(FormatLargeNumber(model.totalItems) .. " items · vs 14d avg")
-    else
-        heatmapNote:SetText("No market data yet")
-    end
-    SetHeatmapLoading(not model)
-    if model then LayoutHeatmap(model.sectors) end
-
-    screenerPills:Choose(screenerMode)
-    if selectedSector and screenerMode ~= "watch" then
-        screenerFilterTag:SetText((SECTOR_NAME[selectedSector] or selectedSector) .. "  ×")
-        screenerFilterTag:Show()
-    else
-        screenerFilterTag:Hide()
-    end
-    -- The watch list reads saved prices directly; the other lists wait for the model.
-    local screenerWaits = not model and screenerMode ~= "watch"
-    if screenerTable.loading ~= screenerWaits then screenerTable:SetLoading(screenerWaits) end
-    screenerTable:SetEntries(screenerWaits and NO_POINTS or ScreenerRows(model), true)
-
-    -- 4. Equity chart + Trade tape (right column).
-    ApplyChart(ledger, acct)
-    tapePills:Choose(tapeMode)
-    local tapeEntries = tapeMode == "buys" and ledger.buys
-        or tapeMode == "top" and ledger.topItems
-        or ledger.sales
-    tapeTable:SetEntries(tapeEntries, true)
-
-    local acc = S.Prices.Accuracy()
-    local mae = (acc and acc.n >= 1) and floor((acc.mae or 0) * 1000 + 0.5) or -1
-    local grades = R.Grades()
-    local totalG = grades and ((grades.sold or 0) + (grades.expired or 0)) or 0
-    local rate = totalG > 0 and floor(grades.sold * 100 / totalG + 0.5) or -1
-    if accLine.lastMae ~= mae or accLine.lastRate ~= rate then
-        accLine.lastMae, accLine.lastRate = mae, rate
-        if mae >= 0 and rate >= 0 then
-            accLine:SetText(string.format("±%.1f%% est · %d%% sold", mae / 10, rate))
-        elseif rate >= 0 then
-            accLine:SetText(string.format("%d%% sold", rate))
-        elseif mae >= 0 then
-            accLine:SetText(string.format("±%.1f%% est", mae / 10))
-        else
-            accLine:SetText("")
-        end
-    end
+-- Another number of days to compare with: a read under way is for the old one.
+local comparedDays
+local function CompareChanged()
+    comparedDays = CompareDays()
+    StopModel()
+    D.Refresh()
 end
 
 ---------------------------------------------------------------------------
--- Build & Layout
+-- Building the blocks: BUILD[key](parent) returns the block's frame, placed and sized by the layout.
 ---------------------------------------------------------------------------
-local function BuildMetricCol(parent, title, role, padL, padR, onClick, hasSpark)
+local BUILD = {}
+
+-- tip: the tooltip's text, or a function returning it.
+local function BuildFigure(parent, key, role, tip, onClick, hasSpark)
     local c = CreateFrame(onClick and "Button" or "Frame", nil, parent)
-    c:SetHeight(64)
+    kpis[key] = c
     c.title = K.Text(c, "micro", P.muted, "LEFT")
-    c.title:SetPoint("TOPLEFT", padL, -4)
-    c.title:SetText(title)
-
-    local valY = role == "hero" and -18 or -21
+    c.title:SetText(BLOCKS[key].name)
     c.value = K.Text(c, role, P.bright, "LEFT")
-    c.value:SetPoint("TOPLEFT", padL, valY)
     c.value:SetWordWrap(false)
-
     c.note = K.Text(c, "note", P.muted, "LEFT")
-    c.note:SetPoint("BOTTOMLEFT", padL, 4)
-    c.note:SetPoint("BOTTOMRIGHT", -padR, 4)
     c.note:SetWordWrap(false)
-
-    if hasSpark then
-        c.spark = K.Spark(c, 58, 22)
-        c.spark:SetPoint("TOPRIGHT", -padR, -18)
-        c.value:SetPoint("TOPRIGHT", c.spark, "TOPLEFT", -6, -3)
-    else
-        c.value:SetPoint("TOPRIGHT", -padR, valY)
-    end
+    if hasSpark then c.spark = K.Spark(c, 58, 22) end
 
     if onClick then
         local hover = W.Fill(c, P.hoverRow, "BACKGROUND")
         hover:SetAllPoints()
         hover:Hide()
         c:SetScript("OnClick", onClick)
-        c:SetScript("OnEnter", function()
+        c:SetScript("OnEnter", function(self)
             hover:Show()
-            W.Paint(c.title, P.text)
+            W.Paint(self.title, P.text)
+            W.ShowTooltip(self, BLOCKS[key].name, type(tip) == "function" and tip() or tip, "ANCHOR_BOTTOM")
         end)
-        c:SetScript("OnLeave", function()
+        c:SetScript("OnLeave", function(self)
             hover:Hide()
-            W.Paint(c.title, P.muted)
+            W.Paint(self.title, P.muted)
+            W.HideTooltip(self)
         end)
+    end
+
+    -- How far its text stays from its sides: the row's first figure starts at the row's edge and the last ends at it.
+    local valY = role == "hero" and -18 or -21
+    function c:SetPads(left, right)
+        if left == self.padL and right == self.padR then return end
+        self.padL, self.padR = left, right
+        self.title:SetPoint("TOPLEFT", left, -4)
+        self.value:SetPoint("TOPLEFT", left, valY)
+        self.note:SetPoint("BOTTOMLEFT", left, 4)
+        self.note:SetPoint("BOTTOMRIGHT", -right, 4)
+        if self.spark then
+            self.spark:SetPoint("TOPRIGHT", -right, -18)
+            self.value:SetPoint("TOPRIGHT", self.spark, "TOPLEFT", -6, -3)
+        else
+            self.value:SetPoint("TOPRIGHT", -right, valY)
+        end
     end
 
     function c:SetNote(text, color)
@@ -1223,192 +1373,253 @@ local function BuildMetricCol(parent, title, role, padL, padR, onClick, hasSpark
     return c
 end
 
-function D.Build(parent)
-    P = K.Palette()
-    frame = parent
-    D.frame = parent
+function BUILD.gold(parent) return BuildFigure(parent, "gold", "hero") end
 
-    -- 1. Top portfolio & market pulse strip.
-    local metricStrip = CreateFrame("Frame", nil, parent)
-    metricStrip:SetPoint("TOPLEFT", 18, -10)
-    metricStrip:SetPoint("TOPRIGHT", -18, -10)
-    metricStrip:SetHeight(64)
+function BUILD.sale(parent)
+    return BuildFigure(parent, "sale", "kpi", "What your auctions ask, and the gold from sales waiting in your mail. "
+        .. "Click to see your auctions.", function() S.Window.Select("auctions") end)
+end
 
-    kpis.gold = BuildMetricCol(metricStrip, "LIQUID GOLD", "hero", 0, 12)
-    kpis.exposure = BuildMetricCol(metricStrip, "EXPOSURE", "kpi", 12, 12, function() S.Window.Select("auctions") end)
-    kpis.flow = BuildMetricCol(metricStrip, "30D P&L", "kpi", 12, 12, function() S.Window.Select("history") end, true)
-    kpis.pulse = BuildMetricCol(metricStrip, "MARKET PULSE", "kpi", 12, 0, function()
+function BUILD.profit(parent)
+    return BuildFigure(parent, "profit", "kpi", "What you sold, minus what you bought and the deposits you lost. "
+        .. "Click to see every sale.", function() S.Window.Select("history") end, true)
+end
+
+function BUILD.prices(parent)
+    return BuildFigure(parent, "prices", "kpi", function()
+        local model = marketModel
+        return (model and model.pulseChange and "How prices across the market have moved "
+            .. VsText(model.days, model.byTSM) .. ". " or "") .. "Click to list every deal."
+    end, function()
         selectedSector = nil
         screenerMode = "deals"
         D.Refresh()
     end)
+end
 
-    local metricDivs = {}
-    for i = 1, 3 do
-        local d = K.Hairline(metricStrip, true)
-        d:SetHeight(42)
-        metricDivs[i] = d
-    end
+-- One line of text with a tooltip: tip() returns its text, nil for none.
+local function HoverText(parent, role, justify, tip)
+    local f = CreateFrame("Frame", nil, parent)
+    f:SetHeight(20)
+    f:EnableMouse(true)
+    f.label = K.Text(f, role, P.muted, justify)
+    f.label:SetAllPoints()
+    f.label:SetWordWrap(false)
+    f:SetScript("OnEnter", function(self) W.ShowTooltip(self, nil, tip()) end)
+    f:SetScript("OnLeave", W.HideTooltip)
+    return f
+end
 
-    local div1 = K.Hairline(parent)
-    div1:SetPoint("TOPLEFT", metricStrip, "BOTTOMLEFT", 0, -8)
-    div1:SetPoint("TOPRIGHT", metricStrip, "BOTTOMRIGHT", 0, -8)
-
-    -- 2. Compact single-row execution bar.
+function BUILD.bar(parent)
     local bar = CreateFrame("Frame", nil, parent)
-    bar:SetPoint("TOPLEFT", div1, "BOTTOMLEFT", 0, -8)
-    bar:SetPoint("TOPRIGHT", div1, "BOTTOMRIGHT", 0, -8)
-    bar:SetHeight(K.CONTROL_H)
 
-    launch.postBtn = K.Button(bar, "Post Scan")
-    launch.postBtn:Fit(92)
-    launch.postBtn:SetPoint("LEFT", 0, 0)
-    launch.postBtn:SetScript("OnClick", function()
+    local post = K.Button(bar, "Post Scan")
+    post:Fit(92)
+    post:SetPoint("LEFT", 0, 0)
+    post.tipText = "Prices what's in your bags and posts it one by one."
+    post:SetScript("OnClick", function()
         S.Window.Select("selling")
         S.Selling.OpenPostScan(true)
     end)
 
     local presetItems = {}
     for i, k in ipairs(R.PRESET_ORDER) do presetItems[i] = { k, R.PRESETS[k].name } end
-    launch.postPresets = K.Pills(bar, presetItems, function(k)
+    local presets = K.Pills(bar, presetItems, function(k)
         if k == S.db.profile.sellPreset then return end
         S.db.profile.sellPreset = k
         S.PostScan.RulesChanged()
     end, K.CONTROL_H, false)
-    launch.postPresets:SetPoint("LEFT", launch.postBtn, "RIGHT", 8, 0)
+    presets:SetPoint("LEFT", post, "RIGHT", 8, 0)
 
-    launch.postInfo = K.Text(bar, "note", P.text, "LEFT")
-    launch.postInfo:SetPoint("LEFT", launch.postPresets, "RIGHT", 10, 0)
-    launch.postInfo:SetWordWrap(false)
-
-    launch.radarBtn = K.Button(bar, "Deal Radar")
-    launch.radarBtn:Fit(88)
-    launch.radarBtn:SetPoint("RIGHT", 0, 0)
-    launch.radarBtn:SetScript("OnClick", function()
+    local sniper = K.Button(bar, "Sniper")
+    sniper:Fit(88)
+    sniper:SetPoint("RIGHT", 0, 0)
+    sniper.tipText = "Watches for items listed under your price."
+    sniper:SetScript("OnClick", function()
         S.Window.Select("shopping")
         S.Shopping.OpenSniper()
     end)
 
-    launch.scanBtn = K.Button(bar, "Market Scan")
-    launch.scanBtn:Fit(96)
-    launch.scanBtn:SetPoint("RIGHT", launch.radarBtn, "LEFT", -6, 0)
-    launch.scanBtn:SetScript("OnClick", function()
+    local scan = K.Button(bar, "Market Scan")
+    scan:Fit(96)
+    scan:SetPoint("RIGHT", sniper, "LEFT", -6, 0)
+    scan.tipText = "Saves the price of everything at the auction house."
+    scan:SetScript("OnClick", function()
         if S.Scan.IsRunning() then S.Scan.Stop() else S.Scan.Start() end
     end)
 
-    launch.cancelBtn = K.Button(bar, "Cancel Scan")
-    launch.cancelBtn:Fit(96)
-    launch.cancelBtn:SetPoint("RIGHT", launch.scanBtn, "LEFT", -6, 0)
-    launch.cancelBtn:SetScript("OnClick", function()
+    local cancel = K.Button(bar, "Cancel Scan")
+    cancel:Fit(96)
+    cancel:SetPoint("RIGHT", scan, "LEFT", -6, 0)
+    cancel.tipText = "Finds which of your auctions are undercut, to cancel them."
+    cancel:SetScript("OnClick", function()
         S.Window.Select("auctions")
         S.Auctions.StartScan()
     end)
 
-    launch.postInfo:SetPoint("RIGHT", launch.cancelBtn, "LEFT", -10, 0)
+    local bags = HoverText(bar, "note", "LEFT", function()
+        if (launch.bagsTotal or 0) == 0 then return nil end
+        return launch.bagsPriced .. " of the " .. launch.bagsTotal .. " items you can sell have a saved price."
+    end)
+    bags:SetPoint("LEFT", presets, "RIGHT", 10, 0)
+    bags:SetPoint("RIGHT", cancel, "LEFT", -10, 0)
 
-    local div2 = K.Hairline(parent)
-    div2:SetPoint("TOPLEFT", bar, "BOTTOMLEFT", 0, -8)
-    div2:SetPoint("TOPRIGHT", bar, "BOTTOMRIGHT", 0, -8)
+    launch.postBtn, launch.postPresets, launch.bags = post, presets, bags
+    launch.cancelBtn, launch.scanBtn, launch.sniperBtn = cancel, scan, sniper
+    return bar
+end
 
-    -- 3. Main terminal body (2-column split).
-    local body = CreateFrame("Frame", nil, parent)
-    body:SetPoint("TOPLEFT", div2, "BOTTOMLEFT", 0, -10)
-    body:SetPoint("BOTTOMRIGHT", -18, 10)
+function BUILD.tiles(parent)
+    local f = CreateFrame("Frame", nil, parent)
+    local head = K.SectionHead(f, BLOCKS.tiles.name)
+    head:SetPoint("TOPLEFT")
+    head:SetPoint("TOPRIGHT")
 
-    -- Left column: Market Heatmap (top) + Opportunity Screener (bottom).
-    local leftCol = CreateFrame("Frame", nil, body)
-    leftCol:SetPoint("TOPLEFT")
-    leftCol:SetPoint("BOTTOMLEFT")
+    comparePick = K.Select(head, function() return S.COMPARE_DAYS, S.COMPARE_DAYS_ORDER end, CompareDays, function(days)
+        if days == CompareDays() then return end
+        S.db.profile.compareDays = days
+        ns.HST:RefreshSettings()
+        CompareChanged()
+    end)
+    comparePick:SetSize(162, 22)
+    comparePick:SetPoint("RIGHT")
+    comparePick:HookScript("OnEnter", function(self)
+        W.ShowTooltip(self, "Compared with", StandsIn(marketModel)
+            and "Your own scans are over 3 days old or don't go back far enough, so TSM's last 14 days are used until you scan again."
+            or "What prices, deals and changes on the Desk are measured against.")
+    end)
+    comparePick:HookScript("OnLeave", W.HideTooltip)
+    compareLabel = K.Text(head, "note", P.muted, "RIGHT")
+    compareLabel:SetPoint("RIGHT", comparePick, "LEFT", -8, 0)
+    compareLabel:SetText("Compared with")
 
-    local heatHead = K.SectionHead(leftCol, "MARKET HEATMAP", "")
-    heatHead:SetPoint("TOPLEFT")
-    heatHead:SetPoint("TOPRIGHT")
-    heatmapNote = heatHead.right
-
-    heatmapFrame = CreateFrame("Frame", nil, leftCol)
-    heatmapFrame:SetPoint("TOPLEFT", heatHead, "BOTTOMLEFT", 0, -6)
-    heatmapFrame:SetPoint("TOPRIGHT", heatHead, "BOTTOMRIGHT", 0, -6)
-    heatmapFrame:SetHeight(160)
-
+    heatmapFrame = CreateFrame("Frame", nil, f)
+    heatmapFrame:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -6)
+    heatmapFrame:SetPoint("BOTTOMRIGHT")
     heatmapEmpty = K.Text(heatmapFrame, "note", P.muted, "CENTER")
     heatmapEmpty:SetPoint("CENTER")
-    heatmapEmpty:SetText("Run a Market Scan or load TSM AppHelper to see sector moves.")
+    heatmapEmpty:SetText("Run a Market Scan, or use the TSM Desktop App, to see prices here.")
     heatmapEmpty:Hide()
+    return f
+end
 
-    local scrHead = CreateFrame("Frame", nil, leftCol)
-    scrHead:SetPoint("TOPLEFT", heatmapFrame, "BOTTOMLEFT", 0, -10)
-    scrHead:SetPoint("TOPRIGHT", heatmapFrame, "BOTTOMRIGHT", 0, -10)
-    scrHead:SetHeight(K.CONTROL_H)
+local function ByKey(columns)
+    local byKey = {}
+    for i = 1, #columns do byKey[columns[i].key] = columns[i] end
+    return byKey
+end
 
-    local scrLabel = K.Text(scrHead, "micro", P.muted, "LEFT")
-    scrLabel:SetPoint("LEFT")
-    scrLabel:SetText("SCREENER")
+-- A tooltip for a table's header: tip() returns its text.
+local function HeaderTip(t, key, tip)
+    local column = t.byKey[key]
+    local head = t.headerOf[column]
+    head:HookScript("OnEnter", function(self) W.ShowTooltip(self, column.title, tip(), "ANCHOR_TOP") end)
+    head:HookScript("OnLeave", W.HideTooltip)
+end
 
-    screenerPills = K.Pills(scrHead, {
+local function ChangeText(change) return change and K.Percent(change) or "" end
+local function ChangeColor(change)
+    if not change then return P.muted end
+    return change <= -0.05 and K.GAIN or change >= 0.05 and K.LOSS or P.muted
+end
+
+local function DealTip(e, row)
+    if not e.key then return end
+    S.Market.Tip(row, e.key, e.known and e.name or nil)
+    if not (e.change or e.week) then return end
+    local c = P.muted
+    if e.change then
+        local ink = ChangeColor(e.change)
+        GameTooltip:AddDoubleLine(VsText(listDays, listByTSM), K.Percent(e.change), c[1], c[2], c[3], ink[1], ink[2], ink[3])
+    end
+    if e.week and listDays ~= WEEK then
+        local ink = ChangeColor(e.week)
+        GameTooltip:AddDoubleLine(VS[WEEK], K.Percent(e.week), c[1], c[2], c[3], ink[1], ink[2], ink[3])
+    end
+    GameTooltip:Show()
+end
+
+function BUILD.deals(parent)
+    local f = CreateFrame("Frame", nil, parent)
+    local head = CreateFrame("Frame", nil, f)
+    head:SetPoint("TOPLEFT")
+    head:SetPoint("TOPRIGHT")
+    head:SetHeight(K.CONTROL_H)
+
+    screenerPills = K.Pills(head, {
         { "deals", "Deals" },
         { "spikes", "Spikes" },
-        { "active", "Active" },
+        { "active", "Busiest" },
         { "watch", "Watch" },
     }, function(k)
         screenerMode = k
         D.Refresh()
     end, K.CONTROL_H, false)
-    screenerPills:SetPoint("LEFT", scrLabel, "RIGHT", 10, 0)
+    screenerPills:SetPoint("LEFT")
 
-    screenerFilterTag = CreateFrame("Button", nil, scrHead)
-    screenerFilterTag:SetHeight(K.CONTROL_H)
-    screenerFilterTag:SetPoint("RIGHT", 0, 0)
-    screenerFilterTag.label = K.Text(screenerFilterTag, "micro", P.accent, "RIGHT")
-    screenerFilterTag.label:SetPoint("RIGHT")
-    function screenerFilterTag:SetText(txt)
-        self.label:SetText(txt)
-        self:SetWidth(max(40, ceil(self.label:GetStringWidth()) + 8))
-    end
-    screenerFilterTag:SetScript("OnClick", function()
+    local tag = CreateFrame("Button", nil, head)
+    screenerFilterTag = tag
+    tag:SetHeight(K.CONTROL_H)
+    tag:SetPoint("RIGHT")
+    local cross = W.CloseIcon(tag, 8, P.accent)
+    cross:SetPoint("RIGHT", -1, 0)
+    tag.label = K.Text(tag, "micro", P.accent, "RIGHT")
+    tag.label:SetPoint("LEFT")
+    tag.label:SetPoint("RIGHT", cross, "LEFT", -5, 0)
+    tag.label:SetWordWrap(false)
+    tag:SetScript("OnClick", function()
         W.Play("IG_MAINMENU_OPTION_CHECKBOX_OFF")
         selectedSector = nil
         D.Refresh()
     end)
-    screenerFilterTag:SetScript("OnEnter", function(self) W.Paint(self.label, P.bright) end)
-    screenerFilterTag:SetScript("OnLeave", function(self) W.Paint(self.label, P.accent) end)
-    screenerFilterTag:Hide()
+    tag:SetScript("OnEnter", function(self)
+        W.Paint(self.label, P.bright)
+        W.Paint(cross, P.bright)
+        W.ShowTooltip(self, nil, "Click to list every category.")
+    end)
+    tag:SetScript("OnLeave", function(self)
+        W.Paint(self.label, P.accent)
+        W.Paint(cross, P.accent)
+        W.HideTooltip(self)
+    end)
+    tag:Hide()
 
-    screenerTable = K.Table(leftCol, {
+    local columns = {
+        { key = "name", title = "Item", fill = 2,
+          icon = function(e) return e.icon end,
+          text = function(e) return K.QualityCode(e.quality) .. e.name .. "|r" end,
+          sort = function(e) return e.name end },
+        { key = "price", title = "Price", width = 88, justify = "RIGHT",
+          money = function(e) return e.price end },
+        { key = "change", title = VS_TITLE[1], width = 56, justify = "RIGHT",
+          text = function(e) return ChangeText(e.change) end,
+          sort = function(e) return e.change or 0 end,
+          color = function(e) return ChangeColor(e.change) end },
+        { key = "week", title = VS_TITLE[WEEK], width = 56, justify = "RIGHT",
+          hide = function() return not weekOn or (screenerTable.area:GetWidth() or 0) < WEEK_ROOM end,
+          text = function(e) return ChangeText(e.week) end,
+          sort = function(e) return e.week or 0 end,
+          color = function(e) return ChangeColor(e.week) end },
+        { key = "vol", title = "On sale", width = 52, justify = "RIGHT",
+          text = FormatVol,
+          sort = function(e) return tsmRows and e.spd or not tsmRows and e.avail or 0 end,
+          color = function() return P.muted end },
+        { key = "rate", title = "Seen", width = 52, justify = "RIGHT",
+          text = FormatRate,
+          sort = function(e) return tsmRows and (e.rate or -1) or -(e.age or 999) end,
+          color = function(e)
+              if tsmRows then
+                  if not e.rate then return P.muted end
+                  return e.rate >= 0.25 and K.GAIN or e.rate < 0.08 and P.warning or P.text
+              end
+              return (e.age and e.age > 3) and P.warning or P.muted
+          end },
+    }
+    screenerTable = K.Table(f, {
         id = "deskScreener",
-        empty = "No matching items yet.",
-        columns = {
-            { key = "name", title = "Item", fill = 2,
-              icon = function(e) return e.icon end,
-              text = function(e) return K.QualityCode(e.quality) .. e.name .. "|r" end,
-              sort = function(e) return e.name end },
-            { key = "price", title = "Price", width = 88, justify = "RIGHT",
-              money = function(e) return e.price end },
-            { key = "change", title = "vs 14d", width = 56, justify = "RIGHT",
-              text = function(e) return e.change and K.Percent(e.change) or "" end,
-              sort = function(e) return e.change or 0 end,
-              color = function(e)
-                  if not e.change then return P.muted end
-                  return e.change <= -0.05 and K.GAIN or e.change >= 0.05 and K.LOSS or P.muted
-              end },
-            { key = "vol", title = "Vol", width = 52, justify = "RIGHT",
-              text = FormatVol,
-              sort = function(e) return e.spd or e.avail or 0 end,
-              color = function() return P.muted end },
-            { key = "rate", title = "Rate", width = 44, justify = "RIGHT",
-              text = function(e)
-                  if e.rate then return floor(e.rate * 100 + 0.5) .. "%" end
-                  if e.age then return e.age == 0 and "now" or (e.age .. "d") end
-                  return ""
-              end,
-              sort = function(e) return e.rate or -(e.age or 999) end,
-              color = function(e)
-                  if e.rate then return e.rate >= 0.25 and K.GAIN or e.rate < 0.08 and P.warning or P.text end
-                  return (e.age and e.age > 3) and P.warning or P.muted
-              end },
-        },
-        onEnter = function(e, row)
-            if e.key then S.Market.Tip(row, e.key, e.known and e.name or nil) end
-        end,
+        empty = "",
+        columns = columns,
+        onEnter = DealTip,
         onClick = function(e, button, row)
             if button == "RightButton" then
                 K.ItemMenu(row, { name = e.known and e.name or nil, key = e.key })
@@ -1420,25 +1631,35 @@ function D.Build(parent)
             end
         end,
     })
-    screenerTable:SetPoint("TOPLEFT", scrHead, "BOTTOMLEFT", 0, -6)
-    screenerTable:SetPoint("BOTTOMRIGHT", 0, 0)
+    screenerTable.byKey = ByKey(columns)
+    HeaderTip(screenerTable, "change", function()
+        return "How far the price is from " .. (listByTSM and "TSM's market value, from the last 14 days."
+            or listDays == 1 and "its lowest price 1 day before."
+            or "its average lowest price over the last " .. listDays .. " days.")
+    end)
+    HeaderTip(screenerTable, "week", function()
+        return "How far the price is from its average lowest price over the last 7 days."
+    end)
+    HeaderTip(screenerTable, "vol", function()
+        return tsmRows and "How many sell a day in your region, from TSM." or "How many were on sale when last seen."
+    end)
+    HeaderTip(screenerTable, "rate", function()
+        return tsmRows and "How many of its auctions sell in your region, from TSM." or "How long ago it was last seen."
+    end)
+    screenerTable:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -6)
+    screenerTable:SetPoint("BOTTOMRIGHT")
+    return f
+end
 
-    local colDiv = K.Hairline(body, true)
-    colDiv:SetPoint("TOP", leftCol, "TOPRIGHT", 14, 0)
-    colDiv:SetPoint("BOTTOM", leftCol, "BOTTOMRIGHT", 14, 0)
+function BUILD.chart(parent)
+    local f = CreateFrame("Frame", nil, parent)
+    local head = CreateFrame("Frame", nil, f)
+    head:SetPoint("TOPLEFT")
+    head:SetPoint("TOPRIGHT")
+    head:SetHeight(K.CONTROL_H)
 
-    -- Right column: Equity / P&L Chart (top) + Trade Tape & Top Items (bottom).
-    local rightCol = CreateFrame("Frame", nil, body)
-    rightCol:SetPoint("TOPRIGHT")
-    rightCol:SetPoint("BOTTOMRIGHT")
-
-    local chartHead = CreateFrame("Frame", nil, rightCol)
-    chartHead:SetPoint("TOPLEFT")
-    chartHead:SetPoint("TOPRIGHT")
-    chartHead:SetHeight(K.CONTROL_H)
-
-    chartPills = K.Pills(chartHead, {
-        { "pnl", "30D P&L" },
+    chartPills = K.Pills(head, {
+        { "pnl", "Profit" },
         { "gold", "Gold" },
     }, function(k)
         chartMode = k
@@ -1446,69 +1667,72 @@ function D.Build(parent)
     end, K.CONTROL_H, false)
     chartPills:SetPoint("LEFT")
 
-    chartNote = K.Text(chartHead, "note", P.muted, "RIGHT")
+    chartNote = K.Text(head, "note", P.muted, "RIGHT")
     chartNote:SetPoint("RIGHT")
     chartNote:SetPoint("LEFT", chartPills, "RIGHT", 8, 0)
     chartNote:SetWordWrap(false)
 
-    local chartCard = CreateFrame("Frame", nil, rightCol)
-    chartCard:SetPoint("TOPLEFT", chartHead, "BOTTOMLEFT", 0, -6)
-    chartCard:SetPoint("TOPRIGHT", chartHead, "BOTTOMRIGHT", 0, -6)
-    chartCard:SetHeight(160)
-    K.Box(chartCard, P.raised, P.hairline, { radius = 6 })
-
-    equityChart = K.Chart(chartCard, {
-        series = {
-            { key = "net", kind = "bars", color = K.GAIN, name = "Daily Net" },
-            { key = "cum", kind = "line", axis = "right", color = P.accent, name = "Cumulative" },
-        },
+    local card = CreateFrame("Frame", nil, f)
+    card:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -6)
+    card:SetPoint("BOTTOMRIGHT")
+    K.Box(card, P.raised, P.hairline, { radius = 6 })
+    equityChart = K.Chart(card, {
+        series = ChartSpecs().pnl,
         zero = true,
         grid = 3,
-        empty = "Trade history and account gold appear here.",
         label = function(pt) return pt.label or "" end,
     })
     equityChart:SetPoint("TOPLEFT", 6, -6)
     equityChart:SetPoint("BOTTOMRIGHT", -6, 6)
+    return f
+end
 
-    local tapeHead = CreateFrame("Frame", nil, rightCol)
-    tapeHead:SetPoint("TOPLEFT", chartCard, "BOTTOMLEFT", 0, -10)
-    tapeHead:SetPoint("TOPRIGHT", chartCard, "BOTTOMRIGHT", 0, -10)
-    tapeHead:SetHeight(K.CONTROL_H)
+function BUILD.sales(parent)
+    local f = CreateFrame("Frame", nil, parent)
+    local head = CreateFrame("Frame", nil, f)
+    head:SetPoint("TOPLEFT")
+    head:SetPoint("TOPRIGHT")
+    head:SetHeight(K.CONTROL_H)
 
-    tapePills = K.Pills(tapeHead, {
+    tapePills = K.Pills(head, {
         { "sales", "Sales" },
         { "buys", "Buys" },
-        { "top", "Top Items" },
+        { "top", "Top items" },
     }, function(k)
         tapeMode = k
         D.Refresh()
     end, K.CONTROL_H, false)
     tapePills:SetPoint("LEFT")
 
-    accLine = K.Text(tapeHead, "micro", P.muted, "RIGHT")
+    accLine = HoverText(head, "micro", "RIGHT", function()
+        if not accLine.rate or accLine.rate < 0 then return nil end
+        local acc = S.Prices.Accuracy()
+        return "Of the auctions you posted from here that have ended."
+            .. (acc and string.format(" Items' usual prices were off by %.1f%% on average.", (acc.mae or 0) * 100) or "")
+    end)
     accLine:SetPoint("RIGHT")
     accLine:SetPoint("LEFT", tapePills, "RIGHT", 8, 0)
-    accLine:SetWordWrap(false)
 
-    tapeTable = K.Table(rightCol, {
+    local columns = {
+        { key = "name", title = "Item", fill = 2,
+          icon = function(e) return e.icon end,
+          text = function(e) return e.name end },
+        { key = "qty", title = "Qty", width = 38, justify = "RIGHT", field = "qty" },
+        { key = "gold", title = "Gold", width = 92, justify = "RIGHT",
+          money = function(e) return e.gold end,
+          color = function() return tapeMode == "buys" and K.LOSS or K.GAIN end },
+        { key = "meta", title = "Ago", width = 56, justify = "RIGHT",
+          text = function(e)
+              if tapeMode == "top" then return tostring(e.sales or 1) end
+              return K.Time(e.ago or 0)
+          end,
+          sort = function(e) return tapeMode == "top" and (e.sales or 0) or (e.ago or 0) end,
+          color = function() return P.muted end },
+    }
+    tapeTable = K.Table(f, {
         id = "deskTape",
-        empty = "Sales and purchases appear here from your ledger.",
-        columns = {
-            { key = "name", title = "Item", fill = 2,
-              icon = function(e) return e.icon end,
-              text = function(e) return e.name end },
-            { key = "qty", title = "Qty", width = 38, justify = "RIGHT", field = "qty" },
-            { key = "gold", title = "Gold", width = 92, justify = "RIGHT",
-              money = function(e) return e.gold end,
-              color = function() return tapeMode == "buys" and K.LOSS or K.GAIN end },
-            { key = "meta", title = "Info", width = 56, justify = "RIGHT",
-              text = function(e)
-                  if tapeMode == "top" then return (e.sales or 1) .. "x" end
-                  return K.Time(e.ago or 0)
-              end,
-              sort = function(e) return tapeMode == "top" and (e.sales or 0) or (e.ago or 0) end,
-              color = function() return P.muted end },
-        },
+        empty = "What you sell and buy shows here once you open your mail.",
+        columns = columns,
         onEnter = function(e, row)
             if e.itemID then S.Market.Tip(row, e.itemID, e.known and e.name or nil) end
         end,
@@ -1521,56 +1745,360 @@ function D.Build(parent)
             end
         end,
     })
-    tapeTable:SetPoint("TOPLEFT", tapeHead, "BOTTOMLEFT", 0, -6)
-    tapeTable:SetPoint("BOTTOMRIGHT", 0, 0)
+    tapeTable.byKey = ByKey(columns)
+    tapeTable:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -6)
+    tapeTable:SetPoint("BOTTOMRIGHT")
+    return f
+end
 
-    local function Layout()
-        local w = metricStrip:GetWidth() or 0
-        if w <= 1 then return end
+---------------------------------------------------------------------------
+-- The layout: which blocks show, where, and how big. The profile's `desk` table holds what the player changed, and is
+-- empty while the layout is the standard one:
+--   figures = { key, ... }        the figures, left to right
+--   left, right = { key, ... }    each column's blocks, top to bottom
+--   bar = "top", "middle" or "bottom"   the scan bar: over the figures, under them, or under the columns
+--   hidden = { [key] = true }     hidden blocks, which keep their place in the lists
+--   split                         the left column's share of the width
+--   heights = { [key] = share }   the blocks' shares of their column's height, once one was resized
+-- plan is that in full: every block is in it once, whatever the profile holds.
+---------------------------------------------------------------------------
+local STANDARD = {
+    figures = { "gold", "sale", "profit", "prices" }, left = { "tiles", "deals" }, right = { "chart", "sales" },
+    bar = "middle", split = 0.56,
+}
+local BAR_PLACES = { top = true, middle = true, bottom = true }
+local FIGURE_SHARE = { gold = 28, sale = 22, profit = 25, prices = 25 }
+-- The room at the sides, over the first row and under the last, around a rule, between blocks and between columns.
+local PAD, TOP, RULE_GAP, GAP, GUTTER = 18, 10, 8, 10, 28
+local FIGURE_H, COLUMN_LEAST = 64, 320
 
-        local w1 = floor(w * 0.28)
-        local w2 = floor(w * 0.22)
-        local w3 = floor(w * 0.25)
-        local w4 = w - w1 - w2 - w3
+local plan = { figures = {}, left = {}, right = {}, hidden = {}, heights = {} }
+local planOf -- the profile's table the plan was read from
+-- What's on screen: the showing blocks' keys, in order, and the columns' place (x, y, w, h, and leftW beside two).
+local view = { figures = {}, left = {}, right = {} }
+D.plan, D.view, D.GAP, D.GUTTER, D.COLUMN_LEAST, D.FIGURE_H = plan, view, GAP, GUTTER, COLUMN_LEAST, FIGURE_H
 
-        kpis.gold:ClearAllPoints()
-        kpis.gold:SetPoint("TOPLEFT", 0, 0)
-        kpis.gold:SetWidth(w1)
-
-        kpis.exposure:ClearAllPoints()
-        kpis.exposure:SetPoint("TOPLEFT", w1, 0)
-        kpis.exposure:SetWidth(w2)
-
-        kpis.flow:ClearAllPoints()
-        kpis.flow:SetPoint("TOPLEFT", w1 + w2, 0)
-        kpis.flow:SetWidth(w3)
-
-        kpis.pulse:ClearAllPoints()
-        kpis.pulse:SetPoint("TOPLEFT", w1 + w2 + w3, 0)
-        kpis.pulse:SetWidth(w4)
-
-        metricDivs[1]:ClearAllPoints()
-        metricDivs[1]:SetPoint("LEFT", metricStrip, "LEFT", w1, 0)
-        metricDivs[2]:ClearAllPoints()
-        metricDivs[2]:SetPoint("LEFT", metricStrip, "LEFT", w1 + w2, 0)
-        metricDivs[3]:ClearAllPoints()
-        metricDivs[3]:SetPoint("LEFT", metricStrip, "LEFT", w1 + w2 + w3, 0)
-
-        local gutter = 28
-        local lw = floor((w - gutter) * 0.56)
-        leftCol:SetWidth(lw)
-        rightCol:SetWidth(max(1, w - lw - gutter))
-
-        local bh = body:GetHeight() or 0
-        if bh > 120 then
-            local topPanelH = max(124, min(200, floor(bh * 0.40)))
-            heatmapFrame:SetHeight(topPanelH)
-            chartCard:SetHeight(topPanelH)
+local taken = {}
+-- Adds the blocks of this kind a list names to the plan's, but those the plan already has.
+local function Take(into, list, kind)
+    if type(list) ~= "table" then return end
+    for i = 1, #list do
+        local key = list[i]
+        local block = BLOCKS[key]
+        if block and block.kind == kind and not taken[key] then
+            taken[key] = true
+            into[#into + 1] = key
         end
-        if marketModel then LayoutHeatmap(marketModel.sectors) end
     end
-    parent:SetScript("OnSizeChanged", Layout)
-    Layout()
+end
+
+local function ReadPlan()
+    local saved = S.db.profile.desk
+    planOf = saved
+    wipe(taken); wipe(plan.figures); wipe(plan.left); wipe(plan.right); wipe(plan.hidden); wipe(plan.heights)
+    Take(plan.figures, saved.figures, "figure")
+    Take(plan.figures, STANDARD.figures, "figure")
+    Take(plan.left, saved.left, "big")
+    Take(plan.right, saved.right, "big")
+    Take(plan.left, STANDARD.left, "big")
+    Take(plan.right, STANDARD.right, "big")
+    plan.bar = BAR_PLACES[saved.bar] and saved.bar or STANDARD.bar
+    local split, hidden, heights = saved.split, saved.hidden, saved.heights
+    plan.split = type(split) == "number" and split > 0 and split < 1 and split or STANDARD.split
+    for key in pairs(BLOCKS) do
+        plan.hidden[key] = type(hidden) == "table" and hidden[key] and true or nil
+        local share = type(heights) == "table" and heights[key]
+        plan.heights[key] = type(share) == "number" and share > 0 and min(share, 1) or nil
+    end
+end
+
+function D.SavePlan()
+    local saved = planOf
+    for key, value in pairs(plan) do saved[key] = type(value) == "table" and CopyTable(value) or value end
+end
+
+function D.IsStandard() return next(planOf) == nil end
+
+function D.ResetPlan()
+    wipe(planOf)
+    ReadPlan()
+    D.Relayout()
+end
+
+function D.StandardSplit() plan.split = STANDARD.split end
+
+local function Visible(into, list)
+    wipe(into)
+    for i = 1, #list do
+        if not plan.hidden[list[i]] then into[#into + 1] = list[i] end
+    end
+    return #into
+end
+
+-- Puts a block at x, y (down from the Desk's top left), w by h, built and shown first. Returns whether its size changed.
+local function Place(key, x, y, w, h)
+    local block = BLOCKS[key]
+    local f = block.frame
+    if not f then
+        f = BUILD[key](frame)
+        block.frame = f
+        shown[key] = true
+    end
+    if block.x ~= x or block.y ~= y then
+        block.x, block.y = x, y
+        f:ClearAllPoints()
+        f:SetPoint("TOPLEFT", x, -y)
+    end
+    local sized = block.w ~= w or block.h ~= h
+    if sized then
+        block.w, block.h = w, h
+        f:SetSize(w, h)
+    end
+    if not shown[key] then
+        shown[key] = true
+        f:Show()
+    end
+    return sized
+end
+
+-- The rules: across between rows, and upright between figures and between the columns.
+local rowRules, figureRules, columnRule = {}, {}, nil
+local function RowRule(i, y, w)
+    local rule = rowRules[i]
+    if not rule then rule = K.Hairline(frame); rowRules[i] = rule end
+    rule:SetPoint("TOPLEFT", PAD, -y)
+    rule:SetWidth(w)
+    rule:Show()
+end
+local function HideRest(rules, used) for i = used + 1, #rules do rules[i]:Hide() end end
+
+local function LayoutFigures(y, w)
+    local list = view.figures
+    local n, total = #list, 0
+    for i = 1, n do total = total + FIGURE_SHARE[list[i]] end
+    local x = 0
+    for i = 1, n do
+        local key = list[i]
+        local width = i == n and w - x or floor(w * FIGURE_SHARE[key] / total)
+        Place(key, PAD + x, y, width, FIGURE_H)
+        kpis[key]:SetPads(i == 1 and 0 or 12, i == n and 0 or 12)
+        x = x + width
+        if i < n then
+            local rule = figureRules[i]
+            if not rule then
+                rule = K.Hairline(frame, true)
+                rule:SetHeight(42)
+                figureRules[i] = rule
+            end
+            rule:SetPoint("TOPLEFT", PAD + x, -y - 11)
+            rule:Show()
+        end
+    end
+end
+
+-- How tall each block of a column is, into heights: resized ones by their share, the others as the standard layout has
+-- them, all fitted to the column and none under its least while they fit.
+local heights = {}
+local function FitHeights(list, columnH)
+    local n = #list
+    local room = max(n, columnH - GAP * (n - 1))
+    local panel = max(124, min(200, floor(columnH * 0.40)))
+    local resized, least, tight = false, 0, 0
+    for i = 1, n do
+        local block = BLOCKS[list[i]]
+        resized = resized or plan.heights[list[i]] ~= nil
+        least, tight = least + block.least, tight + block.tight
+    end
+    local total, open = 0, 0
+    for i = 1, n do
+        local key = list[i]
+        local block, share = BLOCKS[key], plan.heights[key]
+        local h = share and share * room or block.head and block.head + panel or resized and room / n or 0
+        if h == 0 then open = open + 1 end
+        heights[i], total = h, total + h
+    end
+    if open > 0 then
+        local each = max(0, room - total) / open
+        for i = 1, n do if heights[i] == 0 then heights[i] = each end end
+        total = total + each * open
+    end
+    -- Too many for the column at their least: down to the tight one, and under that only all alike.
+    local field = least <= room and "least" or "tight"
+    local squeeze = min(1, room / (field == "least" and least or tight))
+    local scale, leastSum = room / total, 0
+    total = 0
+    for i = 1, n do
+        local lowest = BLOCKS[list[i]][field] * squeeze
+        heights[i] = max(heights[i] * scale, lowest)
+        total, leastSum = total + heights[i], leastSum + lowest
+    end
+    local over = total > leastSum and max(0, total - room) / (total - leastSum) or 0
+    local used = 0
+    for i = 1, n do
+        local h = heights[i] - over * (heights[i] - BLOCKS[list[i]][field] * squeeze)
+        h = i == n and room - used or floor(h + 0.5)
+        heights[i], used = h, used + h
+    end
+end
+
+local function LayoutColumn(list, x, y, w, columnH)
+    FitHeights(list, columnH)
+    for i = 1, #list do
+        local key = list[i]
+        local sized = Place(key, x, y, w, heights[i])
+        y = y + heights[i] + GAP
+        if sized and key == "tiles" then
+            compareLabel:SetShown(w >= 400)
+            if marketModel then DrawTiles() end
+        elseif sized and key == "deals" and screenerFilterTag:IsShown() then
+            FitFilterTag()
+        end
+    end
+end
+
+local function LayoutColumns(y, w, h)
+    local two = #view.left > 0 and #view.right > 0
+    local leftW = two and max(COLUMN_LEAST, min(w - GUTTER - COLUMN_LEAST, floor((w - GUTTER) * plan.split))) or nil
+    view.x, view.y, view.w, view.h, view.leftW = PAD, y, w, h, leftW
+    if two then
+        LayoutColumn(view.left, PAD, y, leftW, h)
+        LayoutColumn(view.right, PAD + leftW + GUTTER, y, w - GUTTER - leftW, h)
+        columnRule = columnRule or K.Hairline(frame, true)
+        columnRule:SetPoint("TOPLEFT", PAD + leftW + GUTTER / 2, -y)
+        columnRule:SetHeight(h)
+        columnRule:Show()
+    else
+        LayoutColumn(#view.left > 0 and view.left or view.right, PAD, y, w, h)
+    end
+end
+
+-- With everything hidden, the Desk says so.
+local emptyCard
+function D.SyncEmpty()
+    if next(shown) ~= nil then
+        if emptyCard then emptyCard:Hide() end
+        return
+    end
+    if not emptyCard then
+        emptyCard = K.Empty(frame)
+        emptyCard:SetPoint("CENTER")
+    end
+    if S.DeskEdit.On() then
+        emptyCard:Set("Your Desk is empty", "Click a block below to put it back.")
+    else
+        emptyCard:Set("Your Desk is empty", "Everything on it is hidden.", "Edit Desk", function() S.DeskEdit.Start() end)
+    end
+    emptyCard:Show()
+end
+
+local rows = {}
+function D.Layout()
+    local w, h = (frame:GetWidth() or 0) - PAD * 2, frame:GetHeight() or 0
+    if w <= 1 or h <= 1 then return end
+    for key in pairs(plan.hidden) do
+        if shown[key] then
+            shown[key] = nil
+            BLOCKS[key].frame:Hide()
+        end
+    end
+    local figures = Visible(view.figures, plan.figures)
+    local columns = Visible(view.left, plan.left) + Visible(view.right, plan.right) > 0
+    local bar = not plan.hidden.bar and plan.bar or nil
+
+    -- The rows over the columns, then the columns down to the window's foot or the scan bar's place there.
+    wipe(rows)
+    if bar == "top" then rows[1] = "bar" end
+    if figures > 0 then rows[#rows + 1] = "figures" end
+    if bar == "middle" or bar == "bottom" and not columns then rows[#rows + 1] = "bar" end
+    local y, rules = TOP, 0
+    view.figuresY = nil
+    for i = 1, #rows do
+        if i > 1 then
+            rules = rules + 1
+            RowRule(rules, y + RULE_GAP, w)
+            y = y + RULE_GAP * 2 + 1
+        end
+        if rows[i] == "bar" then
+            Place("bar", PAD, y, w, K.CONTROL_H)
+            y = y + K.CONTROL_H
+        else
+            view.figuresY = y
+            LayoutFigures(y, w)
+            y = y + FIGURE_H
+        end
+    end
+    view.h = nil
+    if columns then
+        if rules < #rows then
+            rules = rules + 1
+            RowRule(rules, y + RULE_GAP, w)
+            y = y + RULE_GAP + 1 + GAP
+        end
+        local bottom = floor(h) - GAP
+        if bar == "bottom" then
+            bottom = bottom - K.CONTROL_H
+            Place("bar", PAD, bottom, w, K.CONTROL_H)
+            rules = rules + 1
+            RowRule(rules, bottom - RULE_GAP - 1, w)
+            bottom = bottom - RULE_GAP - 1 - GAP
+        end
+        LayoutColumns(y, w, max(1, bottom - y))
+    end
+    HideRest(rowRules, rules)
+    HideRest(figureRules, max(0, figures - 1))
+    if columnRule and not (view.h and view.leftW) then columnRule:Hide() end
+    D.SyncEmpty()
+    S.DeskEdit.Sync()
+end
+
+function D.Relayout()
+    D.Layout()
+    D.Refresh()
+end
+
+-- The way into edit mode on the Desk itself: a small button in its right margin, clear of every block, drawn as a
+-- page of blocks.
+local PAGE = { { 0, 0, 5, 12 }, { 7, 0, 5, 4 }, { 7, 6, 5, 6 } }
+local function BuildEditButton()
+    local b = CreateFrame("Button", nil, frame)
+    b:SetSize(PAD, PAD)
+    b:SetPoint("TOPRIGHT", 0, -6)
+    local parts = {}
+    for i, at in ipairs(PAGE) do
+        local t = W.Fill(b, P.muted, "ARTWORK")
+        t:SetPoint("TOPLEFT", 3 + at[1], -3 - at[2])
+        t:SetSize(at[3], at[4])
+        parts[i] = t
+    end
+    local function Paint(color) for i = 1, #parts do W.Paint(parts[i], color) end end
+    b:SetScript("OnEnter", function(self)
+        Paint(P.bright)
+        local on = S.DeskEdit.On()
+        W.ShowTooltip(self, on and "Done editing" or "Edit Desk", not on and "Hide, move and resize what's on it." or nil)
+    end)
+    b:SetScript("OnLeave", function(self)
+        Paint(P.muted)
+        W.HideTooltip(self)
+    end)
+    b:SetScript("OnClick", function(self)
+        W.HideTooltip(self)
+        if S.DeskEdit.On() then S.DeskEdit.Stop() else S.DeskEdit.Start() end
+    end)
+end
+
+function D.Build(parent)
+    P = K.Palette()
+    frame = parent
+    D.frame = parent
+    comparedDays = CompareDays()
+    BuildEditButton()
+    ReadPlan()
+    parent:SetScript("OnSizeChanged", function()
+        local blank = next(shown) == nil
+        D.Layout()
+        if blank then D.Refresh() end -- it had no size until now
+    end)
+    D.Layout()
 
     S.Watch.Listen("desk", D.Refresh)
     S.Owned.Listen("desk", D.Refresh)
@@ -1586,8 +2114,17 @@ function D.Build(parent)
         queued = true
         C_Timer.After(0, QueuedRefresh)
     end)
+    -- A setting or the profile changed.
+    S.Window.OnApply(function()
+        local moved = planOf ~= S.db.profile.desk
+        if moved then
+            ReadPlan()
+            D.Layout()
+        end
+        if comparedDays ~= CompareDays() then CompareChanged() elseif moved then D.Refresh() end
+    end)
     W.OnTheme(function()
-        if frame and frame:IsVisible() and marketModel then LayoutHeatmap(marketModel.sectors) end
+        if frame:IsVisible() and shown.tiles and marketModel then DrawTiles() end
     end)
 end
 
@@ -1598,6 +2135,7 @@ function D.OnShow()
 end
 
 function D.OnHide()
+    S.DeskEdit.Stop()
     StopNameWaiter()
     StopModel()
 end

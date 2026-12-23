@@ -76,14 +76,15 @@ local function ShowGamePanes()
     end
 end
 
--- The keys the bar along the bottom names while nothing is going on, as they are set ("Ctrl+K Command  ·  Space
--- Action  ·  Esc Back"); a key that's cleared is left out. Built again after the settings change (Win.Apply).
+-- The keys the bar along the bottom names while nothing is going on, as they are set ("Ctrl+K for commands, Space for
+-- the next step, Esc to go back"); a key that's cleared is left out. Built again after the settings change (Win.Apply).
 local idleHint
 local function IdleHint()
     if idleHint then return idleHint end
     local p = S.db.profile
     local palette, post = K.KeyName(p.keyPalette), K.KeyName(p.keyPost)
-    idleHint = (palette and (palette .. " Command  ·  ") or "") .. (post and (post .. " Action  ·  ") or "") .. "Esc Back"
+    idleHint = (palette and (palette .. " for commands, ") or "") .. (post and (post .. " for the next step, ") or "")
+        .. "Esc to go back"
     return idleHint
 end
 
@@ -469,8 +470,12 @@ local function BuildOptions(f, head, rightAnchor)
         HST:RefreshSettings()
     end
     local b = W.WindowOptions(f, head, rightAnchor, {
-        tip = "Scale, lock position, or open the game's window.",
+        tip = "Edit the Desk, scale, lock position, or open the game's window.",
         actions = {
+            { text = "Edit Desk", onClick = function()
+                Win.Select("desk")
+                S.DeskEdit.Start()
+            end, shown = function() return not S.DeskEdit.On() end },
             { text = "Open the game's window", onClick = function() ShowGame() end,
                 shown = function() return Win.mode == "liveOurs" end },
         },
@@ -627,7 +632,7 @@ local function Build()
         W.Paint(palIcon, P.bright)
         W.Paint(palSearch, P.text)
         local key = K.KeyName(S.db.profile.keyPalette)
-        W.ShowTooltip(self, key and ("Command Palette (" .. key .. ")") or "Command Palette",
+        W.ShowTooltip(self, key and ("Command palette (" .. key .. ")") or "Command palette",
             "Search any item, tab, list, group, or command.", "ANCHOR_BOTTOM")
     end)
     palBtn:SetScript("OnLeave", function(self)
@@ -739,7 +744,7 @@ local function Build()
     Win.scanButton:SetPoint("RIGHT", -22, 0)
     Win.scanButton:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     Win.scanButton.tipTitle = "Market Scan"
-    Win.scanButton.tipText = "Left-click to run or stop a full scan. Right-click for Quick Scan and CSV export."
+    Win.scanButton.tipText = "Left-click to run or stop a full scan. Right-click for a quick scan or to export prices."
     Win.scanButton:SetScript("OnClick", function(self, button)
         if button == "RightButton" then
             K.Menu(self, function(root)
