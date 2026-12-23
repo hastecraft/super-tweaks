@@ -34,10 +34,11 @@ S.defaults.profile.sellPreset = "fair"
 -- single rule engine: one pricing model for both noobs and power users).
 ---------------------------------------------------------------------------
 R.PRESET_ORDER = { "quick", "fair", "patient", "protected" }
+-- duration: 1, 2 or 3 for 2, 8 or 24 hours, the only lengths the game has.
 R.PRESETS = {
     quick = {
-        key = "quick", name = "Quick", tag = "Fast sell · 12h",
-        desc = "Matches the lowest price (gear goes 1% under it), above what a vendor pays. Passes over auctions cheap enough to buy and resell. Posts for 12 hours.",
+        key = "quick", name = "Quick", tag = "Fast sell, 2 hours",
+        desc = "Matches the lowest price (gear goes 1% under it), above what a vendor pays. Passes over auctions cheap enough to buy and resell. Posts for 2 hours.",
         min = "vendorsell * 1.1",
         normal = "first(fmv, usual)",
         max = "first(fmv, usual) * 200%",
@@ -45,8 +46,8 @@ R.PRESETS = {
         lifoMatch = true, gearCut = 0.01, skipBait = false,
     },
     fair = {
-        key = "fair", name = "Fair", tag = "Balanced · 24h",
-        desc = "Passes over auctions priced far under the rest and matches the lowest of the others, never under 70% of the usual price. Posts for 24 hours.",
+        key = "fair", name = "Fair", tag = "Balanced, 8 hours",
+        desc = "Passes over auctions priced far under the rest and matches the lowest of the others, never under 70% of the usual price. Posts for 8 hours.",
         min = "max(vendorsell * 1.15, first(bandlo, fmv * 70%, usual * 70%))",
         normal = "first(fmv, usual)",
         max = "first(bandhi * 1.35, fmv * 160%, usual * 160%)",
@@ -54,8 +55,8 @@ R.PRESETS = {
         lifoMatch = true, gearCut = 0, skipBait = true,
     },
     patient = {
-        key = "patient", name = "Patient", tag = "High margin · 48h",
-        desc = "Waits out dips: posts at 105% of the usual price when the lowest drops under 85% of it. Posts for 48 hours.",
+        key = "patient", name = "Patient", tag = "High margin, 24 hours",
+        desc = "Waits out dips: posts at 105% of the usual price when the lowest drops under 85% of it. Posts for 24 hours.",
         min = "max(vendorsell * 1.2, first(fmv * 85%, usual * 85%))",
         normal = "first(fmv * 105%, usual * 105%)",
         max = "first(fmv * 180%, usual * 180%)",
@@ -63,8 +64,8 @@ R.PRESETS = {
         lifoMatch = true, gearCut = 0, skipBait = true,
     },
     protected = {
-        key = "protected", name = "Protected", tag = "Never dump · 24h",
-        desc = "Doesn't post while the lowest price is under 85% of the usual price. Posts for 24 hours.",
+        key = "protected", name = "Protected", tag = "Never dump, 8 hours",
+        desc = "Doesn't post while the lowest price is under 85% of the usual price. Posts for 8 hours.",
         min = "max(vendorsell * 1.2, first(fmv * 85%, usual * 85%))",
         normal = "first(fmv, usual)",
         max = "first(fmv * 150%, usual * 150%)",
@@ -99,9 +100,9 @@ function R.PositionBucket(ahead, totalQ)
     return 4
 end
 
--- The longest an auction can run (48 hours) and a day for its gold to arrive: after that nothing is coming, so an
+-- The longest an auction can run (24 hours) and a day for its gold to arrive: after that nothing is coming, so an
 -- open post nothing ever answered for is dropped rather than kept for good.
-local OPEN_KEEP = 72 * 3600
+local OPEN_KEEP = 48 * 3600
 local tidiedOpen = false
 
 local function TidyOpen(store)

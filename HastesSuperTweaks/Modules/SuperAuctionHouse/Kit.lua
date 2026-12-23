@@ -180,7 +180,7 @@ function K.Time(seconds)
     return floor(seconds) .. "s"
 end
 
-local BANDS = { [0] = "Under 30m", [1] = "Under 2h", [2] = "Under 8h", [3] = "Over 8h" }
+local BANDS = { [0] = "Under 30m", [1] = "Under 2h", [2] = "Under 12h", [3] = "Over 12h" }
 function K.Band(band) return BANDS[band] or "" end
 
 function K.QualityCode(quality)
