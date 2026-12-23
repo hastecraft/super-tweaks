@@ -885,8 +885,6 @@ local function Build()
         if self:IsShown() then return end
         self.hstOpen = nil
         self:UnregisterAllEvents()
-        -- Closed while being dragged: it stays where it was let go.
-        if self.hstDragging then head:GetScript("OnDragStop")(head) end
         for _, tab in pairs(Tabs()) do
             if tab.built and tab.Hidden then tab.Hidden() end
         end
