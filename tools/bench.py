@@ -464,6 +464,12 @@ Section('Tooltips', function()
     Measure('Guild roster update, then a guildmate tooltip', 50, function()
         Send('Tooltip', 'GUILD_ROSTER_UPDATE', false); hover('mouseover', PLAYER)
     end)
+    -- The most one frame does when the notes are due to be read again (a base before 7.2 read the roster at once).
+    Measure('Guild notes due again: a guildmate tooltip', 20, function()
+        T.notesStale, T.notesRead = true, -math.huge
+        hover('mouseover', PLAYER)
+    end)
+    RunTimers()
     Script(tip, 'OnTooltipCleared'); tip.unit = nil
     -- The game filling in its tooltip for an item (the item post-call hooks): a bag slot redraws its own five times a
     -- second, and moving along the bags shows another item each time. Ore in the bags, bank and account bank.
