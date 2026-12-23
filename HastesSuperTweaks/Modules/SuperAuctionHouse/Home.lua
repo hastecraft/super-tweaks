@@ -403,8 +403,9 @@ local function Build(parent)
         local name = _G[chip[1]]
         if type(name) == "string" and name ~= "" then
             local term = ";" .. name
-            local b = K.Button(chipBar, "|T" .. chip[2] .. ":16:16:0:0:64:64:5:59:5:59|t  " .. name)
-            b:Fit(60, 26)
+            local b = K.Button(chipBar, name)
+            b:SetIcon(chip[2])
+            b:Fit(60, 42)
             b:SetPoint("LEFT", prev, "RIGHT", gap, 0)
             b.tipTitle = "Search " .. name
             b:SetScript("OnClick", function() S.Shopping.RunTerm(term) end)
