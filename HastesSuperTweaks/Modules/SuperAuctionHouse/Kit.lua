@@ -335,7 +335,8 @@ function K.Keycap(parent, height)
 end
 
 -- A button's label and keycap sit side by side, centered together in the room left of an auto switch; without a
--- keycap the label is centered alone. Placed again when the text, the key, the width or the press changes.
+-- keycap the label is centered alone, right of the button's icon if it has one (b.iconRoom, the room that takes).
+-- Placed again when the text, the key, the width or the press changes.
 local function PlaceContent(b)
     local right = b.autoRight or 6
     local dy = b.down and -1 or 0
@@ -343,7 +344,7 @@ local function PlaceContent(b)
     label:ClearAllPoints()
     if not (cap and cap.on) then
         b.labelRight = right
-        label:SetPoint("LEFT", 6, dy)
+        label:SetPoint("LEFT", 6 + (b.iconRoom or 0), dy)
         label:SetPoint("RIGHT", -right, dy)
         return
     end
@@ -433,6 +434,17 @@ function K.Button(parent, text, style, name)
         if value == self.style then return end
         self.style = value
         PaintButton(self)
+    end
+    -- A framed icon (K.Icon) at its left end. Set it before Fit, whose padding then has to hold it too.
+    function b:SetIcon(texture)
+        if not self.icon then
+            local size = self:GetHeight() - 8
+            self.icon = K.Icon(self, size)
+            self.icon:SetPoint("LEFT", 4, 0)
+            self.iconRoom = size + 4
+            PlaceContent(self)
+        end
+        self.icon:SetTexture(texture)
     end
     -- As wide as its label needs, at least `least`; it stays fitted when its text or key changes, so no label is cut
     -- short by a width chosen for another one.
