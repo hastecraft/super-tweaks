@@ -256,12 +256,13 @@ local function Price(row)
     row.soldPerDay = tsm and tsm.soldPerDay or nil
 end
 
-local function Fill(keepScroll)
+-- priced: only what's listed changed, so the rows keep the money they have.
+local function Fill(keepScroll, priced)
     if not view.table then return end
     local columns = false
     if stale or view.several == nil then
         if stale then
-            stale = false
+            stale, priced = false, false
             BuildRows()
         end
         -- The professions to pick from, and their column, show with more than one.
@@ -276,7 +277,7 @@ local function Fill(keepScroll)
     end
     wipe(shown)
     for _, row in ipairs(rows) do
-        Price(row)
+        if not priced then Price(row) end
         if (filterProfession == ALL or row.professionID == filterProfession)
             and (filterText == "" or find(row.lower, filterText, 1, true))
             and (not profitOnly or (row.profit and row.profit > 0)) then
@@ -390,15 +391,18 @@ local function Build(frame)
     local top = M.TopBar(frame, view)
     view.filter = K.Input(top, { placeholder = "Filter by name", width = 220, clear = true, onChange = function(text)
         filterText = lower(strtrim(text))
-        Fill()
+        Fill(false, true)
     end })
     view.filter:SetPoint("LEFT")
     view.professions = K.Select(top, function() return professions, professionOrder end,
-        function() return filterProfession end, function(key) filterProfession = key; Fill() end)
+        function() return filterProfession end, function(key) filterProfession = key; Fill(false, true) end)
     view.professions:SetWidth(170)
     view.professions:SetPoint("LEFT", view.filter, "RIGHT", 8, 0)
     view.professions:Hide()
-    view.profit = K.Toggle(top, "Profit only", function() return profitOnly end, function(on) profitOnly = on; Fill() end)
+    view.profit = K.Toggle(top, "Profit only", function() return profitOnly end, function(on)
+        profitOnly = on
+        Fill(false, true)
+    end)
     view.profit:SetPoint("LEFT", view.filter, "RIGHT", 8, 0)
     view.restockBtn = K.Button(top, "Restock profitable", "primary")
     view.restockBtn:Fit(130)
