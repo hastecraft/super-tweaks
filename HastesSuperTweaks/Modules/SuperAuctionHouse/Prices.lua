@@ -279,7 +279,7 @@ local function OursToTake(g, name)
 end
 
 local STORE_KEYS = { "realms", "owned", "alts", "watch", "worth", "itemRules", "grades", "floors",
-    "keepOnSale", "lastPost", "ledger", "ledgerFrom", "ledgerMerged", "ledgerSoldFixed", "tsmLedger" }
+    "keepOnSale", "lastPost", "ledger", "ledgerFrom", "ledgerMerged", "ledgerSoldFixed", "ledgerTwice", "tsmLedger" }
 
 -- Whether anything at all was saved under a given realm key.
 local function HasStore(g, src)
@@ -385,21 +385,25 @@ local function AdoptKey(g, name, here, src)
     if type(ledger) == "table" and type(ledger[src]) == "table" then
         local merged = type(g.ledgerMerged) == "table" and g.ledgerMerged
         local fixed = type(g.ledgerSoldFixed) == "table" and g.ledgerSoldFixed
+        local dropped = type(g.ledgerTwice) == "table" and g.ledgerTwice
         if type(ledger[name]) == "table" then
             FoldLedger(ledger[name], ledger[src])
             if merged and merged[src] ~= merged[name] then merged[name] = nil end
             -- The sold-totals repair runs again over the joined book when one side never had it; rows it already
             -- repaired are marked, so none is repaired twice.
             if fixed and fixed[src] ~= fixed[name] then fixed[name] = nil end
+            if dropped and dropped[src] ~= dropped[name] then dropped[name] = nil end
         else
             ledger[name] = ledger[src]
             if merged then merged[name] = merged[src] end
             if fixed then fixed[name] = fixed[src] end
+            if dropped then dropped[name] = dropped[src] end
         end
         ledger[src] = nil
     end
     if type(g.ledgerMerged) == "table" then g.ledgerMerged[src] = nil end
     if type(g.ledgerSoldFixed) == "table" then g.ledgerSoldFixed[src] = nil end
+    if type(g.ledgerTwice) == "table" then g.ledgerTwice[src] = nil end
     -- How far TSM's accounting was read, by kind of row: the earlier of the two marks, so nothing either book is
     -- missing is skipped (rows read twice are recognised and not added again).
     local tsm = g.tsmLedger
