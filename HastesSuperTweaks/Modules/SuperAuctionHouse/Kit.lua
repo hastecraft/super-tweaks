@@ -2475,7 +2475,8 @@ function K.Rail(parent, spec)
     end
 
     r.area.onScroll = Render
-    r:SetScript("OnSizeChanged", Render)
+    -- The rows go by the area's size, which it is told of after the rail is told of its own.
+    r.area:HookScript("OnSizeChanged", Render)
     r:SetScript("OnShow", Render)
 
     function r:SetItems(items, keepScroll)
