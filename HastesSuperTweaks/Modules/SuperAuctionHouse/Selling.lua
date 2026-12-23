@@ -2380,6 +2380,16 @@ function tip.Price(owner)
     t:Show()
 end
 
+-- Why a deposit can be 1c on something worth hundreds of gold.
+function tip.Deposit(owner)
+    if not (cur and Se.deposit.copper) then return end
+    local t, c = GameTooltip, P.body
+    t:SetOwner(owner, "ANCHOR_RIGHT")
+    t:SetText("Deposit", 1, 1, 1)
+    t:AddLine("Goes by what a vendor pays for the item, not by your price, and grows with the duration.", c[1], c[2], c[3], true)
+    t:Show()
+end
+
 function tip.YouGet(owner)
     local total = cur and Se.price:GetValue() * Se.quantity:GetNumber() or 0
     if total <= 0 then return end
@@ -2708,6 +2718,9 @@ function build.Inputs(form)
     Se.deposit = K.Field(rail, "Deposit", SIZE.rail)
     Se.deposit:SetPoint("TOPLEFT", 0, -60)
     W.Paint(Se.deposit.value, P.text)
+    Se.deposit:EnableMouse(true)
+    Se.deposit:SetScript("OnEnter", tip.Deposit)
+    Se.deposit:SetScript("OnLeave", K.HideItemTip)
     Se.total = K.Field(rail, "Auction house cut", SIZE.rail)
     Se.total:SetPoint("TOPLEFT", Se.deposit, "BOTTOMLEFT", 0, 0)
     W.Paint(Se.total.value, P.text)
