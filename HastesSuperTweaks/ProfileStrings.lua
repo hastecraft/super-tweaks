@@ -245,8 +245,16 @@ end
 ---------------------------------------------------------------------------
 -- Import
 ---------------------------------------------------------------------------
--- An entry of a list the player fills in: a plain value, or a table of them and colors (a layout's position, an aura
--- reminder); nil for anything else.
+-- A table's dragged columns: widths by column key.
+local function IsWidths(t)
+    for key, value in pairs(t) do
+        if type(key) ~= "string" or type(value) ~= "number" or not Plain(value) then return false end
+    end
+    return true
+end
+
+-- An entry of a list the player fills in: a plain value, or a table of them, colors and column widths (a layout's
+-- position, an aura reminder, a table's columns); nil for anything else.
 local function Entry(value)
     if type(value) ~= "table" then
         if Plain(value) then return value end
@@ -256,7 +264,7 @@ local function Entry(value)
     for key, inner in pairs(value) do
         if not PlainKey(key) then return nil end
         if type(inner) == "table" then
-            if not IsColor(inner) then return nil end
+            if not (IsColor(inner) or key == "widths" and IsWidths(inner)) then return nil end
             copy[key] = Copy(inner)
         elseif Plain(inner) then
             copy[key] = inner
