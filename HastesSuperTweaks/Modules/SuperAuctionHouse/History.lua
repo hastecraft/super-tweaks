@@ -40,7 +40,7 @@ local function Keeping() return S.db.profile.keepHistory end
 local changes = 0
 local function Changed() changes = changes + 1 end
 
-local MergeTwice, RepairSoldTotals, Rename
+local MergeTwice, RepairSoldTotals, DropImportedTwice, Rename
 
 local function Book()
     local realm = S.Prices.RealmName()
@@ -53,6 +53,7 @@ local function Book()
     end
     MergeTwice(book, realm)
     RepairSoldTotals(book, realm)
+    DropImportedTwice(book, realm)
     Rename(book, realm)
     return book
 end
@@ -263,6 +264,61 @@ RepairSoldTotals = function(book, realm)
                     table.remove(book, i)
                     Changed()
                 end
+            end
+        end
+    end
+end
+
+-- How far a record is from a time TSM gave its row. TSM dates a row by its letter; a sale noted as it happened keeps
+-- the time it sold, so the time its letter came (m) counts as well.
+local TSM_SAME = 600 -- TSM groups a character's like rows within five minutes into one, dated by the first of them
+local function TSMGap(record, when)
+    local gap = abs((record.t or 0) - when)
+    if record.m then gap = min(gap, abs(record.m - MAIL_DAYS * DAY - when)) end
+    return gap
+end
+-- Whether a record's gold is a TSM row's, which rounds the price each.
+local function SameGold(record, gold, quantity)
+    return abs((record.g or 0) - gold) <= quantity + floor((record.g or 0) / 200)
+end
+
+-- The import used to look for a sale only by the time it sold, so one whose letter came more than TSM_SAME later was
+-- added again from TSM. Each realm's book is gone through once: TSM's copy goes (it has no letter, auction or cut),
+-- one for each sale noted as it happened that has its letter.
+local TWICE_PASS = 1
+local twiceThisSession = {}
+DropImportedTwice = function(book, realm)
+    if twiceThisSession[realm] then return end
+    twiceThisSession[realm] = true
+    local dropped = S.db.global.ledgerTwice or {}
+    S.db.global.ledgerTwice = dropped
+    if dropped[realm] == TWICE_PASS then return end
+    dropped[realm] = TWICE_PASS
+    local letters = {}
+    for i = 1, #book do
+        local record = book[i]
+        if record.k == "sold" and record.a and record.m and record.i then
+            local list = letters[record.i]
+            if not list then
+                list = {}
+                letters[record.i] = list
+            end
+            list[#list + 1] = record
+        end
+    end
+    if next(letters) == nil then return end
+    for i = #book, 1, -1 do
+        local copy = book[i]
+        local list = copy.k == "sold" and not (copy.a or copy.m or copy.f or copy.p) and letters[copy.i]
+        for j = 1, list and #list or 0 do
+            local record = list[j]
+            if (record.q or 1) == (copy.q or 1) and FirstName(record.c) == FirstName(copy.c)
+                and SameGold(record, copy.g or 0, copy.q or 1) and TSMGap(record, copy.t or 0) <= TSM_SAME then
+                table.remove(list, j)
+                table.remove(book, i)
+                rowOf[copy] = nil
+                Changed()
+                break
             end
         end
     end
@@ -1580,7 +1636,6 @@ end
 -- quantity and price, within TSM_SAME seconds. Its vendor, trade and COD rows, its other income and expenses and its
 -- gold log aren't auction house rows, and stay where they are.
 ---------------------------------------------------------------------------
-local TSM_SAME = 600 -- TSM groups a character's like rows within five minutes into one, dated by the first of them
 local TSM_BATCH = 100 -- rows read a frame
 local TSM_WAIT = 2 -- seconds after login before reading starts
 local TSM_NAME_TRIES = 3 -- passes over rows whose item the game hadn't loaded yet
@@ -1633,11 +1688,10 @@ local function TakeKnown(bucket, used, kind, character, when, quantity, gold, pr
     for i = 1, #bucket do
         local record = bucket[i]
         if not used[record] and record.q == quantity and SameCharacter(record, character) then
-            local gap = abs((record.t or 0) - when)
-            -- A sale noted as it happened is dated then, its letter (and TSM's row) about an hour later.
+            local gap = TSMGap(record, when)
+            -- A noted sale whose letter hasn't been read here: TSM's row is about an hour later.
             local near = gap <= TSM_SAME or (record.p and gap <= SALE_DELAY + 2 * SAME_LETTER)
-            local same = not priced or abs((record.g or 0) - gold) <= quantity + floor((record.g or 0) / 200)
-            if near and same then
+            if near and (not priced or SameGold(record, gold, quantity)) then
                 used[record] = true
                 return record
             end
