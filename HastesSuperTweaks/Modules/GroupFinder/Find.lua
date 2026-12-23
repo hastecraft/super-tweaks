@@ -1344,6 +1344,12 @@ end
 ---------------------------------------------------------------------------
 -- The tab.
 ---------------------------------------------------------------------------
+local columnsOf -- the profile's column widths the list was last laid out by
+local function ShowSort()
+    local p = G.db.profile
+    list:SetSort(p.sortKey ~= "best" and p.sortKey or nil, p.sortReverse)
+end
+
 function F.Build(page)
     K, P = Win.K, Win.P
     BuildToolbar(page)
@@ -1386,8 +1392,7 @@ function F.Build(page)
     })
     list:SetPoint("TOPLEFT", page, "TOPLEFT", RAIL + 8, -(TOOLBAR + 6))
     list:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", -6, 4)
-    local p = G.db.profile
-    list:SetSort(p.sortKey ~= "best" and p.sortKey or nil, p.sortReverse)
+    ShowSort()
     -- The rail lays out once it has a size.
     rail:SetScript("OnShow", function(self) self:UpdateThumb() end)
     C_Timer.After(0, LayoutRail)
@@ -1400,6 +1405,7 @@ function F.Shown()
         if not entries[1] then ReadAll() else ReadDirty() end
     end
     F.categories:Choose(CurrentCategory())
+    PaintChips() -- My Listing has the All levels switch too
     LayoutRail()
     covered = Covers()
     Show()
@@ -1409,8 +1415,18 @@ function F.Shown()
 end
 
 function F.Apply()
-    needSort = true -- another profile has a sort of its own
-    if Win.current == "find" then Show(true) end
+    -- Another profile has a sort, folded sections and column widths of its own. Out of sight, the rows, the rail and
+    -- the columns wait until the tab shows.
+    needSort = true
+    ShowSort()
+    if Win.current ~= "find" or not Win.IsOpen() then return end
+    local columns = G.db.profile.columns
+    if columnsOf ~= columns then
+        columnsOf = columns
+        LayoutRail()
+        list:Layout()
+    end
+    Show(true)
 end
 
 function F.OnEvent(event, id)
