@@ -542,9 +542,13 @@ ScanNext = function()
             advance(entries, final, failed)
         elseif entries and #entries > 0 then
             -- A page with none of your item on it says nothing about its price: for gear the search answers with
-            -- every item level, so the cheapest page can be all of someone else's. Wait for one that has it.
+            -- every item level, so the cheapest page can be all of someone else's. Wait for one that has it, and that
+            -- your rules don't pass over.
+            local rule = item.rule
             for i = 1, #entries do
-                if Matches(item, entries[i]) then return advance(entries, final, failed) end
+                if Matches(item, entries[i]) and not (rule and R.PassesOver(rule, entries[i], item.floor)) then
+                    return advance(entries, final, failed)
+                end
             end
         end
     end)
