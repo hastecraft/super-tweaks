@@ -30,15 +30,11 @@ local GAME_ADDON = "Blizzard_GroupFinder_VanillaStyle"
 local defaults = {
     -- Window
     -- scaleKnown: see ns.OwnWindowScale; a default so a shared profile string carries it.
-    scale = 1, scaleOverride = false, scaleKnown = false, width = 880, height = 580, locked = false, lastTab = "find",
+    scale = 1, scaleOverride = false, scaleKnown = false, width = 880, height = 580, locked = false,
     -- Find
-    searchOnOpen = true, markNew = true, category = 0, activities = {}, allLevels = false, show = "both",
-    need = {}, plays = {}, classes = {}, playstyles = {}, hideFull = true, fitsMe = false, railCollapsed = {},
-    sortKey = "best", sortReverse = false,
-    -- My Listing
-    listCategory = 0, listActivities = {}, listPlaystyle = 2, newPlayers = false,
+    searchOnOpen = true, markNew = true, railCollapsed = {}, sortKey = "best", sortReverse = false,
     -- Who
-    whoSort = "level", whoReverse = true, whoText = "",
+    whoSort = "level", whoReverse = true,
     -- Whispers
     groupWhisper = "Hi, {level} {class} ({role}) here. Can I join for {activity}?",
     playerWhisper = "Hi, want to join our group for {activity}?",
@@ -48,6 +44,27 @@ local defaults = {
 }
 
 ns.Configure(G, defaults, function(m) return m:BuildOptions() end, "Apply")
+-- What you search for and how you list yourself is the character's own, whatever profile it uses.
+G.defaults.char = {
+    lastTab = "find",
+    -- Find
+    category = 0, activities = {}, allLevels = false, show = "both", need = {}, plays = {}, classes = {},
+    playstyles = {}, hideFull = true, fitsMe = false,
+    -- My Listing
+    listCategory = 0, listActivities = {}, listPlaystyle = 2, newPlayers = false,
+    -- Who
+    whoText = "",
+}
+
+-- Profiles once held these picks, shared by every character on them. They're dropped, not handed to a character: which
+-- one made them isn't known.
+local Initialize = G.OnInitialize
+function G:OnInitialize()
+    Initialize(self)
+    for _, saved in pairs(self.db.sv.profiles or {}) do
+        for key in pairs(self.defaults.char) do saved[key] = nil end
+    end
+end
 
 ---------------------------------------------------------------------------
 -- Helpers the tabs share.

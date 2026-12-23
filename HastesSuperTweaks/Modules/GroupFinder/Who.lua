@@ -249,7 +249,7 @@ local function Hook()
     box:HookScript("OnTextChanged", function(self)
         if not lent then return end
         local text = self:GetText() or ""
-        G.db.profile.whoText = text
+        G.db.char.whoText = text
         hint:SetShown(text == "")
         clear:SetShown(text ~= "")
         SyncChips(text)
@@ -277,7 +277,7 @@ local function Lend()
     if box.clearButton then box.clearButton:EnableMouse(false) end
     Place()
     box:SetTextInsets(0, 0, 0, 0)
-    box:SetText(G.db.profile.whoText or "")
+    box:SetText(G.db.char.whoText)
     local text = box:GetText() or ""
     hint:SetShown(text == "")
     clear:SetShown(text ~= "")

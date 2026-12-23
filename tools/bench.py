@@ -2521,7 +2521,8 @@ Section('Group Finder (100 listings, 50 players on Who)', function()
     Measure('Window closed: group roster change', 300, function() Dispatch('GROUP_ROSTER_UPDATE') end)
     local Win = G.Window
     G.db.profile.searchOnOpen = false
-    G.db.profile.hideFull = false
+    G.db.char.hideFull = false
+    G.db.profile.hideFull = false -- where older copies keep it
     -- The mocks don't run OnShow or OnSizeChanged, where the game lays a list out.
     local function LayOut()
         for _, f in ipairs(ALL_FRAMES) do

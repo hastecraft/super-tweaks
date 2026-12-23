@@ -25,7 +25,8 @@ local edited
 -- You pressed List: "Listed" once the listing shows.
 local posting = false
 
-local function Profile() return G.db.profile end
+-- What this character picked here and on Find.
+local function Picks() return G.db.char end
 
 local function CanEdit()
     return not IsInGroup(LE_PARTY_CATEGORY_HOME) or UnitIsGroupLeader("player", LE_PARTY_CATEGORY_HOME)
@@ -79,26 +80,26 @@ local function LoadPicked()
             return
         end
     end
-    local saved = Profile().listActivities[category]
+    local saved = Picks().listActivities[category]
     if saved then for id in pairs(saved) do picked[id] = true end end
 end
 
 local function SavePicked()
-    local p = Profile()
     local saved = {}
     for id, on in pairs(picked) do if on then saved[id] = true end end
-    p.listActivities[category] = next(saved) and saved or nil
+    Picks().listActivities[category] = next(saved) and saved or nil
 end
 
 ---------------------------------------------------------------------------
 -- The activities.
 ---------------------------------------------------------------------------
-local function PaintRow(r)
+-- allLevels: the All levels switch, looked up once by whoever paints every row.
+local function PaintRow(r, allLevels)
     local on = picked[r.id] == true
     r.icon:SetPicked(on, r.lit)
     W.Paint(r.label, on and P.bright or r.lit and P.text or P.body)
     -- With only your level's activities listed, every one is (but the ones picked before).
-    r.mine:SetShown(Profile().allLevels and G.ForMyLevel(r.id))
+    r.mine:SetShown(allLevels and G.ForMyLevel(r.id))
     r:SetAlpha(CanEdit() and 1 or 0.5)
 end
 
@@ -120,14 +121,14 @@ local function Row(i)
     r.mine:SetText("Your level")
     r.levels = K.Text(r, "GameFontHighlightSmall", P.muted, "RIGHT")
     r.levels:SetPoint("RIGHT", -10, 0)
-    r:SetScript("OnEnter", function(self) self.lit = true; self.tint:Show(); PaintRow(self) end)
-    r:SetScript("OnLeave", function(self) self.lit = false; self.tint:Hide(); PaintRow(self) end)
+    r:SetScript("OnEnter", function(self) self.lit = true; self.tint:Show(); PaintRow(self, Picks().allLevels) end)
+    r:SetScript("OnLeave", function(self) self.lit = false; self.tint:Hide(); PaintRow(self, Picks().allLevels) end)
     r:SetScript("OnClick", function(self)
         if not CanEdit() then return end
         picked[self.id] = not picked[self.id] or nil
         edited = category
         SavePicked()
-        PaintRow(self)
+        PaintRow(self, Picks().allLevels)
         L.PaintSide()
     end)
     rows[i] = r
@@ -135,8 +136,8 @@ local function Row(i)
 end
 
 local function LayoutRows()
-    local p = Profile()
-    local ids = G.Activities(category, p.allLevels)
+    local allLevels = Picks().allLevels
+    local ids = G.Activities(category, allLevels)
     local whole = WholeCategory()
     if whole then
         ids = {}
@@ -145,7 +146,7 @@ local function LayoutRows()
         L.none:SetText("Nothing for your level here. Try All levels.")
     end
     -- What's picked stays listed even outside your level.
-    if not p.allLevels and not whole then
+    if not allLevels and not whole then
         local listed, copied = {}, false
         for _, id in ipairs(ids) do listed[id] = true end
         for id in pairs(picked) do
@@ -165,7 +166,7 @@ local function LayoutRows()
         r:ClearAllPoints()
         r:SetPoint("TOPLEFT", area.child, "TOPLEFT", 4, y)
         r:SetPoint("TOPRIGHT", area.child, "TOPRIGHT", -4, y)
-        PaintRow(r)
+        PaintRow(r, allLevels)
         r:Show()
         y = y - 26
     end
@@ -309,11 +310,11 @@ end
 
 function L.PaintSide()
     if not side then return end
-    local p = Profile()
+    local picks = Picks()
     local active = Active()
     local edit = CanEdit()
-    for value, chip in pairs(styleChips) do chip:SetOn(p.listPlaystyle == value) end
-    newPlayersChip:SetOn(p.newPlayers)
+    for value, chip in pairs(styleChips) do chip:SetOn(picks.listPlaystyle == value) end
+    newPlayersChip:SetOn(picks.newPlayers)
     PaintRoles()
     PaintNote()
     local count = #PickedList()
@@ -367,17 +368,17 @@ end
 
 local function ListOrUpdate()
     if not CanEdit() then return end
-    local p = Profile()
+    local picks = Picks()
     local ids = PickedList()
     local active = Active()
     if L.CantList(active, #ids) then return end
     local ok, result
     if active then
-        ok, result = pcall(C_LFGList.UpdateListing, { activityIDs = ids, newPlayerFriendly = p.newPlayers,
+        ok, result = pcall(C_LFGList.UpdateListing, { activityIDs = ids, newPlayerFriendly = picks.newPlayers,
             voiceMode = G.Read(active.voiceMode) or 0 })
     else
-        ok, result = pcall(C_LFGList.CreateListing, { activityIDs = ids, newPlayerFriendly = p.newPlayers,
-            generalPlaystyle = p.listPlaystyle, voiceMode = 0 })
+        ok, result = pcall(C_LFGList.CreateListing, { activityIDs = ids, newPlayerFriendly = picks.newPlayers,
+            generalPlaystyle = picks.listPlaystyle, voiceMode = 0 })
     end
     if not ok or result == false then
         Win.Status("Couldn't list you. Try again in a moment.")
@@ -425,7 +426,7 @@ local function BuildSide()
     for _, value in ipairs(G.PLAYSTYLES) do
         local chip = Win.Chip(side, G.PlaystyleName(value), function()
             if not CanEdit() then return end
-            Profile().listPlaystyle = value
+            Picks().listPlaystyle = value
             L.PaintSide()
         end)
         styleChips[value] = chip
@@ -435,8 +436,8 @@ local function BuildSide()
     local y = -90 - used - 12
     newPlayersChip = Win.Chip(side, "New players welcome", function()
         if not CanEdit() then return end
-        local p = Profile()
-        p.newPlayers = not p.newPlayers
+        local picks = Picks()
+        picks.newPlayers = not picks.newPlayers
         L.PaintSide()
     end)
     newPlayersChip:SetPoint("TOPLEFT", 16, y)
@@ -489,18 +490,18 @@ end
 -- The tab.
 ---------------------------------------------------------------------------
 local function CurrentCategory()
-    local p = Profile()
+    local picks = Picks()
     local categories = G.Categories()
     local active = Active()
     if active and active.activityIDs and active.activityIDs[1] and not category then
         local info = C_LFGList.GetActivityInfoTable(active.activityIDs[1])
-        if info then p.listCategory = info.categoryID end
+        if info then picks.listCategory = info.categoryID end
     end
     for _, c in ipairs(categories) do
-        if c[1] == p.listCategory then return p.listCategory end
+        if c[1] == picks.listCategory then return picks.listCategory end
     end
-    p.listCategory = categories[1] and categories[1][1] or 0
-    return p.listCategory
+    picks.listCategory = categories[1] and categories[1][1] or 0
+    return picks.listCategory
 end
 
 function L.Build(frame)
@@ -508,7 +509,7 @@ function L.Build(frame)
     page = frame
     local toolbar = G.Toolbar(page, TOOLBAR)
     L.categories = Win.CategoryPills(toolbar, function(key)
-        Profile().listCategory = key
+        Picks().listCategory = key
         category = key
         LoadPicked()
         LayoutRows()
@@ -516,9 +517,9 @@ function L.Build(frame)
     end)
     L.categories:SetPoint("LEFT", 12, 0)
     L.levels = Win.Chip(toolbar, "All levels", function()
-        local p = Profile()
-        p.allLevels = not p.allLevels
-        L.levels:SetOn(p.allLevels)
+        local picks = Picks()
+        picks.allLevels = not picks.allLevels
+        L.levels:SetOn(picks.allLevels)
         LayoutRows()
     end, true)
     L.levels:SetPoint("RIGHT", -(SIDE + 12), 0)
@@ -541,7 +542,7 @@ function L.Refresh()
     end
     category = CurrentCategory()
     L.categories:Choose(category)
-    L.levels:SetOn(Profile().allLevels)
+    L.levels:SetOn(Picks().allLevels)
     LoadPicked()
     LayoutRows()
     L.PaintSide()
