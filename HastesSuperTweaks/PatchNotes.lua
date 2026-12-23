@@ -16,6 +16,20 @@ local HST = ns.HST
 -- that tweak's settings (its page at path, flashing the setting), so name one when it's about one tweak.
 HST.patchNotes = {
     {
+        version = "7.2.2", date = "2026-12-23",
+        fixed = {
+            { "Super Auction House: the cleanup in 7.2.0 could remove a real sale from your history. It can't any more, and with TradeSkillMaster those sales come back.", module = "SuperAuctionHouse" },
+            { "Super Auction House: a price warning you never answered could post its item later, with the next warning you accepted.", module = "SuperAuctionHouse" },
+            { "Super Auction House: one auction of your alt's no longer hides everyone else at the same price when you buy, post or check for undercuts.", module = "SuperAuctionHouse" },
+            { "Super Auction House: groups sold to vendors only sell the exact item, never a soulbound or better version of it.", module = "SuperAuctionHouse" },
+            { "Super Auction House: importing settings brings the Desk's layout along.", module = "SuperAuctionHouse" },
+            { "Better Ready Check: weapon buffs that ran out go away, and letting go of the mouse off a name no longer sends the whisper.", module = "ReadyCheck" },
+            { "Better Tooltips: guild notes no longer show twice in small guilds.", module = "Tooltip" },
+            { "Gear Upgrades: the defense cap works, and marks in your bags always match what's in them.", module = "GearUpgrades" },
+            { "UI & Bar Snapshots: all 30 character macros are restored, not just 18.", module = "BarSnapshot" },
+        },
+    },
+    {
         version = "7.2.1", date = "2026-12-23",
         fixed = {
             { "Group Finder: it remembers what you pick for each character, instead of showing one character's dungeon and role on another. Your saved picks start fresh once.", module = "GroupFinder" },
