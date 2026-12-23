@@ -1516,6 +1516,13 @@ local function ClosePanel()
     end
 end
 
+-- A real death or offer takes over a test's panel: the recap the test put under it goes.
+local function DropTestRecap()
+    if not panelTest then return end
+    panelRecap = nil
+    panel.recap:Hide()
+end
+
 local function PanelMeta()
     local zone = GetRealZoneText()
     if IsSecret(zone) then zone = "" end
@@ -1531,6 +1538,7 @@ local function ShowDead(test)
     BuildPanel()
     local was = panelState
     if test or panelTest then was = nil end
+    DropTestRecap()
     panelTest = test == true
     panelState = "dead"
     local left = test and TEST_RELEASE or ReleaseLeft()
@@ -1562,6 +1570,7 @@ end
 local function ShowOffer(which, name, test)
     BuildPanel()
     local was = panelState
+    DropTestRecap()
     panelTest = test == true
     panelState, offerWarned = "offer", false
     local now = GetTime()
@@ -1687,7 +1696,8 @@ function M:SyncPanel(off)
     elseif state == "offer" then
         local name = ResurrectGetOfferer()
         if not IsSecret(name) and type(name) == "string" and name ~= "" then
-            StaticPopup_Show(ResurrectHasSickness() and "RESURRECT" or "RESURRECT_NO_SICKNESS", name)
+            StaticPopup_Show(ResurrectHasSickness() and "RESURRECT"
+                or ResurrectHasTimer() and "RESURRECT_NO_SICKNESS" or "RESURRECT_NO_TIMER", name)
         end
     end
 end
@@ -1820,6 +1830,15 @@ local function SetUnitCombat(on)
     end
 end
 
+-- This character's saved deaths. Read again once the game knows your name: before that they're another table
+-- (see HST:FixCharacterKey).
+local function ReadHistory()
+    local char = M.db.char
+    char.history = char.history or {}
+    history = char.history
+    if selectedIndex > #history then selectedIndex = 1 end
+end
+
 ns.Listen(M, { "COMBAT_TEXT_UPDATE", "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "ENCOUNTER_START", "ENCOUNTER_END",
     "PLAYER_ENTERING_WORLD", "RESURRECT_REQUEST" }, function(_, event, a1, a2)
     if event == "COMBAT_TEXT_UPDATE" then
@@ -1846,6 +1865,8 @@ ns.Listen(M, { "COMBAT_TEXT_UPDATE", "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGH
         encounterName = nil
         ShowPending()
     elseif event == "PLAYER_ENTERING_WORLD" then
+        HST:EnsureCharacterKey()
+        ReadHistory()
         sawSecretCombat = false
         inEncounter = (IsEncounterInProgress and IsEncounterInProgress()) or false
         -- Released to a graveyard before the boss ended: the recap that was waiting for the fight to finish is
@@ -1858,12 +1879,7 @@ ns.Listen(M, { "COMBAT_TEXT_UPDATE", "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGH
 end)
 
 function M:OnListen()
-    -- Persist death history per character across /reload.
-    if self.db and self.db.char then
-        self.db.char.history = self.db.char.history or {}
-        history = self.db.char.history
-        if selectedIndex > #history then selectedIndex = 1 end
-    end
+    ReadHistory()
     SetUnitCombat(true)
     inEncounter = (IsEncounterInProgress and IsEncounterInProgress()) or false
     self:SyncPanel()
