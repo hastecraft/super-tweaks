@@ -1,10 +1,10 @@
 <!doctype html>
-<!-- One visit to Super Auction House: from the Desk to the Sell tab, whose Batch Post Scan (PostScan.lua) reads the bags and
+<!-- One visit to Super Auction House: from the Desk to the Sell tab, whose Post Scan (PostScan.lua) reads the bags and
      prices them by itself (Auto Post Scan), Space posting one after another, and back. -->
 <html data-seconds="12.6">
 <head>
 <meta charset="utf-8">
-<title>Super Auction House: Batch Post Scan</title>
+<title>Super Auction House: Post Scan</title>
 <link rel="stylesheet" href="kit.css">
 <link rel="stylesheet" href="motion.css">
 <link rel="stylesheet" href="auction-house.css">
@@ -21,16 +21,16 @@
 <script src="motion.js"></script>
 <script type="module">
 await document.fonts.load('12px Game'); // it's measured with
-// The Sell tab (Selling.lua Build) on Batch Post Scan (PostScan.lua Build), under the title bar.
+// The Sell tab (Selling.lua Build) on Post Scan (PostScan.lua Build), under the title bar.
 const TOP = 40, NET = .95;
-$('still').innerHTML = at(`left:16px;top:${TOP + 8}px`, pills(['Batch Post Scan', 'Single Item'], 'Batch Post Scan')) + `<div class="rule" style="left:0;right:0;top:${TOP + 45}px"></div>`
+$('still').innerHTML = at(`left:16px;top:${TOP + 8}px`, pills(['Post Scan', 'Single Item'], 'Post Scan')) + `<div class="rule" style="left:0;right:0;top:${TOP + 45}px"></div>`
   + at(`left:16px;top:${TOP + 58}px`, pills(['Quick', 'Fair', 'Patient', 'Protected'], 'Quick')) + `<div class="rule" style="left:16px;right:16px;top:${TOP + 190}px"></div>`
-  + at(`left:16px;top:${TOP + 203}px`, pills(['All', 'Ready to Post', 'Held / Alt', 'Posted'], 'All'))
-  + at(`right:16px;top:${TOP + 211}px`, 'Click a row to see how its price was worked out · Right-click for more', 'note');
+  + at(`left:16px;top:${TOP + 203}px`, pills(['All', 'Ready to post', 'Not posting', 'Posted'], 'All'))
+  + at(`right:16px;top:${TOP + 211}px`, 'Click a row to see how its price was worked out', 'note');
 
 // What's in the bags, dearest first, as it is scanned and posted. price and usual are for one, in gold. Quick matches the
 // lowest price, and goes 1% under it for what isn't a material.
-const MATCHED = 'Matched the lowest price', UNDER = 'Undercut lowest gear by 1%';
+const MATCHED = 'Matched the lowest price', UNDER = '1% under the lowest price';
 const items = [
   { name: 'Krol Blade', cls: 'epic', icon: 'inv_sword_18', qty: 1, price: 512.82, usual: 540, why: UNDER, deposit: 2.6 },
   { name: 'Arcanite Bar', cls: 'uncommon', icon: 'inv_misc_stonetablet_05', qty: 8, price: 41.2, usual: 39, why: MATCHED, deposit: .48 },
@@ -41,7 +41,7 @@ const items = [
   { name: 'Runecloth', cls: 'bright', icon: 'inv_fabric_purplefire_01', qty: 400, price: .16, usual: .15, why: MATCHED, deposit: 1.2 },
   { name: 'Dreamfoil', cls: 'bright', icon: 'inv_misc_herb_dreamfoil', qty: 60, price: .92, usual: .81, why: MATCHED, deposit: .3 },
 ];
-const HELD = { name: 'The Black Knight', cls: 'rare', icon: 'inv_sword_13', act: 'Hold', qty: 1, why: 'Damaged. Repair it to sell it.', dim: true };
+const HELD = { name: 'The Black Knight', cls: 'rare', icon: 'inv_sword_13', act: "Don't post", qty: 1, why: 'Damaged. Repair it to sell it.', dim: true };
 for (const r of items) {
   r.each = Math.round(r.price * G);
   r.net = Math.floor(r.each * r.qty * NET + 1e-6);
@@ -49,8 +49,8 @@ for (const r of items) {
 }
 
 { // The Desk, as super-auction-house has it, on the Quick preset with these bags.
-  const d = desk({ preset: 'Quick', bags: `${items.length}/${items.length}`, worth: items.reduce((n, r) => n + r.usual * r.qty * G, 0) });
-  $('desk').innerHTML = d.still + d.mapAt(d.GEAR) + d.screenerAt(d.GEAR, 'Deals', 'Deals', 1);
+  const d = desk({ preset: 'Quick', worth: items.reduce((n, r) => n + r.usual * r.qty * G, 0) });
+  $('desk').innerHTML = d.still + d.mapAt(d.GEAR) + d.dealsAt(d.GEAR, 'Deals', 'Deals', 1);
 }
 
 // The visit, in seconds: the tab clicked, the bags read, the rows listed, each priced LOOK after the one before; Space five
@@ -59,7 +59,7 @@ const LOOP = 12.6, OPEN = 1.6, LIST = 2.4, LOOK = .3, PRESSES = [5.7, 6.55, 7.35
 const pricedAt = i => LIST + LOOK * (i + 1), DONE = pricedAt(items.length - 1), postedAt = i => (PRESSES[i] ?? 99) + ANSWER;
 const actOf = (i, s) => s < pricedAt(i) ? 'Scanning' : s < postedAt(i) ? 'Post' : 'Posted';
 const looked = s => Math.max(0, Math.min(items.length, Math.floor((s - LIST) / LOOK + 1e-6)));
-const ORDER = { Post: 2, Hold: 3, Scanning: 8, Posted: 9 };
+const ORDER = { Post: 2, "Don't post": 3, Scanning: 8, Posted: 9 };
 
 // The cards' figures and the gold: every moment one of them changes, and what to (RefreshUI, UpdateMoney).
 const figures = s => {
@@ -73,9 +73,9 @@ const figure = (key, s) => rolled(s, key === 'gold' ? GOLD : 0, CHANGES[key]);
 
 function cardsAt(s) {
   const now = figures(s), each = Math.floor((W - 32 - 24) / 3), landed = PRESSES.map(p => p + ANSWER).filter(t => s >= t).at(-1) ?? -9;
-  return [['QUEUE', '--accent', figure('ready', s) + ' ready', s < LIST ? 'Scanning 0/0' : '1 held / alt'],
-    ['PROJECTED NET', now.net > 0 && '--gain', money(figure('net', s)), now.deposit ? 'Deposit ' + money(now.deposit) : 'Net after 5% cut'],
-    ['POSTED THIS SCAN', now.total > 0 && '--gain', money(figure('total', s)), `${now.posted} auction${now.posted === 1 ? '' : 's'} posted`]].map(([title, color, value, note], i) => {
+  return [['Ready to post', '--accent', figure('ready', s), s < DONE ? `Scanned ${looked(s)} of ${s < LIST ? 0 : items.length}` : '1 not posting'],
+    ['You get if they all sell', now.net > 0 && '--gain', money(figure('net', s)), now.deposit ? 'Deposit ' + money(now.deposit) : 'After the 5% cut'],
+    ['Posted this scan', now.total > 0 && '--gain', money(figure('total', s)), `${now.posted} auction${now.posted === 1 ? '' : 's'} posted`]].map(([title, color, value, note], i) => {
     const flash = i === 2 ? mix(.2, 0, outCubic((s - landed) / .22)) : 0; // Anim.Flash
     return `<div class="card" style="left:${16 + i * (each + 12)}px;top:${TOP + 98}px;width:${each}px">` + (color ? at(`left:16px;top:15px;width:6px;height:6px;border-radius:3px;background:var(${color})`, '') : '')
       + at(`left:${color ? 28 : 16}px;top:12px`, title, 'micro') + at('left:16px;top:30px', value, 'kpi') + at('left:16px;bottom:10px', note, 'note')
@@ -87,7 +87,7 @@ function cardsAt(s) {
 function barAt(s) {
   const cap = (key, down) => `<span class="cap${down ? ' down' : ''}">${key}</span>`, { ready } = figures(s), scanning = s < DONE;
   const press = PRESSES.find(p => s >= p && s < p + ANSWER), off = press || !ready, text = press ? 'Posting...' : ready ? `Post Next (${ready})` : 'Scanning...';
-  return `<div class="abs bar" style="top:${TOP + 58}px"><div class="b" style="width:126px"><span style="margin-left:auto">${scanning ? 'Stop Scan' : 'Post Scan'}</span>`
+  return `<div class="abs bar" style="top:${TOP + 58}px"><div class="b" style="width:126px"><span style="margin-left:auto">${scanning ? 'Stop' : 'Post Scan'}</span>`
     + `<span class="auto" style="width:34px"><span class="on">${glyph('ah-bolt', 14, 'background:var(--accent)')}</span></span></div>`
     + `<div class="b${off ? ' off' : ''}" style="width:98px">Skip${cap('Tab')}</div>`
     + `<div class="b ${off ? 'off' : 'primary'}" style="width:${ready ? 181 : 166}px">${text}${cap('Space', press && s < press + PRESSED)}</div></div>`
@@ -98,18 +98,18 @@ function barAt(s) {
 // The queue. A row just priced counts up to its numbers over 0.48 seconds under a fading flash (ROW_ROLL_DUR).
 const muted = r => r.act === 'Post' ? '' : 'm';
 const COLUMNS = [
-  { title: 'Action', width: 84, sorted: 1, text: r => r.act, cls: r => r.act === 'Post' ? 'gain' : 'm' },
+  { title: 'Action', width: 104, sorted: 1, text: r => r.act, cls: r => r.act === 'Post' ? 'gain' : 'm' },
   { title: 'Item', fill: 2, icon: r => r.icon, text: r => r.name, cls: r => r.cls },
   { title: 'Qty', width: 46, right: 1, text: r => r.qty },
-  { title: 'Unit Price', width: 120, right: 1, text: r => r.each ? money(r.each) : '', cls: r => muted(r) || 'bright' },
-  { title: 'Net Total', width: 124, right: 1, text: r => r.each ? money(r.net) : '', cls: r => muted(r) || 'gain' },
+  { title: 'Price each', width: 120, right: 1, text: r => r.each ? money(r.each) : '', cls: r => muted(r) || 'bright' },
+  { title: 'You get', width: 124, right: 1, text: r => r.each ? money(r.net) : '', cls: r => muted(r) || 'gain' },
   { title: 'vs usual', width: 66, right: 1, text: r => r.each ? percent(r.change) : '', cls: r => !r.each ? 'm' : r.full >= .05 ? 'gain' : r.full <= -.10 ? 'loss' : '' },
-  { title: 'Reason / Source', fill: 2.2, text: r => r.why, cls: () => 'm' },
+  { title: 'Why', fill: 2.2, text: r => r.why, cls: () => 'm' },
 ];
 function rowsAt(s) {
   const rows = s < LIST ? [] : items.map((r, i) => {
     const act = actOf(i, s), since = s - pricedAt(i);
-    if (act === 'Scanning') return { ...r, act, qty: 0, each: 0, why: i === looked(s) ? 'Scanning live book...' : 'Queued...' };
+    if (act === 'Scanning') return { ...r, act, qty: 0, each: 0, why: i === looked(s) ? 'Reading the listings...' : 'Waiting...' };
     const row = { ...r, act, full: r.change, dim: act === 'Posted', why: act === 'Posted' ? 'Posted at ' + money(r.each) : r.why };
     if (since >= .48) return row;
     const e = outCubic(since / .48);
@@ -120,7 +120,7 @@ function rowsAt(s) {
   if (rows.length) rows.push(HELD);
   const y = TOP + 243, h = H - 32 - 16 - y;
   return table({ x: 16, y, w: W - 32, h }, COLUMNS, rows.sort((a, b) => ORDER[a.act] - ORDER[b.act]))
-    + (rows.length ? '' : at(`left:16px;width:${W - 42}px;top:${y + 65}px;text-align:center`, 'Click Post Scan to analyze every sellable item in your bags.', 'note'));
+    + (rows.length ? '' : at(`left:16px;width:${W - 42}px;top:${y + 65}px;text-align:center`, 'Click Post Scan to price every item you can sell from your bags.', 'note'));
 }
 
 // The bar along the bottom says what's going on.
@@ -129,7 +129,7 @@ function statusAt(s) {
   if (s < LIST) return 'Reading your bags...';
   if (s < DONE) return `Post Scan (${looked(s) + 1}/${items.length}): ${items[looked(s)].name}`;
   const r = items[figures(s).posted - 1];
-  return r ? `Posted ${r.name} x${r.qty} @ ${money(r.each)}` : `Post Scan complete: ${items.length} items analyzed.`;
+  return r ? `Posted ${r.name} x${r.qty} @ ${money(r.each)}` : `Post Scan finished: ${items.length} items priced.`;
 }
 
 // The pointer waits on the bare stretch of the title bar between the tabs and the search.
@@ -140,7 +140,7 @@ window.frame = t => {
   const s = t * LOOP + 1e-6, p = pointAt(MOVES, s), x = (p[0] - win.x) / Z - 1, selling = s >= OPEN && s < LEAVE, since = s - (selling ? OPEN : LEAVE);
   put($('head'), titleBar({ on: selling ? 'Sell' : 'Desk', from: s < OPEN || selling ? 'Desk' : 'Sell', p: s < OPEN ? 1 : outCubic(since / .18), // W.Glide
     lit: all.find(t => x >= t.x && x < t.x + t.w)?.name, gold: figure('gold', s) }));
-  put($('foot'), footer(statusAt(s)));
+  put($('foot'), footer({ status: statusAt(s), desk: !selling }));
   $('desk').style.display = selling ? 'none' : '';
   $('sell').style.display = selling ? '' : 'none';
   $(selling ? 'sell' : 'desk').style.opacity = s < OPEN ? 1 : fadeIn(since, .12, .5); // Win.Select

@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Super Auction House's Desk (SuperAuctionHouse/Desk.lua): a sector of the heatmap is clicked, and the screener lists
+<!-- Super Auction House's Desk (SuperAuctionHouse/Desk.lua): a category's tile is clicked, and the list under the tiles shows
      what's cheap or spiking in it. -->
 <html data-seconds="9">
 <head>
@@ -14,37 +14,37 @@
 </style>
 </head>
 <body>
-<div class="stage wide"><div class="window ah"><div id="w"></div><div id="map"></div><div id="screener"></div></div><div class="tip" id="tip"></div></div>
+<div class="stage wide"><div class="window ah"><div id="w"></div><div id="map"></div><div id="deals"></div></div><div class="tip" id="tip"></div></div>
 <script src="auction-house.js"></script>
 <script src="motion.js"></script>
 <script type="module">
 await document.fonts.load('12px Game'); // it's measured with
-const { still, SECTORS, HERBS, GEAR, sy, mapAt, screenerAt } = desk();
-$('w').innerHTML = titleBar({ on: 'Desk' }) + still + footer();
+const { still, SECTORS, HERBS, GEAR, sy, mapAt, dealsAt } = desk();
+$('w').innerHTML = titleBar({ on: 'Desk' }) + still + footer({ desk: true });
 
 // A tile's tooltip (ShowSectorTooltip).
 function tipLines(s) {
   const list = (title, rows, ink) => ['', `<span class="${ink}">${title}</span>`, ...rows.map(r => [`<span style="color:var(--text)">${r.name}</span>`,
     `${money(r.price)}&nbsp; <span class="${ink}">${percent(r.change)}</span>`])];
   const quiet = text => `<span class="muted">${text}</span>`;
-  return [s.name, [quiet('Sector move'), `<span class="${s.change > 0 ? 'gain' : 'loss'}">${percent(s.change)}</span> vs 14d market`],
-    [quiet('Tracked items'), `${s.count} (${s.deals} deals)`], ...list('Top Deals (below 14d avg)', s.Deals.slice(0, 3), 'gain'),
-    ...list('Top Spikes (above 14d avg)', s.Spikes.slice(0, 2), 'loss'), '', quiet('Click to filter screener to this sector.')];
+  return [s.name, [quiet('Prices vs 1 day ago'), `<span class="${s.change > 0 ? 'gain' : 'loss'}">${percent(s.change)}</span>`],
+    [quiet('Items with a price'), s.count], ...list('Best deals', s.Deals.slice(0, 3), 'gain'),
+    ...list('Biggest spikes', s.Spikes.slice(0, 2), 'loss'), '', quiet('Click to list only this category.')];
 }
 
-// The loop: Herbs is clicked, then Spikes to see what's behind its rise, then Gear & BoEs, then Deals again.
+// The loop: Herbs is clicked, then Spikes to see what's behind its rise, then Gear, then Deals again.
 const LOOP = 9, Z = 1.279, win = boxOf(document.querySelector('.ah')), spot = (x, y) => [win.x + Z * (x + 1), win.y + Z * (y + 1)];
 const CLICKS = [[0, GEAR, 'Deals'], [2.15, HERBS, 'Deals'], [3.45, HERBS, 'Spikes'], [6, GEAR, 'Spikes'], [7.35, GEAR, 'Deals']]; // what shows from when
-const MOVES = [[1.2, 1.7, ...spot(HERBS.x + 78, HERBS.y + 32)], [2.65, 3.2, ...spot(186, sy + 13)],
-  [5, 5.5, ...spot(GEAR.x + 62, GEAR.y + 34)], [6.5, 7.1, ...spot(112, sy + 15)]];
-const PILLS = [86, 147, 213]; // where Deals and Spikes start, and the next
+const SPIKES = 18 + pillWidth('Deals'), BUSIEST = SPIKES + pillWidth('Spikes'); // where those pills start
+const MOVES = [[1.2, 1.7, ...spot(HERBS.x + 78, HERBS.y + 32)], [2.65, 3.2, ...spot((SPIKES + BUSIEST) / 2 + 6, sy + 13)],
+  [5, 5.5, ...spot(GEAR.x + 62, GEAR.y + 34)], [6.5, 7.1, ...spot(18 + (SPIKES - 18) / 2 - 2, sy + 15)]];
 window.frame = t => {
   const s = t * LOOP + 1e-6, p = pointAt(MOVES, s), x = (p[0] - win.x) / Z - 1, y = (p[1] - win.y) / Z - 1;
   const now = CLICKS.findLastIndex(c => s >= c[0]), [since, sector, mode] = CLICKS[now], before = CLICKS[Math.max(0, now - 1)][2];
   const at = SECTORS.findIndex(k => x >= k.x && x < k.x + k.w && y >= k.y && y < k.y + k.h);
-  const lit = y >= sy && (x < PILLS[1] ? 'Deals' : x < PILLS[2] ? 'Spikes' : '');
+  const lit = y >= sy && (x < SPIKES ? 'Deals' : x < BUSIEST ? 'Spikes' : '');
   put($('map'), mapAt(sector, SECTORS[at]));
-  put($('screener'), screenerAt(sector, mode, before, now ? outCubic((s - since) / .16) : 1, lit)); // W.Glide
+  put($('deals'), dealsAt(sector, mode, before, now ? outCubic((s - since) / .16) : 1, lit)); // W.Glide
   tooltip($('tip'), at < 0 ? null : $('map').children[at], 'right', at < 0 ? [] : tipLines(SECTORS[at]));
 };
 frame(0);

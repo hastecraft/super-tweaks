@@ -23,9 +23,9 @@ A new window for the auction house. It opens on the Desk: your gold, auctions an
 
 `/ah` opens it anywhere, on your saved prices. With TradeSkillMaster installed, prices can come from it.
 
-![Batch Post Scan](.github/highlights/batch-post-scan.gif)
+![Post Scan](.github/highlights/batch-post-scan.gif)
 
-Batch Post Scan prices everything in your bags by your rules, then posts it one key press at a time.
+Post Scan prices everything in your bags by your rules, then posts it one key press at a time.
 
 ### Group Finder
 

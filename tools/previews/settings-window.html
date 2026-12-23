@@ -1,10 +1,10 @@
 <!doctype html>
 <!-- The settings window (Settings/Panel.lua) on its list of tweaks, laid out in the window's own units,
-     1180 x 684, and enlarged to fill the card. The pointer goes from Flight Timer to Campfire Helper and back: the pane
+     1180 x 674, and enlarged to fill the card. The pointer goes from Flight Timer to Campfire Helper and back: the pane
      follows with each one's preview, playing as it does in game, and Campfire Helper's switch is tried. -->
 <html lang="en" data-seconds="8.4"><head><meta charset="utf-8"><link rel="stylesheet" href="kit.css"><link rel="stylesheet" href="motion.css">
 <style>
-  .win { zoom: 1.1602; width: 1180px; height: 684px; position: relative; font-size: 13.2px; line-height: 16px; }
+  .win { zoom: 1.1602; width: 1180px; height: 674px; position: relative; font-size: 13.2px; line-height: 16px; }
   .win * { white-space: nowrap; }
   .abs, .win > div, .side > *, .main > *, .row > *, .detail > *, .ft > * { position: absolute; }
   .i { display: inline-block; background: currentColor; -webkit-mask: var(--m) center / contain no-repeat; }
@@ -27,11 +27,6 @@
   .nav.on::after { content: ""; position: absolute; left: 3px; top: 1px; bottom: 1px; right: 4px;
     background: linear-gradient(90deg, rgba(199, 156, 110, .18), rgba(199, 156, 110, 0)); }
   .nav.on .badge { background: rgba(199, 156, 110, .12); color: var(--accent); }
-  .cpu { left: 12px; right: 13px; bottom: 42px; height: 60px; color: var(--muted); }
-  .cpu b { color: var(--text); }
-  .bars { position: absolute; left: 0; right: 0; top: 17px; height: 24px; border-bottom: 1px solid var(--divider);
-    display: flex; align-items: flex-end; gap: 1px; }
-  .bars i { flex: 1; background: var(--accent); }
   .chip { height: 22px; min-width: 44px; padding: 0 12px; border: 1px solid #454545; border-radius: 5px; background: var(--pane);
     font-size: 11px; line-height: 20px; text-align: center; }
   .chip.on { background: rgba(199, 156, 110, .12); border-color: var(--accent); color: #fff; }
@@ -44,23 +39,22 @@
     transform: rotate(45deg); }
   .sect::after { content: ""; position: absolute; left: 8px; right: 0; bottom: 2.5px; height: 1px;
     background: linear-gradient(90deg, rgba(82, 82, 82, .8), rgba(82, 82, 82, 0)); }
-  .row { height: 46px; border-radius: 6px; }
-  .row .label { left: 12px; top: 7px; }
-  .row .sub { left: 12px; right: 100px; top: 25px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+  .row { height: 34px; border-radius: 6px; }
+  .row .label { left: 12px; top: 9px; }
   .row .pin.out { display: none; }
   .row.hover .pin.out { display: block; }
   .row.hover { background: rgba(255, 255, 255, .05); }
   .row.hover .label { color: #fff; }
-  .switch { right: 38px; top: 14px; width: 34px; height: 18px; border-radius: 9px; background: #3c3c3c; border: 1px solid var(--border); }
+  .switch { right: 38px; top: 8px; width: 34px; height: 18px; border-radius: 9px; background: #3c3c3c; border: 1px solid var(--border); }
   .switch::before { content: ""; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; border-radius: 6px; background: #fff; }
   .switch.on { background: var(--accent); border-color: var(--accent); }
   .switch::before { left: var(--knob, 2px); }
   .switch.on::before { left: var(--knob, 18px); background: #1a1a1a; }
   .switch.lit { border-color: var(--accent); }
   .switch.on.lit { border-color: #fff; }
-  .pin { right: 82px; top: 16px; width: 14px; height: 14px; color: var(--muted); }
+  .pin { right: 82px; top: 10px; width: 14px; height: 14px; color: var(--muted); }
   .pin.pinned { color: var(--accent); }
-  .arrow { right: 10px; top: 16px; width: 14px; height: 14px; color: var(--header); }
+  .arrow { right: 10px; top: 10px; width: 14px; height: 14px; color: var(--header); }
   .hover .arrow { color: var(--accent); }
   .detail { right: 16px; top: 16px; bottom: 16px; width: 300px; background: var(--card); border: 1px solid var(--border); border-radius: 8px; }
   .well { left: 11px; right: 11px; top: 11px; height: 146px; background: var(--well); border: 1px solid var(--border); border-radius: 6px; }
@@ -85,45 +79,32 @@
 const icon = (name, size, extra = '') => `<span class="i" style="--m:url(art/${name}.png);width:${size}px;height:${size}px;${extra}"></span>`;
 const nav = [['All tweaks', '34/52'], ['Pinned', '1/1'], ['Leveling', '5/7'], ['Quests', '4/5'], ['Combat', '5/8'], ['Gear & Bags', '4/5'],
   ['Loot & Vendors', '5/6'], ['Dungeons & PvP', '3/5'], ['Social, Mail & Invites', '3/5'], ['Interface & Sound', '5/11']];
-// name, summary, on, has a page
-const SAH = ['Super Auction House', 'Replaces the auction house window and puts prices on item tooltips.', 1, 1, 'pin'];
-const list = ['Pinned', SAH, 'Leveling',
-  ['XP Tracker', 'An XP bar with rested and quest XP, XP per hour and time to level.', 1, 1],
-  ['Rep Tracker', 'A reputation bar with rep per hour and time to the next standing.', 0, 1],
-  ['Screenshot Level-Ups', 'Takes a screenshot every time you level up.', 1, 0],
-  ['Upgrade Spell Ranks', 'New spells and ranks go on your bars.', 1, 1],
-  ['Train All', 'A Train All button for trainers, and new spells named at level-up.', 1, 1],
-  ['Campfire Helper', 'Timers for sitting by a campfire and for your camp buffs.', 0, 1],
-  ['Flight Timer', "Shows your flight's stops and time left, and flashes the taskbar before you land.", 1, 1],
-  'Quests', ['Quest & NPC Automation', 'Accepts and turns in quests, and skips NPC chat straight to services.', 1, 1],
-  ['Quest Item Button', "One button and key for your current quest's item.", 1, 1]];
+// name, on, has a page
+const list = ['Pinned', ['Super Auction House', 1, 1, 'pin'], 'Leveling', ['XP Tracker', 1, 1], ['Rep Tracker', 0, 1], ['Screenshot Level-Ups', 1, 0],
+  ['Upgrade Spell Ranks', 1, 1], ['Train All', 1, 1], ['Campfire Helper', 0, 1], ['Flight Timer', 1, 1],
+  'Quests', ['Quest & NPC Automation', 1, 1], ['Quest Item Button', 1, 1], ['Quest Reward Value', 1, 1], ['Hide Quest Tracker', 0, 1], ['Quest Marks & Rare Alerts', 1, 1]];
 let y = 0, rows = '';
 for (const it of list) {
   if (typeof it === 'string') { if (y) y += 10; rows += `<div class="sect" style="top:${y}px"><span>${it}</span></div>`; y += 30; continue; }
-  const [name, sub, on, page, mark] = it;
-  rows += `<div class="row" style="top:${y}px"><span class="label">${name}</span><span class="sub small">${sub}</span>`
+  const [name, on, page, mark] = it;
+  rows += `<div class="row" style="top:${y}px"><span class="label">${name}</span>`
     + `<span class="i pin ${mark ? 'pinned' : 'out'}" style="--m:url(art/${mark ? 'PinFill' : 'Pin'}.png)"></span>`
     + `<span class="switch ${on ? 'on' : ''}"></span>${page ? '<span class="i arrow" style="--m:url(art/Chevron.png)"></span>' : ''}</div>`;
-  y += 46;
+  y += 34;
 }
-// The time a frame of each of the graph's 40 bars, as shares of its height.
-const bars = [4,4,5,4,12,5,4,4,6,4,4,15,9,4,4,5,4,4,4,7,4,18,8,4,4,4,5,4,11,4,4,4,6,4,4,13,5,4,4,5];
 win.innerHTML = `
-<div class="titlebar">${icon('Logo', 20, 'color:var(--accent)')}<span class="name">Super Tweaks</span><span class="pip">7.0.1</span>
+<div class="titlebar">${icon('Logo', 20, 'color:var(--accent)')}<span class="name">Super Tweaks</span><span class="pip">7.2.0</span>
   <span style="flex:1"></span><span class="headbtn" style="margin:0">${icon('Chevron', 12, 'transform:rotate(90deg)')}</span>
   <span class="headbtn">${icon('Cog', 16)}</span><span class="headbtn">${icon('Close', 16)}</span></div>
 <div class="side"><div class="search">${icon('Search', 14, 'color:var(--header)')}<span>Search settings</span></div>
   ${nav.map(([n, c], i) => `<div class="nav ${i ? '' : 'on'}" style="top:${60 + i * 30 + (i ? 6 : 0)}px"><span>${n}</span><span class="badge">${c}</span></div>`).join('')}
-  <div class="cpu small"><span class="abs" style="left:0;top:0;color:var(--header)">CPU</span><span class="abs" style="right:0;top:0">ms/frame</span>
-    <div class="bars">${bars.map(b => `<i style="height:${b}px"></i>`).join('')}</div>
-    <span class="abs" style="left:0;top:45px">Avg <b>0.0003 ms</b></span><span class="abs" style="right:0;top:45px">Now <b>0.0002 ms</b></span></div>
   <div style="left:12px;bottom:8px;display:flex;gap:4px"><span class="chip" style="height:24px;line-height:22px">Profiles</span><span class="chip" style="height:24px;line-height:22px">About</span></div>
   <div style="right:13px;bottom:9px;display:flex;gap:8px;color:var(--muted)">${icon('GitHub', 22)}${icon('Discord', 22)}</div></div>
 <div class="main"><span style="left:16px;top:16px;font-size:22px;line-height:24px;color:#fff">Tweaks</span>
   <div style="right:332px;top:20px;display:flex;gap:6px"><span class="chip on">All</span><span class="chip">On</span><span class="chip">Off</span></div>
   <div style="left:16px;right:332px;top:48px;height:1px;background:linear-gradient(90deg,rgba(82,82,82,.5),rgba(82,82,82,0))"></div>
   <div class="list">${rows}</div>
-  <div style="left:604px;top:58px;bottom:18px;width:5px;background:rgba(255,255,255,.04)"><div style="height:116px;background:rgba(82,82,82,.7)"></div></div>
+  <div style="left:604px;top:58px;bottom:18px;width:5px;background:rgba(255,255,255,.04)"><div style="height:144px;background:rgba(82,82,82,.7)"></div></div>
   <div class="detail" id="detail"></div></div>
 <div style="right:5px;bottom:5px;line-height:0;color:var(--header)">${icon('Grip', 14)}</div>`;
 
@@ -131,7 +112,7 @@ win.innerHTML = `
 const pane = (preview, name, text, sets) => `<div class="well">${preview}</div>
   <span style="left:13px;top:170px;font-size:17px;line-height:20px;color:#fff">${name}</span>
   <span class="small" style="left:13px;top:193px;color:var(--header)">Leveling</span><p>${text}</p>
-  <span class="small" style="left:15px;bottom:${52 + sets.length * 22}px;color:var(--header)">SETTINGS</span>
+  <span class="small" style="left:15px;bottom:${52 + sets.length * 22}px;color:var(--header)">Settings</span>
   ${sets.map(([k, v], i) => `<div class="set" style="bottom:${48 + (sets.length - 1 - i) * 22}px"><span>${k}</span><span style="color:var(--${v === 'On' ? 'accent' : 'header'})">${v}</span></div>`).join('')}
   <span class="btn primary" style="left:11px;right:11px;bottom:11px;justify-content:center">Open settings</span>`;
 const pip = (x, y, size, color) => `<i class="dot" style="left:${x}px;top:${y}px;width:${size}px;height:${size}px;background:var(--${color})"></i>`;
@@ -149,7 +130,7 @@ const PANES = { flight: pane(`<div class="ft">
       <span style="left:29px;top:79px" id="stop0">Thelsamar</span><span style="left:29px;top:95px" id="stop1">Menethil Harbor</span>
       <span style="right:13px;color:var(--accent)" id="nextIn"></span></div>`, 'Flight Timer',
     "Shows your flight as a route with every stop on the way, counting down to the landing. A route you haven't flown yet is estimated from its length; after that it's timed from the flights any of your characters took. A button gets you off at the next stop, and the taskbar flashes and a sound plays just before you land.",
-    [['Landing alert (sec)', '5'], ['Flash taskbar', 'On'], ['Play landing chime', 'On']]),
+    [['Seconds before landing', '5'], ['Flash taskbar', 'On'], ['Play landing chime', 'On']]),
   camp: pane(`<div class="camp"><div class="glow" id="glow"></div><div class="ring" id="track"></div><div class="fire" id="fire"></div><div class="ring" id="swipe"></div>
       <b id="time" style="top:91px;font-size:16px;line-height:18px;color:rgb(255,230,179)"></b><b id="under" style="top:109px;font-size:12px;line-height:14px;color:rgb(217,199,173)"></b></div>`, 'Campfire Helper',
     "Shows when you're near a campfire, counts down while you sit by it, then shows how long your camp buffs have left. /hst camp check lists every camp timer. Move it in Edit Mode.",

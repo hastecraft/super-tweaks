@@ -136,7 +136,7 @@ const rowHtml = (e, over, button) => {
   const parts = [STYLES[e.style - 1]];
   if (e.solo) parts.push([...e.needs].map(k => ROLES[k][0]).join(', '));
   if (e.note) parts.push(`<span style="color:#d8d8d8">${e.note}</span>`);
-  r += text('n cut', X.name + 8, 22, parts.join('  ·  '), `width:${CW.name - 12}px;color:var(--muted);white-space:pre`)
+  r += text('n cut', X.name + 8, 22, parts.join(', '), `width:${CW.name - 12}px;color:var(--muted);white-space:pre`)
     + round(dungeon[1], X.activity + 6, 7, 26) + text('t cut', X.activity + 40, 6, e.dungeon, `width:${CW.activity - 44}px`)
     + text('n cut', X.activity + 40, 22, e.zone, `width:${CW.activity - 44}px;color:var(--muted)`);
   for (let i = 0; i < (e.solo ? 1 : 5); i++) {
