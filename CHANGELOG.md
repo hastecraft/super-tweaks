@@ -2,6 +2,20 @@
 
 Generated from `HastesSuperTweaks/PatchNotes.lua` by `tools/changelog.py`; don't edit it by hand. The same notes show in game: click the version beside the settings window's title.
 
+## 7.2.2 (2026-12-23)
+
+### Bug Fixes
+
+- Super Auction House: the cleanup in 7.2.0 could remove a real sale from your history. It can't any more, and with TradeSkillMaster those sales come back.
+- Super Auction House: a price warning you never answered could post its item later, with the next warning you accepted.
+- Super Auction House: one auction of your alt's no longer hides everyone else at the same price when you buy, post or check for undercuts.
+- Super Auction House: groups sold to vendors only sell the exact item, never a soulbound or better version of it.
+- Super Auction House: importing settings brings the Desk's layout along.
+- Better Ready Check: weapon buffs that ran out go away, and letting go of the mouse off a name no longer sends the whisper.
+- Better Tooltips: guild notes no longer show twice in small guilds.
+- Gear Upgrades: the defense cap works, and marks in your bags always match what's in them.
+- UI & Bar Snapshots: all 30 character macros are restored, not just 18.
+
 ## 7.2.1 (2026-12-23)
 
 ### Bug Fixes
