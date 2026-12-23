@@ -733,11 +733,8 @@ local function Title(menu, text)
     return menu:CreateButton(text)
 end
 
--- One set of stats: its numbers, its mobs and items, and where to say it.
-local function StatsMenu(root, name, label, b)
-    local menu = root:CreateButton(name)
-    local seconds = b == F.session and F:Seconds() or b.d
-    Title(menu, Clock(seconds))
+-- What a set of stats' menu lists under its time.
+local function FillStats(menu, label, b)
     Title(menu, ("Mobs killed: %d"):format(b.kills))
     Title(menu, ("Items looted: %d"):format(b.items))
     Title(menu, "Quest gold: " .. ns.Money(b.quests))
@@ -783,6 +780,20 @@ local function StatsMenu(root, name, label, b)
     channel("Party", "PARTY", IsInGroup())
     channel("Raid", "RAID", IsInRaid())
     channel("Guild", "GUILD", IsInGuild())
+end
+
+-- One set of stats: its numbers, its mobs and items, and where to say it. There's one for every day and zone kept, so
+-- the time alone is there from the start (the game draws a submenu's arrow only for one with a line), and the rest is
+-- listed when it's first pointed at, before the game opens it.
+local function StatsMenu(root, name, label, b)
+    local menu = root:CreateButton(name)
+    Title(menu, Clock(b == F.session and F:Seconds() or b.d))
+    local filled = false
+    menu:SetOnEnter(function()
+        if filled then return end
+        filled = true
+        FillStats(menu, label, b)
+    end)
 end
 
 function F:OpenMenu()
