@@ -193,7 +193,8 @@ S.WhenOff(function()
     goldCache, goldCacheTime = nil, nil
 end)
 
-local tonumber, floor, gmatch = tonumber, math.floor, string.gmatch
+local tonumber, floor = tonumber, math.floor
+local gmatch, find, sub = string.gmatch, string.find, string.sub
 
 local function Decode32(s)
     if not s or s == "" then return nil end
@@ -402,6 +403,19 @@ function Compat.MarketSnapshot(done)
     return nil, true
 end
 
+-- The end of a gold log, from a row old enough to say what the first day started with. Its rows are "minute,copper",
+-- oldest first, and can go back years: the end is tried in longer and longer pieces.
+local LOG_TAIL = 4096
+local function LogTail(log, startDay)
+    local size = LOG_TAIL
+    while size < #log do
+        local at, _, minute = find(log, "(%d+),%d+", find(log, "[^%d,]", #log - size) or #log)
+        if at and tonumber(minute) * 60 < startDay * 86400 then return sub(log, at) end
+        size = size * 2
+    end
+    return log
+end
+
 -- Account-wide gold total and 30-day daily balance curve read from TSM's SavedVariables (goldLog & money) for the
 -- current faction/realm. Live GetMoney() stands in for the current character so today's total is exact.
 function Compat.TSMGoldSummary()
@@ -463,7 +477,7 @@ function Compat.TSMGoldSummary()
 
         if info.log then
             local byDay, earliestBefore = {}, nil
-            for minStr, copStr in gmatch(info.log, "(%d+),(%d+)") do
+            for minStr, copStr in gmatch(LogTail(info.log, startDay), "(%d+),(%d+)") do
                 local m, cop = tonumber(minStr), tonumber(copStr)
                 if m and cop then
                     local day = floor((m * 60) / DAY)
