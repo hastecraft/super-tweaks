@@ -138,10 +138,23 @@ local function LinkItemID(link) return link and tonumber(link:match("item:(%d+)"
 ---------------------------------------------------------------------------
 G.pending, G.pendingLink = {}, {}
 
+-- The game takes the item off the cursor as a swap starts. One it refuses is left on it, which would stop every swap
+-- after it, so it's put back (and tried again as any swap that didn't take). While the game asks about an item that
+-- would bind to you, it stays on the cursor for your answer.
+local ASKING = { "EQUIP_BIND", "EQUIP_BIND_REFUNDABLE", "EQUIP_BIND_TRADEABLE" }
+local function PutBack()
+    if not CursorHasItem() then return end
+    for _, which in ipairs(ASKING) do
+        if StaticPopup_Visible(which) then return end
+    end
+    ClearCursor()
+end
+
 local function PutFromBag(slot, bag, bagSlot)
     Bags.PickupContainerItem(bag, bagSlot)
     if not CursorHasItem() then return false end
     PickupInventoryItem(slot)
+    PutBack()
     taken[bag * 100 + bagSlot] = true
     return true
 end
@@ -156,6 +169,7 @@ local function TakeOff(slot)
     PickupInventoryItem(slot)
     if not CursorHasItem() then return false end
     Bags.PickupContainerItem(bag, bagSlot)
+    PutBack()
     taken[bag * 100 + bagSlot] = true
     return true
 end
@@ -192,6 +206,7 @@ function G:Put(slot, itemID, link)
     if twin and GetInventoryItemID("player", twin) == itemID then
         PickupInventoryItem(twin)
         PickupInventoryItem(slot)
+        PutBack()
         return true
     end
     return false
