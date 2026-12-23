@@ -1374,8 +1374,10 @@ function P.VendorCost(itemID) return S.db.global.vendor[itemID] end
 -- shared by all realms. The lowercase index is made the first time someone searches.
 ---------------------------------------------------------------------------
 local NAME_BATCH, NAME_GAP, NAME_RETRY, NAME_PASSES = 40, 0.1, 2, 3
--- The index: every key, in name order, and its name in lowercase at the same place.
-local lowers, indexKeys, lowerOf, indexUnsorted
+-- The index: every key, in name order, and its name in lowercase at the same place. learned: the keys named since, which
+-- go in at the next search.
+local lowers, indexKeys
+local learned = {}
 -- Keys found by exact name (false: no item has it), until a new name is learned.
 local keyOfName, wantedNames, oneName = {}, {}, {}
 
@@ -1388,11 +1390,7 @@ function P.LearnName(key, name, quality)
     if answer == false or (answer ~= nil and type(key) == "number" and type(answer) ~= "number") then
         keyOfName[name] = key
     end
-    if lowers then
-        indexKeys[#indexKeys + 1] = key
-        lowerOf[key] = lower(name)
-        indexUnsorted = true
-    end
+    if lowers then learned[#learned + 1] = key end
 end
 
 -- What a browse result says of its item, when the game already knows.
@@ -1448,25 +1446,59 @@ function P.IconOf(key)
     if species and C_PetJournal then return select(2, C_PetJournal.GetPetInfoBySpeciesID(species)) end
 end
 
-local function ByLower(a, b) return lowerOf[a] < lowerOf[b] end
+-- These keys' names in lowercase, in order, and the keys in that order. The names are sorted on their own, which takes a
+-- fraction of the time it takes to sort keys by them.
+local function InOrder(keys)
+    local saved, names, keysOf = S.db.global.names, {}, {}
+    for i = 1, #keys do
+        local key = keys[i]
+        local name = lower(sub(saved[key], 2))
+        names[i] = name
+        local same = keysOf[name]
+        if same == nil then
+            keysOf[name] = key
+        elseif type(same) == "table" then
+            same[#same + 1] = key
+        else
+            keysOf[name] = { same, key }
+        end
+    end
+    table.sort(names)
+    local ordered = {}
+    for i = 1, #names do
+        local same = keysOf[names[i]]
+        ordered[i] = type(same) == "table" and table.remove(same) or same
+    end
+    return names, ordered
+end
 
-local function SortIndex()
-    table.sort(indexKeys, ByLower)
-    for i = 1, #indexKeys do lowers[i] = lowerOf[indexKeys[i]] end
-    indexUnsorted = false
+-- Puts the keys learned since the last search in their places, from the end of the index back.
+local function IndexLearned()
+    local names, keys = InOrder(learned)
+    wipe(learned)
+    local from, new = #lowers, #names
+    local at = from + new
+    while new > 0 do
+        if from > 0 and lowers[from] > names[new] then
+            lowers[at], indexKeys[at] = lowers[from], indexKeys[from]
+            from = from - 1
+        else
+            lowers[at], indexKeys[at] = names[new], keys[new]
+            new = new - 1
+        end
+        at = at - 1
+    end
 end
 
 -- The keys whose names hold this text, up to limit, each part by name: names with a word starting with it, then the rest.
 function P.FindNames(text, limit)
     if not lowers then
-        lowers, indexKeys, lowerOf = {}, {}, {}
-        for key, value in pairs(S.db.global.names) do
-            indexKeys[#indexKeys + 1] = key
-            lowerOf[key] = lower(sub(value, 2))
-        end
-        indexUnsorted = true
+        local keys = {}
+        for key in pairs(S.db.global.names) do keys[#keys + 1] = key end
+        lowers, indexKeys = InOrder(keys)
+    elseif learned[1] then
+        IndexLearned()
     end
-    if indexUnsorted then SortIndex() end
     local query = lower(text)
     local spaced = " " .. query
     local words, rest, wordCount, restCount = {}, {}, 0, 0
