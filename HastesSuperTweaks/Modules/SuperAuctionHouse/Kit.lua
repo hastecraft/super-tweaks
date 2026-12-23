@@ -1923,7 +1923,9 @@ function K.Table(parent, spec)
         t.headers[i] = h
         t.headerOf[column] = h
     end
-    t:SetScript("OnSizeChanged", function(self) self:Layout() end)
+    -- The columns go by the width of the area in the table, which is told of a new size after the table is: laid out on the
+    -- table's own event, they'd still be fitted to the old one.
+    t.area:HookScript("OnSizeChanged", function() t:Layout() end)
     t:SetScript("OnShow", function(self) self:Layout() end)
     t:SetScript("OnHide", function(self)
         if self.rollUntil then
