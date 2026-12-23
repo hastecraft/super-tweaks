@@ -898,6 +898,7 @@ function D:OpenMenu()
             -- Instance Tracker's run of this instance no longer sets when this one started.
             self.run.own = true
             self:Paint()
+            self:SyncTargets()
         end)
     end)
 end
