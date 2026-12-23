@@ -503,8 +503,10 @@ local function ReadLive()
     local spell = Sum(Read(rating, 8), Read(GetSpellHitModifier))
     local expertise = Read(GetExpertise)
     local defense
-    if UnitDefense then
-        local ok, base, bonus = pcall(UnitDefense, "player")
+    -- WoW Forever's name for it, and the older one.
+    local GetDefense = UnitDefenseSkill or UnitDefense
+    if GetDefense then
+        local ok, base, bonus = pcall(GetDefense, "player")
         if ok and not IsSecret(base) and not IsSecret(bonus) and base then defense = base + (bonus or 0) end
     end
     live.MeleeHitCap = melee or live.MeleeHitCap

@@ -741,7 +741,8 @@ local function ReadSome()
         return C_Timer.After(0, ReadSome)
     end
     reading = nil
-    local first = not T.notes
+    -- A roster read in one go is done before the tooltip that asked adds its notes.
+    local first = not T.notes and pass.at > 1
     T.notes, T.officerNotes = notes, officer
     if first and T.unit and GameTooltip:IsShown() then
         T:AddNotes(GameTooltip)
