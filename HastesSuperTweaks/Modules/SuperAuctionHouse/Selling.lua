@@ -18,13 +18,13 @@ local P
 
 local floor, max, min = math.floor, math.max, math.min
 
--- Sizes. list: the bag items' panel, and listWidest: the widest the list by value makes it, leaving saleRoom for the
--- rest of the tab. listTop: where the bag items start, under the filter box. sale: the sale panel's height; formTop:
--- where its columns start, under the item's line; rail: its right column's width (how long, what it comes to, Post);
--- queue: the width of "Posting 3 of 12". chart: the price history chart's height, and chartRoom: the least height of its
--- pane that it shows in.
-local SIZE = { list = 268, listWidest = 380, listTop = 88, saleRoom = 560, sale = 280, formTop = 84, rail = 188, queue = 104,
-    chart = 96, chartRoom = 190 }
+-- Sizes. list: the bag items' panel as icons, from listLeast to listWidest wide; byValue: as the list by value, which can
+-- take half the tab, leaving saleRoom for the rest. listTop: where the bag items start, under the filter box. sale: the
+-- sale panel's height; formTop: where its columns start, under the item's line; rail: its right column's width (how long,
+-- what it comes to, Post); queue: the width of "Posting 3 of 12". chart: the price history chart's height, and chartRoom:
+-- the least height of its pane that it shows in.
+local SIZE = { list = 268, listLeast = 220, listWidest = 380, byValue = 420, listTop = 88, saleRoom = 560, sale = 280,
+    formTop = 84, rail = 188, queue = 104, chart = 96, chartRoom = 190 }
 local AH_CUT = S.AH_NET
 -- Seconds. post: a post waits for the game's next word before it's given up on. popup: the game's warning popup is
 -- waited on. outside: a post sent outside this window waits for the game to say it was made. load: items the game
@@ -873,8 +873,8 @@ end
 
 -- The list by value: one row an item, the most valuable first. Built the first time it's chosen.
 function build.BagColumns()
-    -- At its narrowest it leaves out the price each and the line of past prices.
-    local function narrow() return (Se.listPanel:GetWidth() or 0) < 320 end
+    -- Narrow, it leaves out the notes, then the line of past prices, then the price each, so names keep their room.
+    local function under(width) return function() return (Se.listPanel:GetWidth() or 0) < width end end
     local function mark(e) return e.mark and MARKS[e.mark] end
     return {
         { key = "name", title = "Item", fill = 1, icon = function(e) return e.icon end, text = function(e)
@@ -886,13 +886,13 @@ function build.BagColumns()
             return label
         end },
         { key = "count", title = "Qty", width = 36, justify = "RIGHT" },
-        { key = "saved", title = "Each", width = 70, justify = "RIGHT", hide = narrow,
+        { key = "saved", title = "Each", width = 70, justify = "RIGHT", hide = under(320),
           money = function(e) return e.saved end },
         { key = "value", title = "Value", width = 76, justify = "RIGHT",
           money = function(e) return e.value end },
-        { key = "past", title = "", width = 44, noSort = true, hide = narrow,
+        { key = "past", title = "", width = 44, noSort = true, hide = under(430),
           spark = function(e) return S.Prices.Series(e.priceKey) end },
-        { key = "mark", title = "Note", width = 54, hide = narrow,
+        { key = "mark", title = "Note", width = 54, hide = under(500),
           text = function(e)
               local m = mark(e)
               return m and m.word or ""
@@ -2269,13 +2269,17 @@ local function ShowPane(key)
     FitHistory()
 end
 
+-- The widest the bag items go: half the tab as the list, less as icons, and always leaving the sale its room.
+local function ListWidest()
+    local frameW = Se.frame and Se.frame:GetWidth() or 0
+    if frameW <= 0 then return SIZE.listWidest end
+    local most = Profile().sellView == "list" and floor(frameW / 2) or SIZE.listWidest
+    return max(SIZE.listLeast, min(most, floor(frameW - SIZE.saleRoom)))
+end
+
 -- Respects the user's K.Splitter width, clamped when the window is narrow.
 local function FitList()
     local width = Se.splitter and Se.splitter.GetWidthValue() or SIZE.list
-    local frameW = Se.frame and Se.frame:GetWidth() or 0
-    if frameW > 0 then
-        width = min(width, max(220, floor(frameW - SIZE.saleRoom)))
-    end
     if width == Se.listWidth then return end
     Se.listWidth = width
     Se.listPanel:SetWidth(width)
@@ -2433,7 +2437,10 @@ function build.List(frame)
     rightLine:SetPoint("TOPRIGHT", 0, 0)
     rightLine:SetPoint("BOTTOMRIGHT", 0, 0)
 
-    local splitter = K.Splitter(frame, "sellingBags", SIZE.list, 220, 380, function(w)
+    -- Icons and the list each keep a width of their own.
+    local function byValue() return Profile().sellView == "list" end
+    local splitter = K.Splitter(frame, function() return byValue() and "sellingList" or "sellingBags" end,
+        function() return byValue() and SIZE.byValue or SIZE.list end, SIZE.listLeast, ListWidest, function(w)
         Se.listWidth = w
         list:SetWidth(w)
         if Se.bagTable and Se.bagTable:IsShown() then Se.bagTable:Layout() end
