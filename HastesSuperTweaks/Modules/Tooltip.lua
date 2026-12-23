@@ -52,8 +52,8 @@ local Border, CreateEdges = ns.Border, ns.CreateEdges
 -- The health bar follows its unit by the game's health events when the tooltip names it by a token they come with (see
 -- HANDOFF). Otherwise (the mouseover) it reads the unit's health every POLL seconds while it shows, and what colors it
 -- (whether a mob is tapped, its reaction) every RECOLOR_EVERY readings. Guild notes are read from the roster at most
--- every NOTES_EVERY seconds.
-T.POLL, T.RECOLOR_EVERY, T.NOTES_EVERY = 0.1, 5, 15
+-- every NOTES_EVERY seconds, NOTES_CHUNK members a frame.
+T.POLL, T.RECOLOR_EVERY, T.NOTES_EVERY, T.NOTES_CHUNK = 0.1, 5, 300, 25
 
 -- Unit tokens the game sends health events for, each with the event after which it may name another unit (true for
 -- "player", which never does). Other tokens ("mouseover", soft targets) are false: their units are polled. Worked out
@@ -694,41 +694,35 @@ function T:FormatFaction(tip, style)
 end
 
 -- Public and officer guild notes by player name: "Name" for your realm, "Name-Realm" for any (on WoW Forever, the whole
--- name, spelled as ns.NameKey does). Roster updates only
--- mark them stale (they arrive often, and large rosters are slow to read); a tooltip reads them again when needed, at
--- most every NOTES_EVERY seconds (notes rarely change; your own guild changing reads them at once).
-function T:GuildNotes()
-    local notes, officer = self.notes, self.officerNotes
-    if notes and not self.notesStale then return notes, officer end
-    local now = GetTime()
-    if notes and now - self.notesRead < self.NOTES_EVERY then return notes, officer end
-    if not notes then
-        notes, officer = {}, {}
-        self.notes, self.officerNotes = notes, officer
-    end
+-- name, spelled as ns.NameKey does). A big guild's roster takes long enough to read that doing it at once is felt as a
+-- hitch, so it's read NOTES_CHUNK members a frame, and the notes read before stand until it's done. Roster updates only
+-- mark it stale (they arrive often): a guildmate's tooltip has it read, at most every NOTES_EVERY seconds (notes rarely
+-- change). The first tooltip gets its notes as the pass ends, if it still shows.
+local CanSeeOfficerNotes = C_GuildInfo.CanViewOfficerNote or CanViewOfficerNote
+function T:WantsNotes()
+    local p = self.db.profile
+    return p.guildNotes or p.officerNotes and (not CanSeeOfficerNotes or CanSeeOfficerNotes())
+end
+
+local reading -- the pass under way: notes and officer (what it has so far) and at, the next member
+local function ReadSome()
+    local pass = reading
+    if not pass then return end
     -- In dungeons and raids, while chat is locked down, the game hides the roster from addons: the notes read before
-    -- stay, and it's read again NOTES_EVERY seconds later. That holds for the whole roster at once, so the first
-    -- member, read before anything is dropped, tells.
-    local members = IsInGuild() and GetNumGuildMembers()
-    local hidden = IsSecret(members)
-    if not hidden then members = members or 0 end
-    local name, note, officerNote, _
-    if not hidden and members > 0 then
-        name, _, _, _, _, _, note, officerNote = GetGuildRosterInfo(1)
-        hidden = IsSecret(name) or IsSecret(note) or IsSecret(officerNote)
+    -- stay, and it's read again NOTES_EVERY seconds later.
+    local members = T:IsEnabled() and IsInGuild() and GetNumGuildMembers()
+    if IsSecret(members) or not members then
+        reading, T.notesStale = nil, true
+        return
     end
-    if hidden then
-        self.notesRead = now
-        return notes, officer
-    end
-    wipe(notes); wipe(officer)
-    -- A roster with nobody in it hasn't arrived yet (right after login): that doesn't count as read, so the notes
-    -- are there as soon as the roster is.
-    self.notesStale, self.notesRead = false, members > 0 and now or -math.huge
-    local realm = ns.RealmName()
-    local regional = ns.RegionalNames()
-    for i = 1, members do
-        if i > 1 then name, _, _, _, _, _, note, officerNote = GetGuildRosterInfo(i) end
+    local notes, officer, realm, regional = pass.notes, pass.officer, ns.RealmName(), ns.RegionalNames()
+    local last = min(members, pass.at + T.NOTES_CHUNK - 1)
+    for i = pass.at, last do
+        local name, _, _, _, _, _, note, officerNote = GetGuildRosterInfo(i)
+        if IsSecret(name) or IsSecret(note) or IsSecret(officerNote) then
+            reading, T.notesStale = nil, true
+            return
+        end
         note, officerNote = note ~= "" and note or nil, officerNote ~= "" and officerNote or nil
         if name and (note or officerNote) then
             if regional then
@@ -742,7 +736,29 @@ function T:GuildNotes()
             end
         end
     end
-    return notes, officer
+    if last < members then
+        pass.at = last + 1
+        return C_Timer.After(0, ReadSome)
+    end
+    reading = nil
+    local first = not T.notes
+    T.notes, T.officerNotes = notes, officer
+    if first and T.unit and GameTooltip:IsShown() then
+        T:AddNotes(GameTooltip)
+        GameTooltip:Show()
+    end
+end
+
+-- Starts a pass, unless one is under way or the last was recent. A roster with nobody in it hasn't arrived yet (right
+-- after login), and doesn't count as read.
+function T:ReadNotes()
+    local now = GetTime()
+    if reading or not self.notesStale or now - self.notesRead < self.NOTES_EVERY then return end
+    local members = GetNumGuildMembers()
+    if not IsSecret(members) and (members or 0) == 0 then return end
+    self.notesStale, self.notesRead = false, now
+    reading = { notes = {}, officer = {}, at = 1 }
+    ReadSome()
 end
 
 local function AddNote(tip, label, text)
@@ -750,16 +766,15 @@ local function AddNote(tip, label, text)
 end
 
 -- Adds a guildmate's public note and, when your rank can read it, officer note.
--- Whether the unit can be one of your guildmates is checked before reading the roster (slow for large guilds), so
--- mobs and strangers never trigger it; when the game can't say whether a player is in your guild, any player can be.
+-- Whether the unit can be one of your guildmates is checked before the roster is read, so mobs and strangers never
+-- trigger it; when the game can't say whether a player is in your guild, any player can be.
 function T:AddNotes(tip)
     local p, key = self.db.profile, self.rosterName
-    if not (key and self.isPlayer and (p.guildNotes or p.officerNotes)) or self.myGuild == false or not IsInGuild() then
-        return
-    end
-    local notes, officer = self:GuildNotes()
-    if p.guildNotes then AddNote(tip, "Note", notes[key]) end
-    if p.officerNotes then AddNote(tip, "Officer note", officer[key]) end
+    if not (key and self.isPlayer) or self.myGuild == false or not self:WantsNotes() or not IsInGuild() then return end
+    self:ReadNotes()
+    if not self.notes then return end
+    if p.guildNotes then AddNote(tip, "Note", self.notes[key]) end
+    if p.officerNotes then AddNote(tip, "Officer note", self.officerNotes[key]) end
 end
 
 -- GameTooltip filled in for a unit (see ns.HookUnitTooltip).
@@ -805,11 +820,16 @@ function T:HookTooltip()
     tip:HookScript("OnShow", function() if self:IsEnabled() and self.unit then self:UpdateBorder() end end)
 end
 
--- Roster updates only mark the guild notes stale (see GuildNotes), and what was read about the unit shown (its rank
--- may have changed, or your own guild).
-ns.Listen(T, { "GUILD_ROSTER_UPDATE", "PLAYER_GUILD_UPDATE" }, function(self, event)
-    self.notesStale, self.readGuid = true, nil
-    if event == "PLAYER_GUILD_UPDATE" then self.notesRead = -math.huge end
+-- Roster updates only mark the guild notes stale (see ReadNotes), and what was read about the unit shown (its rank may
+-- have changed, or your own guild). PLAYER_GUILD_UPDATE comes for other players too, as they come into view: only your
+-- own guild changing drops the notes.
+ns.Listen(T, { "GUILD_ROSTER_UPDATE", "PLAYER_GUILD_UPDATE" }, function(self, event, unit)
+    self.readGuid = nil
+    if event == "GUILD_ROSTER_UPDATE" then
+        self.notesStale = true
+    elseif not IsSecret(unit) and (not unit or unit == "player") then
+        self.notesStale, self.notesRead, self.notes, reading = true, -math.huge, nil, nil
+    end
 end)
 
 function T:OnListen()
