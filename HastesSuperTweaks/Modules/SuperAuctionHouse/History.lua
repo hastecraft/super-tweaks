@@ -1804,6 +1804,12 @@ local function TSMRow(run, row)
         for i = 1, #taken do run.used[taken[i]] = nil end
         return false
     end
+    -- TSM writes a row as its letter is taken: a noted sale still waiting for that letter waits no longer, or the next
+    -- letter like it would pass for this one.
+    for i = 1, #taken do
+        local record = taken[i]
+        if record.p then record.m, record.x, record.p = row.when + MAIL_DAYS * DAY, true, nil end
+    end
     run.known = run.known + #taken
     for i = 1, #missing do
         local q = missing[i]
