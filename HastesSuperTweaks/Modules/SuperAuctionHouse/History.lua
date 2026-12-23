@@ -43,8 +43,9 @@ local function Changed() changes = changes + 1 end
 local MergeTwice, RepairSoldTotals, DropImportedTwice, Rename
 
 local function Book()
+    -- Opening the realm's prices joins books saved under its older names into this one, which has to come first.
+    if not S.Prices.Activate() then return nil end
     local realm = S.Prices.RealmName()
-    if not realm then return nil end
     local ledger = S.db.global.ledger
     local book = ledger[realm]
     if not book then
@@ -126,6 +127,7 @@ local visit = 0 -- which mailbox visit a queued read is for
 local waiting = {}
 local CUT = 0.05 -- the auction house's share of a sale, until its letter says what it was
 local SALE_DELAY = 3600 -- seconds after a sale that its letter comes
+local LATE_LETTER = 48 * 3600 -- and the latest one is still taken for that sale's, by its price
 local NOTED_BACK = 50 -- how many records back a sale is looked for before it's noted again
 
 -- Not the other player: the game can name a sale's buyer only on a later look at its letter.
@@ -143,6 +145,14 @@ local function FirstName(character)
 end
 local function LetterKey(kind, name, gold, character)
     return kind .. "|" .. name .. "|" .. gold .. "|" .. FirstName(character)
+end
+
+-- Whether two records can be the same character's: a whole name against a whole name, or against a first name from before
+-- surnames were kept.
+local function MaybeSameCharacter(a, b)
+    if a == nil or b == nil or a == b then return true end
+    if a:find(" ", 1, true) and b:find(" ", 1, true) then return false end
+    return FirstName(a) == FirstName(b)
 end
 
 -- A sale or purchase read before its letter named the other player was saved again once it did, as two. Each realm's
@@ -174,7 +184,7 @@ MergeTwice = function(book, realm)
             local list = named[LetterKey(record.k, record.n, record.g, record.c)]
             for j = #(list or {}), 1, -1 do
                 local other = list[j]
-                if abs(other.m - record.m) < SAME_LETTER then
+                if abs(other.m - record.m) < SAME_LETTER and MaybeSameCharacter(other.c, record.c) then
                     other.x = other.x or record.x
                     table.remove(list, j)
                     table.remove(book, i)
@@ -245,7 +255,7 @@ RepairSoldTotals = function(book, realm)
                 local best
                 for j = 1, #list do
                     local other = list[j]
-                    if not claimed[other] then
+                    if not claimed[other] and MaybeSameCharacter(other.c, record.c) then
                         local dt = (other.t or 0) - rt
                         if dt >= -SAME_LETTER and dt <= 48 * 3600 then
                             local oq, og = other.q or 1, other.g or 0
@@ -269,25 +279,19 @@ RepairSoldTotals = function(book, realm)
     end
 end
 
--- How far a record is from a time TSM gave its row. TSM dates a row by its letter; a sale noted as it happened keeps
--- the time it sold, so the time its letter came (m) counts as well.
+-- Whether a record can be from the time TSM gave its row, which is when the letter came. A sale noted as it happened (a)
+-- keeps the time it sold: the time its letter came (m) says, and until that's read, a row from then to a little after a
+-- letter takes, never one from before the sale.
 local TSM_SAME = 600 -- TSM groups a character's like rows within five minutes into one, dated by the first of them
-local function TSMGap(record, when)
-    local gap = abs((record.t or 0) - when)
-    if record.m then gap = min(gap, abs(record.m - MAIL_DAYS * DAY - when)) end
-    return gap
+local function TSMNear(record, when)
+    if record.m and abs(record.m - MAIL_DAYS * DAY - when) <= TSM_SAME then return true end
+    local since = when - (record.t or 0)
+    if not record.a then return abs(since) <= TSM_SAME end
+    return not record.m and since >= -TSM_SAME and since <= SALE_DELAY + 2 * SAME_LETTER
 end
 -- Whether a record's gold is a TSM row's, which rounds the price each.
 local function SameGold(record, gold, quantity)
     return abs((record.g or 0) - gold) <= quantity + floor((record.g or 0) / 200)
-end
-
--- Whether two records can be the same character's: a whole name against a whole name, or against a first name from before
--- surnames were kept.
-local function MaybeSameCharacter(a, b)
-    if a == nil or b == nil or a == b then return true end
-    if a:find(" ", 1, true) and b:find(" ", 1, true) then return false end
-    return FirstName(a) == FirstName(b)
 end
 
 -- The import used to look for a sale only by the time it sold, so one whose letter came more than TSM_SAME later was
@@ -406,21 +410,21 @@ function H.NoteSold(name, itemID, quantity, price, auctionID)
 end
 
 -- The noted sale a letter is for: the same item sold by this character, about as long before the letter as letters
--- take, with the same quantity if one has it. Failing that, one of the same quantity and price whenever it sold. It
--- leaves the list: one letter answers for one sale.
+-- take, with the same quantity if one has it. Failing that, one of the same quantity and price, up to LATE_LETTER before
+-- it. It leaves the list: one letter answers for one sale. The letter can also be from before the sale was noted: then
+-- the record takes the letter's time, and the noted sale's own letter adds the other sale if there were two.
 local function TakeWaiting(name, quantity, character, price, delivered)
     local best, bestRank, bestGap
-    local first = FirstName(character)
     for i = 1, #waiting do
         local record = waiting[i]
-        if record.p and record.n == name and FirstName(record.c) == first then
+        if record.p and record.n == name and MaybeSameCharacter(record.c, character) then
             local since = delivered - record.t
             local near = since > -SAME_LETTER and since < SALE_DELAY + 2 * SAME_LETTER
             local rq = record.q or 1
             local same = rq == quantity
             local notedGross = (record.g or 0) + (record.f or 0)
-            local samePrice = same and notedGross == price
-            local partialMerged = quantity > rq and since > -SAME_LETTER and since < 48 * 3600
+            local samePrice = same and notedGross == price and since < LATE_LETTER
+            local partialMerged = quantity > rq and since > -SAME_LETTER and since < LATE_LETTER
                 and abs(price * rq - notedGross * quantity) <= quantity
             if near or samePrice or partialMerged then
                 local rank = near and (same and 4 or 3) or samePrice and 2 or 1
@@ -435,6 +439,7 @@ local function TakeWaiting(name, quantity, character, price, delivered)
     local record = waiting[best]
     waiting[best] = waiting[#waiting]
     waiting[#waiting] = nil
+    if record.t - delivered >= SAME_LETTER then record.t = delivered end
     return record
 end
 
@@ -442,6 +447,7 @@ end
 -- it expires. Two the same at once are two sales, so one record answers for one letter per look. A record whose letter
 -- was here on this visit and then went was taken: no later letter is that one.
 local seenThisVisit, inboxCount
+local takes = 0 -- takes from the inbox since a letter last left it
 local function ReadMail()
     if not letters or not Keeping() then return end
     local book = Book()
@@ -479,7 +485,8 @@ local function ReadMail()
                 local known = false
                 for _, record in ipairs(same) do
                     if not used[record] and abs(record.m - expires) < SAME_LETTER
-                        and (record.w == nil or who == nil or record.w == who) then
+                        and (record.w == nil or who == nil or record.w == who)
+                        and MaybeSameCharacter(record.c, character) then
                         used[record], known = true, true
                         seenThisVisit[record] = true
                         -- The buyer, now that the letter names them.
@@ -517,9 +524,12 @@ local function ReadMail()
         end
     end
     -- A letter counts as taken only when the inbox got shorter: one that didn't read this time (the inbox reloads while
-    -- mail is taken) is still there.
+    -- mail is taken) is still there. An empty inbox can be one that's reloading, so it takes as many takes as there were
+    -- letters.
     local count = GetInboxNumItems()
-    local shorter = count > 0 and inboxCount and count < inboxCount
+    local gone = inboxCount and inboxCount - count or 0
+    local shorter = gone > 0 and (count > 0 or takes >= gone)
+    if shorter then takes = max(0, takes - gone) end
     inboxCount = count
     for record in pairs(seenThisVisit) do
         if shorter and not used[record] then
@@ -559,6 +569,7 @@ end
 -- then, as it goes, and one you read is too. Letters left in the mailbox keep their unread marks.
 local function TakingLetter(i)
     if not letters or type(i) ~= "number" then return end
+    takes = takes + 1
     local subject = select(4, GetInboxHeaderInfo(i))
     if not IsSaleOrPurchase(subject) then return end
     -- Read in full already when the inbox was: only a letter whose invoice or other player was missing is read again.
@@ -573,7 +584,7 @@ local takeHooked = false
 -- sort the book by date). Either way, past twice that nothing is from a letter still in the mailbox.
 function H.MailOpened()
     if letters then return end
-    letters, seenThisVisit, inboxCount = {}, {}, nil
+    letters, seenThisVisit, inboxCount, takes = {}, {}, nil, 0
     if not takeHooked then
         takeHooked = true
         for _, name in ipairs({ "TakeInboxMoney", "TakeInboxItem", "AutoLootMailItem" }) do
@@ -1699,20 +1710,32 @@ local function SameCharacter(record, character)
     return c == nil or c == character or (not c:find(" ", 1, true) and c == FirstName(character))
 end
 
--- The record already here that is this part of a TSM row, taken so it answers for one part only. character: nil for
--- anyone's.
-local function TakeKnown(bucket, used, character, when, quantity, gold, priced)
+-- Whether a record's item can be a TSM row's: gear of one item ID sells under many names. One name inside the other is
+-- the same item, named with its suffix in one place and without it in the other.
+local function MaybeSameItem(record, name)
+    local n = record.n
+    return not (n and name) or n == name or n:find(name, 1, true) ~= nil or name:find(n, 1, true) ~= nil
+end
+
+-- Whether a record's other player can be a TSM row's, which writes "?" or the game's words for several when it has no
+-- name.
+local function MaybeSamePlayer(record, who)
+    return who == nil or who == "" or who == "?" or who == AUCTION_HOUSE_MAIL_MULTIPLE_BUYERS
+        or who == AUCTION_HOUSE_MAIL_MULTIPLE_SELLERS or MaybeSameCharacter(record.w, who)
+end
+
+-- The record already here that is this part of a TSM row, taken so it answers for one part only. anyone: whoever and
+-- whichever of the item's names it says.
+local function TakeKnown(bucket, used, row, name, quantity, anyone)
     if not bucket then return nil end
     for i = 1, #bucket do
         local record = bucket[i]
-        if not used[record] and record.q == quantity and (not character or SameCharacter(record, character)) then
-            local gap = TSMGap(record, when)
-            -- A noted sale whose letter hasn't been read here (or never was): TSM's row is about an hour later.
-            local near = gap <= TSM_SAME or (record.a and not record.m and gap <= SALE_DELAY + 2 * SAME_LETTER)
-            if near and (not priced or SameGold(record, gold, quantity)) then
-                used[record] = true
-                return record
-            end
+        if not used[record] and record.q == quantity and TSMNear(record, row.when)
+            and (not row.source.priced or SameGold(record, row.price * quantity, quantity))
+            and (anyone or SameCharacter(record, row.character) and MaybeSameItem(record, name)
+                and MaybeSamePlayer(record, row.who)) then
+            used[record] = true
+            return record
         end
     end
     return nil
@@ -1752,12 +1775,10 @@ local function TSMRow(run, row)
     local whole, rest = floor(quantity / stack), quantity % stack
     for part = 1, whole + (rest > 0 and 1 or 0) do
         local q = part <= whole and stack or rest
-        local record = TakeKnown(bucket, run.used, row.character, row.when, q, price * q, source.priced)
+        local record = TakeKnown(bucket, run.used, row, name, q)
         -- With every row of TSM's read together, each record answers for one of them, whoever it names: a character
         -- renamed since is written under its new name there and under its old one here.
-        if not record and row.all then
-            record = TakeKnown(bucket, run.used, nil, row.when, q, price * q, source.priced)
-        end
+        if not record and row.all then record = TakeKnown(bucket, run.used, row, name, q, true) end
         if record then taken[#taken + 1] = record else missing[#missing + 1] = q end
     end
     if #missing > 0 and not name then
