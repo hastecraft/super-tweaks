@@ -1413,8 +1413,39 @@ function Table:SetLoading(on)
     self:PaintEmpty()
 end
 
+-- A row whose numbers count up from nothing (rollAt gives when that began), with a glow that fades meanwhile. Returns
+-- how far along it is and when it ends, or nil for a row that isn't rolling.
 local ROW_ROLL_DUR = 0.48
-local function RollTick(t) t:Render() end
+local function RollRow(t, row, now)
+    local at = now and t.rollAt(row.entry)
+    local elapsed = at and now - at
+    if elapsed and elapsed < ROW_ROLL_DUR then
+        local inv = 1 - max(0, elapsed / ROW_ROLL_DUR)
+        local fill = row.popFill
+        if not fill then
+            fill = W.Fill(row, P.accent, "BACKGROUND", 3)
+            fill:SetAllPoints()
+            row.popFill = fill
+        end
+        fill:SetAlpha(inv * 0.16)
+        if not row.popShown then row.popShown = true; fill:Show() end
+        return 1 - inv * inv * inv, at + ROW_ROLL_DUR
+    end
+    if row.popShown then row.popShown = false; row.popFill:Hide() end
+end
+
+-- Each frame of it writes only the rows that are rolling.
+local function RollTick(t)
+    local now = GetTime()
+    for i = 1, #t.rows do
+        local row = t.rows[i]
+        if row.popShown then t:FillRow(row, row.entry, (RollRow(t, row, now))) end
+    end
+    if t.moneyGrew then
+        t.moneyGrew = nil
+        t:Layout()
+    end
+end
 local function RollDone(t)
     t.rollUntil = nil
     t:Render()
@@ -1478,35 +1509,8 @@ function Table:Render()
                     row.depthFill:Hide()
                 end
             end
-            local eased
-            if rollNow then
-                local at = self.rollAt(entry)
-                if at then
-                    local elapsed = rollNow - at
-                    if elapsed < ROW_ROLL_DUR then
-                        local u = max(0, elapsed / ROW_ROLL_DUR)
-                        local inv = 1 - u
-                        eased = 1 - inv * inv * inv
-                        local ends = at + ROW_ROLL_DUR
-                        if not maxRollEnd or ends > maxRollEnd then maxRollEnd = ends end
-                        if not row.popFill then
-                            row.popFill = W.Fill(row, P.accent, "BACKGROUND", 3)
-                            row.popFill:SetAllPoints()
-                        end
-                        row.popFill:SetAlpha(inv * 0.16)
-                        if not row.popShown then row.popShown = true; row.popFill:Show() end
-                    elseif row.popShown then
-                        row.popShown = false
-                        row.popFill:Hide()
-                    end
-                elseif row.popShown then
-                    row.popShown = false
-                    row.popFill:Hide()
-                end
-            elseif row.popShown then
-                row.popShown = false
-                row.popFill:Hide()
-            end
+            local eased, ends = RollRow(self, row, rollNow)
+            if ends and (not maxRollEnd or ends > maxRollEnd) then maxRollEnd = ends end
             self:FillRow(row, entry, eased)
             self:PaintRow(row)
             local alpha = self.dim and self.dim(entry) and 0.45 or 1
