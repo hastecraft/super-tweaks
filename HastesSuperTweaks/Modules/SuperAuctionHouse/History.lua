@@ -280,14 +280,14 @@ RepairSoldTotals = function(book, realm)
 end
 
 -- Whether a record can be from the time TSM gave its row, which is when the letter came. A sale noted as it happened (a)
--- keeps the time it sold: the time its letter came (m) says, and until that's read, a row from then to a little after a
--- letter takes, never one from before the sale.
+-- keeps the time it was noted: the time its letter came (m) says, and until that's read, a row about as far from it as a
+-- letter takes. That's before it too: a sale made while you were away is noted when an auction house next lists it.
 local TSM_SAME = 600 -- TSM groups a character's like rows within five minutes into one, dated by the first of them
 local function TSMNear(record, when)
     if record.m and abs(record.m - MAIL_DAYS * DAY - when) <= TSM_SAME then return true end
-    local since = when - (record.t or 0)
-    if not record.a then return abs(since) <= TSM_SAME end
-    return not record.m and since >= -TSM_SAME and since <= SALE_DELAY + 2 * SAME_LETTER
+    local gap = abs(when - (record.t or 0))
+    if not record.a then return gap <= TSM_SAME end
+    return not record.m and gap <= SALE_DELAY + 2 * SAME_LETTER
 end
 -- Whether a record's gold is a TSM row's, which rounds the price each.
 local function SameGold(record, gold, quantity)
