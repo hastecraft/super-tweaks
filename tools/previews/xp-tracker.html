@@ -17,10 +17,10 @@
   .bar span, .line { -webkit-text-stroke: 2.5px #000; paint-order: stroke fill; }
   .bar span { position: absolute; }
 </style></head><body><div class="stage"><div id="all">
-  <div class="line"><span><b id="rate"></b> XP/hr  |  Level in <b id="ttl"></b></span><span>Rested <b class="rested" id="rested"></b>  |  Quests <b class="quest" id="quest"></b></span></div>
+  <div class="line"><span><b id="rate"></b> XP/hr, level in <b id="ttl"></b></span><span>Rested <b class="rested" id="rested"></b>, quests <b class="quest" id="quest"></b></span></div>
   <div class="bar"><div class="fills" id="fills"></div><span style="left:9px">Lv 32</span>
     <span style="left:0;right:0;text-align:center" id="xp"></span><span style="right:9px" id="percent"></span></div>
-  <div class="line"><span>Session <b id="session"></b>  |  +<b id="gained"></b> XP</span><span class="mid">Played <b id="played"></b></span><span>This level <b id="level"></b></span></div>
+  <div class="line"><span>Session <b id="session"></b>, +<b id="gained"></b> XP</span><span class="mid">Played <b id="played"></b></span><span>This level <b id="level"></b></span></div>
 </div></div><script>
 const LOOP = 7, HIDE = 6.6, CAP = 10000, SWEEP = .5;
 // When, the XP it gives, and what of it comes off the rested and the quest XP: a kill (half of it rested), a quest.
