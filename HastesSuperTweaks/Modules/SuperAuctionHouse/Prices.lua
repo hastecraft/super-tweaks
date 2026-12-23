@@ -607,6 +607,34 @@ function P.Mean(key, days)
     return count > 0 and floor(total / count) or nil
 end
 
+-- What a price is compared with: the average daily low over the a days before day `from`, and over the b days before
+-- it (b can be left out). With no saved day among them, the nearest older one stands in, up to PAST_MOST days back;
+-- nil with none. `from` is the day the price now is from: the item's newest saved day (P.LastDay) for a scanned price.
+local PAST_MOST = 14
+function P.Past(key, from, a, b)
+    local r = realm or P.Activate()
+    local text = r and r.h[key]
+    if not text then return nil end
+    b = b or a
+    local far = max(a, b)
+    local sumA, countA, sumB, countB = 0, 0, 0, 0
+    local at = 1
+    while true do
+        local _, stop, day, low = find(text, "(%d+):%d+:(%d+):[^;]*", at)
+        if not day then break end
+        local age = from - tonumber(day)
+        -- Newest day first: nothing past here counts.
+        if age > far and (age > PAST_MOST or countA > 0 and countB > 0) then break end
+        if age >= 1 then
+            low = tonumber(low)
+            if age <= a or countA == 0 and age <= PAST_MOST then sumA, countA = sumA + low, countA + 1 end
+            if age <= b or countB == 0 and age <= PAST_MOST then sumB, countB = sumB + low, countB + 1 end
+        end
+        at = stop + 1
+    end
+    return countA > 0 and floor(sumA / countA) or nil, countB > 0 and floor(sumB / countB) or nil
+end
+
 -- The usual price: the average of the daily lows before the newest day, so a price that just moved is measured
 -- against where it was. Falls back to TSM Desktop App DBMarket/DBHistorical when local history is thin; in TSM mode
 -- TSM's market value comes first.

@@ -1,4 +1,4 @@
--- The command palette: type to jump to a tab, run an action (> Post Scan, > Cancel Scan, > Full Scan, > Deal Radar),
+-- The command palette: type to jump to a tab, run an action (> Post Scan, > Cancel Scan, > Full Scan, > Sniper),
 -- search a shopping list, edit a selling group's rules, or open any item with a saved price.
 -- Built on first open; nothing runs while it is closed. Escape closes it.
 -- SPDX-License-Identifier: MPL-2.0
@@ -27,7 +27,7 @@ local cursor = 1
 -- Built-in commands & tabs
 ---------------------------------------------------------------------------
 local function Tab(title, sub, tags, tab)
-    return { kind = "tab", badge = "TAB", title = title, sub = sub, tags = tags,
+    return { kind = "tab", badge = "Tab", title = title, sub = sub, tags = tags,
         run = function() S.Window.Select(tab) end }
 end
 
@@ -35,46 +35,51 @@ end
 local commands, upgradesTab
 local function Commands()
     if commands then return commands end
-    upgradesTab = Tab("Upgrades · Gear Upgrades for Your Budget", "Quick scan for cheap gear upgrades & Buy Next",
+    upgradesTab = Tab("Upgrades", "Cheap gear upgrades within your budget",
         "upgrades gear armor weapons budget", "upgrades")
     commands = {
-        { kind = "action", badge = "CMD", title = "Post Scan (Sell Your Bags)", sub = "Price your bags and post them one by one",
+        { kind = "action", badge = "Command", title = "Post Scan", sub = "Price your bags and post them one by one",
           tags = "post scan sell batch bags tsm", run = function()
               S.Window.Select("selling")
               S.Selling.OpenPostScan(true)
           end },
-        { kind = "action", badge = "CMD", title = "Cancel Scan (Find Undercuts)", sub = "Check your auctions against your rules",
+        { kind = "action", badge = "Command", title = "Cancel Scan", sub = "Check your auctions for undercuts",
           tags = "cancel scan undercut repost auctions", run = function()
               S.Window.Select("auctions")
               S.Auctions.StartScan()
           end },
-        { kind = "action", badge = "CMD", title = "Full Market Scan", sub = "Update this realm's prices",
+        { kind = "action", badge = "Command", title = "Market Scan", sub = "Update this realm's prices",
           tags = "scan market prices replicate full", run = function() S.Scan.Start() end },
-        { kind = "action", badge = "CMD", title = "Quick Scan (Lists, Bags, Auctions & Watchlist)",
-          sub = "Scan only items you care about",
+        { kind = "action", badge = "Command", title = "Quick scan",
+          sub = "Scan only your lists, bags, auctions and watched items",
           tags = "quick scan prices lists bags auctions watchlist", run = function() S.Scan.Quick("all") end },
-        { kind = "action", badge = "CMD", title = "Export Saved Prices (CSV)",
-          sub = "Copy this realm's saved prices as CSV",
+        { kind = "action", badge = "Command", title = "Export prices (CSV)",
+          sub = "Copy this realm's saved prices as text",
           tags = "export csv market prices database", run = function() S.Scan.Export() end },
-        { kind = "action", badge = "CMD", title = "Deal Radar (Sniper)", sub = "Watch for items under your target price",
+        { kind = "action", badge = "Command", title = "Sniper", sub = "Watch for items at or under your price",
           tags = "sniper radar deals snipe buy", run = function()
               S.Window.Select("shopping")
               S.Shopping.OpenSniper()
           end },
-        Tab("Desk · Overview", "Your gold, auctions, mail, bags and watched items",
+        Tab("Desk", "Your gold, auctions, mail, bags and watched items",
             "desk home overview brief dashboard", "desk"),
-        Tab("Buy · Shopping", "Search, lists, deals and every listing of an item", "buy shopping search lists",
+        { kind = "action", badge = "Command", title = "Edit Desk", sub = "Move, resize or hide the Desk's blocks",
+          tags = "edit desk layout customize move hide resize", run = function()
+              S.Window.Select("desk")
+              S.DeskEdit.Start()
+          end },
+        Tab("Buy", "Search, lists, deals and every listing of an item", "buy shopping search lists",
             "shopping"),
-        Tab("Sell · Post Scan & Single Item", "Post your bags in a batch, or price one item",
+        Tab("Sell", "Post all your bags, or price one item",
             "sell selling post bags", "selling"),
         upgradesTab,
-        Tab("Auctions · Active & Bids", "Your auctions, cancelling and bids", "auctions active undercut bids",
+        Tab("Auctions", "Your auctions, cancelling and bids", "auctions active undercut bids",
             "auctions"),
-        Tab("Craft · Recipes, Queue & Disenchant", "Crafts that make gold, and their materials",
+        Tab("Craft", "Crafts that make gold, and their materials",
             "craft crafting recipes queue disenchant", "crafting"),
-        Tab("Ledger · Sales & Flips", "What you sold and bought, flip profit, and how close prices came",
+        Tab("Ledger", "What you sold, bought and flipped, and the profit",
             "ledger history flips accounting gold profit", "history"),
-        { kind = "action", badge = "CMD", title = "Super Auction House Settings", sub = "Presets, keys, tooltips and rules",
+        { kind = "action", badge = "Command", title = "Super Auction House settings", sub = "Presets, keys, tooltips and rules",
           tags = "settings options config preferences", run = function() ns.HST:OpenSettings("SuperAuctionHouse") end },
     }
     return commands
@@ -116,7 +121,7 @@ local function BuildMatches(raw)
                 local sc = ScoreMatch(q, list.name, "list")
                 if sc and (q ~= "" or #matches < 6) then
                     matches[#matches + 1] = {
-                        kind = "list", badge = "LIST",
+                        kind = "list", badge = "List",
                         title = list.name, sub = #list.terms .. " search terms",
                         score = sc,
                         run = function()
@@ -133,7 +138,7 @@ local function BuildMatches(raw)
             local sc = ScoreMatch(q, group.name, "group rules")
             if sc and q ~= "" then
                 matches[#matches + 1] = {
-                    kind = "group", badge = "GROUP",
+                    kind = "group", badge = "Group",
                     title = "Rules: " .. group.name, sub = "Edit posting and buying rules",
                     score = sc - 5,
                     run = function() S.Rules.EditGroup(group) end,
@@ -157,11 +162,9 @@ local function BuildMatches(raw)
                         right = right .. "  " .. K.ColorCode(c) .. K.Percent(diff) .. "|r"
                     end
                     matches[#matches + 1] = {
-                        kind = "item", badge = "ITEM",
+                        kind = "item", badge = "Item",
                         icon = S.Prices.IconOf(key),
                         title = K.QualityCode(quality) .. name .. "|r",
-                        sub = m and m.valid and ("Usual " .. K.Money(m.fmv) .. " · " .. (m.kept or 0) .. " prices")
-                            or "Saved price",
                         right = right,
                         score = 45 - i,
                         run = function(shift)
@@ -297,7 +300,7 @@ local function Build()
         row.bar:Hide()
 
         row.badge = K.Text(row, "micro", P.muted, "CENTER")
-        row.badge:SetWidth(44)
+        row.badge:SetWidth(60)
         row.badge:SetPoint("LEFT", 12, 0)
 
         row.icon = K.Icon(row, 22)
@@ -333,7 +336,7 @@ local function Build()
     footSep:SetPoint("BOTTOMRIGHT", -1, 28)
     hintText = K.Text(card, "note", P.muted)
     hintText:SetPoint("BOTTOMLEFT", 16, 8)
-    hintText:SetText("Enter to open  ·  Shift+Enter for History  ·  Up/Down navigate  ·  Esc close")
+    hintText:SetText("Enter to open, Shift+Enter for an item's price history, Esc to close")
 
     overlay:Hide()
     K.BackLayer(overlay, Pal.Close)
