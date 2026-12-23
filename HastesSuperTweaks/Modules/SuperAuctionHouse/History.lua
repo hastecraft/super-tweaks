@@ -1744,6 +1744,24 @@ end
 local tsmRun -- the import under way
 local tsmDone = false -- it's run, or can't, this session
 
+-- The history, by kind and item: what TSM's rows are looked for in.
+local function IndexBook(run)
+    local index, ids = {}, IDByName(run.book)
+    for _, record in ipairs(run.book) do
+        local itemID = record.i or ids[record.n]
+        if itemID then
+            local key = record.k .. itemID
+            local bucket = index[key]
+            if not bucket then
+                bucket = {}
+                index[key] = bucket
+            end
+            bucket[#bucket + 1] = record
+        end
+    end
+    run.index = index
+end
+
 local function TSMFinish(run, keepMarks)
     tsmRun, tsmDone = nil, true
     if keepMarks then
@@ -1770,6 +1788,7 @@ local function TSMRow(run, row)
         return true
     end
     local stack, quantity, price = max(1, row.stack), row.quantity, row.price
+    if not run.index then IndexBook(run) end
     local bucket = run.index[source.kind .. itemID]
     local taken, missing = {}, {}
     local whole, rest = floor(quantity / stack), quantity % stack
@@ -1839,24 +1858,6 @@ local function NextSaved(run)
     return value
 end
 
--- The history, by kind and item: what TSM's rows are looked for in.
-local function IndexBook(run)
-    local index, ids = {}, IDByName(run.book)
-    for _, record in ipairs(run.book) do
-        local itemID = record.i or ids[record.n]
-        if itemID then
-            local key = record.k .. itemID
-            local bucket = index[key]
-            if not bucket then
-                bucket = {}
-                index[key] = bucket
-            end
-            bucket[#bucket + 1] = record
-        end
-    end
-    run.index = index
-end
-
 -- Reads up to TSM_BATCH lines of the kind under way.
 local function ReadLines(run)
     local source, csv = run.source, run.csv
@@ -1923,8 +1924,7 @@ local function TSMStep()
         -- Turned off: what's read so far stays, and the mark stays, so the rest is read next time.
         return TSMFinish(run, false)
     end
-    if not run.index then
-        IndexBook(run)
+    if run.at == 0 then
         TSMNextSource(run)
     elseif run.again then
         ReadAgain(run)
