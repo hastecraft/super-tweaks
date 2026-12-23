@@ -193,7 +193,8 @@ local function LedgerAnalytics()
         if t < cutoff then
             if #sales >= 30 and #buys >= 30 then break end
             if misses >= SALE_LOOKBACK then break end
-            misses = (rec.k == "sold" or rec.k == "bought") and 0 or misses + 1
+            -- Only a row a list still has room for starts the count again.
+            misses = (rec.k == "sold" and #sales < 30 or rec.k == "bought" and #buys < 30) and 0 or misses + 1
         end
         if rec.k == "sold" and #sales < 30 then
             local known = (rec.n ~= nil and rec.n ~= "" and rec.n) or (rec.i and S.Prices.NameOf(rec.i)) or nil
