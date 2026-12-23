@@ -330,18 +330,12 @@ local function RailItems()
                 label = "Search tracked recipes" }
         end
         for _, re in ipairs(S.RecipeBook.Entries()) do
-            local val = ""
-            if re.kind == "recipe" then
-                val = S.RecipeBook.CostText(re)
-            elseif re.steps then
-                val = S.RecipeBook.PlanCostText(re)
-            elseif re.count then
-                val = tostring(re.count)
-            end
             items[#items + 1] = {
                 kind = "item", sub = re.kind, key = "rb:" .. tostring(re.key or re.name),
                 label = re.name, icon = re.icon, indent = re.depth or 0,
-                value = val, raw = re,
+                value = re.count and tostring(re.count) or nil,
+                valueOf = re.kind == "recipe" and S.RecipeBook.CostText or re.steps and S.RecipeBook.PlanCostText or nil,
+                raw = re,
             }
         end
     end
