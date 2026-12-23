@@ -531,36 +531,47 @@ end
 ---------------------------------------------------------------------------
 -- Draggable Vertical Splitter: lets players resize side panels smoothly,
 -- double-click resets default width, persists per-key in profile.splits.
+-- key, defaultW and maxW can each be a function, for a panel whose limits change with what it shows.
 ---------------------------------------------------------------------------
+local function Now(value) if type(value) == "function" then return value() end return value end
 S.defaults.profile.splits = {}
 
 function K.Splitter(parent, key, defaultW, minW, maxW, onResize)
     local P = K.Palette()
     local bar = CreateFrame("Frame", nil, parent)
-    bar:SetWidth(6)
+    bar:SetWidth(10)
     bar:EnableMouse(true)
     local line = W.Fill(bar, P.border, "ARTWORK")
     line:SetPoint("TOP", 0, -4)
     line:SetPoint("BOTTOM", 0, 4)
     W.Line(line, true)
+    -- The grip at its middle, there to be seen before the pointer finds the line.
+    local grip = W.Fill(bar, P.line, "OVERLAY")
+    grip:SetSize(4, 36)
+    grip:SetPoint("CENTER")
+    local function Lit(on)
+        W.Paint(line, on and P.accent or P.border)
+        W.Paint(grip, on and P.accent or P.line)
+    end
 
-    local dragging, startX, startW = false, 0, defaultW
+    local dragging, startX, startW = false, 0, 0
     local lastClick = 0
 
+    local function Clamp(w) return math.max(minW, math.min(Now(maxW), w)) end
     local function CurrentW()
-        local saved = S.db.profile.splits and S.db.profile.splits[key]
-        return saved and math.min(maxW, math.max(minW, saved)) or defaultW
+        local saved = S.db.profile.splits and S.db.profile.splits[Now(key)]
+        return Clamp(saved or Now(defaultW))
     end
 
     -- The drag runs every frame, and laying the panes out again is far too much work for a mouse that hasn't moved a
     -- whole unit: a width that rounds to what's already drawn changes nothing.
     local appliedW
     local function ApplyW(w)
-        w = math.min(maxW, math.max(minW, floor(w + 0.5)))
+        w = Clamp(floor(w + 0.5))
         if w == appliedW then return end
         appliedW = w
         S.db.profile.splits = S.db.profile.splits or {}
-        S.db.profile.splits[key] = w
+        S.db.profile.splits[Now(key)] = w
         if onResize then onResize(w) end
     end
 
@@ -570,27 +581,29 @@ function K.Splitter(parent, key, defaultW, minW, maxW, onResize)
         ApplyW(startW + (cx - startX))
     end
 
-    bar:SetScript("OnEnter", function() W.Paint(line, P.accent) end)
-    bar:SetScript("OnLeave", function() if not dragging then W.Paint(line, P.border) end end)
+    bar:SetScript("OnEnter", function() Lit(true) end)
+    bar:SetScript("OnLeave", function() if not dragging then Lit(false) end end)
     bar:SetScript("OnMouseDown", function(_, btn)
         if btn ~= "LeftButton" then return end
         local now = GetTime()
         if now - lastClick < 0.35 then
             lastClick = 0
-            ApplyW(defaultW)
+            if S.db.profile.splits then S.db.profile.splits[Now(key)] = nil end
+            if onResize then onResize(CurrentW()) end
             return
         end
         lastClick = now
         dragging = true
         startX = GetCursorPosition() / bar:GetEffectiveScale()
         startW = CurrentW()
+        appliedW = startW
         bar:SetScript("OnUpdate", StepDrag)
     end)
     local function StopDrag()
         if not dragging then return end
         dragging = false
         bar:SetScript("OnUpdate", nil)
-        W.Paint(line, P.border)
+        Lit(bar:IsMouseOver())
     end
     bar:SetScript("OnMouseUp", StopDrag)
     bar:SetScript("OnHide", StopDrag)

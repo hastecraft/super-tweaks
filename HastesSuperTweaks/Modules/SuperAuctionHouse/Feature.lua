@@ -63,8 +63,12 @@ function S.CharStore(name, create)
     return store
 end
 
-S.SCAN_MODE = { browse = "Browse every result", replicate = "Replicate (faster, once in 15 minutes)" }
+S.SCAN_MODE = { browse = "Page by page", replicate = "All at once (faster, once in 15 minutes)" }
 S.SCAN_MODE_ORDER = { "replicate", "browse" }
+
+-- What the Desk compares prices with, by how many days back it goes.
+S.COMPARE_DAYS = { [1] = "1 day ago", [3] = "Last 3 days", [7] = "Last 7 days", [14] = "Last 14 days" }
+S.COMPARE_DAYS_ORDER = { 1, 3, 7, 14 }
 
 -- Which item classes get their own default quantity on the Selling tab. 0 is all you have.
 S.QUANTITY_CLASSES = {
@@ -87,6 +91,8 @@ local defaults = {
     record = true, useTSM = true, tsmMode = true, scanMode = "replicate", autoScan = false, autoScanMinutes = 15,
     scanChat = true,
     keepHistory = true, historyDays = 21,
+    -- The Desk: its layout is empty while it's the standard one (see Desk.lua).
+    compareDays = 1, desk = {},
     -- Selling
     undercutMode = "percent", undercutPercent = 0, undercutStatic = 0, duration = 2, saveDuration = false,
     matchMode = "nameLevel", gearMultiplier = 0, confirmLow = true, showBid = false, autoNext = true, reselect = true,
@@ -427,40 +433,40 @@ function S:BuildOptions()
             prices = ns.Section("Prices", 2, {
                 record = option("toggle", "record", "Save prices", 1,
                     { desc = "Saves the lowest price of everything you search for or scan." }),
-                useTSM = option("toggle", "useTSM", "TSM Desktop Prices", 1.5, {
+                useTSM = option("toggle", "useTSM", "TSM Desktop App prices", 1.5, {
                     desc = function()
                         local detected = self.Compat.TSMAvailable()
                         local state = detected and "TradeSkillMaster detected." or "TradeSkillMaster is not loaded."
-                        return state .. " Uses its lowest buyout, market value and region sale rates where your own "
-                            .. "scans have no price, and beside them."
+                        return state .. " Its lowest price, market value and sale rate show beside your own prices, "
+                            .. "and fill in where you have none."
                     end }),
                 tsmMode = option("toggle", "tsmMode", "TSM mode", 1.6, {
                     desc = function()
                         local state = self.Compat.TSMAvailable() and "TradeSkillMaster detected."
                             or "TradeSkillMaster is not loaded: this does nothing until it is."
-                        return state .. " Prices come from TSM first: lowest prices from DBMinBuyout and values from"
-                            .. " DBMarket, with your own saved prices only for items TSM doesn't know. Market scans aren't"
-                            .. " started or suggested (scans you start still run), and TSM's auction sales, purchases,"
-                            .. " expired and cancelled auctions are added to the Ledger at login. Off: your own prices"
-                            .. " come first and TSM only fills the gaps."
+                        return state .. " Prices come from TSM first, and from your own scans only for items TSM"
+                            .. " doesn't know. No market scan starts by itself, and TSM's sales, purchases and"
+                            .. " expired and cancelled auctions are added to the Ledger at login."
                     end,
                     disabled = function() return not profile().useTSM end }),
                 scanMode = option("select", "scanMode", "Scan mode", 2, { values = self.SCAN_MODE, sorting = self.SCAN_MODE_ORDER }),
                 autoScan = option("toggle", "autoScan", "Auto-scan on open", 3,
-                    { desc = "Runs a market scan automatically when you open the auction house. Not in TSM mode.",
+                    { desc = "Not in TSM mode.",
                       disabled = function() return self.Compat.TSMFirst() end }),
-                autoScanMinutes = option("range", "autoScanMinutes", "Auto-Scan (min)", 4,
+                autoScanMinutes = option("range", "autoScanMinutes", "Auto-scan after (min)", 4,
                     { min = 15, max = 720, step = 5,
-                      desc = "Minimum minutes between automatic market scans when opening the auction house.",
+                      desc = "Only when the last scan is older than this many minutes.",
                       disabled = function() return not profile().autoScan end }),
-                scanChat = option("toggle", "scanChat", "Scan Chat Summary", 5,
-                    { desc = "Prints chat messages when a market scan starts and finishes." }),
-                historyDays = option("range", "historyDays", "History Days", 5.5,
-                    { min = 7, max = 90, step = 1, desc = "Number of days of price history to keep." }),
+                scanChat = option("toggle", "scanChat", "Scan start & end in chat", 5),
+                historyDays = option("range", "historyDays", "Days of prices to keep", 5.5,
+                    { min = 7, max = 90, step = 1 }),
+                compareDays = option("select", "compareDays", "Compare prices with", 5.7,
+                    { values = self.COMPARE_DAYS, sorting = self.COMPARE_DAYS_ORDER,
+                      desc = "What the Desk's prices, deals and changes are measured against." }),
                 resetTimer = { type = "execute", name = "Allow scan now", order = 6,
                     func = function() self.Prices.ResetScanTimer() end },
                 exportPrices = { type = "execute", name = "Export prices (CSV)", order = 6.5,
-                    desc = "Copies this realm's saved auction prices as CSV text.",
+                    desc = "This realm's saved prices as text, to paste into a spreadsheet.",
                     -- The export shows in the window: it opens first, on saved prices away from an auction house.
                     func = function()
                         local Win = self.Window
@@ -469,15 +475,13 @@ function S:BuildOptions()
                         if Win.frame and Win.frame:IsShown() then self.Scan.Export() end
                     end },
                 resetRealm = { type = "execute", name = "Clear realm prices", order = 7,
-                    desc = "Deletes every saved auction price for this realm.",
                     confirm = true, confirmText = "Delete every saved price for this realm?",
                     func = function() self.Prices.ResetRealm() end },
             }),
             history = ns.Section("History", 3, {
-                keepHistory = option("toggle", "keepHistory", "Track Trade History", 1,
-                    { desc = "Sales, purchases and expired auctions are recorded when you open a mailbox." }),
+                keepHistory = option("toggle", "keepHistory", "Keep a history", 1,
+                    { desc = "Sales, purchases and expired auctions are read from your mail when you open a mailbox." }),
                 resetHistory = { type = "execute", name = "Clear realm history", order = 2,
-                    desc = "Deletes your saved auction sales and purchase history for this realm.",
                     confirm = true, confirmText = "Delete your whole auction house history for this realm?",
                     func = function() self.History.ResetRealm() end },
             }),
@@ -487,15 +491,15 @@ function S:BuildOptions()
                 tipAuction = option("toggle", "tipAuction", "Auction price", 1),
                 tipVendor = option("toggle", "tipVendor", "Vendor price", 2),
                 tipMean = option("toggle", "tipMean", "Average price", 3),
-                tipMeanDays = option("range", "tipMeanDays", "Average window (days)", 4,
+                tipMeanDays = option("range", "tipMeanDays", "Average over (days)", 4,
                     { min = 1, max = 90, step = 1, disabled = function() return not profile().tipMean end }),
                 tipAge = option("toggle", "tipAge", "Price age", 5,
-                    { desc = "Shows how long ago the saved auction price was last seen." }),
+                    { desc = "How many days ago the auction price was last seen." }),
                 tipDisenchant = option("toggle", "tipDisenchant", "Disenchant value", 6,
                     { desc = "An estimate from the usual materials for the item's level and quality, at saved prices." }),
                 tipMaterials = option("toggle", "tipMaterials", "Recipe material cost", 6.5),
                 tipSaleRate = option("toggle", "tipSaleRate", "TSM region sale rate", 6.75,
-                    { desc = "Shows TSM Desktop App region sale rate and average daily sold when TradeSkillMaster is loaded." }),
+                    { desc = "Also how many sell a day. Needs TradeSkillMaster on." }),
                 tipStack = option("select", "tipStack", "Stack pricing", 7,
                     { values = STACK, sorting = STACK_ORDER, desc = "When to multiply tooltip prices by stack size." }),
             }),
@@ -510,30 +514,29 @@ function S:BuildOptions()
             price = ns.Section("Price", 1, {
                 undercutMode = option("select", "undercutMode", "Undercut mode", 1,
                     { values = UNDERCUT, sorting = UNDERCUT_ORDER,
-                      desc = "Your price matches the lowest auction when that auction is yours." }),
+                      desc = "Your own auctions are matched, never undercut." }),
                 undercutPercent = option("range", "undercutPercent", "Undercut (%)", 2, { min = 0, max = 100, step = 1,
                     disabled = function() return profile().undercutMode ~= "percent" end }),
                 undercutStatic = option("range", "undercutStatic", "Undercut (silver)", 3, { min = 0, max = 10000, step = 1,
                     desc = "An item listed for less than twice this is undercut by 1 copper instead, or 1 silver for gear.",
                     disabled = function() return profile().undercutMode ~= "static" end }),
-                gearMultiplier = option("range", "gearMultiplier", "Unpriced Gear Mult.", 4,
-                    { min = 0, max = 100, step = 1, desc = "Multiplier on vendor sell price for gear with no saved price (adds deposit). 0 starts empty." }),
+                gearMultiplier = option("range", "gearMultiplier", "Unpriced gear (x vendor)", 4,
+                    { min = 0, max = 100, step = 1, desc = "Gear with no saved price starts at this many times what a vendor pays, plus the deposit. 0: start empty." }),
                 matchMode = option("select", "matchMode", "Match auctions by", 5, { values = MATCH, sorting = MATCH_ORDER,
                     desc = "What an auction has to share with your item for its price to count." }),
                 confirmLow = option("toggle", "confirmLow", "Confirm low prices", 6,
-                    { desc = "Asks before posting below vendor value after the 5% cut, or far below active listings." }),
+                    { desc = "Asks before you post for less than a vendor pays, or far under the other auctions." }),
                 showBid = option("toggle", "showBid", "Show starting bid", 7),
             }),
             flow = ns.Section("Posting", 2, {
                 duration = option("select", "duration", "Duration", 1, { values = self.DurationNames(), sorting = DURATION_ORDER }),
                 saveDuration = option("toggle", "saveDuration", "Remember duration", 2),
-                autoNext = option("toggle", "autoNext", "Auto-Advance", 3,
-                    { desc = "Selects the next sellable item in your bags after posting." }),
-                reselect = option("toggle", "reselect", "Keep Selection", 4,
-                    { desc = "Re-selects the same item after posting when Auto-Advance is off.",
+                autoNext = option("toggle", "autoNext", "Go to the next item", 3,
+                    { desc = "After you post, the next item you can sell is picked." }),
+                reselect = option("toggle", "reselect", "Stay on the item", 4,
+                    { desc = "After you post, the same item stays picked. For when Go to the next item is off.",
                       disabled = function() return profile().autoNext end }),
-                postChat = option("toggle", "postChat", "Post Chat Summary", 5,
-                    { desc = "Prints a chat message when you post an auction." }),
+                postChat = option("toggle", "postChat", "Posted auctions in chat", 5),
                 historyLength = option("range", "historyLength", "Saved posts per item", 6, { min = 1, max = 50, step = 1 }),
                 bagSelect = option("select", "bagSelect", "Bag click shortcut", 7,
                     { values = BAG_SELECT, sorting = BAG_SELECT_ORDER }),
@@ -563,18 +566,17 @@ function S:BuildOptions()
         shopping = { type = "group", name = "Shopping", order = 4, args = {
             shopping = ns.Section("Settings", 1, {
                 autoListSearch = option("toggle", "autoListSearch", "Auto-Search List", 1,
-                    { desc = "Automatically searches the selected shopping list when you pick it." }),
+                    { desc = "Picking a list searches for everything on it." }),
                 defaultList = option("select", "defaultList", "Default list", 2,
                     { values = function() return (listNames()) end,
                       sorting = function() local _, order = listNames(); return order end }),
-                missingTerms = option("toggle", "missingTerms", "Show empty results", 3,
-                    { desc = "Keep list items with no listings visible in search results." }),
+                missingTerms = option("toggle", "missingTerms", "Show items not on sale", 3),
                 openSingle = option("toggle", "openSingle", "Auto-open single match", 3.5,
-                    { desc = "Opens an item's auctions automatically when an exact search returns one match." }),
+                    { desc = "When an exact search finds one item, its auctions open right away." }),
                 buyWarn = option("toggle", "buyWarn", "Warn on price spike", 4,
-                    { desc = "Warns when later units in a bulk buy cost sharply more than the first." }),
-                confirmQuantity = option("toggle", "confirmQuantity", "Confirm bulk buys", 5,
-                    { desc = "Requires typing the quantity to confirm buying materials." }),
+                    { desc = "When the last ones of a purchase cost at least 50% more than the first." }),
+                confirmQuantity = option("toggle", "confirmQuantity", "Confirm buying materials", 5,
+                    { desc = "You type the quantity again before the purchase goes through." }),
                 buyCharts = option("toggle", "buyCharts", "Show buy charts", 5.5),
                 keyBuy = option("input", "keyBuy", "Buy Next key", 8,
                     { desc = "Opens the next item a list still needs, and buys it when pressed again." }),
@@ -582,8 +584,8 @@ function S:BuildOptions()
         } },
         auctions = { type = "group", name = "Auctions", order = 5, args = {
             auctions = ns.Section("Settings", 1, {
-                undercutAhead = option("range", "undercutAhead", "Undercut threshold", 1,
-                    { min = 0, max = 1000, step = 1, desc = "Count an auction as undercut once at least this many units are ahead. 0: any cheaper item counts." }),
+                undercutAhead = option("range", "undercutAhead", "Cheaper items allowed", 1,
+                    { min = 0, max = 1000, step = 1, desc = "An auction counts as undercut once more than this many of the item are cheaper. 0: any cheaper one counts." }),
                 undercutGear = option("toggle", "undercutGear", "Check gear & pets", 2),
                 keyCancel = option("input", "keyCancel", "Cancel Next key", 3),
             }),

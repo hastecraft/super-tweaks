@@ -279,7 +279,7 @@ local function OursToTake(g, name)
 end
 
 local STORE_KEYS = { "realms", "owned", "alts", "watch", "worth", "itemRules", "grades", "floors",
-    "keepOnSale", "lastPost", "ledger", "ledgerFrom", "ledgerMerged", "ledgerSoldFixed", "tsmLedger" }
+    "keepOnSale", "lastPost", "ledger", "ledgerFrom", "ledgerMerged", "ledgerSoldFixed", "ledgerTwice", "tsmLedger" }
 
 -- Whether anything at all was saved under a given realm key.
 local function HasStore(g, src)
@@ -385,21 +385,25 @@ local function AdoptKey(g, name, here, src)
     if type(ledger) == "table" and type(ledger[src]) == "table" then
         local merged = type(g.ledgerMerged) == "table" and g.ledgerMerged
         local fixed = type(g.ledgerSoldFixed) == "table" and g.ledgerSoldFixed
+        local dropped = type(g.ledgerTwice) == "table" and g.ledgerTwice
         if type(ledger[name]) == "table" then
             FoldLedger(ledger[name], ledger[src])
             if merged and merged[src] ~= merged[name] then merged[name] = nil end
             -- The sold-totals repair runs again over the joined book when one side never had it; rows it already
             -- repaired are marked, so none is repaired twice.
             if fixed and fixed[src] ~= fixed[name] then fixed[name] = nil end
+            if dropped and dropped[src] ~= dropped[name] then dropped[name] = nil end
         else
             ledger[name] = ledger[src]
             if merged then merged[name] = merged[src] end
             if fixed then fixed[name] = fixed[src] end
+            if dropped then dropped[name] = dropped[src] end
         end
         ledger[src] = nil
     end
     if type(g.ledgerMerged) == "table" then g.ledgerMerged[src] = nil end
     if type(g.ledgerSoldFixed) == "table" then g.ledgerSoldFixed[src] = nil end
+    if type(g.ledgerTwice) == "table" then g.ledgerTwice[src] = nil end
     -- How far TSM's accounting was read, by kind of row: the earlier of the two marks, so nothing either book is
     -- missing is skipped (rows read twice are recognised and not added again).
     local tsm = g.tsmLedger
@@ -605,6 +609,34 @@ function P.Mean(key, days)
         end
     end
     return count > 0 and floor(total / count) or nil
+end
+
+-- What a price is compared with: the average daily low over the a days before day `from`, and over the b days before
+-- it (b can be left out). With no saved day among them, the nearest older one stands in, up to PAST_MOST days back;
+-- nil with none. `from` is the day the price now is from: the item's newest saved day (P.LastDay) for a scanned price.
+local PAST_MOST = 14
+function P.Past(key, from, a, b)
+    local r = realm or P.Activate()
+    local text = r and r.h[key]
+    if not text then return nil end
+    b = b or a
+    local far = max(a, b)
+    local sumA, countA, sumB, countB = 0, 0, 0, 0
+    local at = 1
+    while true do
+        local _, stop, day, low = find(text, "(%d+):%d+:(%d+):[^;]*", at)
+        if not day then break end
+        local age = from - tonumber(day)
+        -- Newest day first: nothing past here counts.
+        if age > far and (age > PAST_MOST or countA > 0 and countB > 0) then break end
+        if age >= 1 then
+            low = tonumber(low)
+            if age <= a or countA == 0 and age <= PAST_MOST then sumA, countA = sumA + low, countA + 1 end
+            if age <= b or countB == 0 and age <= PAST_MOST then sumB, countB = sumB + low, countB + 1 end
+        end
+        at = stop + 1
+    end
+    return countA > 0 and floor(sumA / countA) or nil, countB > 0 and floor(sumB / countB) or nil
 end
 
 -- The usual price: the average of the daily lows before the newest day, so a price that just moved is measured

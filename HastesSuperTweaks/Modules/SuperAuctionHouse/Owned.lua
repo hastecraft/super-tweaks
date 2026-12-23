@@ -23,7 +23,7 @@ S.defaults.global.owned = {}
 
 local SOLD = Enum.AuctionStatus and Enum.AuctionStatus.Sold or 1
 local SOLD_WAIT = 3600 -- seconds a sale's gold takes to arrive, when the game doesn't say
-local LONGEST = 48 * 3600 -- the longest an auction lasts, for one whose time left the game doesn't give
+local LONGEST = 24 * 3600 -- the longest an auction lasts, for one whose time left the game doesn't give
 local KEEP_ENDED = 7 * 86400 -- seconds an auction that ran out stays in the copy, if no auction house is visited
 local SETTLE = 1 -- seconds after the last post or cancel before the list is asked for again
 local VISIT_TRIES = 12 -- frames the window gets to start, after an auction house opens

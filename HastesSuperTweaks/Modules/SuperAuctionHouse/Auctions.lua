@@ -25,7 +25,7 @@ S.defaults.profile.repostPercent = 0
 
 local CANCEL_WAIT = 30
 local EXPIRING = 2 * 3600 -- seconds left under which an auction counts as expiring
-local LONGEST = 48 * 3600 -- the longest an auction lasts: a full time bar
+local LONGEST = 24 * 3600 -- the longest an auction lasts: a full time bar
 local SOLD_WAIT = 3600 -- seconds a sold auction's gold takes to arrive in mail
 local RECHECK = 300 -- seconds a check's answer for an item stands, before the tab asks again as it opens
 local TICK = 60 -- seconds between redraws of the time left, while the list shows
