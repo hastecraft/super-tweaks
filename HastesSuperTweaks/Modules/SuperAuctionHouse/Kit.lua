@@ -2176,8 +2176,10 @@ local RAIL_SECTION_Y = -2
 local RAIL_GLOW = 0.13
 
 -- Writes a rail row for its item. Scrolling renders every row in view, so a row showing the same item as it did, with
--- the same label, value and look, is left as it is.
+-- the same label, value and look, is left as it is. An item with valueOf has its value worked out the first time it's in
+-- view: valueOf(its raw).
 local function FillRailRow(row, it, isSec, selected, lit)
+    if it.value == nil and it.valueOf then it.value = it.valueOf(it.raw) end
     if row.shownItem == it and row.shownSel == selected and row.shownLit == lit and row.shownLabel == it.label
         and row.shownValue == it.value and row.shownValueColor == it.valueColor and row.shownIcon == it.icon
         and row.shownIndent == it.indent and row.shownCollapsed == it.collapsed and row.shownCount == it._countStr then
