@@ -200,9 +200,11 @@ local function SpellIcon(id)
     return icon
 end
 
-local function Animate(region, looping)
+-- frame: the one whose showing starts it again (see Play).
+local function Animate(region, looping, frame)
     local group = region:CreateAnimationGroup()
     group:SetLooping(looping)
+    group.frame = frame
     return group
 end
 
@@ -212,10 +214,16 @@ local function SetColor(texture, key, color)
     texture:SetVertexColor(color[1], color[2], color[3], color[4] or 1)
 end
 
+-- The game stops the animations of a frame that's hidden (Alt+Z too), and plays none on one: one that should be playing
+-- starts as its frame shows (watched from the first time it plays).
 local function Play(group, on)
     on = on and true or false
     if group.hstOn == on then return end
     group.hstOn = on
+    if on and group.frame then
+        group.frame:HookScript("OnShow", function() if group.hstOn then group:Play() end end)
+        group.frame = nil
+    end
     if on then group:Play() else group:Stop() end
 end
 
@@ -288,13 +296,13 @@ local function NewRing(d)
     v.still:SetTexture(FIRE_ART)
     v.still:SetTexCoord(0, 1 / FIRE_COLUMNS, 0, 1 / FIRE_COLUMNS)
     v.cd = NewCooldown(v, true)
-    v.burn = Animate(v.fire, "REPEAT")
+    v.burn = Animate(v.fire, "REPEAT", v)
     local flip = v.burn:CreateAnimation("FlipBook")
     flip:SetFlipBookRows(FIRE_FRAMES / FIRE_COLUMNS)
     flip:SetFlipBookColumns(FIRE_COLUMNS)
     flip:SetFlipBookFrames(FIRE_FRAMES)
     flip:SetDuration(FIRE_FRAMES / FIRE_FPS)
-    v.breathe = Animate(v.glow, "BOUNCE")
+    v.breathe = Animate(v.glow, "BOUNCE", v)
     local glow = v.breathe:CreateAnimation("Alpha")
     glow:SetFromAlpha(0.55)
     glow:SetToAlpha(1)
@@ -461,7 +469,7 @@ local function NewCampfire(parent)
     d.label = d.text:CreateFontString(nil, "OVERLAY")
     for _, text in ipairs({ d.time, d.label }) do text:SetShadowColor(0, 0, 0, 1) end
     -- The whole blinks as a reminder.
-    d.blink = Animate(f, "BOUNCE")
+    d.blink = Animate(f, "BOUNCE", f)
     local blink = d.blink:CreateAnimation("Alpha")
     blink:SetFromAlpha(1)
     blink:SetToAlpha(0.2)
