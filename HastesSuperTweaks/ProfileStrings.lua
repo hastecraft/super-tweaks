@@ -458,7 +458,8 @@ function HST:ApplyModuleSettings(key, settings)
     local child = self.db and self.db.children and self.db.children[key]
     if not child then return end
     local active = child.keys.profile
-    child:ResetProfile()
+    -- Told once, below, with the settings in place: told of the empty profile first, a module would take that for its own.
+    child:ResetProfile(true, true)
     local function merge(dst, src)
         for k, v in pairs(src) do
             if type(v) == "table" and type(dst[k]) == "table" and not IsColor(v) and next(v) ~= nil then
