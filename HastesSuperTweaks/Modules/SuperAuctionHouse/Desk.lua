@@ -2056,34 +2056,25 @@ function D.Relayout()
     D.Refresh()
 end
 
--- The way into edit mode on the Desk itself: a small button in its right margin, clear of every block, drawn as a
--- page of blocks.
-local PAGE = { { 0, 0, 5, 12 }, { 7, 0, 5, 4 }, { 7, 6, 5, 6 } }
+-- The way into edit mode: a button in the window's foot, left of Scan, where edit mode's own bar then opens. It
+-- belongs to the Desk's frame, so it shows on this tab only; the scan's note makes room for it meanwhile.
 local function BuildEditButton()
-    local b = CreateFrame("Button", nil, frame)
-    b:SetSize(PAD, PAD)
-    b:SetPoint("TOPRIGHT", 0, -6)
-    local parts = {}
-    for i, at in ipairs(PAGE) do
-        local t = W.Fill(b, P.muted, "ARTWORK")
-        t:SetPoint("TOPLEFT", 3 + at[1], -3 - at[2])
-        t:SetSize(at[3], at[4])
-        parts[i] = t
-    end
-    local function Paint(color) for i = 1, #parts do W.Paint(parts[i], color) end end
-    b:SetScript("OnEnter", function(self)
-        Paint(P.bright)
-        local on = S.DeskEdit.On()
-        W.ShowTooltip(self, on and "Done editing" or "Edit Desk", not on and "Hide, move and resize what's on it." or nil)
-    end)
-    b:SetScript("OnLeave", function(self)
-        Paint(P.muted)
-        W.HideTooltip(self)
-    end)
+    local Win = S.Window
+    local b = K.Button(frame, "Edit Desk")
+    b:SetHeight(22)
+    b:SetFrameLevel(Win.foot:GetFrameLevel() + 2)
+    b:Fit(58, 20)
+    b:SetPoint("RIGHT", Win.scanButton, "LEFT", -6, 0)
+    b.tipTitle = "Edit Desk"
+    b.tipText = "Hide, move and resize what's on it."
     b:SetScript("OnClick", function(self)
         W.HideTooltip(self)
-        if S.DeskEdit.On() then S.DeskEdit.Stop() else S.DeskEdit.Start() end
+        S.DeskEdit.Start()
     end)
+    local function MakeRoom(self) Win.scanLine:SetPoint("RIGHT", self, "LEFT", -12, 0) end
+    b:SetScript("OnShow", MakeRoom)
+    b:SetScript("OnHide", function() Win.scanLine:SetPoint("RIGHT", Win.scanButton, "LEFT", -12, 0) end)
+    MakeRoom(b)
 end
 
 function D.Build(parent)
