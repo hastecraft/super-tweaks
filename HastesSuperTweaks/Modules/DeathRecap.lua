@@ -22,6 +22,8 @@ local format = string.format
 ns.Configure(M, {
     deathPanel = true,
     panelRecap = true,
+    resGlow = true,
+    resSound = true,
     autoShow = true,
     showAfterEncounter = true,
     chatSummary = false,
@@ -56,6 +58,18 @@ ns.Configure(M, {
                 resetPanel = ns.ResetPositionOption(0.6, function() m:ResetPanelPosition() end,
                     "Puts the death panel back at the top of the screen.", { name = "Reset panel position",
                     disabled = function() return not profile().deathPanel end }),
+                resGlow = option("toggle", "resGlow", "Resurrection glow", 0.7, {
+                    desc = "The death panel and its Accept button glow while someone offers you a resurrection.",
+                    disabled = function() return not profile().deathPanel end,
+                }),
+                resSound = option("toggle", "resSound", "Resurrection alert", 0.8,
+                    { desc = "Plays a sound and flashes the taskbar when someone offers you a resurrection, and again "
+                        .. "in the death panel when it's about to run out." }),
+                testRes = { type = "execute", name = "Test resurrection", order = 0.9,
+                    desc = "Shows the death panel as if someone offered you a resurrection. Click any of its buttons to "
+                        .. "put it away. Also /hst death res.",
+                    disabled = function() return not profile().deathPanel end,
+                    func = function() m:TestPanel(true) end },
                 open = { type = "execute", name = "Open Death Recap", order = 5,
                     desc = "Also opens with /hst death.",
                     func = function() m:ToggleWindow(true) end },
@@ -949,6 +963,10 @@ local BAR_Y, BUTTONS_Y = 88, 106
 local NOTE_H = 18
 -- Dying is red whatever the theme, as the killing blow's row is.
 local DEATH_RED = { 0.95, 0.36, 0.36, 1 }
+-- And a resurrection is gold, so the panel changing from one to the other can't be missed. ENDING: the seconds left on
+-- an offer when it's announced again.
+local RES_GOLD = { 1, 0.82, 0.30, 1 }
+local ENDING = 10
 -- How often the panel looks at what the game lets you do (the game's own dialog looks every frame), and how often at
 -- your soulstone and the like, which the game no longer announces once its dialog is hidden.
 local TICK, OPTION_TICK = 0.1, 1
@@ -958,7 +976,7 @@ local RISING_WAIT = 3
 local panel, panelState, panelRecap, panelTest
 local hooked, hidingPopup = false, false
 local releaseEnds, releaseTotal = 0, 0
-local offerSick, acceptAt, declineAt, offerEnds, offerTotal = false, 0, 0, 0, 0
+local offerSick, offerWarned, acceptAt, declineAt, offerEnds, offerTotal = false, false, 0, 0, 0, 0
 local resOptions = {}
 
 local function PanelOn() return M:IsEnabled() and M.db.profile.deathPanel end
@@ -1065,6 +1083,48 @@ local function Show(b, on)
     return true
 end
 
+-- Someone offers you a resurrection: the game's own dialog for it is silent.
+local function AlertRes()
+    if not M.db.profile.resSound then return end
+    if FlashClientIcon then FlashClientIcon() end
+    if SOUNDKIT and SOUNDKIT.READY_CHECK then PlaySound(SOUNDKIT.READY_CHECK, "Master") end
+end
+
+-- A glow round a frame: three outlines, fainter outward, breathing together. The game's own animation, so it runs no
+-- Lua, and only while it shows.
+local function Halo(parent, radius)
+    local halo = CreateFrame("Frame", nil, parent)
+    halo:SetAllPoints()
+    halo:SetFrameLevel(parent:GetFrameLevel() + 8)
+    halo:Hide()
+    for i, alpha in ipairs({ 1, 0.5, 0.22 }) do
+        local out = (i - 1) * 2
+        local ring = CreateFrame("Frame", nil, halo)
+        ring:SetPoint("TOPLEFT", -out, out)
+        ring:SetPoint("BOTTOMRIGHT", out, -out)
+        W.Box(ring, nil, { RES_GOLD[1], RES_GOLD[2], RES_GOLD[3], alpha }, { radius = radius + out })
+    end
+    local pulse = halo:CreateAnimationGroup()
+    pulse:SetLooping("BOUNCE")
+    local fade = pulse:CreateAnimation("Alpha")
+    fade:SetFromAlpha(1)
+    fade:SetToAlpha(0.25)
+    fade:SetDuration(0.5)
+    fade:SetSmoothing("IN_OUT")
+    -- Also when the interface comes back after being hidden (Alt+Z).
+    halo:SetScript("OnShow", function() if W.Animates() then pulse:Play() end end)
+    return halo
+end
+
+local function Glow(halo, on) if halo:IsShown() ~= on then halo:SetShown(on) end end
+
+-- The glow on the panel, and on Accept once it can be pressed.
+local function GlowOffer(on, accept)
+    on = on and M.db.profile.resGlow == true
+    Glow(panel.halo, on)
+    Glow(panel.buttons[1].halo, on and accept == true)
+end
+
 -- Every tick while you're dead: what the game lets you do now, and the time left.
 local function TickDead(now, force)
     -- A test shows the panel as a death with nothing holding you back and no soulstone, whatever you're doing.
@@ -1123,16 +1183,21 @@ local function TickOffer(now)
         return
     end
     if now >= offerEnds then
-        TimeoutResurrect()
+        if not panelTest then TimeoutResurrect() end
         return AfterOffer()
     end
     local wait = acceptAt - now
     local moved = Label(accept, wait > 0 and format("Accept (%d)", math.ceil(wait)) or "Accept")
     Enable(accept, wait <= 0)
     Enable(decline, now >= declineAt)
+    GlowOffer(true, wait <= 0)
     if moved then PlaceButtons() end
     Status(offerSick and "You'll have resurrection sickness" or "The offer ends in")
     local left = offerEnds - now
+    if left <= ENDING and not offerWarned then
+        offerWarned = true
+        AlertRes()
+    end
     local second = floor(left)
     if second ~= panel.clockSecond then
         panel.clockSecond = second
@@ -1363,6 +1428,8 @@ local function BuildPanel()
         b:Hide()
         f.buttons[i] = b
     end
+    f.halo = Halo(hero, 8)
+    f.buttons[1].halo = Halo(f.buttons[1], 5)
 
     -- The recap card, under the panel.
     local card = CreateFrame("Frame", nil, f)
@@ -1441,6 +1508,7 @@ end
 local function ClosePanel()
     if not panel or not panelState then return end
     panelState, panelRecap, panelTest = nil, nil, false
+    GlowOffer(false)
     W.CancelTween(panel, "deathIntro", false)
     if W.Animates() and panel:IsVisible() then
         W.Tween(panel, "fade", panel:GetAlpha(), 0, 0.18, PanelAlpha, PanelGone)
@@ -1478,9 +1546,11 @@ local function ShowDead(test)
     W.Paint(panel.title, DEATH_RED)
     W.Paint(panel.fill, DEATH_RED)
     panel.headline:SetText(panelRecap and panelRecap.headline or "")
+    GlowOffer(false)
     for _, b in ipairs(panel.buttons) do b.on = nil end
     Show(panel.buttons[1], true)
     panel.buttons[1]:SetLabel("Release Spirit")
+    panel.buttons[1]:Fit(132)
     PanelMeta()
     local fresh = OpenPanel()
     if not fresh and was ~= "dead" then W.FadeIn(panel.hero, 0.14, 0.4) end
@@ -1489,14 +1559,14 @@ local function ShowDead(test)
     SyncRecapToggle()
 end
 
--- A resurrection offered by `name`, as the game's offer dialogs (`which`) show it.
-local function ShowOffer(which, name)
+-- A resurrection offered by `name`, as the game's offer dialogs (`which`) show it; `test` shows it without one.
+local function ShowOffer(which, name, test)
     BuildPanel()
     local was = panelState
-    panelTest = false
-    panelState = "offer"
+    panelTest = test == true
+    panelState, offerWarned = "offer", false
     local now = GetTime()
-    local delay = GetCorpseRecoveryDelay()
+    local delay = test and 0 or GetCorpseRecoveryDelay()
     if IsSecret(delay) or type(delay) ~= "number" then delay = 0 end
     offerSick = which == "RESURRECT"
     acceptAt = which == "RESURRECT_NO_TIMER" and now or now + delay
@@ -1509,13 +1579,14 @@ local function ShowOffer(which, name)
     offerTotal = delay + 60
     offerEnds = now + offerTotal
     if IsSecret(name) or type(name) ~= "string" or name == "" then name = "Someone" end
-    panel.title:SetText("Resurrection")
-    W.Paint(panel.title, W.C.accent)
-    W.Paint(panel.fill, W.C.accent)
+    panel.title:SetText("Resurrection offered")
+    W.Paint(panel.title, RES_GOLD)
+    W.Paint(panel.fill, RES_GOLD)
     panel.headline:SetText(name .. " wants to bring you back")
     local accept, decline = panel.buttons[1], panel.buttons[2]
     for _, b in ipairs(panel.buttons) do b.on = nil end
     accept:SetLabel("Accept")
+    accept:Fit(220)
     decline:SetLabel("Decline")
     Show(accept, true)
     Show(decline, true)
@@ -1533,12 +1604,13 @@ local function Rising()
     panelState = "rising"
     offerEnds = GetTime() + RISING_WAIT
     Status("Coming back to life")
+    GlowOffer(false)
     for _, b in ipairs(panel.buttons) do Enable(b, false) end
 end
 
 -- After an offer: your death again if you're still lying there (as the game's offer dialogs do), else nothing.
 function AfterOffer()
-    if DeathDialogDue() then
+    if DeathDialogDue() and not panelTest then
         ShowDead()
     else
         ClosePanel()
@@ -1641,10 +1713,14 @@ local function SampleRecap()
 end
 
 -- Shows the death panel as if you had just died, with your last death's recap (or a made-up one) under it. The
--- buttons only put it away. Nothing happens while the real panel is up.
-function M:TestPanel()
+-- buttons only put it away. Nothing happens while the real panel is up. res: as if you were offered a resurrection.
+function M:TestPanel(res)
     if panelState and not panelTest then return end
     if panelTest then return ClosePanel() end
+    if res then
+        AlertRes()
+        return ShowOffer("RESURRECT_NO_SICKNESS", "Elunara", true)
+    end
     ShowDead(true)
     AttachRecap(history[1] or SampleRecap(), false)
 end
@@ -1660,7 +1736,7 @@ function M:OnCommand(msg)
     if cmd == "settings" or cmd == "config" or not self:IsEnabled() then
         return HST:OpenSettings("DeathRecap")
     end
-    if cmd == "test" then return self:TestPanel() end
+    if cmd == "test" or cmd == "res" then return self:TestPanel(cmd == "res") end
     self:ToggleWindow()
 end
 
@@ -1746,7 +1822,7 @@ local function SetUnitCombat(on)
 end
 
 ns.Listen(M, { "COMBAT_TEXT_UPDATE", "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "ENCOUNTER_START", "ENCOUNTER_END",
-    "PLAYER_ENTERING_WORLD" }, function(_, event, a1, a2)
+    "PLAYER_ENTERING_WORLD", "RESURRECT_REQUEST" }, function(_, event, a1, a2)
     if event == "COMBAT_TEXT_UPDATE" then
         -- Every hit, miss and energize comes through here; only heals and a buff going carry anything worth
         -- asking the game for, so the lookup waits until the kind says so.
@@ -1758,6 +1834,8 @@ ns.Listen(M, { "COMBAT_TEXT_UPDATE", "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGH
         end
     elseif event == "PLAYER_DEAD" then
         OnDeath()
+    elseif event == "RESURRECT_REQUEST" then
+        AlertRes()
     elseif event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST" then
         -- Released (a ghost now) or brought back: the panel has nothing left to offer.
         if panelState and not panelTest and not UnitIsDead("player") then ClosePanel() end
