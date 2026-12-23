@@ -2,6 +2,34 @@
 
 Generated from `HastesSuperTweaks/PatchNotes.lua` by `tools/changelog.py`; don't edit it by hand. The same notes show in game: click the version beside the settings window's title.
 
+## 7.2.0 (2026-12-23)
+
+### New Features
+
+- Super Auction House: Edit Your Desk. Move, resize or hide anything on the Desk. Click Edit Desk at the bottom of the window; Reset layout puts it all back.
+- Super Auction House: Compare Any Days. Pick on the Desk whether prices compare with the last 1, 3, 7 or 14 days. It starts at 1, and a new column always compares with the last 7.
+- Better Ready Check: Flask and Elixirs. Flask and elixirs have a column each, with an icon for every elixir, so you can see who has a flask but no elixirs.
+- Better Ready Check: Whisper What's Missing. Click a member to whisper them what they're missing: food, flask, elixirs or repairs.
+- Better Ready Check: Weapon Buffs. A column shows oils, stones, poisons and imbues, for group members who have Better Ready Check on too.
+
+### Changes
+
+- Super Auction House: Quick now posts for 8 hours, and Fair and Protected for 24.
+- Super Auction House: the Sell tab's bag list can be dragged out to half the window.
+- Better Ready Check: leveling elixirs no longer count from level 55, and members who never answered keep the question mark.
+- Patch notes: scroll down to read every release, so you see what you missed if you skipped one.
+- Settings: the list of tweaks shows names only, and the CPU graph is off unless you turn it on.
+- Simpler wording everywhere. Deal Radar is now Sniper, and Batch Post Scan is now Post Scan.
+
+### Bug Fixes
+
+- Super Auction House: with TradeSkillMaster, some sales counted twice and made your profit too high. The extra copies are removed.
+- Super Auction House: the presets show how long auctions really last (2, 8 or 24 hours) and what the deposit costs.
+- Super Auction House: columns fit right away when you switch the bag list between Icons and List.
+- Better Tooltips: pointing at a guildmate no longer reads your whole guild roster at once, which could stutter in a big guild.
+- Better Ready Check: one buff the game hides no longer hides all of a member's buffs.
+- Better Ready Check: rum no longer counts as food. Juju Guile, Might of Stormwind and three foods now count.
+
 ## 7.1.0 (2026-12-22)
 
 ### New Features
