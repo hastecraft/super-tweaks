@@ -68,8 +68,9 @@ local building
 local waiting = {}
 local lastUse, dropQueued = 0, false
 
+-- Only the index's own read stops: the other jobs are their callers', who'd wait for their done() for good.
 local function Reset()
-    for job in pairs(jobs) do M.Stop(job) end
+    M.Stop(building)
     building = nil
     keys, posOf, texts, usual, avail, days = {}, {}, {}, {}, {}, {}
     count, latest, indexRealm, stale = 0, 0, nil, true
@@ -122,12 +123,13 @@ end
 function M.Ensure(done)
     M.Touch()
     if done then waiting[#waiting + 1] = done end
-    if building then return end
     local r = S.Prices.Realm()
+    -- Also in the middle of a read: the realm's prices were cleared.
     if r ~= indexRealm then
         Reset()
         indexRealm = r
     end
+    if building then return end
     if not r or not stale then return Answer() end
     stale = false
     for key in pairs(r.p) do
@@ -216,6 +218,7 @@ S.WhenOn(function()
 end)
 
 S.WhenOff(function()
+    for job in pairs(jobs) do M.Stop(job) end
     Reset()
     waiting = {}
 end)

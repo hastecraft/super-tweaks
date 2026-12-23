@@ -64,10 +64,21 @@ local function Report(r)
     end)
 end
 
+-- Runs step(i) for every place in the market's index, then done(). Clearing the realm's prices meanwhile makes the
+-- index another one: the list ends with what it has (here and in Add).
+local function Walk(r, count, step, done)
+    r.keys = S.Market.Index()
+    r.job = S.Market.Each(count, function(i)
+        if S.Market.Index() ~= r.keys then return Finish(r) end
+        step(i)
+    end, done)
+end
+
 -- A row for a place in the market's index.
 local function Add(r, pos, note, score)
     local rows = r.rows
     if #rows >= r.cap then return end
+    if S.Market.Index() ~= r.keys then return Finish(r) end
     local row = S.Market.Describe({}, pos, r.today)
     row.icon, row.link = S.Prices.IconOf(row.key), S.Market.LinkOf(row.key)
     row.note, row.score = note, score
@@ -145,7 +156,7 @@ function RUNNERS.vendor(r)
             if pays > price then Add(r, pos, "Vendors pay " .. K.Money(pays), pays - price) end
             return true
         end
-        r.job = S.Market.Each(count, function(i)
+        Walk(r, count, function(i)
             local key = keys[i]
             if type(key) ~= "number" or not Recent(i) then return end
             local price, cost = prices[key], charged[key]
@@ -179,7 +190,7 @@ function RUNNERS.disenchant(r)
             if value and value > price then Add(r, pos, "Disenchant value " .. K.Money(value), value - price) end
             return true
         end
-        r.job = S.Market.Each(count, function(i)
+        Walk(r, count, function(i)
             local key = keys[i]
             if type(key) ~= "number" or not Recent(i) then return end
             local _, _, _, _, _, class = C_Item.GetItemInfoInstant(key)
@@ -201,7 +212,7 @@ function RUNNERS.down(r)
         local realm = S.Prices.Realm()
         local prices = realm and realm.p
         local Recent, IsDeal = S.Market.Recent, S.Market.IsDeal
-        r.job = S.Market.Each(count, function(i)
+        Walk(r, count, function(i)
             local usualPrice = usual[i]
             if usualPrice <= 0 or not Recent(i) then return end
             local price = prices[keys[i]]
