@@ -215,18 +215,6 @@ function R.For(item)
     return nil
 end
 
--- The first group whose rules have a field set (mail, vendor) and that holds this item ID.
-function R.GroupWith(field, itemID)
-    if not (S.db and itemID) then return nil end
-    local groups = S.db.global.groups
-    for i = 1, #groups do
-        local group = groups[i]
-        local rule = group.rule
-        if rule and rule[field] and S.Selling.InGroup(group.name, itemID) then return group, rule[field] end
-    end
-    return nil
-end
-
 ---------------------------------------------------------------------------
 -- Reading and pricing
 ---------------------------------------------------------------------------
@@ -608,29 +596,40 @@ function Seller:IsEnabled()
     return false
 end
 
--- Once a scan: the items to sell, by item ID, with their group's name.
+-- Once a scan: the item IDs with something to sell.
 function Seller:PrepareSale()
     local ids = {}
     for _, group in ipairs(S.db.global.groups) do
         if group.rule and group.rule.vendor then
             for key in pairs(group.items) do
                 local id = tonumber(key:match("^(%d+):"))
-                if id and not ids[id] then ids[id] = group.name end
+                if id then ids[id] = true end
             end
         end
     end
     return true, ids
 end
 
-function Seller:SalePrice(info, _, _, ids)
-    local itemID = info.itemID
-    local from
-    if ids then
-        from = ids[itemID]
-    else
-        local group = R.GroupWith("vendor", itemID)
-        from = group and group.name
+-- The name of the vendor group a bag slot's item is in, by its whole key: gear of one ID comes in levels and suffixes
+-- worth very different amounts, and only the one you put in the group goes. Groups are made of what can be auctioned,
+-- so a soulbound one is never it.
+local function VendorGroup(info, bag, slot)
+    if info.isBound then return nil end
+    local itemKey = C_AuctionHouse.GetItemKeyFromItem(ItemLocation:CreateFromBagAndSlot(bag, slot))
+    if not itemKey then return nil end
+    local key = S.Net.KeyString(itemKey)
+    local groups = S.db.global.groups
+    for i = 1, #groups do
+        local group = groups[i]
+        if group.rule and group.rule.vendor and group.items[key] then return group.name end
     end
+    return nil
+end
+
+function Seller:SalePrice(info, bag, slot, ids)
+    local itemID = info.itemID
+    if ids and not ids[itemID] then return nil end
+    local from = VendorGroup(info, bag, slot)
     if not from then return nil end
     local name, _, _, _, _, _, _, _, _, _, price = C_Item.GetItemInfo(itemID)
     if not name or (price or 0) <= 0 then return nil end

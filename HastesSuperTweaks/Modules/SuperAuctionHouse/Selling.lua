@@ -1816,6 +1816,16 @@ local function PopupClosed()
     end
 end
 
+-- Takes the game's post warning down, and the post it was asking about with it. The game holds on to that post
+-- otherwise, and the next warning you say yes to, for anything, would put it up at its old price.
+function Se.DropWarning()
+    StaticPopup_Hide("AUCTION_HOUSE_POST_WARNING")
+    local game = AuctionHouseFrame
+    local materials, items = game and game.CommoditiesSellFrame, game and game.ItemSellFrame
+    if materials and materials.pendingPost then materials.pendingPost = nil end
+    if items and items.pendingPost then items.pendingPost = nil end
+end
+
 local function WatchPopup()
     local game = AuctionHouseFrame
     if popupWatched or not (game and game.SetDialogOverlayShown) then return end
@@ -1869,9 +1879,11 @@ local function DoPost()
         job.state = "awaitingGamePopup"
         Lock()
         Se.post:SetDisabled(true)
-        -- Unanswered for long, or not watched, it's let go: a late yes then posts without being recorded here.
+        -- Unanswered for long, it's let go and the question goes with it.
         C_Timer.After(WAIT.popup, function()
-            if post == job and job.state == "awaitingGamePopup" then EndPost(job) end
+            if not (post == job and job.state == "awaitingGamePopup") then return end
+            EndPost(job)
+            Se.DropWarning()
         end)
     else
         Posting(job)
@@ -3032,6 +3044,7 @@ function Se.OnClosed()
     Se.modeChosen = nil
     local job = post
     post = nil
+    Se.DropWarning()
     if job then Unlock(job.item) end
     Unlock()
     UnbindKeys()

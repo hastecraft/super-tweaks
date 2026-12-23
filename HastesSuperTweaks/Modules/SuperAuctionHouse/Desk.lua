@@ -2106,13 +2106,21 @@ function D.Build(parent)
         C_Timer.After(0, QueuedRefresh)
     end)
     -- A setting or the profile changed.
+    local useTSM, tsmFirst = S.Compat.TSMEnabled(), S.Compat.TSMFirst()
     S.Window.OnApply(function()
         local moved = planOf ~= S.db.profile.desk
         if moved then
             ReadPlan()
             D.Layout()
         end
-        if comparedDays ~= CompareDays() then CompareChanged() elseif moved then D.Refresh() end
+        local nowTSM, nowFirst = S.Compat.TSMEnabled(), S.Compat.TSMFirst()
+        local source = nowTSM ~= useTSM or nowFirst ~= tsmFirst
+        if source then
+            useTSM, tsmFirst = nowTSM, nowFirst
+            S.PostScan.ForgetAppraisal()
+            StopModel()
+        end
+        if comparedDays ~= CompareDays() then CompareChanged() elseif moved or source then D.Refresh() end
     end)
     W.OnTheme(function()
         if frame:IsVisible() and shown.tiles and marketModel then DrawTiles() end

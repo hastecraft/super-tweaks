@@ -282,17 +282,36 @@ local function SameGold(record, gold, quantity)
     return abs((record.g or 0) - gold) <= quantity + floor((record.g or 0) / 200)
 end
 
+-- Whether two records can be the same character's: a whole name against a whole name, or against a first name from before
+-- surnames were kept.
+local function MaybeSameCharacter(a, b)
+    if a == nil or b == nil or a == b then return true end
+    if a:find(" ", 1, true) and b:find(" ", 1, true) then return false end
+    return FirstName(a) == FirstName(b)
+end
+
 -- The import used to look for a sale only by the time it sold, so one whose letter came more than TSM_SAME later was
--- added again from TSM. Each realm's book is gone through once: TSM's copy goes (it has no letter, auction or cut),
--- one for each sale noted as it happened that has its letter.
-local TWICE_PASS = 1
+-- added again from TSM. Each realm's book is gone through once: TSM's copy goes (it has no letter, auction or cut), one
+-- for each sale noted as it happened that has its letter. A copy is dated by that letter, away from the time it sold,
+-- and says the same item, character and buyer; anything else is a sale of its own.
+-- The first pass (7.2.0) was looser and could take such a sale for a copy. TSM still has those, so its sales are all
+-- read again after it: the ones here are recognized, and what's missing comes back.
+local TWICE_PASS = 2
 local twiceThisSession = {}
+local function IsCopy(record, copy)
+    local when = copy.t or 0
+    return (record.q or 1) == (copy.q or 1) and record.n == copy.n and MaybeSameCharacter(record.c, copy.c)
+        and (not record.w or not copy.w or record.w == copy.w) and SameGold(record, copy.g or 0, copy.q or 1)
+        and abs(record.m - MAIL_DAYS * DAY - when) <= TSM_SAME and abs((record.t or 0) - when) > TSM_SAME
+end
 DropImportedTwice = function(book, realm)
     if twiceThisSession[realm] then return end
     twiceThisSession[realm] = true
     local dropped = S.db.global.ledgerTwice or {}
     S.db.global.ledgerTwice = dropped
     if dropped[realm] == TWICE_PASS then return end
+    local read = dropped[realm] and S.db.global.tsmLedger[realm]
+    if read then read.sale = nil end
     dropped[realm] = TWICE_PASS
     local letters = {}
     for i = 1, #book do
@@ -311,9 +330,7 @@ DropImportedTwice = function(book, realm)
         local copy = book[i]
         local list = copy.k == "sold" and not (copy.a or copy.m or copy.f or copy.p) and letters[copy.i]
         for j = 1, list and #list or 0 do
-            local record = list[j]
-            if (record.q or 1) == (copy.q or 1) and FirstName(record.c) == FirstName(copy.c)
-                and SameGold(record, copy.g or 0, copy.q or 1) and TSMGap(record, copy.t or 0) <= TSM_SAME then
+            if IsCopy(list[j], copy) then
                 table.remove(list, j)
                 table.remove(book, i)
                 rowOf[copy] = nil
@@ -1682,15 +1699,16 @@ local function SameCharacter(record, character)
     return c == nil or c == character or (not c:find(" ", 1, true) and c == FirstName(character))
 end
 
--- The record already here that is this part of a TSM row, taken so it answers for one part only.
-local function TakeKnown(bucket, used, kind, character, when, quantity, gold, priced)
+-- The record already here that is this part of a TSM row, taken so it answers for one part only. character: nil for
+-- anyone's.
+local function TakeKnown(bucket, used, character, when, quantity, gold, priced)
     if not bucket then return nil end
     for i = 1, #bucket do
         local record = bucket[i]
-        if not used[record] and record.q == quantity and SameCharacter(record, character) then
+        if not used[record] and record.q == quantity and (not character or SameCharacter(record, character)) then
             local gap = TSMGap(record, when)
-            -- A noted sale whose letter hasn't been read here: TSM's row is about an hour later.
-            local near = gap <= TSM_SAME or (record.p and gap <= SALE_DELAY + 2 * SAME_LETTER)
+            -- A noted sale whose letter hasn't been read here (or never was): TSM's row is about an hour later.
+            local near = gap <= TSM_SAME or (record.a and not record.m and gap <= SALE_DELAY + 2 * SAME_LETTER)
             if near and (not priced or SameGold(record, gold, quantity)) then
                 used[record] = true
                 return record
@@ -1734,7 +1752,12 @@ local function TSMRow(run, row)
     local whole, rest = floor(quantity / stack), quantity % stack
     for part = 1, whole + (rest > 0 and 1 or 0) do
         local q = part <= whole and stack or rest
-        local record = TakeKnown(bucket, run.used, source.kind, row.character, row.when, q, price * q, source.priced)
+        local record = TakeKnown(bucket, run.used, row.character, row.when, q, price * q, source.priced)
+        -- With every row of TSM's read together, each record answers for one of them, whoever it names: a character
+        -- renamed since is written under its new name there and under its old one here.
+        if not record and row.all then
+            record = TakeKnown(bucket, run.used, nil, row.when, q, price * q, source.priced)
+        end
         if record then taken[#taken + 1] = record else missing[#missing + 1] = q end
     end
     if #missing > 0 and not name then
@@ -1844,7 +1867,7 @@ local function ReadLines(run)
             else
                 local row = { source = source, itemString = itemString, stack = tonumber(stack),
                     quantity = tonumber(quantity), price = tonumber(price), who = who, character = character,
-                    when = when, saved = saved }
+                    when = when, saved = saved, all = run.since == 0 }
                 if not TSMRow(run, row) then run.later[#run.later + 1] = row end
             end
         end
