@@ -410,7 +410,7 @@ end
 ---------------------------------------------------------------------------
 local win
 -- The window, the space around its table (under W.Frame's 40-unit title bar), and the table's title and row heights.
-local WIN_W, WIN_H, PAD, TOP = 760, 444, 12, 52
+local WIN_W, WIN_H, PAD, TOP = 790, 444, 12, 52
 local HEADER_H, ROW_H, FOOT_H = 28, 28, W.CONTROL_H + 8
 -- What W.ScrollArea keeps at its right for its bar.
 local SCROLL_GUTTER = 9
