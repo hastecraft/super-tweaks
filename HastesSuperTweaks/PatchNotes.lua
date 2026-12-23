@@ -16,6 +16,13 @@ local HST = ns.HST
 -- that tweak's settings (its page at path, flashing the setting), so name one when it's about one tweak.
 HST.patchNotes = {
     {
+        version = "7.1.0", date = "2026-12-22",
+        new = {
+            { "When someone offers you a resurrection, the death panel and its bigger Accept button glow gold, a sound plays and your taskbar flashes, and again with 10 seconds left. Try it with /hst death res.",
+                title = "Death Recap: Resurrection Alert", module = "DeathRecap", setting = "resGlow" },
+        },
+    },
+    {
         version = "7.0.6", date = "2026-12-22",
         fixed = {
             { "Setup wizard: no set of tweaks turns on Death Recap any more. It stays off until you turn it on.", module = "DeathRecap" },
