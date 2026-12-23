@@ -47,6 +47,7 @@ local oppMode = "down"
 local oppLiquidOnly = false
 local oppRows = {}
 local oppSerial = 0
+local oppJob -- the read of the market's index under way
 
 local function SaleRateColor(rate)
     if not rate then return P.muted end
@@ -212,6 +213,16 @@ end
 ---------------------------------------------------------------------------
 local OPP_LIMIT = 60
 
+-- Puts a deal in its place among the best so far, best first; the last of OPP_LIMIT makes room for it.
+local function Keep(best, deal)
+    local n = min(#best, OPP_LIMIT - 1)
+    while n > 0 and best[n].score < deal.score do
+        best[n + 1] = best[n]
+        n = n - 1
+    end
+    best[n + 1] = deal
+end
+
 local function PaintOppAge()
     if not oppAge then return end
     local last = S.Prices.LastScan()
@@ -232,6 +243,8 @@ end
 local function FillOpportunities()
     if not (oppTable and frame and frame:IsVisible()) then return end
     PaintOppAge()
+    S.Market.Stop(oppJob)
+    oppJob = nil
     oppSerial = oppSerial + 1
     local serial = oppSerial
     local realm = S.Prices.Realm()
@@ -261,14 +274,13 @@ local function FillOpportunities()
             for i = 1, #list do
                 if #oppRows >= OPP_LIMIT then break end
                 local r = list[i]
-                local tsm = useTSM and S.Compat.TSMData(r.key) or nil
-                local rate = tsm and tsm.saleRate or nil
+                local rate = useTSM and S.Compat.TSMSaleRate(r.key) or nil
                 if not (useTSM and oppLiquidOnly) or (rate and rate >= 0.05) then
                     oppRows[#oppRows + 1] = {
                         key = r.key, name = r.name, quality = r.quality, icon = r.icon, link = r.link,
                         price = r.price, fmv = r.usual, change = r.change,
                         available = r.available, age = r.age, note = r.note or "",
-                        saleRate = rate, soldPerDay = tsm and tsm.soldPerDay or nil,
+                        saleRate = rate,
                     }
                 end
             end
@@ -278,63 +290,52 @@ local function FillOpportunities()
         return
     end
 
+    oppTable:SetLoading(true)
     S.Market.Ensure(function()
         if serial ~= oppSerial or not (frame and frame:IsVisible()) then return end
         local keys, usual, avail, days, count, latest = S.Market.Index()
         local prices = realm.p
         local today = S.Prices.Today()
-        wipe(oppRows)
         local useTSM = S.Compat.TSMEnabled()
         if oppLiquidBtn then oppLiquidBtn:SetShown(useTSM == true) end
-        local candidates = {}
-        for i = 1, count do
+        local best = {}
+        oppJob = S.Market.Each(count, function(i)
             local key = keys[i]
             local price = prices[key]
-            local u = usual[i]
-            local av = avail[i] or 0
-            if price and price > 0 and days[i] >= latest - 2 then
-                local hit, diff, baseScore
-                if oppMode == "down" and u and u >= 100 then
-                    diff = (price - u) / u
-                    if diff <= -0.15 then
-                        hit, baseScore = true, -diff * math.log(u + 10)
-                    end
-                elseif oppMode == "scarce" and av > 0 and av <= 5 and u and u >= 500 then
-                    diff = (price - u) / u
-                    hit, baseScore = true, u / max(1, av)
-                end
-                if hit then
-                    local tsm = useTSM and S.Compat.TSMData(key) or nil
-                    local rate = tsm and tsm.saleRate or nil
-                    if not (useTSM and oppLiquidOnly) or (rate and rate >= 0.05) then
-                        -- With TSM's sale rate, items that sell often rank above ones that hardly sell.
-                        local vel = rate and max(0.15, min(2.0, rate * 4)) or 1.0
-                        candidates[#candidates + 1] = {
-                            pos = i, key = key, price = price, fmv = u, change = diff, avail = av,
-                            saleRate = rate, soldPerDay = tsm and tsm.soldPerDay or nil,
-                            score = baseScore * vel,
-                        }
-                    end
-                end
+            if not (price and price > 0 and days[i] >= latest - 2) then return end
+            local u, av = usual[i], avail[i]
+            local change, score
+            if oppMode == "down" and u >= 100 then
+                change = (price - u) / u
+                if change <= -0.15 then score = -change * math.log(u + 10) end
+            elseif oppMode == "scarce" and av > 0 and av <= 5 and u >= 500 then
+                change, score = (price - u) / u, u / av
             end
-        end
-        table.sort(candidates, function(a, b) return a.score > b.score end)
-        local n = min(#candidates, OPP_LIMIT)
-        for i = 1, n do
-            local c = candidates[i]
-            local name, quality = S.Prices.NameOf(c.key)
-            local age = max(0, today - days[c.pos])
-            oppRows[i] = {
-                key = c.key, name = name or ("Item " .. tostring(c.key)), quality = quality or 1,
-                icon = S.Prices.IconOf(c.key), link = S.Market.LinkOf(c.key),
-                price = c.price, fmv = c.fmv, change = c.change,
-                available = c.avail, age = age,
-                saleRate = c.saleRate, soldPerDay = c.soldPerDay,
-                note = oppMode == "scarce" and ("Only " .. c.avail .. " listed") or ("Save " .. K.Money(max(0, c.fmv - c.price))),
-            }
-        end
-        oppTable:SetLoading(false)
-        oppTable:SetEntries(oppRows, false)
+            if not score then return end
+            local rate = useTSM and S.Compat.TSMSaleRate(key) or nil
+            if useTSM and oppLiquidOnly and not (rate and rate >= 0.05) then return end
+            -- With TSM's sale rate, items that sell often rank above ones that hardly sell.
+            if rate then score = score * max(0.15, min(2.0, rate * 4)) end
+            if #best < OPP_LIMIT or score > best[OPP_LIMIT].score then
+                Keep(best, { pos = i, key = key, price = price, fmv = u, change = change, available = av, saleRate = rate,
+                    score = score })
+            end
+        end, function()
+            oppJob = nil
+            wipe(oppRows)
+            for i = 1, #best do
+                local deal = best[i]
+                local name, quality = S.Prices.NameOf(deal.key)
+                deal.name, deal.quality = name or ("Item " .. tostring(deal.key)), quality or 1
+                deal.icon, deal.link = S.Prices.IconOf(deal.key), S.Market.LinkOf(deal.key)
+                deal.age = max(0, today - days[deal.pos])
+                deal.note = oppMode == "scarce" and ("Only " .. deal.available .. " listed")
+                    or ("Save " .. K.Money(max(0, deal.fmv - deal.price)))
+                oppRows[i] = deal
+            end
+            oppTable:SetLoading(false)
+            oppTable:SetEntries(oppRows, false)
+        end)
     end)
 end
 
@@ -507,6 +508,7 @@ local function Build(parent)
 
     frame:SetScript("OnSizeChanged", Layout)
     frame:SetScript("OnShow", function() stale = nil; M.Refresh() end)
+    frame:SetScript("OnHide", function() S.Market.Stop(oppJob) end)
     S.Watch.Listen("home", M.RefreshCards)
     S.Prices.Listen("home", PricesChanged)
     -- The scan line is redrawn on every way a scan ends, and only a batch skipped during the scan needs it.
