@@ -16,6 +16,37 @@ local HST = ns.HST
 -- that tweak's settings (its page at path, flashing the setting), so name one when it's about one tweak.
 HST.patchNotes = {
     {
+        version = "7.2.0", date = "2026-12-23",
+        new = {
+            { "Move, resize or hide anything on the Desk. Click Edit Desk at the bottom of the window; Reset layout puts it all back.",
+                title = "Super Auction House: Edit Your Desk", module = "SuperAuctionHouse" },
+            { "Pick on the Desk whether prices compare with the last 1, 3, 7 or 14 days. It starts at 1, and a new column always compares with the last 7.",
+                title = "Super Auction House: Compare Any Days", module = "SuperAuctionHouse" },
+            { "Flask and elixirs have a column each, with an icon for every elixir, so you can see who has a flask but no elixirs.",
+                title = "Better Ready Check: Flask and Elixirs", module = "ReadyCheck" },
+            { "Click a member to whisper them what they're missing: food, flask, elixirs or repairs.",
+                title = "Better Ready Check: Whisper What's Missing", module = "ReadyCheck" },
+            { "A column shows oils, stones, poisons and imbues, for group members who have Better Ready Check on too.",
+                title = "Better Ready Check: Weapon Buffs", module = "ReadyCheck" },
+        },
+        changed = {
+            { "Super Auction House: Quick now posts for 8 hours, and Fair and Protected for 24.", module = "SuperAuctionHouse" },
+            { "Super Auction House: the Sell tab's bag list can be dragged out to half the window.", module = "SuperAuctionHouse" },
+            { "Better Ready Check: leveling elixirs no longer count from level 55, and members who never answered keep the question mark.", module = "ReadyCheck" },
+            "Patch notes: scroll down to read every release, so you see what you missed if you skipped one.",
+            "Settings: the list of tweaks shows names only, and the CPU graph is off unless you turn it on.",
+            "Simpler wording everywhere. Deal Radar is now Sniper, and Batch Post Scan is now Post Scan.",
+        },
+        fixed = {
+            { "Super Auction House: with TradeSkillMaster, some sales counted twice and made your profit too high. The extra copies are removed.", module = "SuperAuctionHouse" },
+            { "Super Auction House: the presets show how long auctions really last (2, 8 or 24 hours) and what the deposit costs.", module = "SuperAuctionHouse" },
+            { "Super Auction House: columns fit right away when you switch the bag list between Icons and List.", module = "SuperAuctionHouse" },
+            { "Better Tooltips: pointing at a guildmate no longer reads your whole guild roster at once, which could stutter in a big guild.", module = "Tooltip" },
+            { "Better Ready Check: one buff the game hides no longer hides all of a member's buffs.", module = "ReadyCheck" },
+            { "Better Ready Check: rum no longer counts as food. Juju Guile, Might of Stormwind and three foods now count.", module = "ReadyCheck" },
+        },
+    },
+    {
         version = "7.1.0", date = "2026-12-22",
         new = {
             { "When someone offers you a resurrection, the death panel and its bigger Accept button glow gold, a sound plays and your taskbar flashes, and again with 10 seconds left. Try it with /hst death res.",
