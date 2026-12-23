@@ -352,21 +352,21 @@ local function InstanceEntries()
 end
 
 local function BuildBar(bar)
-    local p = I.db.profile
+    -- The profile is read at each click: it can change while the window exists.
     Win.views = K.Pills(bar, VIEWS, function(key)
-        p.view = key
+        I.db.profile.view = key
         Win.Refresh()
     end)
     Win.views:SetPoint("LEFT", 0, 0)
     Win.scopes = K.Pills(bar, SCOPES, function(key)
-        p.scope = key
+        I.db.profile.scope = key
         Win.instance = ""
         Win.instanceSelect:Refresh()
         Win.Refresh()
     end)
     Win.scopes:SetPoint("LEFT", Win.views, "RIGHT", GAP, 0)
-    Win.periodSelect = K.Select(bar, function() return I.PERIODS, I.PERIOD_ORDER end, function() return p.period end,
-        function(key) p.period = key; Win.Refresh() end)
+    Win.periodSelect = K.Select(bar, function() return I.PERIODS, I.PERIOD_ORDER end,
+        function() return I.db.profile.period end, function(key) I.db.profile.period = key; Win.Refresh() end)
     Win.periodSelect:SetWidth(140)
     Win.periodSelect:SetPoint("LEFT", Win.scopes, "RIGHT", GAP, 0)
     Win.instance = ""
@@ -624,10 +624,16 @@ local function ItemInfo(id)
     return name, quality, icon
 end
 
+local ITEM_LOADED = "GET_ITEM_INFO_RECEIVED" -- heard only while a loot line waits for its item's name
+local awaited = {} -- the IDs of those items
+local detailQueued = false
+
 local function PaintDetail()
     local pane, run = Win.detail, Win.selected
+    wipe(awaited)
     if not run or not owner[run] then
         if Win.selected then Win.selected = nil end
+        Win.frame:UnregisterEvent(ITEM_LOADED)
         pane.veil:Hide()
         return
     end
@@ -681,11 +687,11 @@ local function PaintDetail()
     end
     if run.items and #run.items > 0 then
         Put(pane, "Loot", nil, true)
-        local minQuality, missing = I.db.profile.lootQuality, false
+        local minQuality = I.db.profile.lootQuality
         for _, item in ipairs(run.items) do
             local name, quality, icon = ItemInfo(item[1])
             if not name then
-                missing = true
+                awaited[item[1]] = true
                 C_Item.RequestLoadItemDataByID(item[1])
             end
             if not quality or quality >= minQuality then
@@ -693,11 +699,8 @@ local function PaintDetail()
                     item[2] > 1 and ("x" .. item[2]) or "", false, icon or "Interface\\Icons\\INV_Misc_QuestionMark", item[1])
             end
         end
-        -- Names the game hasn't sent yet come with GET_ITEM_INFO_RECEIVED.
-        if missing then Win.frame:RegisterEvent("GET_ITEM_INFO_RECEIVED") else Win.frame:UnregisterEvent("GET_ITEM_INFO_RECEIVED") end
-    else
-        Win.frame:UnregisterEvent("GET_ITEM_INFO_RECEIVED")
     end
+    if next(awaited) then Win.frame:RegisterEvent(ITEM_LOADED) else Win.frame:UnregisterEvent(ITEM_LOADED) end
     for i = pane.count + 1, #pane.lines do pane.lines[i]:Hide() end
     pane.scroll:SetContentHeight(pane.y + 4)
     -- As tall as its lines, within the window.
@@ -705,6 +708,17 @@ local function PaintDetail()
     if pane.height ~= height then pane.height = height; pane:SetHeight(height) end
     pane.delete:SetDisabled(live)
     pane.delete.tipText = live and "You're still inside." or nil
+end
+
+-- An item loaded, this addon's or another's: the details are drawn again for the ones they wait for, once for all
+-- that come in one frame.
+local function ItemLoaded(_, _, id, success)
+    if detailQueued or not success or not awaited[id] then return end
+    detailQueued = true
+    C_Timer.After(0, function()
+        detailQueued = false
+        if Win.selected and Win.frame:IsShown() then PaintDetail() end
+    end)
 end
 
 function Win.Select(run)
@@ -754,9 +768,11 @@ function Win.Refresh()
     Win.dirty = nil
     PaintBar()
     Collect()
-    -- The auction value's, XP's and kills' tiles and columns come and go with the runs shown.
-    if Win.shownAuction ~= Win.auction or Win.shownXP ~= Win.xp or Win.shownKills ~= Win.kills
+    -- The auction value's, XP's and kills' tiles and columns come and go with the runs shown. Another profile has
+    -- column widths of its own.
+    if Win.shownColumns ~= p.columns or Win.shownAuction ~= Win.auction or Win.shownXP ~= Win.xp or Win.shownKills ~= Win.kills
         or Win.shownCounting ~= Win.counting then
+        Win.shownColumns = p.columns
         Win.shownAuction, Win.shownXP, Win.shownKills, Win.shownCounting = Win.auction, Win.xp, Win.kills, Win.counting
         LayoutTiles()
         Win.tables.runs:Layout()
@@ -967,9 +983,7 @@ local function Build()
     BuildDetail()
     Win.Layout()
 
-    f:SetScript("OnEvent", function(_, event)
-        if event == "GET_ITEM_INFO_RECEIVED" and Win.selected then PaintDetail() end
-    end)
+    f:SetScript("OnEvent", ItemLoaded)
     f:SetScript("OnShow", function()
         -- Shown again after the UI was hidden (Alt+Z, a cinematic), where OnHide leaves everything running.
         if not Win.ticker then Win.ticker = C_Timer.NewTicker(1, Tick) end
@@ -977,13 +991,11 @@ local function Build()
         Win.Refresh()
     end)
     f:SetScript("OnHide", function()
-        -- Closed while being dragged: it stays where it was let go.
-        if f.hstDragging then head:GetScript("OnDragStop")(head) end
         -- Hiding the whole UI (Alt+Z, a cinematic) fires this with the window still shown: a "Delete run?" waiting
         -- for an answer should still be waiting when the UI comes back.
         if f:IsShown() then return end
         if Win.ticker then Win.ticker:Cancel(); Win.ticker = nil end
-        f:UnregisterEvent("GET_ITEM_INFO_RECEIVED")
+        f:UnregisterEvent(ITEM_LOADED)
         if Win.confirm then Win.confirm.veil:Hide(); Win.confirm.onYes = nil end
     end)
     FitToScreen()
@@ -992,14 +1004,19 @@ end
 
 function Win.Toggle()
     if not Win.frame then Build() end
-    if Win.frame:IsShown() then return Win.frame:Hide() end
+    if Win.frame:IsShown() then return Win.Close() end
     FitToScreen()
     Win.frame:Show()
     W.FadeIn(Win.frame, 0.14, 0.35)
 end
 
 function Win.Close()
-    if Win.frame then Win.frame:Hide() end
+    local f = Win.frame
+    if not f or not f:IsShown() then return end
+    -- Closed while the whole UI is hidden (Alt+Z, a cinematic), no OnHide comes: the ticker would run on.
+    local visible = f:IsVisible()
+    f:Hide()
+    if not visible then f:GetScript("OnHide")(f) end
 end
 
 -- Settings changed while the window exists.
