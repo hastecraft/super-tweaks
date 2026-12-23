@@ -242,34 +242,36 @@ end
 ---------------------------------------------------------------------------
 -- Filters and sorting.
 ---------------------------------------------------------------------------
+-- The activities picked in the shown category, as a set (nil before the first pick).
+local function Chosen()
+    local picks = G.db.char
+    return picks.activities[picks.category]
+end
+
 -- The activities for your level in the shown category, as a set (nil with All levels). Rebuilt when any of them changes.
 local levelActivities, levelKey = nil, nil
 
-local function LevelActivities()
-    local p = G.db.profile
-    if p.allLevels then
+local function LevelActivities(picks)
+    if picks.allLevels then
         levelActivities, levelKey = nil, nil
         return
     end
-    local key = p.category * 1000 + UnitLevel("player")
+    local key = picks.category * 1000 + UnitLevel("player")
     if key == levelKey then return end
     levelKey = key
     levelActivities = {}
-    for _, id in ipairs(G.Activities(p.category, false)) do levelActivities[id] = true end
+    for _, id in ipairs(G.Activities(picks.category, false)) do levelActivities[id] = true end
     -- A category with nothing for your level shows every level, as the search used to.
     if not next(levelActivities) then levelActivities = nil end
 end
 
--- Whether a listing is for the activities picked, else the ones for your level: picks changed since the search apply
--- at once. Listings it leaves out weren't asked for, so they don't count as hidden by filters.
-local function Searched(e)
-    if e.self then return true end
-    local p = G.db.profile
-    local chosen = p.activities[p.category]
-    if not (chosen and next(chosen)) then chosen = levelActivities end
-    if not chosen then return true end
+-- Whether a listing is for the activities wanted (the ones picked, else the ones for your level; nil for all): picks
+-- changed since the search apply at once. Listings it leaves out weren't asked for, so they don't count as hidden by
+-- filters.
+local function Searched(e, wanted)
+    if e.self or not wanted then return true end
     for _, id in ipairs(e.activityIDs) do
-        if chosen[id] then return true end
+        if wanted[id] then return true end
     end
     return false
 end
@@ -291,30 +293,29 @@ end
 
 -- Whether any filter is on, the filter box's text included.
 local function Filtering()
-    local p = G.db.profile
-    return filterText ~= "" or p.fitsMe or p.show ~= "both" or next(p.need) ~= nil or next(p.plays) ~= nil
-        or next(p.classes) ~= nil or next(p.playstyles) ~= nil
+    local picks = G.db.char
+    return filterText ~= "" or picks.fitsMe or picks.show ~= "both" or next(picks.need) ~= nil
+        or next(picks.plays) ~= nil or next(picks.classes) ~= nil or next(picks.playstyles) ~= nil
 end
 
 -- Whether a searched listing gets past the filters.
-local function Passes(e)
-    local p = G.db.profile
+local function Passes(e, picks)
     if e.self then return true end
-    if p.show == "groups" and e.solo then return false end
-    if p.show == "players" and not e.solo then return false end
-    if p.hideFull and e.full then return false end
-    if p.fitsMe and not FitsMe(e) then return false end
+    if picks.show == "groups" and e.solo then return false end
+    if picks.show == "players" and not e.solo then return false end
+    if picks.hideFull and e.full then return false end
+    if picks.fitsMe and not FitsMe(e) then return false end
     -- A group needs the roles picked under "Groups that need"; a player plays one picked under "Players who play".
-    local roles = e.solo and p.plays or p.need
+    local roles = e.solo and picks.plays or picks.need
     if roles.TANK or roles.HEALER or roles.DAMAGER then
         if not ((roles.TANK and e.needTank) or (roles.HEALER and e.needHealer) or (roles.DAMAGER and e.needDps)) then
             return false
         end
     end
-    local styles = p.playstyles
+    local styles = picks.playstyles
     if next(styles) and not styles[e.playstyle] then return false end
     -- A player of a class picked, or a group with one.
-    local classes = p.classes
+    local classes = picks.classes
     if next(classes) then
         local found = false
         for i = 1, e.count do
@@ -419,7 +420,7 @@ end
 
 -- Filters and sorts the entries into the list.
 local function Show(keepScroll)
-    local p = G.db.profile
+    local p, picks = G.db.profile, G.db.char
     if needSort then
         needSort = false
         sortKey, sortReverse = p.sortKey, p.sortReverse
@@ -427,12 +428,14 @@ local function Show(keepScroll)
         table.sort(entries, (sortKey == "best" or not SORTS[sortKey]) and Best or ByColumn)
     end
     wipe(shown)
-    LevelActivities()
+    LevelActivities(picks)
+    local wanted = Chosen()
+    if not (wanted and next(wanted)) then wanted = levelActivities end
     searchedCount = 0
     for _, e in ipairs(entries) do
-        if Searched(e) then
+        if Searched(e, wanted) then
             searchedCount = searchedCount + 1
-            if Passes(e) then shown[#shown + 1] = e end
+            if Passes(e, picks) then shown[#shown + 1] = e end
         end
     end
     local invite, mark = G.CanInvite() and true or false, p.markNew and true or false
@@ -560,33 +563,33 @@ end
 -- Searching.
 ---------------------------------------------------------------------------
 local function CurrentCategory()
-    local p = G.db.profile
+    local picks = G.db.char
     local categories = G.Categories()
     for _, c in ipairs(categories) do
-        if c[1] == p.category then return p.category end
+        if c[1] == picks.category then return picks.category end
     end
-    p.category = categories[1] and categories[1][1] or 0
-    return p.category
+    picks.category = categories[1] and categories[1][1] or 0
+    return picks.category
 end
 
 -- What a search asks for, as the game's own window does: the activities picked, else every one in the category for
 -- your level (or every level). The server returns a limited number of listings, so a search for the whole category
 -- would leave most of a busy dungeon's out.
 local function SearchActivities(category)
-    local p = G.db.profile
-    local chosen = p.activities[category]
+    local picks = G.db.char
+    local chosen = picks.activities[category]
     local ids = {}
     if chosen then
         for id, on in pairs(chosen) do if on then ids[#ids + 1] = id end end
     end
-    if #ids == 0 then ids = G.Activities(category, p.allLevels) end
+    if #ids == 0 then ids = G.Activities(category, picks.allLevels) end
     if #ids == 0 then ids = G.Activities(category, true) end
     return ids
 end
 
 -- Whether the last search asked for every activity wanted now.
 function Covers()
-    local category = G.db.profile.category
+    local category = G.db.char.category
     if not searchedFor or category ~= searchCategory then return false end
     for _, id in ipairs(SearchActivities(category)) do
         if not searchedFor[id] then return false end
@@ -944,8 +947,8 @@ local activityCounts = {}
 local selects = {}
 
 local function PaintChips()
-    local p = G.db.profile
-    for _, c in ipairs(chips) do c:SetOn(c.isOn(p)) end
+    local picks = G.db.char
+    for _, c in ipairs(chips) do c:SetOn(c.isOn(picks)) end
     for _, d in ipairs(selects) do d:Refresh() end
 end
 
@@ -954,9 +957,8 @@ local function FilterChanged()
     Show()
 end
 
-local function PaintActivityRow(r)
-    local p = G.db.profile
-    local chosen = p.activities[p.category]
+-- chosen: the category's picked activities (Chosen), looked up once by whoever paints every row.
+local function PaintActivityRow(r, chosen)
     local on = chosen and chosen[r.id] or false
     r.icon:SetPicked(on, r.lit)
     W.Paint(r.label, on and P.bright or r.lit and P.text or P.body)
@@ -981,17 +983,17 @@ local function ActivityRow(i)
     -- How many listings the last search found for it.
     r.count = K.Text(r, "GameFontHighlightSmall", P.accent, "RIGHT")
     r.count:SetPoint("RIGHT", -40, 0)
-    r:SetScript("OnEnter", function(self) self.lit = true; PaintActivityRow(self) end)
-    r:SetScript("OnLeave", function(self) self.lit = false; PaintActivityRow(self) end)
+    r:SetScript("OnEnter", function(self) self.lit = true; PaintActivityRow(self, Chosen()) end)
+    r:SetScript("OnLeave", function(self) self.lit = false; PaintActivityRow(self, Chosen()) end)
     r:SetScript("OnClick", function(self)
-        local p = G.db.profile
-        local chosen = p.activities[p.category]
+        local chosen = Chosen()
         if not chosen then
+            local picks = G.db.char
             chosen = {}
-            p.activities[p.category] = chosen
+            picks.activities[picks.category] = chosen
         end
         chosen[self.id] = not chosen[self.id] or nil
-        PaintActivityRow(self)
+        PaintActivityRow(self, chosen)
         F.PaintClear()
         PicksChanged()
     end)
@@ -1005,25 +1007,25 @@ function F.CountActivities()
     for _, e in ipairs(entries) do
         for _, id in ipairs(e.activityIDs) do activityCounts[id] = (activityCounts[id] or 0) + 1 end
     end
+    local chosen = Chosen()
     for _, r in ipairs(activityRows) do
-        if r:IsShown() then PaintActivityRow(r) end
+        if r:IsShown() then PaintActivityRow(r, chosen) end
     end
 end
 
 function F.PaintClear()
-    local p = G.db.profile
-    local chosen = p.activities[p.category]
+    local chosen = Chosen()
     F.clearActivities:SetShown(chosen ~= nil and next(chosen) ~= nil)
 end
 
 local NONE = {}
 -- The category's activities, from y down in the Activities section's body. Returns where they end.
 local function LayoutActivities(body, open, y)
-    local p = G.db.profile
-    local ids = open and G.Activities(p.category, p.allLevels) or NONE
+    local picks = G.db.char
+    local ids = open and G.Activities(picks.category, picks.allLevels) or NONE
     -- Picked activities stay listed when they're outside your level.
-    local chosen = p.activities[p.category]
-    if open and chosen and not p.allLevels then
+    local chosen = Chosen()
+    if open and chosen and not picks.allLevels then
         local listed = {}
         for _, id in ipairs(ids) do listed[id] = true end
         local copied
@@ -1043,7 +1045,7 @@ local function LayoutActivities(body, open, y)
         r:ClearAllPoints()
         r:SetPoint("TOPLEFT", body, "TOPLEFT", 10, y)
         r:SetPoint("TOPRIGHT", body, "TOPLEFT", RAIL - 12, y)
-        PaintActivityRow(r)
+        PaintActivityRow(r, chosen)
         r:Show()
         y = y - 22
     end
@@ -1064,13 +1066,13 @@ end
 -- holding text slides.
 local function LayoutRail()
     if not rail then return end
-    local p = G.db.profile
+    local folded, show = G.db.profile.railCollapsed, G.db.char.show
     local width = RAIL - 26
     local y = -8
     for _, section in ipairs(F.sections) do
         -- A role filter for groups or players shows only while they're shown.
-        local shown = not section.only or p.show == "both" or p.show == section.only
-        local open = shown and not p.railCollapsed[section.key]
+        local shown = not section.only or show == "both" or show == section.only
+        local open = shown and not folded[section.key]
         local body = section.body
         section.head:SetShown(shown)
         if shown then
@@ -1090,7 +1092,7 @@ local function LayoutRail()
             end
             if section.chips then by = by - Win.FillChips(section.chips, body, 12, by, width) - 4 end
             for _, row in ipairs(section.rows or NONE) do
-                row:SetShown(p.show ~= row.hiddenFor)
+                row:SetShown(show ~= row.hiddenFor)
                 if row:IsShown() then
                     row:ClearAllPoints()
                     row:SetPoint("TOPLEFT", body, "TOPLEFT", 12, by)
@@ -1126,23 +1128,22 @@ end
 -- A section's header: click it to fold the section away or open it again. While folded, it says how many of its
 -- filters are on.
 local function PaintHead(h)
-    local p = G.db.profile
-    local folded = p.railCollapsed[h.section.key]
+    local folded = G.db.profile.railCollapsed[h.section.key]
     h.chevron:Point(folded and "RIGHT" or "DOWN")
     W.Paint(h.chevron, h.lit and P.accent or P.muted)
     W.Paint(h.label, h.lit and P.bright or P.header)
-    local n = folded and h.section.count and h.section.count(p) or 0
+    local n = folded and h.section.count and h.section.count(G.db.char) or 0
     h.count:SetText(n > 0 and n or "")
 end
 
 -- Turns every filter off, the filter box's text too.
 function F.ClearFilters()
-    local p = G.db.profile
-    p.show, p.fitsMe = "both", false
-    wipe(p.need)
-    wipe(p.plays)
-    wipe(p.classes)
-    wipe(p.playstyles)
+    local picks = G.db.char
+    picks.show, picks.fitsMe = "both", false
+    wipe(picks.need)
+    wipe(picks.plays)
+    wipe(picks.classes)
+    wipe(picks.playstyles)
     if filterText ~= "" then
         filterText = ""
         F.filter:SetText("")
@@ -1175,7 +1176,7 @@ local function SectionHead(section)
     return h
 end
 
--- A line with a switch at its right: get(profile) reads it, set(profile, on) changes it.
+-- A line with a switch at its right: get(picks) reads it from the character's picks, set(picks, on) changes it.
 local function SwitchRow(text, get, set)
     local r = CreateFrame("Button", nil, rail.child)
     r:SetHeight(24)
@@ -1186,14 +1187,14 @@ local function SwitchRow(text, get, set)
     r.switch:SetPoint("RIGHT")
     r.switch.onClick = function(on)
         r.switch:SetOn(on, true)
-        set(G.db.profile, on)
+        set(G.db.char, on)
     end
     r.switch.onEnter = function() W.Paint(r.label, P.bright) end
     r.switch.onLeave = function() W.Paint(r.label, P.body) end
     r:SetScript("OnClick", function() r.switch:Click() end)
     r:SetScript("OnEnter", function() r.switch:SetLit(true); W.Paint(r.label, P.bright) end)
     r:SetScript("OnLeave", function() r.switch:SetLit(false); W.Paint(r.label, P.body) end)
-    function r:Refresh() self.switch:SetOn(get(G.db.profile)) end
+    function r:Refresh() self.switch:SetOn(get(G.db.char)) end
     selects[#selects + 1] = r
     return r
 end
@@ -1210,7 +1211,7 @@ local function BuildRail(page)
     W.Line(edge, true)
 
     -- section: key (where its folding is saved), title, and what it holds: select, chips, rows. only: "groups" or
-    -- "players" while it's only for them. count(profile): how many of its filters are on.
+    -- "players" while it's only for them. count(picks): how many of its filters are on.
     F.sections = {}
     local function Section(section)
         section.head = SectionHead(section)
@@ -1224,23 +1225,23 @@ local function BuildRail(page)
         F.sections[#F.sections + 1] = section
     end
     local function Picked(set)
-        return function(p)
+        return function(picks)
             local n = 0
-            for _ in pairs(p[set]) do n = n + 1 end
+            for _ in pairs(picks[set]) do n = n + 1 end
             return n
         end
     end
 
-    -- Buttons that toggle the keys of a profile set: art(key) is the icon, name(key) the label.
+    -- Buttons that toggle the keys of a set in the character's picks: art(key) is the icon, name(key) the label.
     local function Toggles(set, keys, art, name, pixel, color)
         local list = {}
         for _, key in ipairs(keys) do
             local c = Win.Toggle(rail.child, art(key), pixel, name(key), color and color(key), function()
-                local t = G.db.profile[set]
+                local t = G.db.char[set]
                 t[key] = not t[key] or nil
                 FilterChanged()
             end)
-            c.isOn = function(p) return p[set][key] == true end
+            c.isOn = function(picks) return picks[set][key] == true end
             chips[#chips + 1] = c
             list[#list + 1] = c
         end
@@ -1250,24 +1251,24 @@ local function BuildRail(page)
     local function RoleName(role) return G.ROLE_NAMES[role] end
     local show = K.Pills(rail.child, { { "both", "Everyone" }, { "groups", "Groups" }, { "players", "Players" } },
         function(key)
-            G.db.profile.show = key
+            G.db.char.show = key
             LayoutRail()
             FilterChanged()
         end, 22, true)
-    function show:Refresh() self:Choose(G.db.profile.show) end
+    function show:Refresh() self:Choose(G.db.char.show) end
     selects[#selects + 1] = show
-    local fitsMe = SwitchRow("Groups I can join", function(p) return p.fitsMe end, function(p, on)
-        p.fitsMe = on
+    local fitsMe = SwitchRow("Groups I can join", function(picks) return picks.fitsMe end, function(picks, on)
+        picks.fitsMe = on
         FilterChanged()
     end)
     fitsMe.hiddenFor = "players"
-    local hideFull = SwitchRow("Hide full groups", function(p) return p.hideFull end, function(p, on)
-        p.hideFull = on
+    local hideFull = SwitchRow("Hide full groups", function(picks) return picks.hideFull end, function(picks, on)
+        picks.hideFull = on
         FilterChanged()
     end)
     hideFull.hiddenFor = "players"
     local showSection = { key = "show", title = "Show", select = show, rows = { fitsMe, hideFull },
-        count = function(p) return (p.show ~= "both" and 1 or 0) + (p.fitsMe and 1 or 0) end }
+        count = function(picks) return (picks.show ~= "both" and 1 or 0) + (picks.fitsMe and 1 or 0) end }
     Section(showSection)
     -- Shown while any filter is on.
     F.clearFilters = Win.Link(showSection.head, "Clear filters", F.ClearFilters)
@@ -1284,8 +1285,8 @@ local function BuildRail(page)
     Section({ key = "playstyles", title = "Playstyle", count = Picked("playstyles"),
         chips = Toggles("playstyles", G.PLAYSTYLES, function(value) return G.PLAYSTYLE_ART[value] end,
             G.PlaystyleName, true) })
-    local levels = SwitchRow("All levels", function(p) return p.allLevels end, function(p, on)
-        p.allLevels = on
+    local levels = SwitchRow("All levels", function(picks) return picks.allLevels end, function(picks, on)
+        picks.allLevels = on
         LayoutRail()
         PicksChanged()
     end)
@@ -1298,8 +1299,8 @@ local function BuildRail(page)
     F.clearActivities:HookScript("OnEnter", function(self) W.ShowTooltip(self, "Clear") end)
     F.clearActivities:HookScript("OnLeave", function(self) W.HideTooltip(self) end)
     F.clearActivities:SetScript("OnClick", function()
-        local p = G.db.profile
-        p.activities[p.category] = nil
+        local picks = G.db.char
+        picks.activities[picks.category] = nil
         LayoutRail()
         PicksChanged()
     end)
@@ -1314,7 +1315,7 @@ end
 local function BuildToolbar(page)
     toolbar = G.Toolbar(page, TOOLBAR)
     F.categories = Win.CategoryPills(toolbar, function(key)
-        G.db.profile.category = key
+        G.db.char.category = key
         LayoutRail()
         -- Another category's results aren't this one's: search it (this runs inside the click).
         PicksChanged()
@@ -1408,8 +1409,7 @@ function F.Shown()
 end
 
 function F.Apply()
-    covered = Covers() -- another profile has picks of its own
-    needSort = true
+    needSort = true -- another profile has a sort of its own
     if Win.current == "find" then Show(true) end
 end
 

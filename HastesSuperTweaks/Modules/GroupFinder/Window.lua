@@ -918,7 +918,7 @@ function Win.Select(key)
         if old.Hidden then old.Hidden() end
     end
     Win.current = key
-    if key ~= "who" then G.db.profile.lastTab = key end
+    if key ~= "who" then G.db.char.lastTab = key end
     local page = Win.pages[key]
     local tab = tabs[key]
     if not page then
@@ -941,6 +941,7 @@ end
 -- Opens the window on a tab (the last one used unless given). fromInput: a key press or a click opened it, so Find
 -- may search right away.
 function Win.Open(key, fromInput)
+    HST:EnsureCharacterKey() -- the tabs show this character's picks
     if not Win.frame then Build() end
     -- A scale set while the tweak was off was not applied then: this window takes it now. Compared loosely, since
     -- the game keeps a frame's scale as a short float and 0.9 never comes back as 0.9.
@@ -948,7 +949,7 @@ function Win.Open(key, fromInput)
     local has = Win.frame:GetScale() or want
     if not G.db.profile.scaleOverride and (has - want > 0.001 or want - has > 0.001) then Win.Apply() end
     Win.fromInput = fromInput
-    Win.Select(key or Win.current or G.db.profile.lastTab or "find")
+    Win.Select(key or Win.current or G.db.char.lastTab)
     Win.frame:Show()
     W.FadeIn(Win.frame, 0.14, 0.35)
     Win.frame:Raise()
