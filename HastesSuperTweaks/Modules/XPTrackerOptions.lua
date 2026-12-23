@@ -529,7 +529,7 @@ ns.TrackerOptions(X, {
     -- "||" displays a literal pipe; a bare "|n" would render as a line break.
     tokens = "Tokens:\n{level}\n{xp}  {max}  {remaining}  {percent}  {remainingpercent}\n{rested}  {restedpercent}  rested XP\n"
         .. "{quest}  {questpercent}  completed quest XP\n{rate} XP per hour,  {ttl} time to level\n{session}  {gained}  session time and XP\n"
-        .. "{leveltime}  {played}  time this level and in total\n{status}  \"MAX LEVEL\" at maximum level\n\n||n starts a new line.",
+        .. "{leveltime}  {played}  time this level and in total\n{status}  \"Max level\" at maximum level\n\n||n starts a new line.",
     hidden = { off = "off: turn on Show XP Bar on the General page", max = "hidden at maximum level", xpoff = "hidden while your XP is turned off", dungeon = "hidden in a dungeon",
         raid = "hidden in a raid", combat = "hidden in combat" },
     hideMax = { "At Max Level", "Also while your XP is turned off." },
@@ -540,7 +540,7 @@ ns.TrackerOptions(X, {
     tooltipDesc = "Shows XP details when you point at the bar, unless it's locked with Click-through on.",
     sparkDesc = "A bright line at the end of the XP fill.",
     labels = { { "level", "Level" }, { "progress", "XP progress" }, { "percent", "Percentage" },
-        { "rate", "XP/Hour & TTL" }, { "bonus", "Rested & quest XP" },
+        { "rate", "XP/hour & time to level" }, { "bonus", "Rested & quest XP" },
         { "session", "Session" }, { "levelTime", "Level time" }, { "total", "Total played" } },
     extend = function(h, options)
         local bar = options.args.general.args.bar.args

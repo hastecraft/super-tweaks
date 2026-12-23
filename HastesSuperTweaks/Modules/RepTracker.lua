@@ -40,7 +40,7 @@ R.defaults = { profile = {
         percent = textDefault("{percent}%", "RIGHT", -8, 0, 13, "RIGHT"),
         rate = textDefault("{rate} rep/hr", "TOPLEFT", 0, 21, 12, "LEFT", true),
         standing = textDefault("{standing}", "TOPRIGHT", 0, 21, 12, "RIGHT", true),
-        session = textDefault("Session {session}  |  +{gained} rep", "BOTTOMLEFT", 0, -21, 12, "LEFT", true),
+        session = textDefault("Session {session}, +{gained} rep", "BOTTOMLEFT", 0, -21, 12, "LEFT", true),
         next = textDefault("{next} in {ttl}", "BOTTOMRIGHT", 0, -21, 12, "RIGHT", true),
     },
 -- factionID 0 follows the game's watched faction. session.faction is the faction the session counts.

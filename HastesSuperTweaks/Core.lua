@@ -666,10 +666,9 @@ function HST:GeneralOptions()
                 set = function(_, on) self:SetMinimapButton(on) end },
             cpuGraph = { type = "toggle", order = 3, name = "CPU graph",
                 hidden = function() return not self:CanShowCpuGraph() end,
-                get = function() return self.db.global.cpuGraph ~= false end,
+                get = function() return self.db.global.cpuGraph == true end,
                 set = function(_, on)
-                    -- Saved only when off.
-                    if on then self.db.global.cpuGraph = nil else self.db.global.cpuGraph = false end
+                    self.db.global.cpuGraph = on or nil -- saved only when on
                     self:ApplyCpuGraph()
                 end },
             reset = { type = "execute", order = 4, name = "Reset window",

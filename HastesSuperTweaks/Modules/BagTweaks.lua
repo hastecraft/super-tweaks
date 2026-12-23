@@ -56,8 +56,8 @@ ns.Configure(B, {
                 autoEquipBoe = option("toggle", "autoEquipBoe", "Include BoE Bags", 2,
                     { desc = "Also equips bind-on-equip bags that aren't bound yet, after the game asks you to confirm.",
                       disabled = noAutoEquip }),
-                autoEquipAnnounce = option("toggle", "autoEquipAnnounce", "Chat Summary", 3,
-                    { desc = "Print in chat when a new bag is equipped.", disabled = noAutoEquip }),
+                autoEquipAnnounce = option("toggle", "autoEquipAnnounce", "New bags in chat", 3,
+                    { disabled = noAutoEquip }),
             }),
             order = ns.Section("Sort & Fill Order", 4, {
                 help = { type = "description", order = 0, name = "WoW Forever's options don't have these. They're set "

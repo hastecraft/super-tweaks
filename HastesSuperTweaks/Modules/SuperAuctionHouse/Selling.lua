@@ -96,26 +96,26 @@ S.defaults.profile.sellView = "grid"
 S.defaults.profile.sellOpens = "batch"   -- what the Sell tab opens on: "batch" (Post Scan) or "single"
 S.defaults.profile.autoPostScan = false  -- a Post Scan starts by itself when the tab opens on it, once a visit
 
-local SELL_OPENS = { batch = "Batch Post Scan", single = "Single Item" }
+local SELL_OPENS = { batch = "Post Scan", single = "Single Item" }
 local SELL_OPENS_ORDER = { "batch", "single" }
 
 S.Extend(function(args, option, profile)
     local flow = args.selling.args.flow.args
     flow.sellOpens = option("select", "sellOpens", "Sell tab opens on", 0.1,
         { values = SELL_OPENS, sorting = SELL_OPENS_ORDER,
-          desc = "What the Sell tab shows each time you open it: your bags as a batch, or one item at a time." })
+          desc = "Post Scan prices all your bags at once. Single Item posts one item at a time." })
     flow.autoPostScan = option("toggle", "autoPostScan", "Auto Post Scan", 0.2,
-        { desc = "Scans your bags when the Sell tab opens on Batch Post Scan, once per auction house visit. Also the"
+        { desc = "Scans your bags when the Sell tab opens on Post Scan, once per auction house visit. Also the"
             .. " switch inside the Post Scan button." })
     local price = args.selling.args.price.args
-    price.skipBait = option("toggle", "skipBait", "Skip far-under listings", 3.5,
-        { desc = "Ignore a small number of listings priced far below the rest of the market when undercutting." })
-    price.emptyPercent = option("range", "emptyPercent", "No-Market Post (%)", 4.5,
+    price.skipBait = option("toggle", "skipBait", "Skip far under the rest", 3.5,
+        { desc = "Works out your price without a few auctions priced far under the rest." })
+    price.emptyPercent = option("range", "emptyPercent", "Price with no others (%)", 4.5,
         { min = 50, max = 300, step = 5,
-          desc = "Percentage of the average price to post at when no other auctions are listed." })
+          desc = "Share of the average price to post at when nobody else is selling the item." })
     price.bidPercent = option("range", "bidPercent", "Starting Bid (%)", 7.5,
         { min = 0, max = 95, step = 5,
-          desc = "Starting bid as a percentage of the buyout price. 0: start empty.",
+          desc = "Share of the buyout price. 0: start empty.",
           disabled = function() return not profile().showBid end })
 end)
 
@@ -1169,13 +1169,7 @@ function paint.Context(price)
     local percent = (base and base > 0 and price > 0) and floor((price - base) * 100 / base + 0.5) or nil
     if Se.deltaPercent ~= percent or Se.deltaAgainst ~= against then
         Se.deltaPercent, Se.deltaAgainst = percent, against
-        local text = ""
-        if percent == 0 then
-            text = "Same as " .. against
-        elseif percent then
-            text = (percent < 0 and -percent or percent) .. "% " .. (percent < 0 and "under " or "over ") .. against
-        end
-        Se.delta:SetText(text)
+        Se.delta:SetText(percent and ((percent > 0 and "+" or "") .. percent .. "% vs " .. against) or "")
     end
 end
 
@@ -1209,7 +1203,7 @@ function paint.Reason(blocked, price)
         elseif hint.raised then
             text = cur.floorIsRule and "Raised to your minimum." or "Raised to your Never post below."
         elseif hint.bait then
-            text = "Ignored " .. hint.bait .. " at " .. K.Money(hint.baitPrice) .. ", far below the rest."
+            text = "Skipped " .. hint.bait .. " at " .. K.Money(hint.baitPrice) .. ", far under the rest."
         elseif hint.none then
             local percent = Profile().emptyPercent
             text = percent == 100 and "No auctions. Priced at the average."
@@ -1531,7 +1525,7 @@ function paint.Item()
     local record = StatsOf(cur)
     local sales = Se.stats
     if record and (record.sold > 0 or record.expired > 0) then
-        sales.label:SetText("·  Sold " .. record.sold .. ", expired " .. record.expired)
+        sales.label:SetText("Sold " .. record.sold .. ", expired " .. record.expired)
         sales:SetWidth(floor((sales.label:GetStringWidth() or 60) + 4))
         sales:Show()
     else
@@ -1623,8 +1617,9 @@ function Se.Select(item)
     Se.slot:SetTexture(item.icon)
     Se.name:SetText(K.QualityCode(item.quality) .. item.name .. "|r")
     -- Under the name: its level, and how many of it you could post.
-    local have = "You have " .. (cur.max or item.count or 0)
-    Se.level:SetText((item.level and item.level > 0) and ("Item level " .. item.level .. "  ·  " .. have) or have)
+    local have = cur.max or item.count or 0
+    Se.level:SetText((item.level and item.level > 0) and ("Item level " .. item.level .. ", you have " .. have)
+        or ("You have " .. have))
     Se.refresh:SetDisabled(false)
     Se.durations:Choose(duration)
     Se.quantity:SetText(DefaultQuantity(item))
@@ -2234,7 +2229,7 @@ local function FitHistory()
     if room and not chart and pane:IsShown() then
         chart = K.Chart(pane, {
             series = {
-                { key = "available", kind = "bars", axis = "right", name = "Available", format = FormatLargeNumber,
+                { key = "available", kind = "bars", axis = "right", name = "On sale", format = FormatLargeNumber,
                   color = K.Faded(P.accent, 0.28) },
                 { lo = "low", hi = "high", kind = "band", name = "Ask range", color = P.accent, alpha = 0.14 },
                 { key = "typical", kind = "line", name = "Typical", color = P.accent, thick = 1.6 },
@@ -2561,7 +2556,7 @@ function build.Item(form, slotFrame)
     -- Sold against expired, from your history.
     local sales = CreateFrame("Frame", nil, form)
     sales:SetSize(60, 14)
-    sales:SetPoint("LEFT", Se.level, "RIGHT", 6, 0)
+    sales:SetPoint("LEFT", Se.level, "RIGHT", 16, 0)
     sales:EnableMouse(true)
     sales.label = K.Text(sales, "note", P.muted)
     sales.label:SetPoint("LEFT")
@@ -2593,7 +2588,7 @@ function build.Inputs(form)
     local function label(parent, text, x, y)
         local l = K.Text(parent, "micro", P.muted)
         l:SetPoint("TOPLEFT", x, y)
-        l:SetText(string.upper(text))
+        l:SetText(text)
         return l
     end
     local function enter() Post() end
@@ -2967,8 +2962,8 @@ function Se.Build(frame)
         floor = { word = "Limit", color = P.accent },
         noPrice = { word = "No price", color = P.muted },
     }
-    -- Top mode bar: Batch Post Scan vs Single Item workbench.
-    Se.modePills = K.Pills(frame, { { "batch", "Batch Post Scan" }, { "single", "Single Item" } }, function(mode)
+    -- Top mode bar: Post Scan or the Single Item workbench.
+    Se.modePills = K.Pills(frame, { { "batch", "Post Scan" }, { "single", "Single Item" } }, function(mode)
         Se.SetSellMode(mode)
     end)
     -- Centered up and down in the bar, between the window's head and the rule under the bar.

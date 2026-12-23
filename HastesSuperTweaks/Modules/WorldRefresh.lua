@@ -547,8 +547,7 @@ function R:BuildOptions()
     return { name = R.info.name, type = "group", args = {
         general = { type = "group", name = "General", order = 1, args = {
             main = ns.Section("World refresh", 1, {
-                hideBlizzard = option("toggle", "hideBlizzard", "Replace the game's alert", 1, {
-                    desc = "Hides the game's own world refresh notice and shows this bar instead." }),
+                hideBlizzard = option("toggle", "hideBlizzard", "Replace the game's alert", 1),
                 autoRefresh = option("select", "autoRefresh", "Auto-Refresh", 2, {
                     desc = "Refreshes for you out of combat, when you're not flying, casting or in an instance. "
                         .. "Right-click the bar to skip one.",
@@ -561,8 +560,7 @@ function R:BuildOptions()
                     func = function() R:PlaySample() end },
             }),
             alerts = ns.Section("Alerts", 2, {
-                chat = option("toggle", "chat", "Chat Message", 1, {
-                    desc = "Prints world refresh notices in chat." }),
+                chat = option("toggle", "chat", "Chat Message", 1),
                 startSound = option("toggle", "startSound", "Sound On Start", 2, {
                     desc = "Plays the ready check sound when a refresh starts waiting, even with sound effects off." }),
                 flash = option("toggle", "flash", "Taskbar Flash", 3, {

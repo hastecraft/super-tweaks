@@ -248,17 +248,14 @@ ns.Configure(D, {
         general = { type = "group", name = "General", order = 1, args = {
             decline = ns.Section("Auto-Decline", 1, {
                 duels = option("toggle", "duels", "Duels", 1,
-                    { desc = "Turns down duel requests, including duels to the death on Hardcore realms." }),
-                partyInvites = option("toggle", "partyInvites", "Party Invites", 2,
-                    { desc = "Turns down group invites from strangers." }),
+                    { desc = "Duels to the death on Hardcore realms too." }),
+                partyInvites = option("toggle", "partyInvites", "Party Invites", 2),
                 joinRequests = option("toggle", "joinRequests", "Join Requests", 3,
-                    { desc = "Turns down requests to join your group and suggestions to invite someone." }),
-                charters = option("toggle", "charters", "Guild Charters", 4,
-                    { desc = "Turns down requests to sign guild charters." }),
+                    { desc = "Also when a group member suggests inviting someone." }),
+                charters = option("toggle", "charters", "Guild Charters", 4),
                 friendRequests = option("toggle", "friendRequests", "BNet Friend Requests", 5,
-                    { desc = "Turns down Battle.net friend requests and tells you who sent them." }),
-                sharedQuests = option("toggle", "sharedQuests", "Shared Quests", 6,
-                    { desc = "Turns down quests that group members share with you." }),
+                    { desc = "Battle.net requests. Who sent them is said in chat." }),
+                sharedQuests = option("toggle", "sharedQuests", "Shared Quests", 6),
             }),
             trust = ns.Section("Let Through", 2, {
                 help = { type = "description", order = 0,

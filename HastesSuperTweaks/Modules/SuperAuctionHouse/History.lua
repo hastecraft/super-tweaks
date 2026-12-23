@@ -1100,7 +1100,7 @@ local function FillWorth()
     if not mine then
         -- Another character's, as it stood the last time this tab was open on them.
         local ago = lastDay and S.Prices.Today() - lastDay
-        card:SetNote(ago and ("As of " .. date("%b %d", GetServerTime() - ago * DAY)) or "Open History on that character")
+        card:SetNote(ago and ("As of " .. date("%b %d", GetServerTime() - ago * DAY)) or "Open the Ledger on that character")
     elseif who == EVERYONE and count > 1 then
         card:SetNote(count .. " characters")
     else

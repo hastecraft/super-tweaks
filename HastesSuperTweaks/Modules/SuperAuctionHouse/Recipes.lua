@@ -400,11 +400,11 @@ local function Build(frame)
     view.professions:Hide()
     view.profit = K.Toggle(top, "Profit only", function() return profitOnly end, function(on) profitOnly = on; Fill() end)
     view.profit:SetPoint("LEFT", view.filter, "RIGHT", 8, 0)
-    view.restockBtn = K.Button(top, "Restock Profitable", "primary")
+    view.restockBtn = K.Button(top, "Restock profitable", "primary")
     view.restockBtn:Fit(130)
     view.restockBtn:SetPoint("RIGHT")
-    view.restockBtn.tipTitle = "Restock Profitable Crafts"
-    view.restockBtn.tipText = "Adds missing materials for the top profitable recipes (liquid items first when TSM data is active) to a Shopping list."
+    view.restockBtn.tipTitle = "Restock profitable crafts"
+    view.restockBtn.tipText = "Adds the missing materials for your most profitable recipes to a shopping list. With TSM, items that sell more often come first."
     view.restockBtn:SetScript("OnClick", function()
         local picks = {}
         local useTSM = S.Compat.TSMEnabled()
@@ -416,7 +416,7 @@ local function Build(frame)
             end
         end
         if #picks == 0 then
-            return S.Window.Status("No profitable recipes with priced materials match.")
+            return S.Window.Status("No recipes here make a profit.")
         end
         table.sort(picks, function(a, b)
             local sa = (a.profit or 0) * math.max(0.25, a.soldPerDay or 1)
@@ -426,8 +426,8 @@ local function Build(frame)
         local n = math.min(#picks, 10)
         K.Dialog({
             title = "Restock profitable crafts",
-            text = "Add missing materials for the top " .. n .. " profitable recipes to a Shopping list.\nCrafts per recipe:",
-            input = "Crafts", inputText = "3", inputNumeric = true, confirm = "Add to Shopping",
+            text = "Add missing materials for the top " .. n .. " profitable recipes to a shopping list.\nCrafts per recipe:",
+            input = "Crafts", inputText = "3", inputNumeric = true, confirm = "Add to list",
             onConfirm = function(_, text)
                 local crafts = math.max(1, math.min(200, tonumber(text) or 3))
                 local totals, ids = {}, {}
@@ -458,12 +458,12 @@ local function Build(frame)
               money = function(e) return e.profit end, color = ProfitColor },
             { key = "percent", title = "Profit %", width = 76, justify = "RIGHT",
               text = function(e) return e.percent and K.Percent(e.percent) or "" end, color = ProfitColor },
-            { key = "velocity", title = "Sold/Day", width = 76, justify = "RIGHT",
+            { key = "velocity", title = "Sold a day", width = 76, justify = "RIGHT",
               hide = function() return not S.Compat.TSMEnabled() end,
               sort = function(e) return e.soldPerDay or -1 end,
               text = function(e)
                   if e.soldPerDay and e.soldPerDay >= 0.1 then
-                      return e.soldPerDay >= 10 and (floor(e.soldPerDay + 0.5) .. "/d") or string.format("%.1f/d", e.soldPerDay)
+                      return e.soldPerDay >= 10 and floor(e.soldPerDay + 0.5) or string.format("%.1f", e.soldPerDay)
                   elseif e.saleRate and e.saleRate > 0 then
                       return floor(e.saleRate * 100 + 0.5) .. "%"
                   end

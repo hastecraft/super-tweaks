@@ -155,8 +155,8 @@ end)
 S.Extend(function(args, option)
     args.general.args.watch = ns.Section("Watchlist alerts", 2.5, {
         watchChat = option("toggle", "watchChat", "Chat Alert", 1,
-            { desc = "Print a message in chat when a watched item hits its target price." }),
+            { desc = "When a watched item reaches a price you set on its page." }),
         watchSound = option("toggle", "watchSound", "Sound Alert", 2,
-            { desc = "Play the raid warning sound when a watched item hits its target price." }),
+            { desc = "The raid warning sound." }),
     })
 end)

@@ -28,7 +28,7 @@ local filled -- whether this item's quantity has been set from its auctions
 local maxTierQty = 1 -- largest visible tier quantity for order-book depth bar scaling
 local totalListedQty = 0 -- total buyable commodity units listed
 local hoverRow, hoverIndex -- the material row pointed at, and its place, for the line under the auctions
-local capOpen = false -- whether the "Max price cap" box is unrolled
+local capOpen = false -- whether the "Most you'd pay for each" box is unrolled
 local selectedItem -- the picked auction of an item that isn't a material, for the panel beside the auctions
 local lowestItemPrice -- cheapest buyout among non-commodity listings (for spread column)
 local anyItemBid, anyItemSeller = false, false
@@ -210,7 +210,7 @@ end
 local function PaintSweepPreview(e)
     if not B.sweepText then return end
     if not (e and e.cumQty and e.cumQty > 0) then
-        B.sweepText:SetText("Point at a price to see what buying up to it costs  ·  Click to buy that many")
+        B.sweepText:SetText("Click a price to set the quantity to everything up to it")
         W.Paint(B.sweepText, P.muted)
         return
     end
@@ -221,7 +221,7 @@ local function PaintSweepPreview(e)
         return
     end
     local avg = floor(total / buyable)
-    B.sweepText:SetText("Click to buy " .. FormatLargeNumber(buyable) .. " for " .. K.Money(total)
+    B.sweepText:SetText(FormatLargeNumber(buyable) .. " cost " .. K.Money(total)
         .. " (" .. K.Money(avg) .. " each)")
     W.Paint(B.sweepText, P.bright)
 end
@@ -252,7 +252,7 @@ local function FillQuote()
         local book = S.Prices.AnalyzeBook(listing, priceKey and S.Prices.Metrics(priceKey))
         if book and book.snipeBait then
             B.bookNote:SetText(book.baitQty .. " priced far under the rest (" .. K.Money(book.shelf)
-                .. "), about +" .. K.Money(book.baitProfit) .. " to buy and sell again")
+                .. "), about " .. K.Money(book.baitProfit) .. " profit if you buy them and sell them again")
             W.Paint(B.bookNote, K.GAIN)
         elseif highest and lowest and highest > lowest and buyable > 1 then
             local sim = S.Prices.ResetSim(listing, highest)
@@ -264,8 +264,8 @@ local function FillQuote()
                 B.bookNote:SetText("")
             end
         elseif book and book.shelf then
-            B.bookNote:SetText("Most listed at " .. K.Money(book.shelf) .. " · " .. FormatLargeNumber(book.totalQ)
-                .. " in all")
+            B.bookNote:SetText("Most are at " .. K.Money(book.shelf) .. " or more, " .. FormatLargeNumber(book.totalQ)
+                .. " on sale in all")
             W.Paint(B.bookNote, P.muted)
         else
             B.bookNote:SetText("")
@@ -277,7 +277,7 @@ local function FillQuote()
             B.balanceNote:SetText("Need " .. K.Money(total - gold) .. " more")
             W.Paint(B.balanceNote, K.LOSS)
         else
-            B.balanceNote:SetText("Balance " .. K.Money(gold))
+            B.balanceNote:SetText("You have " .. K.Money(gold))
             W.Paint(B.balanceNote, P.muted)
         end
     end
@@ -362,7 +362,7 @@ local function PaintItemPanel()
     if vendor and vendor > 0 then B.itemVendor:SetMoney(vendor) else B.itemVendor.value:SetText("") end
     if deVal and deVal > 0 then B.itemDisenchant:SetMoney(deVal) else B.itemDisenchant.value:SetText("") end
     local canBuy = buyout and buyout > 0 and not e.owned and not e.account
-    B.itemBuyBtn:SetText(e.owned and "Cancel Yours" or (canBuy and ("Buy  " .. K.PlainMoney(buyout)) or "No Buyout"))
+    B.itemBuyBtn:SetText(e.owned and "Cancel auction" or (canBuy and ("Buy  " .. K.PlainMoney(buyout)) or "No buyout"))
     B.itemBuyBtn:SetDisabled((not canBuy and not e.owned) or (canBuy and buyout > GetMoney()))
     -- What a bid would cost is the game's own next bid, which is what the button places. Bidding against yourself
     -- only raises your own locked gold, so the button goes while you lead (the game's own bid frame hides it too).
@@ -722,7 +722,7 @@ local function BuildCommodities(parent)
 
     local label = K.Text(side, "micro", P.muted)
     label:SetPoint("TOPLEFT", 16, -16)
-    label:SetText("QUANTITY")
+    label:SetText("Quantity")
 
     B.quantity = K.Input(side, { numeric = true, height = K.CONTROL_H, width = FIELD_W, onChange = FillQuote, onEnter = function() FillQuote() end })
     B.quantity:SetPoint("TOPLEFT", label, "BOTTOMLEFT", 0, -6)
@@ -734,8 +734,8 @@ local function BuildCommodities(parent)
     end, FIELD_W)
     B.quantities:SetPoint("TOPLEFT", B.quantity, "BOTTOMLEFT", 0, -8)
 
-    -- "Max price cap", rolled up until clicked.
-    B.capToggle = K.Button(side, "Max price cap", "ghost")
+    -- "Most you'd pay for each", rolled up until clicked.
+    B.capToggle = K.Button(side, "Most you'd pay for each", "ghost")
     K.ButtonFont(B.capToggle, "note")
     B.capToggle.label:SetJustifyH("LEFT")
     B.capToggle.label:SetWordWrap(false)
@@ -786,14 +786,16 @@ local function BuildCommodities(parent)
 
     local sumHead = K.Text(side, "micro", P.muted)
     sumHead:SetPoint("TOPLEFT", B.sep1, "BOTTOMLEFT", 0, -14)
-    sumHead:SetText("ORDER SUMMARY")
+    sumHead:SetText("Order summary")
 
     B.unit = K.Field(side, "Average each", FIELD_W)
     B.unit:SetPoint("TOPLEFT", sumHead, "BOTTOMLEFT", 0, -10)
-    B.versus = K.Field(side, "vs usual (click: why)", FIELD_W)
+    B.versus = K.Field(side, "vs usual", FIELD_W)
     B.versus:SetPoint("TOPLEFT", B.unit, "BOTTOMLEFT", 0, -8)
     local whyHit = CreateFrame("Button", nil, B.versus)
     whyHit:SetAllPoints()
+    whyHit:SetScript("OnEnter", function(self) W.ShowTooltip(self, nil, "Click for how the usual price was worked out.") end)
+    whyHit:SetScript("OnLeave", W.HideTooltip)
     whyHit:SetScript("OnClick", function(self)
         if not entry then return end
         local book = S.Prices.AnalyzeBook(listing, priceKey and S.Prices.Metrics(priceKey))
@@ -818,7 +820,7 @@ local function BuildCommodities(parent)
 
     local totalLbl = K.Text(totalCard, "micro", P.muted)
     totalLbl:SetPoint("TOPLEFT", 12, -11)
-    totalLbl:SetText("TOTAL")
+    totalLbl:SetText("Total")
 
     B.balanceNote = K.Text(totalCard, "note", P.muted, "RIGHT")
     B.balanceNote:SetPoint("TOPRIGHT", -12, -10)
@@ -867,7 +869,7 @@ local function BuildCommodities(parent)
             return maxTierQty > 0 and ((e.quantity or 0) / maxTierQty) * 0.55 or 0
         end,
         columns = {
-            { key = "price", title = "Unit Price", fill = 1.2, justify = "RIGHT",
+            { key = "price", title = "Price each", fill = 1.2, justify = "RIGHT",
               money = function(e) return e.price end },
             { key = "quantity", title = "Qty", width = 82, justify = "RIGHT",
               text = function(e) return FormatLargeNumber(e.quantity) end },
@@ -877,7 +879,7 @@ local function BuildCommodities(parent)
             { key = "owned", title = "Yours", width = 54, justify = "CENTER", sort = function(e) return e.owned and 1 or 0 end,
               text = function(e) return e.owned and (e.ownedCount or "Yes") or "" end,
               color = function() return P.accent end },
-            { key = "seconds", title = "Time", width = 64, justify = "RIGHT", text = TimeText,
+            { key = "seconds", title = "Time left", width = 64, justify = "RIGHT", text = TimeText,
               color = function() return P.muted end },
         },
         dim = function(e) return e.account end,
@@ -929,7 +931,7 @@ local function BuildItems(parent)
 
     local heroLbl = K.Text(side, "micro", P.muted)
     heroLbl:SetPoint("TOPLEFT", 16, -16)
-    heroLbl:SetText("SELECTED PRICE")
+    heroLbl:SetText("Selected price")
 
     local whyBtn = K.Button(side, "Why?", "ghost")
     whyBtn:SetHeight(22)
@@ -997,11 +999,11 @@ local function BuildItems(parent)
         columns = {
             { key = "price", title = "Price", fill = 1.2, justify = "RIGHT",
               money = function(e) return (e.price and e.price > 0) and e.price or "Bid only" end },
-            { key = "spread", title = "vs Best", width = 68, justify = "RIGHT",
+            { key = "spread", title = "vs lowest", width = 68, justify = "RIGHT",
               sort = function(e) return e.price or 0 end,
               text = function(e)
                   if not (lowestItemPrice and lowestItemPrice > 0 and e.price and e.price > 0) then return "" end
-                  if e.price <= lowestItemPrice then return "Best" end
+                  if e.price <= lowestItemPrice then return "Lowest" end
                   return K.Percent((e.price - lowestItemPrice) / lowestItemPrice)
               end,
               color = function(e)
@@ -1020,7 +1022,7 @@ local function BuildItems(parent)
               money = function(e) return e.bid or e.minBid end },
             { key = "quantity", title = "Qty", width = 48, justify = "RIGHT" },
             { key = "level", title = "iLvl", width = 54, justify = "RIGHT" },
-            { key = "seconds", title = "Time", width = 74, justify = "RIGHT", sort = function(e) return e.seconds or e.band or 0 end,
+            { key = "seconds", title = "Time left", width = 74, justify = "RIGHT", sort = function(e) return e.seconds or e.band or 0 end,
               text = TimeText, color = function() return P.muted end },
         },
         isSelected = function(e) return e == selectedItem end,
@@ -1058,7 +1060,7 @@ local function BuildCharts(body)
     B.chartPills:Choose(S.db.profile.buyChart)
     B.chartTitle = K.Text(box, "micro", P.muted)
     B.chartTitle:SetPoint("TOPLEFT", 12, -10)
-    B.chartTitle:SetText("PRICE OVER TIME")
+    B.chartTitle:SetText("Price over time")
     B.depth = K.Chart(box, {
         series = { { key = "price", kind = "steps" } }, xKey = "count", xMin = 0, empty = "None listed",
         label = function(point) return FormatLargeNumber(point.count) end,
@@ -1077,7 +1079,7 @@ local function BuildCharts(body)
     B.depth:SetPoint("BOTTOMRIGHT", -8, 4)
     B.history = K.Chart(box, {
         series = {
-            { key = "available", kind = "bars", axis = "right", name = "Available", format = FormatLargeNumber,
+            { key = "available", kind = "bars", axis = "right", name = "On sale", format = FormatLargeNumber,
               color = K.Faded(P.accent, 0.28) },
             { lo = "low", hi = "high", kind = "band", name = "Ask range", color = P.accent, alpha = 0.14 },
             { key = "typical", kind = "line", name = "Typical", color = P.accent, thick = 1.6 },

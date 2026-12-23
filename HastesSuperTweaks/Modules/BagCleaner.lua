@@ -694,7 +694,7 @@ function B:BuildOptions()
                     disabled = function() return profile().alwaysItems end }),
                 quality = option("select", "quality", "Max Quality", 4, { values = QUALITY_NAMES, sorting = QUALITY_ORDER }),
                 shift = option("toggle", "shift", "Require Shift", 5, { desc = "Hold Shift while clicking an item to delete it." }),
-                say = option("toggle", "say", "Chat Summary", 6, { desc = "Print deleted items in chat." }),
+                say = option("toggle", "say", "Deleted items in chat", 6),
                 size = option("range", "size", "Size", 7, { min = 24, max = 56, step = 1 }),
                 prices = option("toggle", "prices", "Show Prices", 8),
                 auction = option("toggle", "auction", "Auction Prices", 8.5,

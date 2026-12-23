@@ -3,7 +3,7 @@
 --   * CANCEL_SPIKE:    the market rose past the threshold above your price, so cancel and repost higher
 --   * HOLD_BAIT:       undercut only by a tiny bait listing or one below your floor, so keep it
 --   * TOP:             first on the book (nobody ahead)
--- The table shows where each auction stands on the book ("0 ahead", "48-110 ahead · 18%"), not a guessed sale time.
+-- The table shows where each auction stands on the book ("0 ahead", "48 to 110 ahead"), not a guessed sale time.
 -- Space cancels one auction per press (CancelAuction needs a key press), with a lock against repeats.
 -- SPDX-License-Identifier: MPL-2.0
 local ADDON, ns = ...
@@ -93,7 +93,8 @@ function CS.Classify(auction, entries, presetKey)
                     aheadMin = 0, aheadMax = aheadMax, totalQ = totalQ, share = 0,
                     shelf = book and book.shelf or nextNonOwn,
                     repostTarget = target,
-                    reason = "Market rose · repost @ " .. K.Money(target) .. " (+" .. K.Money(target - myPrice) .. ")",
+                    reason = "Prices rose. Post it again at " .. K.Money(target) .. " for " .. K.Money(target - myPrice)
+                        .. " more.",
                 }
             end
         end
@@ -101,7 +102,7 @@ function CS.Classify(auction, entries, presetKey)
             verdict = "TOP",
             aheadMin = 0, aheadMax = aheadMax, totalQ = totalQ, share = 0,
             shelf = book and book.shelf or myPrice,
-            reason = sameTier > 0 and ("Cheapest · tied with " .. sameTier) or "Cheapest · none ahead",
+            reason = sameTier > 0 and ("Cheapest, with " .. sameTier .. " at the same price") or "Cheapest",
         }
     end
 
@@ -130,7 +131,7 @@ function CS.Classify(auction, entries, presetKey)
             verdict = "HOLD_BAIT",
             aheadMin = aheadMin, aheadMax = aheadMax, totalQ = totalQ, share = share,
             shelf = shelf,
-            reason = "Hold · only " .. baitAhead .. " priced far under the rest ahead (most at " .. K.Money(shelf) .. ")",
+            reason = "Keep it: only " .. baitAhead .. " far under the rest are cheaper",
         }
     end
 
@@ -139,7 +140,7 @@ function CS.Classify(auction, entries, presetKey)
             verdict = "HOLD_BAIT",
             aheadMin = aheadMin, aheadMax = aheadMax, totalQ = totalQ, share = share,
             shelf = shelf,
-            reason = "Hold · undercut below floor (" .. K.Money(minP) .. ")",
+            reason = "Keep it: the others are under the minimum (" .. K.Money(minP) .. ")",
         }
     end
 
@@ -147,7 +148,7 @@ function CS.Classify(auction, entries, presetKey)
     local aheadStr = aheadMax > aheadMin
         and (FormatLargeNumber(aheadMin) .. " to " .. FormatLargeNumber(aheadMax) .. " ahead")
         or (FormatLargeNumber(aheadMin) .. " ahead")
-    local pctStr = totalQ > 0 and (" · " .. floor(share * 100 + 0.5) .. "% of all listed") or ""
+    local pctStr = totalQ > 0 and (", " .. floor(share * 100 + 0.5) .. "% of all listed") or ""
     return {
         verdict = "CANCEL_UNDERCUT",
         aheadMin = aheadMin, aheadMax = aheadMax, totalQ = totalQ, share = share,
@@ -161,14 +162,13 @@ end
 function CS.PositionText(row)
     if not row or not row.csVerdict then return "" end
     if row.csVerdict == "TOP" then
-        return row.csAheadMax and row.csAheadMax > 0 and ("#1 (0 to " .. row.csAheadMax .. ")") or "#1"
+        return row.csAheadMax and row.csAheadMax > 0 and ("1st, " .. row.csAheadMax .. " tied") or "1st"
     end
-    local a, b = row.csAheadMin or 0, row.csAheadMax or 0
-    local range = b > a and (FormatLargeNumber(a) .. " to " .. FormatLargeNumber(b)) or FormatLargeNumber(a)
-    if row.csVerdict == "HOLD_BAIT" then return "Hold (" .. range .. ")" end
+    if row.csVerdict == "HOLD_BAIT" then return "Keep" end
     if row.csVerdict == "CANCEL_SPIKE" then
         local curP = row.buyout or row.bid or 0
-        return "Spike +" .. K.Money(max(0, (row.csTarget or 0) - curP))
+        return "Repost +" .. K.Money(max(0, (row.csTarget or 0) - curP))
     end
-    return range .. " ahead"
+    local a, b = row.csAheadMin or 0, row.csAheadMax or 0
+    return (b > a and (FormatLargeNumber(a) .. " to " .. FormatLargeNumber(b)) or FormatLargeNumber(a)) .. " ahead"
 end

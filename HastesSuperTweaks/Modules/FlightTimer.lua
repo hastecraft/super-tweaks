@@ -66,10 +66,9 @@ ns.Configure(M, {
                 end),
             }),
             alert = ns.Section("Landing alert", 2, {
-                warnSeconds = option("range", "warnSeconds", "Landing alert (sec)", 1,
-                    { min = 1, max = 20, step = 1, desc = "How many seconds before you land the alert goes off." }),
-                flashTaskbar = option("toggle", "flashTaskbar", "Flash taskbar", 2,
-                    { desc = "Flashes the taskbar just before you land." }),
+                warnSeconds = option("range", "warnSeconds", "Seconds before landing", 1,
+                    { min = 1, max = 20, step = 1 }),
+                flashTaskbar = option("toggle", "flashTaskbar", "Flash taskbar", 2),
                 playSound = option("toggle", "playSound", "Play landing chime", 3),
             }),
         } },

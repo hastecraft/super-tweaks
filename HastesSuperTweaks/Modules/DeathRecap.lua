@@ -46,10 +46,9 @@ ns.Configure(M, {
                         .. "panel's Release, soulstone and resurrection buttons still show the moment you die.",
                     disabled = function() return not profile().autoShow end,
                 }),
-                chatSummary = option("toggle", "chatSummary", "Cause of death in chat", 3,
-                    { desc = "Prints a one-line cause of death in chat when you die." }),
+                chatSummary = option("toggle", "chatSummary", "Cause of death in chat", 3),
                 windowSeconds = option("range", "windowSeconds", "Timeline length (sec)", 4,
-                    { min = 5, max = 20, step = 1, desc = "How many seconds before your death the timeline covers." }),
+                    { min = 5, max = 20, step = 1 }),
                 testPanel = { type = "execute", name = "Test death panel", order = 0.5,
                     desc = "Shows the death panel as if you had just died, so you can see it and drag it where you "
                         .. "want it. Click any of its buttons to put it away. Also /hst death test.",
@@ -96,7 +95,7 @@ function M.info.preview(frame)
         sub:SetText("Ready: Shield Wall, Health Pot")
         local lines = {
             { "-2.1s  +1,420  Flash Heal", { 0.30, 0.95, 0.45 } },
-            { "-0.9s  -2,150  Melee (CRUSH)", { 1.00, 0.45, 0.45 } },
+            { "-0.9s  -2,150  Melee (crushing)", { 1.00, 0.45, 0.45 } },
             { " 0.0s  -4,820  Shadow Flame", { 1.00, 0.25, 0.25 } },
         }
         for i, l in ipairs(lines) do
@@ -191,14 +190,14 @@ end
 local function FormatFlags(crit, crush, glance, resisted, blocked, absorbed, avoidable, deadly)
     local parts
     local function add(txt) parts = parts or {}; parts[#parts + 1] = txt end
-    if avoidable then add("AVOIDABLE") end
-    if deadly then add("DEADLY") end
-    if crit then add("CRIT") end
-    if crush then add("CRUSH") end
-    if glance then add("GLANCE") end
-    if blocked and blocked > 0 then add("blk " .. FormatNum(blocked)) end
-    if absorbed and absorbed > 0 then add("abs " .. FormatNum(absorbed)) end
-    if resisted and resisted > 0 then add("res " .. FormatNum(resisted)) end
+    if avoidable then add("avoidable") end
+    if deadly then add("deadly") end
+    if crit then add("critical") end
+    if crush then add("crushing") end
+    if glance then add("glancing") end
+    if blocked and blocked > 0 then add(FormatNum(blocked) .. " blocked") end
+    if absorbed and absorbed > 0 then add(FormatNum(absorbed) .. " absorbed") end
+    if resisted and resisted > 0 then add(FormatNum(resisted) .. " resisted") end
     return parts and table.concat(parts, ", ") or nil
 end
 
@@ -237,9 +236,9 @@ local function DefensiveByName(name)
     return nil
 end
 
-local UNIT_COMBAT_FLAG = { CRITICAL = "CRIT", CRUSHING = "CRUSH", GLANCING = "GLANCE" }
+local UNIT_COMBAT_FLAG = { CRITICAL = "critical", CRUSHING = "crushing", GLANCING = "glancing" }
 local SCHOOL_HIT_NAME = {
-    [1] = "Melee / Physical", [2] = "Holy Hit", [4] = "Fire Hit", [8] = "Nature Hit",
+    [1] = "Physical Hit", [2] = "Holy Hit", [4] = "Fire Hit", [8] = "Nature Hit",
     [16] = "Frost Hit", [32] = "Shadow Hit", [64] = "Arcane Hit",
 }
 
@@ -268,7 +267,7 @@ local function RecordUnitCombat(action, flags, amount, school, now)
         local s = PushSlot()
         s.t = t; s.kind = "heal"; s.amount = amount; s.over = 0
         s.spell = "Heal"; s.source = "Healer"
-        s.flags = (flags == "CRITICAL") and "CRIT" or nil
+        s.flags = (flags == "CRITICAL") and "critical" or nil
         s.hp = hp; s.hpMax = hpMax
     end
 end
@@ -293,13 +292,13 @@ local function RecordCombatText(kind, a1, a2, now)
         local prev = head > 0 and ring[head]
         if prev and prev.kind == "heal" and prev.amount == amt and abs(t - prev.t) < 0.05 then
             prev.source = src
-            if crit then prev.flags = "CRIT" end
+            if crit then prev.flags = "critical" end
             return
         end
         local s = PushSlot()
         s.t = t; s.kind = "heal"; s.amount = amt; s.over = 0
         s.spell = (kind == "PERIODIC_HEAL" or kind == "PERIODIC_HEAL_CRIT" or kind == "PERIODIC_HEAL_ABSORB") and "HoT" or "Heal"
-        s.source = src; s.flags = crit and "CRIT" or nil
+        s.source = src; s.flags = crit and "critical" or nil
         s.hp = hp; s.hpMax = hpMax
     elseif kind == "SPELL_AURA_END" or kind == "AURA_END" then
         if IsSecret(a1) then sawSecretCombat = true; return end
@@ -478,38 +477,38 @@ local function BuildRecap(deathTime)
     if killer then
         local overTxt = killer.over > 0 and format(", %s overkill", FormatNum(killer.over)) or ""
         local sch = SchoolName(killer.school)
-        local flagTxt = killer.flags and (" [" .. killer.flags .. "]") or ""
-        headline = format("Killed by %s's %s (%s %s%s)%s",
-            killer.source or "Unknown", killer.spell or "Hit", FormatNum(killer.amount), sch, overTxt, flagTxt)
+        local flagTxt = killer.flags and (", " .. killer.flags) or ""
+        headline = format("Killed by %s's %s (%s%s%s%s)", killer.source or "Unknown", killer.spell or "Hit",
+            FormatNum(killer.amount), sch ~= "" and (" " .. sch) or "", overTxt, flagTxt)
     else
-        headline = "Died (no combat log damage recorded)"
+        headline = "Died, with no damage recorded"
     end
 
     local healsRestricted = (totalHeal == 0) and (sawSecretCombat or IsRestrictedInstance())
     local notes = {}
     if killer and killer.avoidable then
-        notes[#notes + 1] = format("Avoidable mechanic (%s)", killer.spell or "Hit")
+        notes[#notes + 1] = format("%s can be avoided", killer.spell or "Hit")
     elseif avoidDmg > 0 and totalDmg > 0 and avoidDmg >= totalDmg * 0.50 then
-        notes[#notes + 1] = format("Avoidable damage: %s (%.0f%% of fatal dmg)", FormatNum(avoidDmg), avoidDmg / totalDmg * 100)
+        notes[#notes + 1] = format("%s of the damage could be avoided (%.0f%%)", FormatNum(avoidDmg), avoidDmg / totalDmg * 100)
     end
     if hpMax and burstDmg >= hpMax * 0.70 then
-        notes[#notes + 1] = format("Heavy burst: %s dmg in last 2.5s (%.0f%% max HP)", FormatNum(burstDmg), burstDmg / hpMax * 100)
+        notes[#notes + 1] = format("Took %s damage in the last 2.5 sec (%.0f%% of max health)", FormatNum(burstDmg), burstDmg / hpMax * 100)
     elseif totalDmg > 0 then
         if healsRestricted then
-            notes[#notes + 1] = format("Took %s dmg over last %ds", FormatNum(totalDmg), window)
+            notes[#notes + 1] = format("Took %s damage in the last %d sec", FormatNum(totalDmg), window)
         else
-            notes[#notes + 1] = format("Took %s dmg / %s heals over last %ds", FormatNum(totalDmg), FormatNum(totalHeal), window)
+            notes[#notes + 1] = format("Took %s damage and %s healing in the last %d sec", FormatNum(totalDmg), FormatNum(totalHeal), window)
         end
     end
     if not healsRestricted then
         if not lastHealDt then
-            notes[#notes + 1] = format("No heals received in the last %ds", window)
+            notes[#notes + 1] = format("No heals in the last %d sec", window)
         elseif lastHealDt >= 3.5 then
-            notes[#notes + 1] = format("Last heal was %.1fs before death", lastHealDt)
+            notes[#notes + 1] = format("Last heal was %.1f sec before death", lastHealDt)
         end
     end
     if fadedDef and fadedDef.ago <= 3.0 then
-        notes[#notes + 1] = format("%s faded %.1fs before death", fadedDef.name, fadedDef.ago)
+        notes[#notes + 1] = format("%s faded %.1f sec before death", fadedDef.name, fadedDef.ago)
     end
     -- Top repeated damage source if >= 3 hits
     local topSpell, topInfo
@@ -519,12 +518,12 @@ local function BuildRecap(deathTime)
         end
     end
     if topSpell then
-        notes[#notes + 1] = format("%dx %s dealt %s total dmg", topInfo.hits, topSpell, FormatNum(topInfo.dmg))
+        notes[#notes + 1] = format("%s hit %d times for %s damage", topSpell, topInfo.hits, FormatNum(topInfo.dmg))
     end
 
     local ready, cdRestricted = CheckReadyDefensives()
 
-    -- Top damage sources breakdown (e.g. "Shadow Flame 68% · Melee 32%").
+    -- Top damage sources breakdown (e.g. "Shadow Flame 68%, Melee 32%").
     local breakdown
     if totalDmg > 0 then
         local list = {}
@@ -534,7 +533,7 @@ local function BuildRecap(deathTime)
         for i = 1, min(3, #list) do
             parts[i] = format("%s %.0f%%", list[i].name, list[i].dmg / totalDmg * 100)
         end
-        breakdown = table.concat(parts, "  ·  ")
+        breakdown = table.concat(parts, ", ")
     end
 
     -- Store killerIndex instead of a shared table reference so SavedVariables persists cleanly across /reload.
@@ -586,10 +585,10 @@ function M:ShareRecap(channel, recap)
         return HST:Print("Not in a party.")
     end
     local msg = "[Death Recap] " .. recap.headline
-    if recap.notes[1] then msg = msg .. " · " .. recap.notes[1] end
-    if recap.notes[2] then msg = msg .. " · " .. recap.notes[2] end
-    -- Cut on a letter, not inside one: the separator here is two bytes, and half of it is not a message the game
-    -- will take.
+    if recap.notes[1] then msg = msg .. ". " .. recap.notes[1] end
+    if recap.notes[2] then msg = msg .. ". " .. recap.notes[2] end
+    -- Cut on a letter, not inside one: an accented letter in a name is two bytes, and half of it is not a message the
+    -- game will take.
     if #msg > 250 then
         local cut = 247
         while cut > 1 and msg:byte(cut + 1) and msg:byte(cut + 1) >= 128 and msg:byte(cut + 1) < 192 do
@@ -649,7 +648,7 @@ local function RowEnter(self)
     elseif e.kind == "heal" then
         GameTooltip:AddDoubleLine("Healing", "+" .. FormatNum(e.amount), 0.7, 0.7, 0.7, 0.3, 0.95, 0.45)
     end
-    if e.flags then GameTooltip:AddDoubleLine("Flags", e.flags, 0.7, 0.7, 0.7, 1, 0.82, 0.35) end
+    if e.flags then GameTooltip:AddDoubleLine("Hit", e.flags, 0.7, 0.7, 0.7, 1, 0.82, 0.35) end
     if e.hp and e.hpMax and e.hpMax > 0 then
         GameTooltip:AddDoubleLine("Health", format("%s / %s (%.0f%%)", FormatNum(e.hp), FormatNum(e.hpMax),
             e.hp / e.hpMax * 100), 0.7, 0.7, 0.7, 1, 1, 1)
@@ -747,7 +746,7 @@ local function ReadyText(recap)
     elseif recap.cdRestricted then
         return "|cff999999Defensive cooldowns are hidden by the game during boss encounters.|r"
     end
-    return "|cff66dd77All tracked defensives / potions were on cooldown or unavailable.|r"
+    return "|cff66dd77No defensive ability or potion was ready.|r"
 end
 
 -- Writes a recap's timeline into `rows` (made as they're needed, on `scroll`'s child). A recap shown for the first
@@ -774,16 +773,16 @@ local function WriteRows(rows, scroll, recap, arriving)
         row.icon:SetTexture(EventIcon(e))
         if e.kind == "dmg" then
             row.amt:SetText("|cffff5555-" .. FormatNum(e.amount) .. "|r")
-            local extra = e.flags and (" |cffffcc66[" .. e.flags .. "]|r") or ""
+            local extra = e.flags and (" |cffffcc66" .. e.flags .. "|r") or ""
             local over = e.over and e.over > 0 and (" |cffff3333(" .. FormatNum(e.over) .. " over)|r") or ""
             row.desc:SetText(format("%s (%s)%s%s", e.spell or "Hit", e.source or "Unknown", extra, over))
         elseif e.kind == "heal" then
             row.amt:SetText("|cff44ee66+" .. FormatNum(e.amount) .. "|r")
-            local extra = e.flags and " |cff88ff99[CRIT]|r" or ""
+            local extra = e.flags and " |cff88ff99critical|r" or ""
             row.desc:SetText(format("%s (%s)%s", e.spell or "Heal", e.source or "Unknown", extra))
         else
-            row.amt:SetText("|cffffaa33FADE|r")
-            row.desc:SetText((e.spell or "Buff") .. " expired")
+            row.amt:SetText("|cffffaa33Faded|r")
+            row.desc:SetText(e.spell or "Buff")
         end
         -- Blank where the game hid your health: a row that says "0% HP" for every hit reads like you were dead
         -- the whole time.
@@ -791,7 +790,7 @@ local function WriteRows(rows, scroll, recap, arriving)
         if isKill then
             row.hpTrack:Show()
             row.hpFill:Hide()
-            row.hp:SetText("|cffff4444DEAD|r")
+            row.hp:SetText("|cffff4444Dead|r")
         elseif pct then
             row.hpTrack:Show()
             row.hpFill:Show()
@@ -831,11 +830,11 @@ function M:RefreshUI()
         for _, r in ipairs(win.rows) do r:Hide() end
         return
     end
-    local enc = recap.encounter and ("  ·  " .. recap.encounter) or ""
-    win.counter:SetText(format("%d of %d%s  ·  %s", selectedIndex, #history, enc, recap.at or ""))
+    local enc = recap.encounter and (", " .. recap.encounter) or ""
+    win.counter:SetText(format("%d of %d%s, %s", selectedIndex, #history, enc, recap.at or ""))
     win.headline:SetText("|cffff5555" .. recap.headline .. "|r")
     win.breakdown:SetText(recap.breakdown and ("|cffaaaaaaDamage sources:|r " .. recap.breakdown) or "")
-    win.notes:SetText(table.concat(recap.notes, "   ·   "))
+    win.notes:SetText(table.concat(recap.notes, ". "))
     win.ready:SetText(ReadyText(recap))
     local arriving = win.shownRecap ~= recap
     win.shownRecap = recap
@@ -1445,7 +1444,7 @@ local function BuildPanel()
     card.readyRule = W.Fill(card, W.C.rowDivider, "ARTWORK")
     W.Line(card.readyRule)
     card.readyLabel = W.Text(card, "GameFontNormalSmall", W.C.header)
-    card.readyLabel:SetText("READY AT DEATH")
+    card.readyLabel:SetText("Ready at death")
     card.ready = W.Text(card, "GameFontHighlightSmall", W.C.warning)
     card.ready:SetPoint("LEFT", card.readyLabel, "RIGHT", 10, 0)
     card.ready:SetPoint("RIGHT", card, "RIGHT", -PANEL_PAD, 0)
@@ -1521,7 +1520,7 @@ local function PanelMeta()
     local zone = GetRealZoneText()
     if IsSecret(zone) then zone = "" end
     local at = panelTest and "Test" or date("%H:%M")
-    panel.meta:SetText(zone ~= "" and (at .. "  ·  " .. zone) or at)
+    panel.meta:SetText(zone ~= "" and (at .. ", " .. zone) or at)
 end
 
 -- How long a test counts down, as the game's release timer does in the open world.
@@ -1699,11 +1698,11 @@ local function SampleRecap()
         school = 32, hp = 0, hpMax = 5200 }
     return {
         headline = "Killed by Nefarian's Shadow Flame (4,820 Shadow, 1,210 overkill)",
-        notes = { "Heavy burst: 6,970 dmg in last 2.5s (134% max HP)", "Last heal was 4.2s before death" },
+        notes = { "Took 6,970 damage in the last 2.5 sec (134% of max health)", "Last heal was 4.2 sec before death" },
         ready = { "Shield Wall" },
         events = {
             { dt = -4.2, kind = "heal", amount = 1420, spell = "Flash Heal", source = "Elunara", hp = 3900, hpMax = 5200 },
-            { dt = -2.1, kind = "dmg", amount = 2150, spell = "Melee", source = "Nefarian", flags = "CRUSH",
+            { dt = -2.1, kind = "dmg", amount = 2150, spell = "Melee", source = "Nefarian", flags = "crushing",
                 hp = 2700, hpMax = 5200 },
             { dt = -0.6, kind = "fade", spell = "Last Stand", hp = 2700, hpMax = 5200 },
             killer,
@@ -1756,8 +1755,8 @@ local function OnDeath(deathTime)
     while #history > limit do table.remove(history) end
     selectedIndex = 1
     if M.db.profile.chatSummary then
-        local extra = recap.notes[1] and (" · " .. recap.notes[1]) or ""
-        HST:Print("|cffff5555" .. recap.headline .. "|r" .. extra .. " (/hst death)")
+        local extra = recap.notes[1] and (" " .. recap.notes[1] .. ".") or ""
+        HST:Print("|cffff5555" .. recap.headline .. ".|r" .. extra .. " (/hst death)")
     end
     -- The game shows its death dialog (and so the panel) on this same event, maybe after this handler: the next frame
     -- tells whether the recap goes under the panel or into its window.

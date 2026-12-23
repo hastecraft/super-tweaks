@@ -352,8 +352,7 @@ function S:BuildOptions()
             help = { type = "description", order = 0, name = "These are the game's own swing timer bars: turn them on in "
                 .. "the game's options, and move and size them in Edit Mode." },
             fill = ns.Section("Fill", 1, {
-                recolor = option("toggle", "recolor", "Custom Bar Style", 1, {
-                    desc = "Applies your chosen colors and texture to the swing timer bars." }),
+                recolor = option("toggle", "recolor", "Custom Bar Style", 1),
                 texture = ns.MediaOption(profile, "statusbar", "texture", "Texture", 2, { disabled = noColors,
                     desc = "Game texture keeps the swing timer's own art, grayed so your colors show as chosen." },
                     apply, "Game texture"),
@@ -362,8 +361,7 @@ function S:BuildOptions()
                 ranged = option("color", "ranged", "Ranged", 5, { disabled = noColors }),
             }),
             range = ns.Section("Out of range", 2, {
-                rangeColor = option("toggle", "rangeColor", "Out-of-Range Color", 1, {
-                    desc = "Recolors the swing bar while your target is out of range." }),
+                rangeColor = option("toggle", "rangeColor", "Out-of-Range Color", 1),
                 outOfRange = option("color", "outOfRange", "Bar Color", 2, { disabled = unset("rangeColor") }),
             }),
             hide = ns.Section("Hide", 3, {

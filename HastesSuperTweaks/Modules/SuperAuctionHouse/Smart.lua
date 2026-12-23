@@ -18,7 +18,7 @@ local max, min = math.max, math.min
 Sm.LISTS = {
     { key = "vendor", name = "Below vendor price" },
     { key = "disenchant", name = "Below disenchant value" },
-    { key = "down", name = "Down 30% from usual" },
+    { key = "down", name = "30% or more under usual" },
     { key = "tracked", name = "Materials for tracked recipes" },
     { key = "selling", name = "What I sell" },
 }
@@ -206,7 +206,7 @@ function RUNNERS.down(r)
             if usualPrice <= 0 or not Recent(i) then return end
             local price = prices[keys[i]]
             if IsDeal(price, usualPrice) then
-                Add(r, i, K.Percent((price - usualPrice) / usualPrice) .. " from usual", usualPrice - price)
+                Add(r, i, K.Percent((price - usualPrice) / usualPrice) .. " vs usual", usualPrice - price)
             end
         end, function() Finish(r) end)
     end)
