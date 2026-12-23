@@ -94,7 +94,7 @@ ns.Configure(A, defaults, function(m)
         result = toggle("result", "Result in chat", 5, MATCH_RESULTS
             and "Whether you won, how long it took and the honor you earned."
             or "Whether you won and how long it took."),
-        test = { type = "execute", name = "Play sample", order = 6, desc = "Shows a sample invite countdown.",
+        test = { type = "execute", name = "Play sample", order = 6,
             disabled = function() return not m.db.profile.invite end, func = function() m:Test() end },
     })
     options.args.general.args.countdown = ns.Section("Countdown bar", 2, ns.With(look, {
@@ -119,7 +119,7 @@ ns.Configure(A, defaults, function(m)
             p.x, p.y = BAR.x, BAR.y
             apply()
         end, nil, { disabled = off }),
-        sample = { type = "execute", name = "Play sample", order = 20, desc = "Shows a sample gates countdown.",
+        sample = { type = "execute", name = "Play sample", order = 20,
             disabled = off, func = function() C:PlaySample() end },
     }))
     local function noRelease() return not m.db.profile.autoRelease end
@@ -138,7 +138,6 @@ end, "Apply")
 -- Text
 ---------------------------------------------------------------------------
 local GOLD, RED = "|cffffd100", "|cffff4040"
-local DOT = " \194\183 " -- a middle dot between the result line's parts
 
 -- The countdown for `left` whole seconds (nil while the game doesn't say), red from the last reminder on.
 local function SetCountdown(text, left, map)
@@ -220,7 +219,7 @@ function A.info.preview(frame)
         end
         v.countdown = W.Text(frame, "GameFontHighlight", { 1, 1, 1 }, "CENTER")
         ns.SetFont(v.countdown, ns.Media("font", "Inter Semi Bold"), 13, "OUTLINE")
-        v.line = W.ChatLine(frame, "Victory in Arathi Basin (18:42)" .. (MATCH_RESULTS and DOT .. "+214 Honor" or ""))
+        v.line = W.ChatLine(frame, "Victory in Arathi Basin (18:42)" .. (MATCH_RESULTS and ", +214 Honor" or ""))
     end
     local p = A.db.profile
     if p.countdown and not v.bar then
@@ -724,7 +723,7 @@ function A:PrintResult(outcome, map, seconds, rewards)
     local line = outcome or "Match over"
     if map then line = line .. " in " .. map end
     if seconds then line = line .. " (" .. ns.Clock(floor(seconds + 0.5)) .. ")" end
-    for _, reward in ipairs(rewards or {}) do line = line .. DOT .. reward end
+    for _, reward in ipairs(rewards or {}) do line = line .. ", " .. reward end
     HST:Print(line)
 end
 

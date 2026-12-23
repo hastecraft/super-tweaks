@@ -34,8 +34,8 @@ local QUICK_CHIPS = {
 local CARDS_Y = 44
 
 local OPP_PILLS = {
-    { "down", "Biggest Drops" },
-    { "vendor", "Below Vendor" },
+    { "down", "Price drops" },
+    { "vendor", "Below vendor" },
     { "disenchant", "Disenchant" },
     { "scarce", "Scarce" },
 }
@@ -223,8 +223,8 @@ local function PaintOppAge()
         return
     end
     local mins = floor(max(0, time() - last) / 60)
-    local txt = mins < 1 and "Scan: just now" or mins < 60 and ("Scan: " .. mins .. "m ago")
-        or ("Scan: " .. floor(mins / 60) .. "h ago")
+    local txt = mins < 1 and "Scanned just now" or mins < 60 and ("Scanned " .. mins .. "m ago")
+        or ("Scanned " .. floor(mins / 60) .. "h ago")
     oppAge:SetText(txt)
     W.Paint(oppAge, mins > 360 and not tsmMode and P.warning or P.muted)
 end
@@ -241,10 +241,10 @@ local function FillOpportunities()
         oppTable:Hide()
         oppEmpty:Show()
         if S.Compat.TSMFirst() then
-            oppEmpty:Set("No market scan yet", "Drops, vendor flips and disenchant deals come from market scans you run;"
-                .. " TSM mode doesn't start one.")
+            oppEmpty:Set("No market scan yet", "Deals are found in market scans. In TSM mode none starts by itself:"
+                .. " click Scan below.")
         else
-            oppEmpty:Set("No market scan yet", "Run a Market Scan to see price drops, vendor flips and disenchant deals here.",
+            oppEmpty:Set("No market scan yet", "Scan the auction house to see items under their usual price, or worth more to a vendor or disenchanted.",
                 S.Window.IsLive() and "Scan now" or nil, function() S.Scan.Start() end)
         end
         return
@@ -397,7 +397,7 @@ local function Build(parent)
     chipBar:SetHeight(K.CONTROL_H)
     local chipTitle = K.Text(chipBar, "micro", P.muted)
     chipTitle:SetPoint("LEFT")
-    chipTitle:SetText("QUICK BROWSE")
+    chipTitle:SetText("Browse")
     local prev, gap = chipTitle, 14
     for _, chip in ipairs(QUICK_CHIPS) do
         local name = _G[chip[1]]
@@ -414,9 +414,9 @@ local function Build(parent)
     end
 
     -- Row 2: the three cards.
-    NewCard(frame, "RECENT SEARCHES", "Type an item above to search.", function(text) S.Shopping.RunTerm(text) end)
-    NewCard(frame, "YOUR LISTS", "Click + New list on the left.", function(list) S.Shopping.SearchList(list) end)
-    NewCard(frame, "WATCHING", "Right-click an item to watch it.", function(item)
+    NewCard(frame, "Recent searches", "Type an item above to search.", function(text) S.Shopping.RunTerm(text) end)
+    NewCard(frame, "Your lists", "Click + New list on the left.", function(list) S.Shopping.SearchList(list) end)
+    NewCard(frame, "Watching", "Right-click an item to watch it.", function(item)
         if S.Window.IsLive() then return S.Shopping.SearchExact(item.name) end
         S.ItemPage.Open(item)
     end)
@@ -434,7 +434,7 @@ local function Build(parent)
 
     local oppHead = K.Text(oppPanel, "micro", P.bright)
     oppHead:SetPoint("TOPLEFT", 0, -8)
-    oppHead:SetText("DEALS FROM THE LAST SCAN")
+    oppHead:SetText("Deals from the last scan")
 
     oppPills = K.Pills(oppPanel, OPP_PILLS, function(mode)
         oppMode = mode
@@ -459,7 +459,7 @@ local function Build(parent)
 
     oppTable = K.Table(oppPanel, {
         id = "homeOpps", rowHeight = 26,
-        empty = "No matching deals in the last scan. Run a fresh scan or pick another filter.",
+        empty = "None in the last scan. Scan again or pick another filter.",
         columns = {
             { key = "name", title = "Item", fill = 1.8,
               icon = function(e) return e.icon end,
@@ -476,10 +476,10 @@ local function Build(parent)
                   if not e.change then return P.muted end
                   return e.change <= -0.05 and K.GAIN or e.change >= 0.05 and K.LOSS or P.muted
               end },
-            { key = "available", title = "Qty", width = 56, justify = "RIGHT",
+            { key = "available", title = "On sale", width = 56, justify = "RIGHT",
               text = function(e) return e.available and FormatLargeNumber(e.available) or "" end,
               color = function() return P.muted end },
-            { key = "saleRate", title = "Sale Rate", width = 76, justify = "RIGHT",
+            { key = "saleRate", title = "Sale rate", width = 76, justify = "RIGHT",
               hide = function() return not S.Compat.TSMEnabled() end,
               sort = function(e) return e.saleRate or -1 end,
               text = function(e) return FormatRate(e.saleRate) end,

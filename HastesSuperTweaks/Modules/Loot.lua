@@ -270,7 +270,7 @@ Configure(L, defaults, function(m)
                 minQuality = option("select", "minQuality", "Min Quality", 6, { disabled = quiet,
                     values = qualityNames, sorting = { 0, 1, 2, 3, 4 } }),
                 combineJunk = option("toggle", "combineJunk", "Combine Junk Line", 7,
-                    { disabled = quiet, desc = "Combine all grey junk items into a single line." }),
+                    { disabled = quiet }),
                 money = option("toggle", "money", "Show Money", 8, { disabled = quiet,
                     desc = "Totals the money you loot, including group shares, at the bottom of the list." }),
                 vendorPrice = option("select", "vendorPrice", "Vendor Price", 9, { disabled = quiet,
@@ -317,13 +317,12 @@ Configure(L, defaults, function(m)
                 borderColor = option("color", "borderColor", "Border Color", 2, { disabled = off("border") }),
                 borderSize = option("range", "borderSize", "Border Size", 3, { min = 1, max = 6, step = 1, disabled = off("border") }),
                 qualityBorder = option("toggle", "qualityBorder", "Quality Border Tint", 4, { disabled = off("border"),
-                    desc = "Tint the border using the best item's quality color, from Uncommon up." }),
+                    desc = "The best item's color, from Uncommon up." }),
                 glow = option("toggle", "glow", "Glow", 5, { desc = "A soft glow around a quality-colored border.",
                     disabled = function() local p = m.db.profile; return not (p.border and p.qualityBorder) end }),
             }),
             top = ns.Section("Top Bar", 3, {
-                headerRule = option("toggle", "headerRule", "Header Divider", 1,
-                    { desc = "Show a divider line under the top bar." }),
+                headerRule = option("toggle", "headerRule", "Header Divider", 1),
                 closeButton = option("toggle", "closeButton", "Close Button", 2),
             }),
             reset = ns.Section("Reset", 4, {
@@ -344,16 +343,14 @@ Configure(L, defaults, function(m)
                 padding = option("range", "padding", "Padding", 3, { min = 0, max = 24, step = 1,
                     desc = "Space inside the window's edge. Use at least 12 with the burnt page, so its ragged edge "
                         .. "doesn't cover items." }),
-                iconBorder = option("toggle", "iconBorder", "Quality Icon Borders", 4,
-                    { desc = "Color each icon border by the item's quality." }),
+                iconBorder = option("toggle", "iconBorder", "Quality Icon Borders", 4),
             }),
             text = ns.Section("Text", 2, {
                 font = ns.MediaOption(profile, "font", "font", "Font", 1, nil, refresh, "Game font"),
                 fontSize = option("range", "fontSize", "Text Size", 2, { min = 8, max = 20, step = 1 }),
                 outline = option("select", "outline", "Outline", 3, ns.With({
                     desc = ns.OutlineDesc() }, ns.OutlineChoices())),
-                qualityText = option("toggle", "qualityText", "Quality Item Names", 4,
-                    { desc = "Color each item name by its quality." }),
+                qualityText = option("toggle", "qualityText", "Quality Item Names", 4),
                 textColor = option("color", "textColor", "Text Color", 5,
                     { desc = "For amounts, and for names when they aren't in the item's color." }),
             }),
@@ -363,8 +360,7 @@ Configure(L, defaults, function(m)
                     desc = "Click the money to take it." }),
                 footerSize = option("range", "footerSize", "Text Size", 2, { min = 8, max = 20, step = 1 }),
                 footerColor = option("color", "footerColor", "Text Color", 3),
-                footerRule = option("toggle", "footerRule", "Top Divider", 4,
-                    { desc = "Show a divider line above the money footer." }),
+                footerRule = option("toggle", "footerRule", "Top Divider", 4),
             }),
         } },
     } }

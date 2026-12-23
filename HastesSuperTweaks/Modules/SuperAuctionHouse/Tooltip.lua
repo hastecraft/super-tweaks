@@ -316,16 +316,16 @@ local function Build(itemID, link, count, stack, made, data, detail, own)
         -- app's market price, and the two lines would say the same thing twice.
         local usualIsMarket = HasUsual(key) and S.Prices.Usual(key) == tsm.market
         if detail and tsm.market and tsm.market ~= price and not usualIsMarket then
-            lines[#lines + 1] = "TSM Market" .. suffix
+            lines[#lines + 1] = "TSM market value" .. suffix
             lines[#lines + 1] = Money(tsm.market * multiplier)
         end
         if detail and tsm.regionSale then
-            lines[#lines + 1] = "TSM Region Sale" .. suffix
+            lines[#lines + 1] = "TSM region average" .. suffix
             lines[#lines + 1] = Money(tsm.regionSale * multiplier)
         end
         local rateText = S.Compat.FormatSaleRate(tsm)
         if rateText then
-            lines[#lines + 1] = "Sale Rate"
+            lines[#lines + 1] = "Sale rate"
             lines[#lines + 1] = rateText
         end
     end
@@ -341,7 +341,7 @@ local function Build(itemID, link, count, stack, made, data, detail, own)
         if usual and usual > 0 then
             lines[#lines + 1] = "Usual" .. suffix
             lines[#lines + 1] = Money(usual * multiplier)
-            lines[#lines + 1] = "Change"
+            lines[#lines + 1] = "vs usual"
             lines[#lines + 1] = Colored((price - usual) / usual)
         end
     end
@@ -585,15 +585,14 @@ end
 
 S.Extend(function(args, option, profile)
     local lines = args.tooltips.args.lines.args
-    lines.tipTrend = option("toggle", "tipTrend", "Price Change (%)", 1.5,
-        { desc = "Percentage change from the usual price, shown beside the auction price when it's 10% or more.",
+    lines.tipTrend = option("toggle", "tipTrend", "Price vs usual (%)", 1.5,
+        { desc = "How far the price is from the item's usual one, beside it when that's 10% or more.",
           disabled = function() return not profile().tipAuction end })
     lines.tipBest = option("toggle", "tipBest", "Best Source Value", 6.2,
         { desc = "Shows the best value among vendor, auction (after the 5% cut), and disenchant." })
-    lines.tipPosted = option("toggle", "tipPosted", "Last Posted Price", 6.6,
-        { desc = "Shows the price you last posted this item at." })
-    lines.tipOnSale = option("toggle", "tipOnSale", "Active Auctions", 6.7,
-        { desc = "Shows how many of this item you currently have listed on the auction house." })
+    lines.tipPosted = option("toggle", "tipPosted", "Last Posted Price", 6.6)
+    lines.tipOnSale = option("toggle", "tipOnSale", "Your auctions", 6.7,
+        { desc = "How many of the item you have on sale." })
     lines.tipDetail = option("toggle", "tipDetail", "Full Info on Shift", 8,
         { desc = "Shows all tooltip price lines while holding Shift." })
 end)

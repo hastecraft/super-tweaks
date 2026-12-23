@@ -197,10 +197,10 @@ end)
 
 S.Extend(function(args, option)
     local shopping = args.shopping.args.shopping.args
-    shopping.listAlerts = option("toggle", "listAlerts", "Deal Chat Alerts", 6,
-        { desc = "Prints in chat when a shopping list item is listed at or below your maximum price." })
-    shopping.listClick = option("select", "listClick", "Quick-Add Modifier", 7, {
-        desc = "Click modifier to add an item to your shopping list.",
+    shopping.listAlerts = option("toggle", "listAlerts", "List deals in chat", 6,
+        { desc = "When something on a list is at or under the most you'd pay for it." })
+    shopping.listClick = option("select", "listClick", "Add to list with", 7, {
+        desc = "Click an item or its link this way to add it to your shopping list.",
         values = { off = "Off", alt = "Alt-click", ctrlalt = "Ctrl-Alt-click", shiftalt = "Shift-Alt-click" },
         sorting = { "off", "alt", "ctrlalt", "shiftalt" },
     })

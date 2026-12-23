@@ -90,7 +90,7 @@ function B:TimeTokens(used)
         end
         if state.atMax or state.xpOff or rate <= 0 then
             timeShown.ttl = nil
-            changed = self:SetToken("ttl", state.atMax and "MAX" or "--") or changed
+            changed = self:SetToken("ttl", state.atMax and "max" or "--") or changed
         else
             local shown = self:TimeChanged("ttl", state.remaining / rate * 3600)
             if shown then changed = self:SetToken("ttl", self:FormatTime(shown)) or changed end
@@ -722,9 +722,9 @@ X.defaults = { profile = {
         level = textDefault("Lv {level}", "LEFT", 8, 0, 13, "LEFT"),
         progress = textDefault("{xp} / {max}", "CENTER", 0, 0, 13, "CENTER"),
         percent = textDefault("{percent}%", "RIGHT", -8, 0, 13, "RIGHT"),
-        rate = textDefault("{rate} XP/hr  |  Level in {ttl}", "TOPLEFT", 0, 21, 12, "LEFT", true),
-        bonus = textDefault("Rested {rested}  |  Quests {quest}", "TOPRIGHT", 0, 21, 12, "RIGHT", true),
-        session = textDefault("Session {session}  |  +{gained} XP", "BOTTOMLEFT", 0, -21, 12, "LEFT", true),
+        rate = textDefault("{rate} XP/hr, level in {ttl}", "TOPLEFT", 0, 21, 12, "LEFT", true),
+        bonus = textDefault("Rested {rested}, quests {quest}", "TOPRIGHT", 0, 21, 12, "RIGHT", true),
+        session = textDefault("Session {session}, +{gained} XP", "BOTTOMLEFT", 0, -21, 12, "LEFT", true),
         levelTime = textDefault("This level {leveltime}", "BOTTOMRIGHT", 0, -21, 12, "RIGHT", true),
         total = textDefault("Played {played}", "BOTTOM", 0, -41, 12, "CENTER", true),
     },
@@ -846,7 +846,7 @@ function X:GetState(gaining)
     tokens.rested, tokens.quest = self:FormatNumber(rested), questKnown and (questEstimate .. self:FormatNumber(quest)) or "--"
     tokens.restedpercent = string.format(percent, cap > 0 and rested / cap * 100 or 0)
     tokens.questpercent = string.format(percent, cap > 0 and quest / cap * 100 or 0)
-    tokens.status = atMax and "MAX LEVEL" or xpOff and "XP OFF" or ""
+    tokens.status = atMax and "Max level" or xpOff and "XP off" or ""
     self:TimeTokens()
     return state
 end
@@ -1144,7 +1144,7 @@ function X:OnUnitTooltip(tip, _, unit)
 end
 
 -- Events a client lacks are skipped. The last two say the level cap changed, which the maximum level rule and the bar's
--- "MAX LEVEL" depend on. Edit Mode switching layouts is followed through its UpdateLayoutInfo (see HookLayouts).
+-- "Max level" depend on. Edit Mode switching layouts is followed through its UpdateLayoutInfo (see HookLayouts).
 ns.Listen(X, { "PLAYER_XP_UPDATE", "PLAYER_LEVEL_UP", "UPDATE_EXHAUSTION", "QUEST_LOG_UPDATE", "PLAYER_ENTERING_WORLD",
     "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "TIME_PLAYED_MSG", "ENABLE_XP_GAIN",
     "DISABLE_XP_GAIN", "PLAYER_MAX_LEVEL_UPDATE", "UPDATE_EXPANSION_LEVEL" }, function(self, event, ...)

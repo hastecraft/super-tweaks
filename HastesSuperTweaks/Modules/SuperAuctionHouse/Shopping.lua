@@ -236,7 +236,7 @@ function Sh.AddView(view)
     Sh.sideViewOrder[#Sh.sideViewOrder + 1] = view.key
 end
 
--- Builds the unified outline for K.Rail: Market Home (pinned), Lists, Smart Deals, Deal Radar, Browse, Crafting.
+-- Builds the unified outline for K.Rail: Market Home (pinned), Lists, Smart lists, Sniper, Browse, Crafting.
 local function RailItems()
     local items = {}
     items[#items + 1] = { kind = "pinned", key = "home", label = "Market Home" }
@@ -270,9 +270,9 @@ local function RailItems()
         end
     end
 
-    -- SMART DEALS (open by default)
+    -- SMART LISTS (open by default)
     local smart = S.Smart.LISTS
-    items[#items + 1] = { kind = "section", key = "smart", label = "Smart Deals", count = #smart,
+    items[#items + 1] = { kind = "section", key = "smart", label = "Smart lists", count = #smart,
         collapsed = railCollapsed.smart }
     if not railCollapsed.smart then
         for i = 1, #smart do
@@ -284,11 +284,11 @@ local function RailItems()
         end
     end
 
-    -- DEAL RADAR (1-click entry; reveals Sniper sources when active)
-    items[#items + 1] = { kind = "section", key = "radar", label = "Deal Radar",
+    -- SNIPER (1-click entry; reveals its sources when active)
+    items[#items + 1] = { kind = "section", key = "radar", label = "Sniper",
         collapsed = railCollapsed.radar }
     if not railCollapsed.radar then
-        items[#items + 1] = { kind = "item", sub = "sniper_open", key = "sniper_open", label = "Open Deal Radar" }
+        items[#items + 1] = { kind = "item", sub = "sniper_open", key = "sniper_open", label = "Open Sniper" }
         local sniperView = Sh.sideViews.sniper
         if S.db.profile.shoppingView == "sniper" and sniperView then
             for _, se in ipairs(sniperView.entries()) do
@@ -326,7 +326,7 @@ local function RailItems()
     if not railCollapsed.crafting then
         if S.Crafting.CanSearchTracked() then
             items[#items + 1] = { kind = "item", sub = "tracked_crafts", key = "tracked_crafts",
-                label = "Search Tracked Recipes" }
+                label = "Search tracked recipes" }
         end
         for _, re in ipairs(S.RecipeBook.Entries()) do
             local val = ""
@@ -1736,7 +1736,7 @@ local function Buyable(e)
 end
 
 local function BuyClosed(boughtSome)
-    -- The Deal Radar and the other views that cover the pane close the buy screen as they open: putting the pane
+    -- The Sniper and the other views that cover the pane close the buy screen as they open: putting the pane
     -- back then would leave it showing underneath them.
     local covering = Sh.sideViews and Sh.sideViews[S.db.profile.shoppingView]
     if Sh.searchPane then Sh.searchPane:SetShown(not (covering and covering.covers)) end
@@ -2078,7 +2078,7 @@ function Sh.Build(frame)
               color = function(e) return e.purchase and HaveOf(e) >= e.purchase and K.GAIN or P.muted end },
             { key = "owned", title = "Yours", width = 60, justify = "CENTER", sort = function(e) return e.owned and 1 or 0 end,
               text = function(e) return e.owned and "Yes" or "" end, hide = function() return S.Window.mode == "saved" end },
-            { key = "available", title = "Avail", width = 74, justify = "RIGHT",
+            { key = "available", title = "On sale", width = 74, justify = "RIGHT",
               text = function(e) return e.available and FormatLargeNumber(e.available) or "" end },
             -- What a smart list says of the row.
             { key = "note", title = "Note", fill = 0.9, noSort = true, hide = function() return not shownNotes end,
@@ -2191,7 +2191,7 @@ function Sh.External(name, terms, stay)
     SearchList(list)
 end
 
--- Opens the Deal Radar / Sniper view from Desk or Command Palette.
+-- Opens the Sniper view from the Desk or the command palette.
 function Sh.OpenSniper()
     if Sh.SetView and Sh.sideViews.sniper then Sh.SetView("sniper") end
 end

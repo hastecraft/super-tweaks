@@ -755,7 +755,7 @@ local function Paint(row, e)
     end
     if VOICE[e.voice] then parts[#parts + 1] = VOICE[e.voice] end
     if e.commentLine then parts[#parts + 1] = e.commentLine end
-    row.sub:SetText(table.concat(parts, "  ·  "))
+    row.sub:SetText(table.concat(parts, ", "))
     row.activity:SetText(e.activity)
     row.icon:SetActivity(e.activityIDs[1])
     row.zone:SetText(e.zone or "")

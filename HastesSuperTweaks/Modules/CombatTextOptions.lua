@@ -61,8 +61,7 @@ function S:BuildOptions()
             fontSize = opt("range", "fontSize", "Text size", 3, { min = 8, max = 40, step = 1 }),
             height = opt("range", "height", "Scroll distance", 4, { min = 20, max = 400, step = 5,
                 desc = "How far texts travel. Also the height of the area's box in Edit Mode." }),
-            duration = opt("range", "duration", "Duration (sec)", 5, { min = 0.5, max = 6, step = 0.1,
-                desc = "How many seconds each text stays visible." }),
+            duration = opt("range", "duration", "Duration (sec)", 5, { min = 0.5, max = 6, step = 0.1 }),
             x = opt("range", "x", "Horizontal", 6, { min = -2000, max = 2000, step = 1,
                 desc = "From the middle of the screen." }),
             y = opt("range", "y", "Vertical", 7, { min = -1200, max = 1200, step = 1,
@@ -81,7 +80,6 @@ function S:BuildOptions()
                 replaceBlizzard = toggle("replaceBlizzard", "Replace the game's text", 1,
                     "Hides the game's own combat text, so nothing shows twice. Turning this off takes a /reload."),
                 sample = { type = "execute", name = "Play sample", order = 2,
-                    desc = "Shows sample texts in every area in use.",
                     func = function() S:PlaySample() end },
             }),
             text = Section("Text", 2, {
@@ -152,8 +150,7 @@ function S:BuildOptions()
                     desc = "Nameplates and the scroll area show everyone's damage, not only yours. Nameplate numbers "
                         .. "need enemy nameplates on. The game's own numbers show only your damage, and need the game's "
                         .. "Show Damage option on." }),
-                hideWorldDamage = enemyOption("toggle", "hideWorldDamage", "Hide the game's numbers", 2, {
-                    desc = "Turns off the game's floating damage numbers while this shows its own." }),
+                hideWorldDamage = enemyOption("toggle", "hideWorldDamage", "Hide the game's numbers", 2),
                 skipTapped = enemyOption("toggle", "skipTapped", "Skip Others' Mobs", 3,
                     { desc = "Shows nothing on mobs tapped by players outside your group." }),
                 enemyMisses = enemyOption("toggle", "enemyMisses", "Misses & Avoids", 4,
@@ -173,12 +170,9 @@ function S:BuildOptions()
                     desc = "Fountain throws numbers up and out to alternating sides. Rise floats them straight up. Pop and "
                         .. "fade stacks them in place." }),
                 plateSize = option("range", "plateSize", "Text size", 3, { min = 8, max = 40, step = 1 }),
-                plateHeight = option("range", "plateHeight", "Travel distance", 4, { min = 10, max = 200, step = 5,
-                    desc = "How far numbers travel from the nameplate." }),
-                plateDuration = option("range", "plateDuration", "Duration (sec)", 5, { min = 0.5, max = 4, step = 0.1,
-                    desc = "How many seconds each number stays visible." }),
-                plateOffset = option("range", "plateOffset", "Height above plate", 6, { min = -40, max = 80, step = 1,
-                    desc = "Vertical offset above the nameplate." }),
+                plateHeight = option("range", "plateHeight", "Travel distance", 4, { min = 10, max = 200, step = 5 }),
+                plateDuration = option("range", "plateDuration", "Duration (sec)", 5, { min = 0.5, max = 4, step = 0.1 }),
+                plateOffset = option("range", "plateOffset", "Height above plate", 6, { min = -40, max = 80, step = 1 }),
                 plateLayer = option("select", "plateLayer", "Draw Layer", 7, {
                     values = { PLATE = "Behind their nameplate", WORLD = "Behind all nameplates",
                         BACKGROUND = "Interface: Background", LOW = "Interface: Low", MEDIUM = "Interface: Medium",

@@ -64,7 +64,7 @@ function M.info.preview(frame)
         local panel = W.Panel(frame, 204, 92)
         local hdr = W.Text(panel, "GameFontNormalSmall", W.C.title)
         hdr:SetPoint("TOPLEFT", 8, -7)
-        hdr:SetText("Alts  ·  Total 1,736g")
+        hdr:SetText("3 characters, 1,736g in all")
         for i, a in ipairs(PREVIEW_ALTS) do
             local row = CreateFrame("Frame", nil, panel)
             row:SetPoint("TOPLEFT", 7, -25 - (i - 1) * 20)
@@ -371,7 +371,7 @@ function M:CheckMailWarnings()
         if c.mailExpiry and (c.mailCount or 0) > 0 then
             local rem = c.mailExpiry - now
             if rem <= limit then
-                warns[#warns + 1] = format("%s (%s)", c.name, rem <= 0 and "EXPIRED" or Duration(rem))
+                warns[#warns + 1] = format("%s (%s)", c.name, rem <= 0 and "expired" or Duration(rem))
             end
         end
     end
@@ -424,7 +424,7 @@ local COLUMNS = {
     { key = "gold", title = "Gold", width = 94, color = "text", justify = "RIGHT", sort = "gold" },
     { key = "rest", title = "Rested", width = 66, color = "muted", justify = "RIGHT", sort = "rested" },
     { key = "mail", title = "Mail", width = 76, color = "muted", justify = "RIGHT", sort = "mail" },
-    { key = "extra", title = "Lockouts / CDs", color = "muted", justify = "RIGHT" },
+    { key = "extra", title = "Lockouts and cooldowns", color = "muted", justify = "RIGHT" },
 }
 
 -- One line of text per column in `frame` (a row, or the titles over the rows), each kept as frame[column.key].
@@ -483,14 +483,15 @@ local function CreateRow(parent, index)
         local class = c.class and LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[c.class]
         local who = c.race and class and (c.race .. " " .. class) or c.race or class
         local level = format("Lv %d", c.level or 0)
-        GameTooltip:SetText(format("%s (%s)", c.name or "?", who and (who .. " · " .. level) or level))
+        GameTooltip:SetText(format("%s (%s)", c.name or "?", who and (who .. ", " .. level) or level))
         if c.realm and c.realm ~= "" then GameTooltip:AddLine("Realm: " .. c.realm, 0.8, 0.8, 0.8) end
         if c.zone then GameTooltip:AddLine("Zone: " .. c.zone, 0.8, 0.8, 0.8) end
         GameTooltip:AddLine("Gold: " .. ns.Money(c.money or 0), 1, 1, 1)
         if (c.level or 0) < MAX_LEVEL then
             local xpPct = (c.xpMax and c.xpMax > 0) and floor((c.xp or 0) / c.xpMax * 100 + 0.5) or 0
-            GameTooltip:AddLine(format("XP: %d%%  ·  Rested: %.0f%% (%s)", xpPct, ProjectedRestedPct(c, now),
-                c.resting and "Resting" or "Not resting"), 0.4, 0.8, 1)
+            GameTooltip:AddLine(format("XP: %d%%", xpPct), 0.4, 0.8, 1)
+            GameTooltip:AddLine(format("Rested: %.0f%% (%s)", ProjectedRestedPct(c, now),
+                c.resting and "resting" or "not resting"), 0.4, 0.8, 1)
         end
         local mailCount, mailExpiry = CharMail(c)
         if mailCount > 0 then
@@ -513,13 +514,14 @@ local function CreateRow(parent, index)
             end
             local bagsN, bankN, mailN = sum(sahChar.bags), sum(sahChar.bank), sum(sahChar.mail)
             if bagsN + bankN + mailN > 0 then
-                GameTooltip:AddLine(format("Tracked items: %d bags · %d bank · %d mail", bagsN, bankN, mailN), 0.7, 0.85, 1)
+                GameTooltip:AddLine(format("Tracked items: %d in bags, %d in the bank, %d in the mail", bagsN, bankN, mailN),
+                    0.7, 0.85, 1)
             end
         end
         local locks = ActiveLockouts(c, now)
         if #locks > 0 then
             GameTooltip:AddLine(" ")
-            GameTooltip:AddLine("Raid Lockouts:", 1, 0.82, 0)
+            GameTooltip:AddLine("Raid lockouts:", 1, 0.82, 0)
             for _, l in ipairs(locks) do
                 GameTooltip:AddLine(format("  %s, resets in %s", l.name, Duration(l.resetAt - now)), 0.9, 0.9, 0.9)
             end
@@ -528,12 +530,12 @@ local function CreateRow(parent, index)
         for name, readyAt in pairs(c.cds or {}) do
             if not hasCD then
                 GameTooltip:AddLine(" ")
-                GameTooltip:AddLine("Profession Cooldowns:", 1, 0.82, 0)
+                GameTooltip:AddLine("Profession cooldowns:", 1, 0.82, 0)
                 hasCD = true
             end
             local rem = readyAt - now
             if rem <= 0 then
-                GameTooltip:AddLine("  " .. name .. ": READY", 0.25, 1, 0.25)
+                GameTooltip:AddLine("  " .. name .. ": ready", 0.25, 1, 0.25)
             else
                 GameTooltip:AddLine("  " .. name .. ": " .. Duration(rem), 0.9, 0.9, 0.9)
             end
@@ -549,7 +551,7 @@ end
 
 -- The title bar's count and gold, for each amount the gold rolls through.
 local function TotalText(copper, count)
-    return format("%d %s  ·  Total: %s", count, count == 1 and "character" or "characters", ns.Money(copper))
+    return format("%d %s, %s in all", count, count == 1 and "character" or "characters", ns.Money(copper))
 end
 
 function M:RefreshUI()
@@ -612,7 +614,7 @@ function M:RefreshUI()
             local lbl = win.header[col.key]
             local active = col.sort and col.sort == sortBy
             local arrow = active and (sortAsc and " ^" or " v") or ""
-            lbl:SetText(col.title:upper() .. arrow)
+            lbl:SetText(col.title .. arrow)
             W.Paint(lbl, active and W.C.accent or W.C.muted)
         end
     end
@@ -641,7 +643,7 @@ function M:RefreshUI()
         else
             local pct = ProjectedRestedPct(c, now)
             if pct >= 149.5 then
-                row.rest:SetText("|cff44ff66150% MAX|r")
+                row.rest:SetText("|cff44ff66150%|r")
             else
                 row.rest:SetText(format("|cff66bbff%.0f%%|r", pct))
             end
@@ -652,7 +654,7 @@ function M:RefreshUI()
             local rem = mailExpiry and (mailExpiry - now) or nil
             if rem and rem <= warnSec then
                 totalWarnMail = totalWarnMail + 1
-                row.mail:SetText(format("|cffff6644%d (%s)|r", mailCount, rem <= 0 and "EXP" or Duration(rem)))
+                row.mail:SetText(format("|cffff6644%d (%s)|r", mailCount, rem <= 0 and "expired" or Duration(rem)))
             else
                 row.mail:SetText(format("%d mail", mailCount))
             end
@@ -669,9 +671,9 @@ function M:RefreshUI()
         totalReadyCDs = totalReadyCDs + readyCDs
         local parts = {}
         if #locks > 0 then parts[#parts + 1] = format("%d raid%s", #locks, #locks == 1 and "" or "s") end
-        if readyCDs > 0 then parts[#parts + 1] = format("|cff44ff66%d CD ready|r", readyCDs)
-        elseif waitCDs > 0 then parts[#parts + 1] = format("%d CD", waitCDs) end
-        row.extra:SetText(table.concat(parts, " · "))
+        if readyCDs > 0 then parts[#parts + 1] = format("|cff44ff66%d ready|r", readyCDs)
+        elseif waitCDs > 0 then parts[#parts + 1] = format("%d on cooldown", waitCDs) end
+        row.extra:SetText(table.concat(parts, ", "))
         row:Show()
     end
     for i = #list + 1, #win.rows do win.rows[i]:Hide() end
@@ -679,7 +681,7 @@ function M:RefreshUI()
 
     if win.summary then
         local bits = {}
-        if totalReadyCDs > 0 then bits[#bits + 1] = format("|cff44ff66%d CD%s ready|r", totalReadyCDs, totalReadyCDs == 1 and "" or "s") end
+        if totalReadyCDs > 0 then bits[#bits + 1] = format("|cff44ff66%d cooldown%s ready|r", totalReadyCDs, totalReadyCDs == 1 and "" or "s") end
         if totalWarnMail > 0 then bits[#bits + 1] = format("|cffff6644%d expiring mail|r", totalWarnMail) end
         if totalLocks > 0 then bits[#bits + 1] = format("%d lockout%s", totalLocks, totalLocks == 1 and "" or "s") end
         local it = ns.InstanceTracker
@@ -691,10 +693,10 @@ function M:RefreshUI()
                 local frees = win.hourTimes[1] and (win.hourTimes[1] + 3600 - now) or nil
                 local freesText = frees and frees > 0 and (" (" .. Duration(frees) .. ")") or ""
                 local color = hour >= limit and "|cffff6644" or "|cffcccccc"
-                bits[#bits + 1] = format("%s%d/%d instances/hr%s|r", color, hour, limit, freesText)
+                bits[#bits + 1] = format("%s%d of %d instances this hour%s|r", color, hour, limit, freesText)
             end
         end
-        win.summary:SetText(#bits > 0 and table.concat(bits, "  ·  ") or "No alerts or pending cooldowns")
+        win.summary:SetText(#bits > 0 and table.concat(bits, ", ") or "No alerts or cooldowns")
     end
     if win.realmBtn then
         win.realmBtn:SetLabel(p.thisRealmOnly and "This Realm" or "All Realms")
@@ -729,7 +731,7 @@ local function BuildWindow()
     f.headerBtns = {}
     for _, column in ipairs(COLUMNS) do
         local lbl = header[column.key]
-        lbl:SetText(column.title:upper())
+        lbl:SetText(column.title)
         if column.sort then
             local btn = CreateFrame("Button", nil, header)
             btn:SetAllPoints(lbl)

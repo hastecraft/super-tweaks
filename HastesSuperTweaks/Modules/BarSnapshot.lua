@@ -83,12 +83,10 @@ ns.Configure(M, {
             restore = ns.Section("What to restore", 1, {
                 restoreBars = option("toggle", "restoreBars", "Restore Action Bars", 1),
                 restoreBinds = option("toggle", "restoreBinds", "Restore Keybinds", 2),
-                restoreMacros = option("toggle", "restoreMacros", "Restore Char Macros", 3,
-                    { desc = "Restore character-specific macros saved in the snapshot." }),
+                restoreMacros = option("toggle", "restoreMacros", "Restore Character Macros", 3),
                 clearEmpty = option("toggle", "clearEmpty", "Clear Extra Slots", 4,
                     { desc = "Remove existing actions from bar slots that were empty when the snapshot was taken." }),
                 open = { type = "execute", name = "Open Window", order = 5,
-                    desc = "Open the Bar Snapshot window.",
                     func = function() m:ToggleWindow(true) end },
             }),
         } },
@@ -124,7 +122,7 @@ function M.info.preview(frame)
         local panel = W.Panel(frame, 198, 90)
         local title = W.Text(panel, "GameFontNormalSmall", W.C.title)
         title:SetPoint("TOPLEFT", 10, -8)
-        title:SetText("Warlock PvE  ·  38 binds")
+        title:SetText("Warlock PvE, 38 keybinds")
         for i = 1, 6 do
             local box = CreateFrame("Frame", nil, panel)
             box:SetSize(24, 24)
@@ -552,7 +550,7 @@ function M:RefreshUI()
         row.snapName = name
         row.bg:SetShown(i % 2 == 1)
         row.title:SetText(ns.ClassCode(snap.class) .. name .. "|r")
-        row.meta:SetText(format("%d slots · %d binds · %d macros",
+        row.meta:SetText(format("%d slots, %d keybinds, %d macros",
             CountTable(snap.bars), CountTable(snap.binds), #(snap.macros or {})))
         row:Show()
     end
@@ -604,7 +602,7 @@ local function BuildWindow()
     -- Export / Import bar
     local ioLbl = W.Text(f, "GameFontHighlightSmall", W.C.muted)
     ioLbl:SetPoint("BOTTOMLEFT", 12, 68)
-    ioLbl:SetText("Export / Import string:")
+    ioLbl:SetText("Text to share or import:")
 
     local ioBox = W.PillInput(f, 384, "")
     ioBox:SetHeight(W.CONTROL_H)

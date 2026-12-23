@@ -623,7 +623,7 @@ local function Paint(v, p, d)
                     local full = d.hour >= d.limit
                     local waitText = wait and ("  " .. (full and ORANGE or GREY)
                         .. ("%d:%02d"):format(floor(wait / 60), wait % 60) .. "|r") or ""
-                    Set(row.value, ("%d  |  %s%d/%d|r%s"):format(d.day, full and ORANGE or GREEN,
+                    Set(row.value, ("%d today, %s%d/%d|r%s"):format(d.day, full and ORANGE or GREEN,
                         d.hour, d.limit, waitText))
                 end
             else
@@ -911,7 +911,7 @@ ns.LazyOptions(F, function(m)
                     .. "price when that's higher."
                 or nil })
     end
-    prices.disenchant = option("toggle", "disenchant", "Use Higher DE Value", 7,
+    prices.disenchant = option("toggle", "disenchant", "Use disenchant value", 7,
         { desc = "Counts an item's disenchant value when it's higher than its auction or vendor price. Needs Super Auction House on, for the materials' prices." })
     prices.vendorItems = items("vendorItems", "Vendor-Price Items", 8)
     prices.ignoreItems = items("ignoreItems", "Ignored Items", 9)
@@ -929,7 +929,7 @@ ns.LazyOptions(F, function(m)
                     { min = 0, max = 720, step = 5,
                         desc = "Starts a new session after being logged out this many minutes. 0: every login and reload starts one." }),
                 newZone = ns.Option(profile, "toggle", "newZone", "Split on Zone Change", 5,
-                    { desc = "Automatically starts a new session when you enter another zone." }),
+                    { desc = "Entering another zone starts a new session." }),
                 hidden = option("toggle", "hidden", "Hide Panel", 6,
                     { desc = "The session keeps counting. /hft shows or hides the panel too." }),
             }),
@@ -949,16 +949,16 @@ ns.LazyOptions(F, function(m)
             alerts = ns.Section("Alerts", 4, {
                 alertQuality = ns.Option(profile, "select", "alertQuality", "Loot Chat Quality", 1,
                     { values = m.QUALITIES, sorting = m.QUALITY_ORDER,
-                        desc = "Announces looted items of this quality or better in chat." }),
+                        desc = "Items of this quality or better are named in chat as you loot them." }),
                 alertValue = ns.Option(profile, "range", "alertValue", "Loot Chat Min (gold)", 2,
                     { min = 0, max = 500, step = 1,
-                        desc = "Announces looted items worth at least this much gold in chat. 0: off." }),
+                        desc = "Items worth at least this much are named in chat too, whatever their quality. 0: off." }),
                 alertSound = ns.Option(profile, "toggle", "alertSound", "Raid Warning Sound", 3,
-                    { desc = "Plays the raid warning sound on loot alerts." }),
+                    { desc = "When an item is named in chat." }),
             }),
             history = ns.Section("History", 5, {
-                keepDays = ns.Option(profile, "range", "keepDays", "History Days", 1,
-                    { min = 7, max = 365, step = 1, desc = "Number of days to keep daily farming stats." }),
+                keepDays = ns.Option(profile, "range", "keepDays", "Days to keep", 1,
+                    { min = 7, max = 365, step = 1 }),
                 clear = { type = "execute", name = "Clear history", order = 2, confirm = true, disabled = off,
                     func = function() m:ClearHistory() end },
             }),

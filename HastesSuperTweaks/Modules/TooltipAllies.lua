@@ -42,7 +42,7 @@ local function Field(value, kind)
 end
 
 local MINUTE, HOUR, DAY = 60, 3600, 86400
--- The line's text, the pin and then such as "The Deadmines · 2 days ago" (whole minutes, hours or days, at least one
+-- The line's text, the pin and then such as "The Deadmines, 2 days ago" (whole minutes, hours or days, at least one
 -- minute), and the server time it changes.
 local function Text(entry, now)
     local at, place = entry.at, entry.place
@@ -55,7 +55,7 @@ local function Text(entry, now)
     if age >= DAY then unit, word = DAY, " day" elseif age >= HOUR then unit, word = HOUR, " hour" end
     local n = max(1, floor(age / unit))
     local ago = n .. word .. (n == 1 and " ago" or "s ago")
-    entry.text, entry.stale = PIN .. (place and (place .. " · " .. ago) or ago), at + (n + 1) * unit
+    entry.text, entry.stale = PIN .. (place and (place .. ", " .. ago) or ago), at + (n + 1) * unit
 end
 
 -- What the lines say about an ally, from the game's data on them: where (or else what) your latest time together was
@@ -221,6 +221,6 @@ end
 
 -- The sample tooltip gets the line while the game's Recent Allies are on: after the guild notes and before the target
 -- line, as in the game.
-local SAMPLE = PIN .. "The Deadmines · 2 days ago"
+local SAMPLE = PIN .. "The Deadmines, 2 days ago"
 local function Previewed(p) return p.recentAllies and Supported() and C_RecentAllies.IsSystemEnabled() == true end
 T:PreviewLine(7, function(p) if Previewed(p) then return SAMPLE end end)

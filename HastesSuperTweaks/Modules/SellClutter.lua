@@ -981,7 +981,7 @@ ns.Configure(S, S.DEFAULTS, function(m)
             }),
         } },
         lists = { type = "group", name = "Your Lists", order = 2, args = {
-            lists = ns.Section("Never / Always Sell", 1, {
+            lists = ns.Section("Never & Always Sell", 1, {
                 help = { type = "description", order = 1, name = "Never sell items are always kept, for grey junk too. "
                     .. "Always sell items go at every vendor visit unless a quest needs them, they're in an equipment set "
                     .. "or on your Restock list. Drop an item on a list to add it, or right-click it to remove it. "

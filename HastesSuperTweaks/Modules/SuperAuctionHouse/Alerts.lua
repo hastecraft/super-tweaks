@@ -129,15 +129,14 @@ end)
 ---------------------------------------------------------------------------
 S.Extend(function(args, option, profile)
     local page = args.auctions.args.auctions.args
-    page.alertSay = option("toggle", "alertSay", "Sale Chat Alert", 4,
-        { desc = "Prints a chat message when an auction sells." })
+    page.alertSay = option("toggle", "alertSay", "Sales in chat", 4)
     page.alertSound = option("toggle", "alertSound", "Sale Sound Alert", 5,
-        { desc = "Play a sound when an auction sells, when you're outbid and when you win an auction." })
+        { desc = "Also when you're outbid and when you win an auction." })
     page.alertSoundKey = option("select", "alertSoundKey", "Sound", 6, {
         values = function() return (ns.SoundMenu(soundCache, SOUND_OPTS)) end,
         sorting = function() return select(2, ns.SoundMenu(soundCache, SOUND_OPTS)) end,
         disabled = function() return not profile().alertSound end })
     page.alertSample = { type = "execute", name = "Play sample", order = 7, func = function() Sound(true) end }
-    page.alertLogin = option("toggle", "alertLogin", "Login Ended Summary", 8,
-        { desc = "Prints in chat at login how many of your auctions have ended." })
+    page.alertLogin = option("toggle", "alertLogin", "Ended auctions at login", 8,
+        { desc = "How many of your auctions have ended, in chat." })
 end)

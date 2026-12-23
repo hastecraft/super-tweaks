@@ -377,7 +377,7 @@ local function Done()
     local finished = run
     run = nil
     if finished.onDone then finished.onDone(finished) end
-    -- A scan waiting for the browse list this search was using can have it now (the Deal Radar says so itself when
+    -- A scan waiting for the browse list this search was using can have it now (the Sniper says so itself when
     -- its passes end, since it keeps running between them).
     if not S.Sniper.IsRunning() then
         S.Scan.SearchFreed()
@@ -522,7 +522,7 @@ function Q.Stop(replaced, lost)
     else
         if stopped.onStop then stopped.onStop(stopped) end
         -- A scan waiting for the browse list goes now: this search is done with it either way. Not when the list
-        -- was taken by something outside this addon, which is using it, and not while the Deal Radar is between
+        -- was taken by something outside this addon, which is using it, and not while the Sniper is between
         -- passes. A scan waiting on either looks again by itself (Scan's fallback).
         if not lost and not S.Sniper.IsRunning() then
             S.Scan.SearchFreed()

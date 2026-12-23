@@ -467,9 +467,9 @@ local function Build()
                   local share = e.most > 0 and (e.most - e.price) / e.most or 0
                   return share >= 0.005 and (math.floor(share * 100 + 0.5) .. "%") or ""
               end },
-            { key = "available", title = "Avail", width = 74, justify = "RIGHT",
+            { key = "available", title = "On sale", width = 74, justify = "RIGHT",
               text = function(e) return e.available and FormatLargeNumber(e.available) or "" end },
-            { key = "saleRate", title = "Sale Rate", width = 76, justify = "RIGHT",
+            { key = "saleRate", title = "Sale rate", width = 76, justify = "RIGHT",
               hide = function() return not S.Compat.TSMEnabled() end,
               sort = function(e) return SaleRate(e) or -1 end,
               text = function(e)
@@ -574,6 +574,6 @@ S.WhenOff(function()
 end)
 
 S.Extend(function(args, option)
-    args.shopping.args.shopping.args.sniperSound = option("toggle", "sniperSound", "Sniper Deal Sound", 9,
-        { desc = "Plays the raid warning sound when Sniper finds a deal." })
+    args.shopping.args.shopping.args.sniperSound = option("toggle", "sniperSound", "Sniper sound", 9,
+        { desc = "The raid warning sound, when it finds something at or under your price." })
 end)

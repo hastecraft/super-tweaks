@@ -246,12 +246,12 @@ S.WhenOff(function() others, names = nil, nil end)
 
 S.Extend(function(args, option)
     args.tooltips.args.lines.args.tipAlts = option("toggle", "tipAlts", "Alt stock count", 6.8,
-        { desc = "Shows how many of this item your other characters on this realm hold." })
+        { desc = "How many your other characters on this realm have, and where." })
     local shopping = args.shopping.args.shopping.args
     shopping.altStock = option("toggle", "altStock", "Include alt stock", 5.2,
-        { desc = "Counts your other characters' items as yours when calculating shopping needs." })
+        { desc = "What your other characters have counts towards your lists." })
     args.general.args.history.args.forgetAlts = { type = "execute", name = "Clear alt inventory", order = 4,
-        desc = "Forgets cached bag and bank counts for your other characters on this realm.",
+        desc = "Each character is counted again when you log in on it.",
         confirm = true, confirmText = "Forget what your other characters on this realm have?",
         func = function() S.Alts.Forget() end }
 end)

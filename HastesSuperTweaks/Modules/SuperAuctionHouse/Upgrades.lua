@@ -82,7 +82,7 @@ end
 local function GainText(delta)
     local sign = delta < 0 and "-" or "+"
     local size = delta < 0 and -delta or delta
-    return size >= 100 and format("%s%.0f EP", sign, size) or format("%s%.1f EP", sign, size)
+    return size >= 100 and format("%s%.0f points", sign, size) or format("%s%.1f points", sign, size)
 end
 
 -- Parses "50s", "2g 50s", "1.5g", or a bare gold number ("5") into copper; 0 means no cap.
@@ -285,7 +285,7 @@ local function ActiveScale()
     return s
 end
 
--- Compact human-readable stat summary for a row (e.g. "+6 Int  +5 Sta  +4 SP" or "18.4 DPS · +3 Sta").
+-- Compact human-readable stat summary for a row (e.g. "+6 Int  +5 Sta  +4 SP" or "18.4 DPS  +3 Sta").
 local STAT_DISPLAY = {
     { "Intellect", "Int" }, { "Stamina", "Sta" }, { "Strength", "Str" }, { "Agility", "Agi" }, { "Spirit", "Spi" },
     { "SpellDamage", "SP" }, { "ShadowSpellDamage", "Shadow" }, { "FireSpellDamage", "Fire" },
@@ -441,7 +441,7 @@ function U.ComputeUpgrades()
         cand.gainText = GainText(delta)
         -- Percent says which: infinity for a slot you have nothing in, 1e300 for a stat you had none of.
         local empty = pct == huge
-        cand.gainSub = empty and "EMPTY" or (pct == nil or pct >= 1e200) and "NEW STAT"
+        cand.gainSub = empty and "Empty slot" or (pct == nil or pct >= 1e200) and "New stat"
             or format("%s%.0f%%", pct < 0 and "-" or "+", abs(pct))
         local bagDelta = bagBest[bagKey or cand.where]
         if bagDelta and delta <= bagDelta + 0.05 then return false end
@@ -500,8 +500,8 @@ function U.ComputeUpgrades()
                         local beatsBags = not bagDelta or deltaEP > bagDelta + 0.05 or pairOnly
                         local passesGain = pairOnly or isEmpty or pct == huge or pct >= 1e200 or pct >= minGain
                         if passesGain and beatsBags then
-                            local pctSub = isEmpty and "EMPTY"
-                                or (pct >= 1e200 and "NEW STAT" or format("%s%.0f%%", pct < 0 and "-" or "+", abs(pct)))
+                            local pctSub = isEmpty and "Empty slot"
+                                or (pct >= 1e200 and "New stat" or format("%s%.0f%%", pct < 0 and "-" or "+", abs(pct)))
                             local cand = {
                                 keyStr = keyStr,
                                 itemKey = entry.itemKey,
@@ -1139,7 +1139,7 @@ local HEADER_H, ROW_H = 28, 42
 local CHECK_X, SLOT_X, SLOT_W, ICON = 10, 34, 64, 28
 local ICON_X = SLOT_X + SLOT_W + 4
 local NAME_X = ICON_X + ICON + 8
-local BUY_W, PRICE_W, GAIN_W = 58, 96, 76
+local BUY_W, PRICE_W, GAIN_W = 58, 96, 88
 local PRICE_R = 8 + BUY_W + 12
 local GAIN_R = PRICE_R + PRICE_W + 12
 -- A row's two lines of text sit this far in from its top and bottom, level with its icon's.
@@ -1230,7 +1230,7 @@ function U.UpdateBuyButton()
             end
         end
     end
-    ui.summary:SetText(format("%d of %d selected  ·  Total: %s", remaining, available, K.Money(totalCost)))
+    ui.summary:SetText(format("%d of %d selected for %s", remaining, available, K.Money(totalCost)))
     if remaining > 0 then
         local scale = ActiveScale()
         local statsLine = SummarizeStats(sumStats, scale and scale.weights or {}, nil)
@@ -1238,8 +1238,8 @@ function U.UpdateBuyButton()
         local epTxt = GainText(totalEP)
         local tone = ns.ColorCode(totalEP < 0 and K.LOSS or K.GAIN)
         ui.gainSummary:SetText(statsLine ~= ""
-            and format("%s%s total|r  %s", tone, epTxt, statsLine)
-            or format("%s%s total|r", tone, epTxt))
+            and format("%s%s in all|r  %s", tone, epTxt, statsLine)
+            or format("%s%s in all|r", tone, epTxt))
         W.Paint(ui.gainSummary, P.body)
     else
         ui.gainSummary:SetText("Select items to see what they add up to")
@@ -1415,11 +1415,11 @@ function U.RefreshUI()
         local lvlTag = (d.reqLevel and d.reqLevel > 0) and format(" %s(Lv %d)|r", muted, d.reqLevel) or ""
         row.nameText:SetText((qc and qc.hex or "|cffffffff") .. (d.name or "Item") .. "|r" .. lvlTag)
         row.statText:SetText(d.statText or "")
-        row.gainText:SetText(d.bought and "DONE" or (d.soldOut and "GONE" or d.gainText))
+        row.gainText:SetText((d.bought or d.soldOut) and "" or d.gainText)
         row.gainSub:SetText((d.bought or d.soldOut) and "" or (d.gainSub or ""))
         row.priceText:SetText(K.Money(d.price))
         row.check:SetChecked(d.bought or d.checked)
-        row.buy:SetText(d.bought and "Done" or (d.soldOut and "Gone" or "Buy"))
+        row.buy:SetText(d.bought and "Bought" or (d.soldOut and "Gone" or "Buy"))
         row.buy:SetDisabled(not ahOpen or d.bought or d.soldOut)
         row:SetAlpha((d.bought or d.soldOut) and 0.45 or (d.overBudget and 0.65 or 1))
         row:Show()
@@ -1530,10 +1530,10 @@ function U.Build(frame)
     local function Title(text, point, x)
         local title = K.Text(header, "micro", P.muted, point)
         title:SetPoint(point, x, 0)
-        title:SetText(text:upper())
+        title:SetText(text)
     end
     Title("Slot", "LEFT", SLOT_X)
-    Title("Upgrade & stats", "LEFT", ICON_X)
+    Title("Upgrade", "LEFT", ICON_X)
     Title("Price", "RIGHT", -PRICE_R)
     Title("Gain", "RIGHT", -GAIN_R)
     local rule = K.Hairline(panel)
@@ -1691,7 +1691,8 @@ S.Extend(function(args, option, profile)
                   disabled = off }),
             upgradesWeightMode = option("select", "upgradesWeightMode", "Stat weights", 5,
                 { values = WEIGHT_VALUES, sorting = WEIGHT_ORDER,
-                  desc = "Auto: leveling weights below level " .. CAP .. ", raid weights at " .. CAP .. ".",
+                  desc = "What each stat is worth in points: an upgrade's gain is the points it adds. Auto: leveling "
+                    .. "weights below level " .. CAP .. ", raid weights at " .. CAP .. ".",
                   disabled = off }),
             upgradesMinQuality = option("select", "upgradesMinQuality", "Lowest quality", 6,
                 { values = QUALITY_VALUES, sorting = QUALITY_ORDER, disabled = off }),
@@ -1703,13 +1704,12 @@ S.Extend(function(args, option, profile)
                 { desc = "Keeps Warriors, Paladins, Hunters, Shamans, Rogues and Druids in their highest armor type.",
                   disabled = off }),
             upgradesAutoOpen = option("toggle", "upgradesAutoOpen", "Open at auction house", 10,
-                { desc = "Opens the Upgrades tab whenever you open the auction house.", disabled = off }),
+                { disabled = off }),
             upgradesAutoScan = option("toggle", "upgradesAutoScan", "Scan on open", 11,
                 { desc = "Starts a quick scan when the Upgrades tab opens at the auction house. Not in TSM mode.",
                   disabled = function() return off() or S.Compat.TSMFirst() end }),
             upgradesHideAtCap = option("toggle", "upgradesHideAtCap", "Hide at max level", 12,
-                { desc = "Hides the Upgrades tab on characters at level " .. CAP .. ". Characters below it keep it.",
-                  disabled = off }),
+                { desc = "Characters below level " .. CAP .. " keep the tab.", disabled = off }),
         }),
     } }
 end)

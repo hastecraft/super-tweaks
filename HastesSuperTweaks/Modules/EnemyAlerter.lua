@@ -1064,30 +1064,24 @@ ns.LazyOptions(E, function(m)
     return { name = m.info.name, type = "group", args = {
         general = { type = "group", name = "General", order = 1, args = {
             alerts = ns.Section("Alerts", 1, {
-                sound = sound("sound", "Enemy Sound", 1,
-                    { desc = "Sound played when an enemy player is detected." }),
-                kosSound = sound("kosSound", "KoS Sound", 2,
-                    { desc = "Sound played for a Kill on Sight player." }),
+                sound = sound("sound", "Enemy Sound", 1),
+                kosSound = sound("kosSound", "Kill on Sight Sound", 2),
                 crowd = ns.Option(profile, "range", "crowd", "Crowd Threshold", 3,
                     { min = 0, max = 15, step = 1, desc = "Warns when at least this many enemies are nearby. 0: never." }),
                 crowdSound = sound("crowdSound", "Crowd Sound", 4,
-                    { desc = "Sound played for the nearby-enemies crowd warning.",
-                        disabled = function() return m.db.profile.crowd == 0 end }),
-                screen = ns.Option(profile, "toggle", "screen", "Screen Alerts", 5,
-                    { desc = "Shows enemy alerts on screen." }),
-                chat = ns.Option(profile, "toggle", "chat", "Chat Alert", 6,
-                    { desc = "Prints enemy alerts in chat." }),
+                    { disabled = function() return m.db.profile.crowd == 0 end }),
+                screen = ns.Option(profile, "toggle", "screen", "Screen Alerts", 5),
+                chat = ns.Option(profile, "toggle", "chat", "Chat Alert", 6),
             }),
             who = ns.Section("Enemies", 2, {
-                flagged = option("toggle", "flagged", "PvP-Flagged Only", 1,
-                    { desc = "Only tracks enemy players who are flagged for PvP." }),
+                flagged = option("toggle", "flagged", "PvP-Flagged Only", 1),
                 resting = option("toggle", "resting", "Off in Rested Areas", 2,
-                    { desc = "Disables alerts and tracking in cities and inns." }),
-                keep = ns.Option(profile, "range", "keep", "List Timeout (sec)", 3,
-                    { min = 10, max = 300, step = 5, desc = "Seconds to keep a player listed after they were last seen." }),
+                    { desc = "Cities and inns." }),
+                keep = ns.Option(profile, "range", "keep", "Leave the list after (sec)", 3,
+                    { min = 10, max = 300, step = 5, desc = "Counted from when the player was last seen." }),
             }),
             kos = ns.Section("Kill on sight", 3, {
-                add = { type = "input", name = "Add / Remove Player", order = 1, get = function() return "" end,
+                add = { type = "input", name = "Add or remove a player", order = 1, get = function() return "" end,
                     set = function(_, text)
                         local key, typed = Typed(text)
                         if not key then return end
@@ -1097,7 +1091,7 @@ ns.LazyOptions(E, function(m)
                 list = names(true, 2),
             }),
             ignored = ns.Section("Ignored", 4, {
-                add = { type = "input", name = "Add / Remove Player", order = 1, get = function() return "" end,
+                add = { type = "input", name = "Add or remove a player", order = 1, get = function() return "" end,
                     set = function(_, text)
                         local key, typed = Typed(text)
                         if key then m:SetIgnored(key, not m.db.realm.ignore[key], typed) end
@@ -1126,7 +1120,7 @@ ns.LazyOptions(E, function(m)
                         desc = "Forgets seen players after this many days. Kill on sight players and players with a note are kept." },
                     function() m:Forget(true) end),
                 reset = { type = "execute", name = "Clear History", order = 2, confirm = true,
-                    desc = "Clears all recorded enemy players.",
+                    desc = "Also clears your Kill on Sight list and notes.",
                     func = function() m:Reset() end },
             }),
         } },
