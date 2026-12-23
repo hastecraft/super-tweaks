@@ -2,6 +2,12 @@
 
 Generated from `HastesSuperTweaks/PatchNotes.lua` by `tools/changelog.py`; don't edit it by hand. The same notes show in game: click the version beside the settings window's title.
 
+## 7.0.6 (2026-12-22)
+
+### Bug Fixes
+
+- Setup wizard: no set of tweaks turns on Death Recap any more. It stays off until you turn it on.
+
 ## 7.0.5 (2026-12-22)
 
 ### Bug Fixes
