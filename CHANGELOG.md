@@ -2,6 +2,12 @@
 
 Generated from `HastesSuperTweaks/PatchNotes.lua` by `tools/changelog.py`; don't edit it by hand. The same notes show in game: click the version beside the settings window's title.
 
+## 7.1.0 (2026-12-22)
+
+### New Features
+
+- Death Recap: Resurrection Alert. When someone offers you a resurrection, the death panel and its bigger Accept button glow gold, a sound plays and your taskbar flashes, and again with 10 seconds left. Try it with /hst death res.
+
 ## 7.0.6 (2026-12-22)
 
 ### Bug Fixes
