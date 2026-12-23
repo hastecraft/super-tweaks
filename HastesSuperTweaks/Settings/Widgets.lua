@@ -2213,7 +2213,7 @@ function W.Button(parent, text, style, colors, artPath)
     return b
 end
 
--- A settings section container. When given a title, renders a crisp uppercase section header ABOVE a rounded dark
+-- A settings section container. When given a title, renders a section header ABOVE a rounded dark
 -- body container (`card.body`) that owns pooled alternating band stripes and 1px vertical center dividers.
 -- Without a title (live preview dock, off-overlay, loose controls), wraps the frame directly as a clean matte card.
 function W.Card(parent, title)
@@ -2221,7 +2221,7 @@ function W.Card(parent, title)
     if title and title ~= "" then
         card.title = W.Text(card, "GameFontNormalSmall", C.header)
         card.title:SetPoint("TOPLEFT", 2, -2)
-        card.title:SetText(string.upper(title))
+        card.title:SetText(title)
         local body = CreateFrame("Frame", nil, card)
         body:SetPoint("TOPLEFT", 0, -22)
         body:SetPoint("BOTTOMRIGHT", 0, 0)

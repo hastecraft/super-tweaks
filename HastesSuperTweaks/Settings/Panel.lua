@@ -10,7 +10,7 @@ local P = { pages = {}, nav = {}, rows = {}, results = {}, headers = {}, tabs = 
 HST.settingsPanel = P
 
 local TITLE, SIDEBAR, PAD, GAP = 40, 216, 16, 16
-local NAV_ROW, MODULE_ROW, RESULT_ROW = 30, 46, 40
+local NAV_ROW, MODULE_ROW, RESULT_ROW = 30, 34, 40
 local MIN_W, MIN_H, DEFAULT_W, DEFAULT_H = 860, 500, 1140, 680
 -- The sidebar can be dragged between these widths (SIDEBAR is its default), as far as the main area keeps the width it
 -- has in the smallest window. The least is raised to fit the row along its bottom (P.sidebarLeast).
@@ -1827,7 +1827,7 @@ end
 
 -- Shows or hides the graph for its setting; the sidebar's list ends above whatever shows.
 function P:ApplyCpuGraph()
-    local on = HST.db.global.cpuGraph ~= false and CpuProfiler() ~= nil
+    local on = HST.db.global.cpuGraph == true and CpuProfiler() ~= nil
     self.cpu:SetShown(on)
     self.sidebarBottom:SetHeight(on and 24 + CPU_ROW + 10 or 24)
 end
@@ -2288,7 +2288,7 @@ function P:CreateDetail(view)
     d.button:SetPoint("BOTTOMLEFT", 12, 12)
     d.button:SetPoint("BOTTOMRIGHT", -12, 12)
     d.examplesTitle = W.Text(d, "GameFontNormalSmall", C.header)
-    d.examplesTitle:SetText("SETTINGS")
+    d.examplesTitle:SetText("Settings")
     d.examples = {}
     d.button:SetScript("OnClick", function()
         if d.result then return self:OpenModule(d.result.owner, d.result.path, d.result.option) end
@@ -2492,7 +2492,7 @@ function P:ShowResultDetail(result)
     self:ShowExamples(nil)
 end
 
--- A module's row: name and description, a switch, and an arrow to its page. Switches line up whether or not the arrow
+-- A module's row: its name (what it does shows in the details as it's pointed at), a switch, and an arrow to its page. Switches line up whether or not the arrow
 -- shows. A module without a page has no arrow, and clicking its row flips its switch.
 -- A list row's pin, left of its switch: made the first time the row is pointed at or shows a pinned tweak, and shown
 -- while it's pointed at or its tweak is pinned.
@@ -2520,13 +2520,9 @@ function P:ModuleRow(index)
     row.highlight = W.Tint(row, C.hover, TINT)
     row.cursor = W.Tint(row, C.selected, TINT)
     row.label = W.Text(row, "GameFontNormal", C.text)
-    row.label:SetPoint("TOPLEFT", 12, -8)
+    row.label:SetPoint("LEFT", 12, 0)
     row.label:SetPoint("RIGHT", -100, 0)
     row.label:SetWordWrap(false)
-    row.sub = W.Text(row, "GameFontHighlightSmall", C.muted)
-    row.sub:SetPoint("TOPLEFT", 12, -27)
-    row.sub:SetPoint("RIGHT", -100, 0)
-    row.sub:SetWordWrap(false)
     row.switch = W.Switch(row)
     row.switch:SetPoint("RIGHT", -38, 0)
     row.switch.onClick = function() Flip(row.module, true) end
@@ -2644,8 +2640,6 @@ function P:RefreshRows(skipResults)
             if not same then
                 row.drawn = module
                 row.label:SetText(info.name)
-                row.sub:SetText(info.unavailable or info.summary or info.description)
-                W.Paint(row.sub, info.unavailable and C.warning or C.muted)
                 W.Paint(row.label, info.unavailable and C.disabled or C.text)
                 row.switch:SetDisabledLook(info.unavailable ~= nil)
                 row.switch.tipTitle = info.name
@@ -3431,7 +3425,7 @@ local function Figures(parent, specs)
         f.label = W.Text(f, "GameFontNormalSmall", C.header)
         f.label:SetPoint("TOPLEFT", f.value, "BOTTOMLEFT", 0, -5)
         f.label:SetWordWrap(false)
-        f.label:SetText(spec[1]:upper())
+        f.label:SetText(spec[1])
         f.name, f.tip, f.onClick = spec[1], spec[2], spec[3]
         if i > 1 then
             f.divider = W.Fill(parent, C.rowDivider, "ARTWORK")
@@ -3784,12 +3778,12 @@ function P:ShowGeneral() self:ShowOwnPage("general", "Settings", HST:GeneralOpti
 
 ---------------------------------------------------------------------------
 -- The patch notes page (HST:PatchNoteReleases): a slim rail of releases left of the page's scroll (P.notesRail, placed
--- by P:PlaceNotesRail; a select over the notes takes its place in a narrow window) and the release picked
--- (Build.notes), in three tiers: a card for each new tweak and big feature, with the tweak's own preview; then the
+-- by P:PlaceNotesRail; a select over the notes takes its place in a narrow window) and the releases (Build.notes): the
+-- picked one and every older one under it, added as the page nears its end. Each has three tiers: a card for each new tweak and big feature, with the tweak's own preview; then the
 -- other features and changes by tweak; then the fixes, small, folded into one row when there are more than a few.
 -- Nothing is made until the page first shows, a major version's rail rows until it's opened, a release's fixes until
--- they show, and a preview until its card is on screen (it's hidden, so stopped, as soon as the card isn't). Frames are
--- pooled and filled again for each release; a filter only lays out what's there. Picking a release or a filter brings
+-- they show, and a preview until its card is on screen (it's hidden, so stopped, as soon as the card isn't). A release's
+-- frames are used again for another; a filter only lays out what's there. Picking a release or a filter brings
 -- the blocks in one after another (alpha only); nothing runs once they've settled but the previews on screen. The
 -- release and the rail have a scope each: the file's main chunk can hold only 200 locals at once.
 ---------------------------------------------------------------------------
@@ -3828,6 +3822,8 @@ do
     -- How long a block takes to arrive, how far apart blocks start, how many wait their turn at most, and how long the
     -- fixes unroll.
     local ARRIVE, STAGGER, STAGGER_MOST, UNFOLD = 0.2, 0.03, 5, 0.2
+    -- Between releases, and how many views of older ones are ready under the one in view.
+    local SECTION_GAP, AHEAD = 56, 1
     local KINDS = {
         { key = "new", pill = "New", one = "new", many = "new" },
         { key = "changed", pill = "Changes", one = "change", many = "changes" },
@@ -4226,22 +4222,20 @@ do
         return n + 1
     end
 
-    ---------------------------------------------------------------------------
-    -- The release
-    ---------------------------------------------------------------------------
-    function Build.notes(parent)
+    -- A release down the page: its header, cards, changes and fixes, in a frame used again for another release. c: the page.
+    local function NewSection(c)
         local K = ns.SuperAuctionHouse.Kit
-        K.Palette()
-        local c = CreateFrame("Frame", nil, parent)
-        P.notes = c
-        c.releases = HST:PatchNoteReleases()
-        c.unread = HST:UnseenReleases()
-        c.filter, c.pillSets, c.cards, c.groups = "all", {}, {}, {}
-        -- Each tweak's preview, in the card showing it (P:Stage); broken ones, whose drawing failed, aren't tried again.
-        c.stages, c.broken = {}, {}
+        local s = CreateFrame("Frame", nil, c)
+        s.filter, s.pillSets, s.cards, s.groups = "all", {}, {}, {}
+        s.stages = {} -- each tweak's preview, in the card showing it (P:Stage)
+        -- A line over it, under the release above.
+        s.rule = W.Fill(s, C.rowDivider, "ARTWORK")
+        s.rule:SetPoint("BOTTOMLEFT", s, "TOPLEFT", 0, SECTION_GAP / 2)
+        s.rule:SetPoint("BOTTOMRIGHT", s, "TOPRIGHT", 0, SECTION_GAP / 2)
+        W.Line(s.rule)
         -- One line: the version (in the accent while unread), its date and, without pills, how many of each kind.
-        local head = CreateFrame("Frame", nil, c)
-        c.head = head
+        local head = CreateFrame("Frame", nil, s)
+        s.head = head
         head.version = Flat(W.Text(head, "GameFontNormalLarge", C.bright))
         head.version:SetPoint("LEFT", head, "TOPLEFT", 0, -HEAD_LINE / 2)
         head.date = Flat(W.Text(head, "GameFontHighlightSmall", C.muted))
@@ -4255,8 +4249,8 @@ do
         head.summary:SetSpacing(3)
         -- The fixes: a row that folds them open (or just names them, for a few), over a body whose frame clips them as
         -- it unrolls.
-        local fixes = CreateFrame("Frame", nil, c)
-        c.fixes = fixes
+        local fixes = CreateFrame("Frame", nil, s)
+        s.fixes = fixes
         fixes.rule = W.Fill(fixes, C.rowDivider, "ARTWORK")
         fixes.rule:SetPoint("TOPLEFT")
         fixes.rule:SetPoint("TOPRIGHT")
@@ -4273,34 +4267,32 @@ do
         function fold:Paint()
             W.Paint(self.label, self.lit and C.bright or C.muted)
             W.Paint(self.chevron, self.lit and C.accent or C.header)
-            self.chevron:Point(c.fixesOpen and "DOWN" or "RIGHT")
+            self.chevron:Point(s.fixesOpen and "DOWN" or "RIGHT")
         end
         fold:SetScript("OnEnter", LightLinked)
         fold:SetScript("OnLeave", DimLinked)
-        fold:SetScript("OnClick", function() c:FoldFixes(not c.fixesOpen) end)
+        fold:SetScript("OnClick", function() s:FoldFixes(not s.fixesOpen) end)
         fixes.body = CreateFrame("Frame", nil, fixes)
         fixes.groups, fixes.columns = {}, { 0, 0 }
 
-        function c:Refresh() end
-
         -- The version's color, by whether this account had read the release when the page opened.
-        function c:PaintVersion() W.Paint(head.version, self.index <= self.unread and C.accent or C.bright) end
+        function s:PaintVersion() W.Paint(head.version, self.index <= c.unread and C.accent or C.bright) end
 
         -- The filter pills for a set of kinds (mask: their keys' first letters), made the first time a release has them.
         local function pillsFor(mask)
-            local pills = c.pillSets[mask]
+            local pills = s.pillSets[mask]
             if pills then return pills end
             local items = { { "all", "All" } }
             for _, kind in ipairs(KINDS) do
                 if mask:find(kind.key:sub(1, 1), 1, true) then items[#items + 1] = { kind.key, kind.pill } end
             end
-            pills = K.Pills(c, items, function(key) c:SetFilter(key) end)
-            c.pillSets[mask] = pills
+            pills = K.Pills(s, items, function(key) s:SetFilter(key) end)
+            s.pillSets[mask] = pills
             return pills
         end
 
         -- Hides every preview, which stops it: one that shows again is drawn again, with the settings of that moment.
-        function c:StopPreviews()
+        function s:StopPreviews()
             for _, card in ipairs(self.cards) do
                 if card.stage then card.stage:Hide(); card.stage = nil end
             end
@@ -4311,7 +4303,7 @@ do
 
         -- Draws a card's preview in its well. A preview that fails is reported, and its card goes without.
         local function play(card, keep)
-            local info, stages = card.note.preview, c.stages
+            local info, stages = card.note.preview, s.stages
             local stage = stages[info.key]
             if stage and stage:GetParent() ~= card.well then
                 stage:SetParent(card.well)
@@ -4326,12 +4318,10 @@ do
             geterrorhandler()(result)
         end
 
-        -- Runs the previews of the cards on screen and stops the others. Returns true when one failed: its card is then
-        -- laid out again without it.
-        function c:SyncPreviews()
-            local area, failed = P.pageArea, false
-            local top = area:GetVerticalScroll() - (self.top or 0)
-            local bottom = top + area:GetHeight()
+        -- Runs the previews of the cards from top to bottom down the section and stops the others. Returns true when one
+        -- failed: its card is then laid out again without it.
+        function s:SyncPreviews(top, bottom)
+            local failed = false
             for i = 1, #self.parsed.cards do
                 local card = self.cards[i]
                 local seen = card.y and hasPreview(card) and card.y < bottom and card.y + card.previewBottom > top
@@ -4341,24 +4331,18 @@ do
                     if not play(card, card.stage ~= nil) then failed = true end
                 end
             end
+            if failed then self.width = nil end
             return failed
         end
 
-        function c:PlayPreviews()
-            if P.view ~= "notes" or not self:SyncPreviews() then return end
-            self.resized = true
-            P:RefreshPage()
-        end
-
         -- Shows a release: its texts go into the pooled header, cards and groups (the fixes' when they first show), its
-        -- filter back to All and its fixes folded. The page lays it out (P:RefreshPage, as c.resized says).
-        function c:Select(index)
-            if index == self.index then return end
+        -- filter back to All and its fixes folded.
+        function s:Fill(index)
             self:StopPreviews()
-            self.index, self.filter, self.resized = index, "all", true
+            self.index, self.filter, self.width = index, "all", nil
             self.fixesOpen, self.fixesFilled = false, false
             W.CancelTween(fixes.body, "unroll", true)
-            local release = self.releases[index]
+            local release = c.releases[index]
             local p = ParseNotes(release)
             self.parsed = p
             head.version:SetText(release.version)
@@ -4398,62 +4382,31 @@ do
             fold.chevron:SetShown(folds)
             fold.lit = nil
             fold:Paint()
-            if self.select then self.select:SetText(self.selectValues[index]) end
         end
 
-        -- As the page opens: the latest release, every kind shown, the fixes folded.
-        function c:Reset()
-            self:StopPreviews()
-            self.unread = HST:UnseenReleases()
-            self:Select(1)
-            P.pageArea:ScrollTo(0)
-            self:PaintVersion()
-            if self.filter ~= "all" or self.fixesOpen then
-                self.filter, self.fixesOpen, self.resized = "all", false, true
-                if self.pills then self.pills:Choose("all", false) end
-                fold:Paint()
-            end
-        end
-
-        function c:SetFilter(key)
+        function s:SetFilter(key)
             if key == self.filter then return end
             W.Play("IG_CHARACTER_INFO_TAB")
-            self.filter, self.resized = key, true
+            self.filter, self.width, c.resized = key, nil, true
             P:RefreshPage()
             self:Arrive(false)
         end
 
         -- Folds the fixes open or shut. Opening, they unroll, and the page glides up to show them, their row staying in
         -- view.
-        function c:FoldFixes(open)
+        function s:FoldFixes(open)
             W.Play(open and "IG_MAINMENU_OPTION_CHECKBOX_ON" or "IG_MAINMENU_OPTION_CHECKBOX_OFF")
             W.CancelTween(fixes.body, "unroll", true)
-            self.fixesOpen, self.resized = open, true
+            self.fixesOpen, self.width, c.resized = open, nil, true
             P:RefreshPage()
             fold:Paint()
             if not open then return end
             W.Unroll(fixes.body, fixes.bodyHeight, UNFOLD)
             local area = P.pageArea
-            local top = (self.top or 0) + fixes.y
+            local top = (c.top or 0) + self.y + fixes.y
             local to = math.min(top - 8, top + FOLD_H + fixes.bodyHeight - area:GetHeight() + PAD)
             if to <= area:GetVerticalScroll() then return end
             if Animated() then area:GlideTo(to) else area:ScrollTo(to) end
-        end
-
-        -- The release select, in the rail's place on a narrow window.
-        function c:MakeSelect()
-            local values, order = {}, {}
-            for i, release in ipairs(self.releases) do
-                values[i], order[i] = Series(release) .. "   " .. LongDate(release.date), i
-            end
-            self.selectValues = values
-            self.select = W.Select(self, {
-                getEntries = function() return values, order end,
-                getValue = function() return self.index end,
-                onSelect = function(index) P:PickRelease(index) end,
-            })
-            self.select:SetText(values[self.index])
-            return self.select
         end
 
         -- Places the header at y, its pills at the right of its line or, when they don't fit there, under it.
@@ -4465,7 +4418,7 @@ do
                 height = height + 8 + head.summary:GetStringHeight()
             end
             head:SetSize(width, height)
-            local pills = c.pills
+            local pills = s.pills
             if not pills then return y + height end
             pills:ClearAllPoints()
             local x = width - pills:GetWidth()
@@ -4496,9 +4449,9 @@ do
         -- The cards from y: the lead across the page, then those with previews and those without two by two, so cards
         -- side by side match; an odd one out goes across too.
         local function layoutCards(width, y)
-            local cards, count, from = c.cards, #c.parsed.cards, 1
+            local cards, count, from = s.cards, #s.parsed.cards, 1
             local wide = width >= TWO_COL_INNER
-            if c.parsed.lead then
+            if s.parsed.lead then
                 y, from = placeCards(width, y, wide, cards[1]), 2
             end
             for pass = 1, 2 do
@@ -4523,11 +4476,11 @@ do
 
         -- The fixes' groups, in two columns when there's room, each group under the shorter one; returns their height.
         local function layoutFixes(width)
-            if not c.fixesFilled then
-                c.fixesFilled = true
-                FillGroups(fixes.groups, fixes.body, c.parsed.fixes, true)
+            if not s.fixesFilled then
+                s.fixesFilled = true
+                FillGroups(fixes.groups, fixes.body, s.parsed.fixes, true)
             end
-            local list, columns = c.parsed.fixes, fixes.columns
+            local list, columns = s.parsed.fixes, fixes.columns
             local two = width >= TWO_COL_INNER and #list > 1
             local columnWidth = two and math.floor((width - FIX_COLUMN_GAP) / 2) or width
             local named = not (#list == 1 and list[1].general) and 0 or nil
@@ -4545,25 +4498,15 @@ do
 
         local function layout(width)
             local y = 0
-            c.railShown = P.notesRailShown == true
-            if not c.railShown then
-                local select = c.select or c:MakeSelect()
-                select:SetPoint("TOPLEFT", 0, 0)
-                select:SetWidth(math.min(width, 280))
-                select:Show()
-                y = select:GetHeight() + 16
-            elseif c.select then
-                c.select:Hide()
-            end
             y = layoutHead(width, y)
-            local filter, p = c.filter, c.parsed
+            local filter, p = s.filter, s.parsed
             local cards = #p.cards > 0 and (filter == "all" or filter == "new")
             if cards then
                 y = layoutCards(width, y + CARDS_ABOVE)
             else
                 for i = 1, #p.cards do
-                    c.cards[i].y = nil
-                    c.cards[i]:Hide()
+                    s.cards[i].y = nil
+                    s.cards[i]:Hide()
                 end
             end
             -- The changes' names stand beside them when there's room, and aren't shown when none names a tweak.
@@ -4571,7 +4514,7 @@ do
             if #p.groups == 1 and p.groups[1].general then nameWidth = nil end
             local first = true
             for i = 1, #p.groups do
-                local g = c.groups[i]
+                local g = s.groups[i]
                 local height = g:Layout(width, filter, nameWidth)
                 if height > 0 then
                     if first then y = y + (cards and LIST_ABOVE or HEAD_BELOW) end
@@ -4585,7 +4528,7 @@ do
             local shown = p.fixCount > 0 and (all or filter == "fixed")
             fixes:SetShown(shown)
             if shown then
-                local open = not all or c.fixesOpen or p.fixCount < FOLD_LEAST
+                local open = not all or s.fixesOpen or p.fixCount < FOLD_LEAST
                 -- Under the changes, their last group's space is already above it.
                 y = y + (first and FIXES_ABOVE or FIXES_ABOVE - GROUP_SPACE)
                 fixes.y = y
@@ -4607,14 +4550,14 @@ do
             return y
         end
 
-        function c:Layout(width)
-            local height = layout(width)
-            while self:SyncPreviews() do height = layout(width) end
-            return height
+        -- Its height at this width, worked out again only when something about it changed.
+        function s:Layout(width)
+            if self.width ~= width then self.width, self.height = width, layout(width) end
+            return self.height
         end
 
         -- Brings the blocks in one after another: with full (a release picked), the header and pills first.
-        function c:Arrive(full)
+        function s:Arrive(full)
             if not Animated() or not self:IsVisible() then return end
             local n = 0
             if full then
@@ -4629,9 +4572,162 @@ do
             end
             if fixes:IsShown() then ArriveAt(fixes, n) end
         end
+        return s
+    end
 
-        -- Cards come on screen, and leave it, as the page scrolls or its height changes.
-        local function moved() c:PlayPreviews() end
+    ---------------------------------------------------------------------------
+    -- The page: the picked release and, under it, every older one, added as the page nears its end.
+    ---------------------------------------------------------------------------
+    function Build.notes(parent)
+        ns.SuperAuctionHouse.Kit.Palette()
+        local c = CreateFrame("Frame", nil, parent)
+        P.notes = c
+        c.releases = HST:PatchNoteReleases()
+        c.unread = HST:UnseenReleases()
+        -- The sections on the page from the top, and those out of use. Previews whose drawing failed aren't tried again.
+        c.shown, c.spare, c.broken = {}, {}, {}
+
+        function c:Refresh() end
+
+        local function add(index)
+            local s = table.remove(c.spare) or NewSection(c)
+            s:Fill(index)
+            s:Show()
+            c.shown[#c.shown + 1] = s
+            s.rule:SetShown(#c.shown > 1)
+        end
+
+        -- Where a section is down the page's scroll.
+        local function topOf(s) return (c.top or 0) + (s.y or 0) end
+
+        local function paintIndex(index)
+            c.index = index
+            if c.select then c.select:SetText(c.selectValues[index]) end
+        end
+
+        -- Starts the page at a release. The page lays it out (P:RefreshPage, as c.resized says).
+        function c:Select(index)
+            for i = #self.shown, 1, -1 do
+                local s = self.shown[i]
+                s:StopPreviews()
+                s:Hide()
+                self.spare[#self.spare + 1], self.shown[i] = s, nil
+            end
+            add(index)
+            paintIndex(index)
+            self.resized = true
+        end
+
+        -- As the page opens: from the latest release, every kind shown, the fixes folded.
+        function c:Reset()
+            self.unread = HST:UnseenReleases()
+            self:Select(1)
+            P.pageArea:ScrollTo(0)
+        end
+
+        -- A release's section, when it's on the page.
+        function c:SectionOf(index)
+            for _, s in ipairs(self.shown) do if s.index == index then return s end end
+        end
+
+        -- The release select, in the rail's place on a narrow window.
+        function c:MakeSelect()
+            local values, order = {}, {}
+            for i, release in ipairs(self.releases) do
+                values[i], order[i] = Series(release) .. "   " .. LongDate(release.date), i
+            end
+            self.selectValues = values
+            self.select = W.Select(self, {
+                getEntries = function() return values, order end,
+                getValue = function() return self.index end,
+                onSelect = function(index) P:PickRelease(index) end,
+            })
+            self.select:SetText(values[self.index])
+            return self.select
+        end
+
+        -- Places the sections one under another, with enough of them to scroll on: AHEAD views past what's in view.
+        local function layout(width)
+            local area, y = P.pageArea, 0
+            c.railShown = P.notesRailShown == true
+            if not c.railShown then
+                local select = c.select or c:MakeSelect()
+                select:SetPoint("TOPLEFT", 0, 0)
+                select:SetWidth(math.min(width, 280))
+                select:Show()
+                y = select:GetHeight() + 16
+            elseif c.select then
+                c.select:Hide()
+            end
+            local enough = (c.goal or area:GetVerticalScroll()) + area:GetHeight() * (1 + AHEAD)
+            local i = 0
+            while true do
+                i = i + 1
+                local s = c.shown[i]
+                if not s then
+                    local last = c.shown[i - 1].index
+                    if y > enough or last >= #c.releases then break end
+                    add(last + 1)
+                    s = c.shown[i]
+                end
+                if i > 1 then y = y + SECTION_GAP end
+                local height = s:Layout(width)
+                s.y = y
+                s:SetPoint("TOPLEFT", 0, -y)
+                s:SetSize(width, height)
+                y = y + height
+            end
+            c.height = y
+            return y
+        end
+
+        -- Runs the previews in view, in every section. Returns true when one failed.
+        function c:SyncPreviews()
+            local area, failed = P.pageArea, false
+            local top = area:GetVerticalScroll()
+            for _, s in ipairs(self.shown) do
+                local from = top - topOf(s)
+                if s:SyncPreviews(from, from + area:GetHeight()) then failed = true end
+            end
+            return failed
+        end
+
+        function c:Layout(width)
+            local height = layout(width)
+            while self:SyncPreviews() do height = layout(width) end
+            return height
+        end
+
+        function c:PlayPreviews()
+            if P.view ~= "notes" or not self:SyncPreviews() then return end
+            self.resized = true
+            P:RefreshPage()
+        end
+
+        -- The page scrolled, or its height changed: older releases are added as its end nears, cards come on screen and
+        -- leave it, and the rail follows to the release in view.
+        local moving = false
+        local function moved()
+            if moving or P.view ~= "notes" or not c.height then return end
+            moving = true
+            local area = P.pageArea
+            local top, height = area:GetVerticalScroll(), area:GetHeight()
+            if c.shown[#c.shown].index < #c.releases and top + height * 2 > (c.top or 0) + c.height then
+                c.resized = true
+                P:RefreshPage()
+            end
+            local at = c.shown[1]
+            for _, s in ipairs(c.shown) do
+                if topOf(s) > top + height * 0.3 then break end
+                at = s
+            end
+            if at.index ~= c.index then
+                paintIndex(at.index)
+                P:SyncRail(true)
+            end
+            c:PlayPreviews()
+            moving = false
+        end
         P.pageArea.onScroll = moved
         P.pageArea:HookScript("OnSizeChanged", moved)
         c:Select(1)
@@ -4703,7 +4799,6 @@ do
     end
 
     local function RailClick(self)
-        if P.notes.index == self.index then return end
         W.Play("IG_CHARACTER_INFO_TAB")
         P:PickRelease(self.index)
     end
@@ -4915,16 +5010,27 @@ do
         return RAIL_W + GAP
     end
 
-    -- Picks a release on the rail or the select: the notes show it from the top, its blocks arriving.
+    -- Picks a release on the rail or the select: the page goes to it when it's on the page, else starts from it, its blocks
+    -- arriving.
     function P:PickRelease(index)
         local c = self.notes
-        if not c or index == c.index then return end
+        if not c then return end
+        local s = c:SectionOf(index)
+        if s then
+            -- Enough under it first, for the page to scroll that far.
+            local y = index == c.shown[1].index and 0 or (c.top or 0) + s.y - 8
+            c.goal, c.resized = y, true
+            self:RefreshPage()
+            c.goal = nil
+            self.pageArea:ScrollTo(y)
+            return
+        end
         c:Select(index)
         -- Before it's laid out, so only the previews that will show are drawn.
         self.pageArea:ScrollTo(0)
         self:RefreshPage()
         self:SyncRail(true)
-        c:Arrive(true)
+        c.shown[1]:Arrive(true)
     end
 end
 
