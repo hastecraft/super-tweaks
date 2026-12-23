@@ -628,6 +628,7 @@ function F.Search()
         end
     end)
     Show()
+    list:Prepare()
 end
 
 -- The category, the picks or All levels changed, inside the click that did it: what the last search didn't ask for is
