@@ -1230,6 +1230,7 @@ function PS.OnClose()
     wipe(rows)
     -- A post still waiting for its answer won't hear it now: it is settled here, so the Selling tab can post again.
     FinishInFlight(false, "The auction house closed before the post was confirmed.")
+    S.Selling.DropWarning()
     RefreshUI(true)
 end
 

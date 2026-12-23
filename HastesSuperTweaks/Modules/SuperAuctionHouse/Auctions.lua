@@ -380,7 +380,7 @@ local function Judge(list, results)
                 -- A material's row can hold your items and other sellers'.
                 local others = (r.quantity or 0) - (r.owned and (r.ownedCount or r.quantity or 0) or 0)
                 -- Another character of yours isn't competition.
-                if r.account and not r.owned and not r.isCommodity then others = 0 end
+                if r.account then others = 0 end
                 if price and price > 0 and others > 0 then
                     if not lowest or price < lowest then lowest = price end
                     if not seenPrice[price] then

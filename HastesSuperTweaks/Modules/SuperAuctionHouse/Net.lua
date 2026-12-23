@@ -267,6 +267,14 @@ local ITEM_SORTS = { { sortOrder = Enum.AuctionHouseSortOrder and Enum.AuctionHo
 local GEAR_WEAPON = Enum.ItemClass and Enum.ItemClass.Weapon or 2
 local GEAR_ARMOR = Enum.ItemClass and Enum.ItemClass.Armor or 4
 
+-- Whether a row is all your own account's. One price holds every seller's, and the game only says that a character of
+-- yours is among them: with others there too, the row counts as theirs, or one alt's stack would hide all of it.
+local function AllYours(r)
+    if not r.containsAccountItem then return false end
+    local sellers = r.totalNumberOfOwners or r.owners and #r.owners or 1
+    return sellers <= (r.containsOwnerItem and 2 or 1)
+end
+
 -- Adds what's new to a request's rows: a popular material has thousands, and each page only adds to the end.
 local function ReadCommodities(request, itemID, fresh)
     local count = AH.GetNumCommoditySearchResults(itemID)
@@ -278,7 +286,7 @@ local function ReadCommodities(request, itemID, fresh)
             entries[#entries + 1] = {
                 auctionID = r.auctionID, price = r.unitPrice, quantity = r.quantity, owners = r.owners,
                 totalOwners = r.totalNumberOfOwners, seconds = r.timeLeftSeconds, owned = r.containsOwnerItem,
-                account = r.containsAccountItem, ownedCount = r.numOwnerItems, itemID = itemID, isCommodity = true,
+                account = AllYours(r), ownedCount = r.numOwnerItems, itemID = itemID, isCommodity = true,
             }
         end
     end
@@ -307,7 +315,7 @@ local function ReadItems(request, itemKey, fresh)
         entries[#entries + 1] = {
             auctionID = r.auctionID, price = r.buyoutAmount, bid = r.bidAmount, minBid = r.minBid, quantity = r.quantity,
             owners = r.owners, totalOwners = r.totalNumberOfOwners, seconds = r.timeLeftSeconds, band = r.timeLeft,
-            owned = r.containsOwnerItem, account = r.containsAccountItem, bidder = r.bidder, link = r.itemLink,
+            owned = r.containsOwnerItem, account = AllYours(r), bidder = r.bidder, link = r.itemLink,
             itemKey = r.itemKey, level = r.itemKey and r.itemKey.itemLevel, itemID = r.itemKey and r.itemKey.itemID,
             socketed = r.containsSocketedItem,
         }
