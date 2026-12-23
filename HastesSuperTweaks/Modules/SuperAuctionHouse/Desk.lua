@@ -335,6 +335,10 @@ local function LocalWorthSummary()
     if not hasMe then charCount = charCount + 1; totalGold = totalGold + myMoney end
     local series
     if any then
+        -- This character's gold stands for the days before it too, as any other's first number does.
+        if not hasMe then
+            for d = 1, 29 do dayTotals[d] = dayTotals[d] + myMoney end
+        end
         dayTotals[30] = totalGold
         series = {}
         for d = 1, 30 do
