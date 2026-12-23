@@ -189,18 +189,24 @@ local function TakeNewer(all, name, nameless, stamp)
 end
 
 -- Two rows for one sale, read the way the History tab reads them: the kind, the item's name, the money and the
--- character's first name (a surname arrived later for some rows, and only this realm's book was rewritten). Then
--- the letter decides, since its expiry is the letter's own; it can seem to move a little between looks, so an hour
--- is allowed, as History allows. A row with no letter matches only at the same second: two real sales of one item
--- for one price can't be told apart otherwise.
+-- character, by first name when either has no surname (one arrived later for some rows, and only this realm's book was
+-- rewritten). Then the letter decides, since its expiry is the letter's own; it can seem to move a little between
+-- looks, so an hour is allowed, as History allows. A row with no letter matches only at the same second: two real sales
+-- of one item for one price can't be told apart otherwise.
 local SAME_LETTER = 3600
 local function FirstName(who)
     if type(who) ~= "string" then return who end
     return who:match("^(%S+)") or who
 end
 
+local function SameCharacter(a, b)
+    if a == b then return true end
+    if type(a) ~= "string" or type(b) ~= "string" or (find(a, " ", 1, true) and find(b, " ", 1, true)) then return false end
+    return FirstName(a) == FirstName(b)
+end
+
 local function SameRow(a, b)
-    if not (a.k == b.k and a.g == b.g and a.n == b.n and FirstName(a.c) == FirstName(b.c)) then return false end
+    if not (a.k == b.k and a.g == b.g and a.n == b.n and SameCharacter(a.c, b.c)) then return false end
     -- Two letters naming different buyers are two sales, however alike the rest is, as History keeps them.
     if a.w and b.w and a.w ~= b.w then return false end
     local mine, theirs = tonumber(a.m), tonumber(b.m)
