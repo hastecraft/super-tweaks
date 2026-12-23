@@ -186,7 +186,7 @@ local function Card(parent, width, height, marked)
     return card
 end
 
--- A small tag in the accent, as "RECOMMENDED" on a preset.
+-- A small tag in the accent, as "Recommended" on a preset.
 local function Tag(parent, text)
     local tag = CreateFrame("Frame", nil, parent)
     W.Box(tag, C.tagFill, C.tagRim, { radius = 8 })
@@ -255,7 +255,7 @@ local presets
 local function Presets()
     if presets then return presets end
     presets = {
-        { name = "All-Rounder", note = "Everyday essentials", icon = "Logo", tag = "RECOMMENDED",
+        { name = "All-Rounder", note = "Everyday essentials", icon = "Logo", tag = "Recommended",
             on = { "AutoQuests", "SellClutter", "AutoRepair", "LootWindow", "Tooltip", "XPTracker", "GearUpgrades",
                 "BagTweaks", "MailHelper", "FlightTimer" } },
         { name = "Leveling Speedrun", note = "Quest and loot faster", icon = "Competitive", small = true,
@@ -652,7 +652,7 @@ local function BuildLook(host)
     page.intro = Line(host, "GameFontHighlight", C.body, PAGE_W - 72)
     page.intro:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -8)
 
-    Heading(host, "THEME", 2, -74)
+    Heading(host, "Theme", 2, -74)
     local notes = { graphite = "Neutral greys, your class color", ember = "Warm browns and gold",
         moonwell = "Night blues and teal" }
     local themes = {}
@@ -1587,7 +1587,7 @@ local function BuildReady(host)
     local page = {}
     local title, intro = Finale(page, host)
     intro:SetText(HST.title .. " is set up and saved. Change any of it, any time, in settings.")
-    local stats, width = StatTiles(host, { "THEME", "ACCENT", "ACTIVE TWEAKS", "PROFILE" })
+    local stats, width = StatTiles(host, { "Theme", "Accent", "Tweaks on", "Profile" })
     page.stats = stats
     -- The accent's own color beside its name.
     W.Dot(stats[2], 10, C.accent, nil, "ARTWORK"):SetPoint("CENTER", stats[2], "TOPLEFT", 19, -39)
@@ -1668,7 +1668,7 @@ do
         end
     end
 
-    -- Batch Post Scan: the bags' items priced one by one, then posted a key press at a time, a check on each.
+    -- Post Scan: the bags' items priced one by one, then posted a key press at a time, a check on each.
     local POST_NAMES = { 96, 74, 110, 82, 66 }
     local function DrawPostScan(sketch)
         local window = Block(sketch, 24, 12, 412, 126, C.window, C.border, 6)
@@ -1959,7 +1959,7 @@ do
         W.Box(menu, C.window, C.btnRim, { radius = 5 })
         local heading = W.Text(menu, "GameFontNormalSmall", C.header)
         heading:SetPoint("TOPLEFT", 10, -8)
-        heading:SetText("QUICK WINDOWS")
+        heading:SetText("Quick windows")
         for row, width in ipairs(LAUNCHER_ROWS) do Bar(menu, 12, 30 + (row - 1) * 16, width, 3, C.text) end
         Bar(menu, 8, 94, 154, 1, C.border)
         Bar(menu, 12, 104, 66, 3, C.muted)
@@ -1989,12 +1989,12 @@ do
                 module = "SuperAuctionHouse", jump = "Open Auction House", open = OpenAuctionHouse,
                 lines = { "A new first tab: your gold, auctions and mail", "Your profit over the last 30 days, charted",
                     "Deals and price moves on the items you track", "Post, Cancel and Market Scan a click away" } },
-            { name = "Batch Post Scan", note = "Post your bags in one pass", draw = DrawPostScan,
+            { name = "Post Scan", note = "Post your bags in one pass", draw = DrawPostScan,
                 chips = { "/hst ahpost", "/hst ahcancel" },
                 module = "SuperAuctionHouse", jump = "Open Auction House", open = OpenAuctionHouse,
                 lines = { "Prices everything in your bags by your rules", "One key press posts each item in turn",
                     "Cancel Scan finds auctions to cancel and post again", "The Sell tab opens on it" } },
-            { name = "Command Palette", note = "Jump anywhere by typing", draw = DrawAuction, chips = { PaletteKey() },
+            { name = "Command palette", note = "Jump anywhere by typing", draw = DrawAuction, chips = { PaletteKey() },
                 module = "SuperAuctionHouse", jump = "Open Auction House", open = OpenAuctionHouse,
                 lines = { "Type to go to a tab or start a scan", "Find a shopping list or a selling group's rules",
                     "Open any item with a saved price" } },
@@ -2106,7 +2106,7 @@ do
 
     -- The cards on the welcome step, for the steps of the tour this client has.
     local NEWS_CARDS = {
-        { step = "auction", icon = "Cart", title = "Super Auction House", note = "The Desk, Batch Post Scan, a palette" },
+        { step = "auction", icon = "Cart", title = "Super Auction House", note = "The Desk, Post Scan, a palette" },
         { step = "tweaks", icon = "Expert", small = true, title = "New Tweaks", note = "Death Recap, Alt Dashboard and more" },
         { step = "settings", icon = "Cog", title = "Settings", note = "Sharing, Edit Mode and Quick Windows" },
         { step = "changes", icon = "Check", title = "Merged & Renamed", note = "Where your old tweaks went" },
@@ -2166,13 +2166,13 @@ do
         end
         for _, merged in ipairs(MERGED) do took = took + merged.took end
         intro:SetText("A rebuilt auction house, " .. fresh .. " new tweaks and fewer, fuller ones.")
-        local stats = StatTiles(host, { "NEW TWEAKS", "MERGED INTO OTHERS", "ACTIVE TWEAKS", "YOUR SETTINGS" })
+        local stats = StatTiles(host, { "New tweaks", "Merged into others", "Tweaks on", "Your settings" })
         page.stats = stats
         Write(stats[1].figure, fresh)
         Write(stats[2].figure, took)
         Write(stats[4].figure, "Kept")
 
-        Heading(host, "IN THIS TOUR", 2, -152)
+        Heading(host, "In this tour", 2, -152)
         local width = floor((PAGE_W - GAP) / 2)
         for _, spec in ipairs(NEWS_CARDS) do
             local index = StepIndex(spec.step)
@@ -2271,7 +2271,7 @@ do
             end
         end
 
-        section("MERGED INTO OTHER TWEAKS")
+        section("Merged into other tweaks")
         for _, merged in ipairs(MERGED) do
             local module = merged.key and Usable(merged.key)
             if module then
@@ -2282,12 +2282,12 @@ do
         end
         local menu = Usable("GameMenu")
         if menu then
-            section("ALSO NEW")
+            section("Also new")
             row(menu.info.name, "Drag the Escape menu anywhere on screen and scale it.", "GameMenu")
         end
-        section("ALSO CHANGED")
+        section("Also changed")
         for _, change in ipairs(ALSO_CHANGED) do row(change[1], change[2]) end
-        section("REMOVED")
+        section("Removed")
         row("Gone in " .. RELEASE, REMOVED)
         list:SetContentHeight(y + 4)
 
