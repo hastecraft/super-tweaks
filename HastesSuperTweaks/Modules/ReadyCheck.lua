@@ -485,9 +485,12 @@ local function Lacks(row, columns)
     return text
 end
 
+-- When a hand's weapon buff runs out, 0 once it has.
+local function Running(expires, now) return expires and (expires > now and expires or 0) end
+
 local function WeaponLine(name, expires, now)
     if not expires then return end
-    local none = expires == 0
+    local none = Running(expires, now) == 0
     GameTooltip:AddDoubleLine(name, none and "No buff" or Left(expires, now), 1, 1, 1, none and GREY[1] or 1,
         none and GREY[2] or 1, none and GREY[3] or 1)
 end
@@ -580,12 +583,13 @@ end
 
 local function HideTooltip(frame) if GameTooltip:IsOwned(frame) then GameTooltip:Hide() end end
 
-local function HeadClick(head, button)
-    if button == "LeftButton" and head.view.canReport then R:Report(head.col) end
+-- inside: false when the button was let go somewhere else, to call it off.
+local function HeadClick(head, button, inside)
+    if button == "LeftButton" and inside ~= false and head.view.canReport then R:Report(head.col) end
 end
 
-local function LineClick(l, button)
-    if button == "LeftButton" and l.view.canReport and l.row then R:Tell(l.row) end
+local function LineClick(l, button, inside)
+    if button == "LeftButton" and inside ~= false and l.view.canReport and l.row then R:Tell(l.row) end
 end
 
 local function PaintWindowChrome(v, p)
@@ -848,7 +852,7 @@ local function PaintCell(cell, row, c, now, p, ctx)
     end
     if key == "weapon" then
         local w = row.weapon
-        local expires = w and Soonest(w.main, w.off)
+        local expires = w and Soonest(Running(w.main, now), Running(w.off, now))
         local buffed = expires and expires ~= 0
         ShowTexture(cell.icon, buffed and (w.icon or c.file) or nil)
         ShowNumber(cell.text, buffed and MinutesLeft(expires, now, p) or nil, YELLOW)
@@ -1295,6 +1299,10 @@ function R:Close()
     self.mode, self.checking, self.closeAt = nil, false, nil
     self:ListenLive(false)
     ClearRows()
+    -- What members sent was true for this check: they may have repaired by the next look.
+    wipe(self.durability)
+    wipe(self.resist)
+    wipe(self.weapons)
     if f then
         f.mask = nil
         f:Hide()
