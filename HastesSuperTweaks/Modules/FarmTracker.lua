@@ -389,23 +389,33 @@ ns.Listen(F, EVENTS, function(self, event, a, b, c)
     if event == "PLAYER_REGEN_DISABLED" then return self:Mouse(true) end
     if event == "PLAYER_REGEN_ENABLED" then return self:Mouse(false) end
     if event == "PLAYER_LOGOUT" then return self:Save() end
+    if event == "PLAYER_ENTERING_WORLD" then
+        -- The game may not have known your name at login: the session and stats read then weren't this character's.
+        HST:EnsureCharacterKey()
+        if self.session ~= self.db.char.session then self:Resume() end
+    end
     -- Entering the world or a zone.
     self:Zone()
 end)
 
-function F:OnListen()
+-- Goes on with this character's session, or starts one: a session left as long ago as the setting says is over (at 0,
+-- even one left this very second).
+function F:Resume()
+    self.session = nil
     self:NewDay()
     self:Prune()
     self:Zone(true)
-    -- A session left longer ago than the setting says is over.
     local s, now = self.db.char.session, time()
-    if not s or not s.q or now - (s.s or 0) > self.db.profile.newAfter * 60 then
-        self.session = nil
+    if not s or not s.q or now - (s.s or 0) >= self.db.profile.newAfter * 60 then
         self:NewSession()
     else
         self.session, self.since = s, GetTime()
         self:Buckets()
     end
+end
+
+function F:OnListen()
+    self:Resume()
     if self.db.global.partyKill then
         self:StopGuessing()
     else
