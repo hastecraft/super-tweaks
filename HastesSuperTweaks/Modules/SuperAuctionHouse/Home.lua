@@ -161,6 +161,7 @@ end
 
 local function ListItems()
     local items = {}
+    S.Lists.FindKeys(S.db.global.lists)
     for _, list in ipairs(S.db.global.lists) do
         if #items >= ROWS then break end
         if not list.temporary then

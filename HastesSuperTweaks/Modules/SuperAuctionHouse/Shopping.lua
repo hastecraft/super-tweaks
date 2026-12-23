@@ -246,6 +246,7 @@ local function RailItems()
     items[#items + 1] = { kind = "section", key = "lists", label = "Lists", count = #lists,
         collapsed = railCollapsed.lists }
     if not railCollapsed.lists then
+        S.Lists.FindKeys(lists)
         for _, list in ipairs(lists) do
             local have, wanted = S.Lists.Progress(list)
             local done = wanted > 0 and have >= wanted
@@ -711,6 +712,7 @@ local function RunSaved(terms)
         WalkStep()
     end
     Sh.results:SetLoading(true)
+    S.Lists.FindKeys({ run })
     nextTerm()
 end
 

@@ -86,6 +86,16 @@ function L.Default()
     return L.Create("Shopping list")
 end
 
+-- Finds the items the exact searches of these lists (or anything else with terms) name, all at once, before they're
+-- asked for one by one: a name not asked for yet goes through every saved name, and its answer is kept.
+function L.FindKeys(lists)
+    local names = {}
+    for _, list in ipairs(lists) do
+        for _, text in ipairs(list.terms) do names[#names + 1] = text:match('^"([^"]+)"') end
+    end
+    S.Prices.KeysByName(names)
+end
+
 -- How far along a list is: how many of its items you have enough of, and how many it names with a quantity.
 function L.Progress(list)
     local have, wanted = 0, 0
@@ -105,6 +115,7 @@ end
 -- parsed }, for the check after a scan.
 function L.Targets()
     local targets = {}
+    L.FindKeys(S.db.global.lists)
     for _, list in ipairs(S.db.global.lists) do
         if not list.temporary then
             for _, text in ipairs(list.terms) do
