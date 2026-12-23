@@ -16,8 +16,10 @@ ns.BarSnapshot = M
 
 local format, floor = string.format, math.floor
 local MAX_SLOTS = 120
-local MAX_ACCOUNT_MACROS = 120
-local MAX_CHAR_MACROS = 18
+-- WoW Forever has room for more character macros than older clients.
+local MACROS = Constants and Constants.MacroConsts
+local MAX_ACCOUNT_MACROS = MACROS and MACROS.MAX_ACCOUNT_MACROS or 120
+local MAX_CHAR_MACROS = MACROS and MACROS.MAX_CHARACTER_MACROS or 18
 
 local function OwnLayouts(info)
     return type(info) == "table" and type(info.layouts) == "table" and #info.layouts or 0

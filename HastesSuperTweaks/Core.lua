@@ -1279,11 +1279,12 @@ function ns.WriteCVar(name, value)
 end
 
 -- The item link in each slot a bag frame is drawing (button -> link, false for an empty slot). Two tweaks mark bag
--- slots from the same redraw: the second to ask (`who` differs) gets what the first read.
-local slotLinks, slotsOf, slotsBy, slotsFresh = {}, nil, nil, false
+-- slots from the same redraw: the second to ask (`who` differs) in the same frame gets what the first read.
+local slotLinks, slotsOf, slotsBy, slotsAt = {}, nil, nil, nil
 function ns.SlotLinks(frame, who)
-    if slotsFresh and slotsOf == frame and slotsBy ~= who then
-        slotsFresh = false
+    local now = GetTime()
+    if slotsAt == now and slotsOf == frame and slotsBy ~= who then
+        slotsAt = nil
         return slotLinks
     end
     wipe(slotLinks)
@@ -1292,7 +1293,7 @@ function ns.SlotLinks(frame, who)
         local bag = button:GetBagID()
         slotLinks[button] = bag and GetLink(bag, button:GetID()) or false
     end
-    slotsOf, slotsBy, slotsFresh = frame, who, true
+    slotsOf, slotsBy, slotsAt = frame, who, now
     return slotLinks
 end
 
