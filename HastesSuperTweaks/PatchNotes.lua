@@ -16,6 +16,12 @@ local HST = ns.HST
 -- that tweak's settings (its page at path, flashing the setting), so name one when it's about one tweak.
 HST.patchNotes = {
     {
+        version = "7.2.1", date = "2026-12-23",
+        fixed = {
+            { "Group Finder: it remembers what you pick for each character, instead of showing one character's dungeon and role on another. Your saved picks start fresh once.", module = "GroupFinder" },
+        },
+    },
+    {
         version = "7.2.0", date = "2026-12-23",
         new = {
             { "Move, resize or hide anything on the Desk. Click Edit Desk at the bottom of the window; Reset layout puts it all back.",

@@ -2,6 +2,12 @@
 
 Generated from `HastesSuperTweaks/PatchNotes.lua` by `tools/changelog.py`; don't edit it by hand. The same notes show in game: click the version beside the settings window's title.
 
+## 7.2.1 (2026-12-23)
+
+### Bug Fixes
+
+- Group Finder: it remembers what you pick for each character, instead of showing one character's dungeon and role on another. Your saved picks start fresh once.
+
 ## 7.2.0 (2026-12-23)
 
 ### New Features
