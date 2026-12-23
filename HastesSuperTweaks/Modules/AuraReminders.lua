@@ -914,9 +914,9 @@ local function ReminderList(parent)
                 b.name:SetText(name or "Pick an aura")
                 if r.aura == MELEE then
                     local delay = r.delay or 0
-                    b.sub:SetText(delay > 0 and ("In combat · after " .. delay .. " sec") or "In combat")
+                    b.sub:SetText(delay > 0 and ("In combat, after " .. delay .. " sec") or "In combat")
                 else
-                    b.sub:SetText((SHOW_NAMES[r.show] or "") .. " · " .. (COMBAT_NAMES[r.combat] or ""))
+                    b.sub:SetText((SHOW_NAMES[r.show] or "") .. ", " .. (COMBAT_NAMES[r.combat] or ""):lower())
                 end
                 ns.SetFont(b.sample, font, 16, flags)
                 b.sample:SetShadowOffset(flags == "" and 1 or 0, flags == "" and -1 or 0)

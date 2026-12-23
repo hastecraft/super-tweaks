@@ -1220,7 +1220,7 @@ function M:BuildOptions()
                 args = {
                     ring = ns.Section("Cursor Ring", 1, {
                         highlight = opt("toggle", "highlight", "Cursor Highlight", 1, {
-                            desc = "Adds a customizable ring and/or soft glow around your regular mouse cursor.",
+                            desc = "A ring, a soft glow or both around your cursor.",
                         }),
                         highlightRing = opt("select", "highlightRing", "Ring style", 2, {
                             values = HIGHLIGHT_RING_NAMES, sorting = HIGHLIGHT_RING_ORDER, disabled = noHigh,
@@ -1265,11 +1265,11 @@ function M:BuildOptions()
                 },
             },
             ringsTab = {
-                type = "group", name = "GCD & Cast", order = 3,
+                type = "group", name = "Cooldown & Cast", order = 3,
                 args = {
-                    gcd = ns.Section("GCD Ring", 1, {
-                        gcd = opt("toggle", "gcd", "GCD Ring", 1, {
-                            desc = "Shows a radial swipe around your cursor during the global cooldown.",
+                    gcd = ns.Section("Global Cooldown Ring", 1, {
+                        gcd = opt("toggle", "gcd", "Global Cooldown Ring", 1, {
+                            desc = "The short wait after most abilities (GCD), as a ring that runs down.",
                         }),
                         gcdStyle = opt("select", "gcdStyle", "Ring style", 2, {
                             values = RING_NAMES, sorting = RING_ORDER, disabled = noGCD,
@@ -1278,7 +1278,6 @@ function M:BuildOptions()
                             min = 20, max = 96, step = 2, disabled = noGCD,
                         }),
                         gcdReverse = opt("toggle", "gcdReverse", "Fill Up", 4, {
-                            desc = "Fills the GCD ring up instead of draining it down.",
                             disabled = noGCD,
                         }),
                         gcdSpark = opt("toggle", "gcdSpark", "Edge Spark", 5, {
@@ -1293,9 +1292,7 @@ function M:BuildOptions()
                         }),
                     }),
                     cast = ns.Section("Cast & Channel ring", 2, {
-                        cast = opt("toggle", "cast", "Cast & Channel Ring", 1, {
-                            desc = "Shows a radial progress ring around your cursor while casting or channeling a spell.",
-                        }),
+                        cast = opt("toggle", "cast", "Cast & Channel Ring", 1),
                         castStyle = opt("select", "castStyle", "Ring style", 2, {
                             values = RING_NAMES, sorting = RING_ORDER, disabled = noCast,
                         }),

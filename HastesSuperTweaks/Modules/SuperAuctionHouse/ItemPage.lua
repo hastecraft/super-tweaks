@@ -165,7 +165,7 @@ local function DayTip(point, _, tooltip)
     if point.typical then
         tooltip:AddDoubleLine("Typical", K.Money(point.typical), body[1], body[2], body[3], 1, 1, 1)
     end
-    tooltip:AddDoubleLine("Available", FormatLargeNumber(point.available), body[1], body[2], body[3], 1, 1, 1)
+    tooltip:AddDoubleLine("On sale", FormatLargeNumber(point.available), body[1], body[2], body[3], 1, 1, 1)
     if point.sold then
         local color = K.GAIN
         tooltip:AddDoubleLine("You sold at", K.Money(point.sold), body[1], body[2], body[3], color[1], color[2], color[3])
@@ -187,7 +187,7 @@ local function DayColumns()
               return list ~= nil and (list:GetWidth() or 0) < NARROW
           end },
         { key = "typical", title = "Typical", fill = 1, justify = "RIGHT", money = function(e) return e.typical end },
-        { key = "available", title = "Avail", width = 76, justify = "RIGHT",
+        { key = "available", title = "On sale", width = 76, justify = "RIGHT",
           text = function(e) return FormatLargeNumber(e.available) end,
           bar = function(e) return mostAvailable > 0 and e.available / mostAvailable or 0 end },
     }
@@ -514,7 +514,7 @@ local function Build()
     page.why:Fit(52, 14)
     page.why:SetPoint("RIGHT", page.add, "LEFT", -4, 0)
     page.why.tipTitle = "How this price was worked out"
-    page.why.tipText = "Shows the usual price and its range, the days of prices it comes from, how old they are, and how far off past estimates were."
+    page.why.tipText = "The usual price and its range, how many days of prices it comes from, and how close past ones came."
     page.why:SetScript("OnClick", function(self)
         if shown then K.ShowProvenance(self, shown.key, shown.name, { source = "Saved price history" }) end
     end)
@@ -530,8 +530,8 @@ local function Build()
     page.cards = cards
     page.lowest = Card(cards, "Lowest", true)
     page.usual = Card(cards, "Usual")
-    page.change = Card(cards, "Vs usual")
-    page.available = Card(cards, "Available")
+    page.change = Card(cards, "vs usual")
+    page.available = Card(cards, "On sale")
     page.seen = Card(cards, "Last seen")
     cards.cards = { page.lowest, page.usual, page.change, page.available, page.seen }
     cards.gap, cards.onSpark = CARD_GAP, FitNote
@@ -545,7 +545,7 @@ local function Build()
     K.Box(watchBar, P.raised, P.clear, { radius = 6 })
     local alertLbl = K.Text(watchBar, "micro", P.muted)
     alertLbl:SetPoint("LEFT", 12, 0)
-    alertLbl:SetText("WATCH ALERTS")
+    alertLbl:SetText("Watch alerts")
     local underLbl = K.Text(watchBar, "note", P.muted)
     underLbl:SetPoint("LEFT", alertLbl, "RIGHT", 16, 0)
     underLbl:SetText("At or under")
@@ -580,8 +580,8 @@ local function Build()
     K.Box(own, P.raised, P.clear, { radius = 6 })
     local ownTitle = K.Text(own, "micro", P.muted)
     ownTitle:SetPoint("TOPLEFT", 12, -10)
-    ownTitle:SetText("YOUR HISTORY")
-    page.showHistory = K.Button(own, "Show in History", "ghost")
+    ownTitle:SetText("Your history")
+    page.showHistory = K.Button(own, "Show in Ledger", "ghost")
     page.showHistory:SetHeight(20)
     page.showHistory:Fit(60)
     page.showHistory:SetPoint("TOPRIGHT", -8, -6)
@@ -610,7 +610,7 @@ local function Build()
     K.Box(panel, P.raised, P.clear, { radius = 6 })
     page.chartPanel = panel
     series = {
-        { key = "available", kind = "bars", axis = "right", name = "Available", format = FormatLargeNumber,
+        { key = "available", kind = "bars", axis = "right", name = "On sale", format = FormatLargeNumber,
           color = K.Faded(P.accent, 0.3) },
         { kind = "band", lo = "low", hi = "high", name = "Day's range", color = P.accent },
         { key = "typical", kind = "line", name = "Typical", color = P.muted, thick = 1 },

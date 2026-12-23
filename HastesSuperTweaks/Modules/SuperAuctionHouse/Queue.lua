@@ -563,7 +563,7 @@ S.Extend(function(args, option)
     args.crafting = { type = "group", name = "Crafting", order = 5.5, args = {
         crafting = ns.Section("Settings", 1, {
             keyCraft = option("input", "keyCraft", "Craft Next Key", 1,
-                { desc = "Keybind to craft the next recipe in your queue. Works while the professions window is open." }),
+                { desc = "Works while the professions window is open." }),
         }),
     } }
 end)

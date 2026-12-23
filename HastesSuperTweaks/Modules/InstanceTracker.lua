@@ -21,7 +21,7 @@ local I = HST:NewFeature("InstanceTracker", {
     examples = { "sayEnter", "sayLeave", "limitHour" },
     essentials = { "open", "limitHour", "sayEnter", "sayLeave", "sayFree", "sayReset", { "enabled", "Enable Dungeon Timer" } },
     description = "Records each dungeon and raid run (time, XP, gold, kills, loot, group), tracks your hourly "
-        .. "instance limit, and includes an optional live Dungeon Timer HUD comparing boss kill times against your best. "
+        .. "instance limit, and includes an optional Dungeon Timer that shows each boss kill against your best time. "
         .. "/hit opens the history window.",
 })
 ns.InstanceTracker = I
@@ -79,10 +79,10 @@ ns.LazyOptions(I, function(m)
                 record = ns.Option(profile, "toggle", "record", "Record Runs", 1,
                     { desc = "Off, runs aren't recorded or counted and nothing is said in chat, for using the Dungeon "
                         .. "Timer alone. Runs already recorded stay." }, apply),
-                lootQuality = ns.Option(profile, "select", "lootQuality", "Loot Min Quality", 2,
-                    { values = m.QUALITIES, sorting = m.QUALITY_ORDER, desc = "Minimum item quality recorded in run loot." }),
+                lootQuality = ns.Option(profile, "select", "lootQuality", "Lowest loot quality", 2,
+                    { values = m.QUALITIES, sorting = m.QUALITY_ORDER, desc = "Worse items aren't kept in a run's loot." }),
                 keep = ns.Option(profile, "range", "keep", "Runs per Character", 3,
-                    { min = 50, max = 1000, step = 50, desc = "Maximum number of runs kept per character." }),
+                    { min = 50, max = 1000, step = 50, desc = "Past this many, a character's oldest runs are dropped." }),
                 auction = ns.Option(profile, "toggle", "auction", "Loot Auction Value", 4,
                     { desc = "Needs Super Auction House on.", disabled = ns.AuctionPricesOff }),
             }),

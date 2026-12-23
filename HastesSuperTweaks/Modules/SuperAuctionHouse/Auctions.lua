@@ -58,11 +58,11 @@ local tickToken, soldTickToken = 0, 0
 local mutedCode, mutedFor
 
 local function FormatSoldLeft(seconds)
-    if seconds <= 0 then return "In mail!" end
+    if seconds <= 0 then return "In the mail" end
     if seconds < 3660 then
-        return string.format("Sold · %d:%02d", floor(seconds / 60), seconds % 60)
+        return string.format("Sold, %d:%02d", floor(seconds / 60), seconds % 60)
     end
-    return "Sold · " .. K.Time(seconds)
+    return "Sold, " .. K.Time(seconds)
 end
 
 local function Status(text) S.Window.Status(text) end
@@ -945,7 +945,7 @@ local function BuildList(frame)
             { key = "low", title = "Could post at", width = 104, justify = "RIGHT", sort = function(e) return e.row.low end,
               money = function(e) return e.row.low end, color = function() return K.GAIN end,
               hide = function() return not A.anyLow end },
-            -- Honest book position (0 ahead / range / Hold on bait / Spike repost).
+            -- Honest book position (first, how many are ahead, keep, or repost for more).
             { key = "place", title = "Position", width = 104, justify = "CENTER", sort = function(e) return e.row.place end,
               text = function(e) return e.placeText end, color = PlaceColor, barColor = PlaceColor,
               bar = function(e)
@@ -1027,12 +1027,12 @@ end
 ---------------------------------------------------------------------------
 S.Extend(function(args, option)
     local page = args.auctions.args.auctions.args
-    page.undercutOnOpen = option("toggle", "undercutOnOpen", "Auto-Check Undercuts", 0.5,
-        { desc = "Automatically checks your auctions for undercuts when opening the Auctions tab." })
+    page.undercutOnOpen = option("toggle", "undercutOnOpen", "Check on open", 0.5,
+        { desc = "Checks your auctions for undercuts each time you open the Auctions tab." })
     page.undercutBy = option("range", "undercutBy", "Min Undercut (%)", 1.5,
         { min = 0, max = 50, step = 1,
-          desc = "Minimum percentage another listing must be below yours to count as an undercut. 0: any cheaper price counts." })
-    page.repostPercent = option("range", "repostPercent", "Low-Price Warn (%)", 1.7,
+          desc = "How far under yours another auction has to be to count as an undercut. 0: any cheaper price counts." })
+    page.repostPercent = option("range", "repostPercent", "Priced low from (%)", 1.7,
         { min = 0, max = 90, step = 5,
-          desc = "Flag auctions priced at least this percentage under the next cheapest listing. Cancel Next takes these too, so you can post them again for more. 0: never." })
+          desc = "Marks your auctions priced at least this far under the next cheapest. Cancel Next takes these too, so you can post them again for more. 0: never." })
 end)

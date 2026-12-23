@@ -81,13 +81,13 @@ function K.Surface(parent, fill, layer, sublevel)
     return t
 end
 
--- Clean uppercase 10px micro section header with optional right-aligned metadata.
+-- A small section header with optional right-aligned metadata.
 function K.SectionHead(parent, title, rightText)
     local h = CreateFrame("Frame", nil, parent)
     h:SetHeight(20)
     h.label = K.Text(h, "micro", P.muted, "LEFT")
     h.label:SetPoint("LEFT")
-    h.label:SetText(string.upper(title or ""))
+    h.label:SetText(title or "")
     if rightText ~= nil then
         h.right = K.Text(h, "note", P.muted, "RIGHT")
         h.right:SetPoint("RIGHT")
@@ -1906,7 +1906,7 @@ function K.Table(parent, spec)
         local padR = (i == colN) and 12 or 8
         h.label:SetPoint("LEFT", padL, 0)
         h.label:SetPoint("RIGHT", -padR, 0)
-        h.label:SetText(string.upper(column.title or ""))
+        h.label:SetText(column.title or "")
         h.arrow = W.Chevron(h, 10, P.accent)
         h.arrow:SetPoint("LEFT")
         h.arrow:Hide()
@@ -2194,7 +2194,7 @@ local function FillRailRow(row, it, isSec, selected, lit)
         row.label:ClearAllPoints()
         row.label:SetPoint("LEFT", 28, RAIL_SECTION_Y)
         row.label:SetPoint("RIGHT", -44, RAIL_SECTION_Y)
-        row.label:SetText(it._upper or "")
+        row.label:SetText(it.label or "")
         row.val:SetPoint("RIGHT", -12, RAIL_SECTION_Y)
         W.Paint(row.label, lit and P.bright or P.muted)
         row.val:SetWidth(32)
@@ -2486,7 +2486,6 @@ function K.Rail(parent, spec)
         for i = 1, #self.items do
             local it = self.items[i]
             if it.kind == "section" then
-                it._upper = string.upper(it.label or "")
                 it._countStr = it.count and tostring(it.count) or ""
             end
             local h = it.kind == "pinned" and RAIL_PIN_H or it.kind == "section" and RAIL_SEC_H or RAIL_ROW_H

@@ -224,7 +224,7 @@ function K.Card(parent, title, width, height)
     c.box = K.Box(c, P.raised, P.clear, { radius = 6 })
     c.title = K.Text(c, "micro", P.muted)
     c.title:SetPoint("TOPLEFT", 16, -12)
-    c.title:SetText(string.upper(title or ""))
+    c.title:SetText(title or "")
     -- The figure and the note keep the card's left edge whether or not the dot pushes the title over, so the figure
     -- hangs from the title's line, not from the title.
     local titleH = math.ceil(c.title:GetStringHeight())
@@ -459,17 +459,16 @@ function K.ShowProvenance(anchor, key, name, decision)
         lines[#lines + 1] = { "Usual price", "No scan history yet", P.muted }
     end
     if m and not m.fromTSM then
-        local ageStr = not m.age and "Unknown" or m.age == 0 and "Today" or m.age == 1 and "Yesterday" or (m.age .. "d ago")
-        local sampleStr = string.format("%d of %d (counts as %.1f) · %s", m.kept or 0, m.n or 0, m.nEff or 0, ageStr)
+        local ageStr = not m.age and "" or m.age == 0 and ", last seen today" or m.age == 1 and ", last seen yesterday"
+            or (", last seen " .. m.age .. " days ago")
+        local sampleStr = string.format("%d of %d%s", m.kept or 0, m.n or 0, ageStr)
         lines[#lines + 1] = { "Days of prices used", sampleStr, (m.age and m.age > 3) and P.warning or P.muted }
     end
     local tsm = (m and m.tsm) or (key and S.Compat.TSMData(key)) or nil
     if tsm then
         if tsm.market or tsm.historical then
-            local parts = {}
-            if tsm.market then parts[#parts + 1] = K.Money(tsm.market) .. " market" end
-            if tsm.historical then parts[#parts + 1] = K.Money(tsm.historical) .. " historical" end
-            lines[#lines + 1] = { "TSM Desktop App", table.concat(parts, " · "), P.text }
+            lines[#lines + 1] = { tsm.market and "TSM market value" or "TSM historical price",
+                K.Money(tsm.market or tsm.historical), P.text }
         end
         if tsm.regionSale or tsm.regionMarket then
             lines[#lines + 1] = { "TSM region average", K.Money(tsm.regionSale or tsm.regionMarket), P.muted }
@@ -480,9 +479,9 @@ function K.ShowProvenance(anchor, key, name, decision)
         end
     end
     if book then
-        lines[#lines + 1] = { "Lowest past a day's sales", K.Money(book.shelf) .. " (past " .. book.depthD .. ")", P.bright }
+        lines[#lines + 1] = { "Lowest after a day's sales", K.Money(book.shelf) .. ", once " .. book.depthD .. " sell", P.bright }
         if book.baitQty > 0 then
-            lines[#lines + 1] = { "Priced far under the rest", book.baitQty .. (book.snipeBait and (", buy for +" .. K.Money(book.baitProfit)) or ", passed over"), book.snipeBait and K.GAIN or P.warning }
+            lines[#lines + 1] = { "Priced far under the rest", book.baitQty .. (book.snipeBait and (", about " .. K.Money(book.baitProfit) .. " profit") or ", skipped"), book.snipeBait and K.GAIN or P.warning }
         end
         if book.wallQty > 0 and book.wallShare >= 0.25 then
             lines[#lines + 1] = { "Biggest listing", FormatLargeNumber(book.wallQty) .. " at " .. K.Money(book.wallPrice) .. " (" .. floor(book.wallShare * 100) .. "% of all)", P.muted }

@@ -1202,7 +1202,7 @@ end
 local SOURCES = {
     MOB = "Mobalytics' guide by <Progress> Ahlaundoh.",
     MS = "MythicSim's simulations for WoW Forever.",
-    SU = "Sixty Upgrades' Fury EP for WoW Forever.",
+    SU = "Sixty Upgrades' Fury stat weights for WoW Forever.",
     HJ = "HawsJon's scale for WoW Forever. No guide gives numbers for it yet.",
 }
 
@@ -1310,7 +1310,7 @@ function U:BuildOptions()
                 Dialogs()
                 StaticPopup_Show("HASTES_SUPER_TWEAKS_WEIGHTS_IMPORT", nil, nil, { import = import })
             end },
-        export = { type = "execute", order = 4, name = "Export", desc = "Copy this scale to share it.",
+        export = { type = "execute", order = 4, name = "Export",
             func = function()
                 Dialogs()
                 StaticPopup_Show("HASTES_SUPER_TWEAKS_WEIGHTS_EXPORT", picked().name, nil, self.ScaleTag(picked()))
@@ -1408,10 +1408,10 @@ function U:BuildOptions()
                 bags = option("toggle", "bags", "Bag Upgrade Arrows", 2,
                     { desc = "Show upgrade arrows on better gear in the game's bags. Bag addons that replace them draw their own." }),
                 quests = option("toggle", "quests", "Quest Reward Arrow", 3,
-                    { desc = "Show an upgrade arrow on the best quest reward." }),
+                    { desc = "On the reward that's the biggest upgrade." }),
                 markFrom = option("range", "markFrom", "Min Upgrade (%)", 4,
                     { min = 0, max = 20, step = 0.5,
-                        desc = "Only show upgrade arrows on items at least this much better.",
+                        desc = "For the arrows only, not the percentage on tooltips.",
                         disabled = function() local p = profile(); return not (p.bags or p.quests) end }),
                 statless = option("toggle", "statless", "Unweighted Items", 5,
                     { desc = "Compare items that have none of your weighted stats, such as Carrot on a Stick or a fishing pole." }),

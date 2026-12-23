@@ -159,7 +159,7 @@ function M:BuildOptions()
     local profile, option = ns.OptionsFor(M)
     return ns.OnePage("Guild Message Popup", "popup", "Settings", {
         duration = option("range", "duration", "Duration (sec)", 1,
-            { min = 3, max = 30, step = 1, desc = "Seconds to display the guild message popup." }),
+            { min = 3, max = 30, step = 1 }),
         font = ns.MediaOption(profile, "font", "font", "Font", 2),
         size = option("range", "size", "Text size", 3, { min = 10, max = 32, step = 1 }),
         outline = option("select", "outline", "Outline", 4, ns.With({

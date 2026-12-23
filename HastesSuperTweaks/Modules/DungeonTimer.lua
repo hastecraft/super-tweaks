@@ -74,13 +74,12 @@ function D:BuildOptionsGroup()
     return { type = "group", name = "Dungeon Timer", order = 2, args = {
         enable = ns.Section("Live Boss Timer", 0, {
             enabled = option("toggle", "enabled", "Show Dungeon Timer", 1,
-                { desc = "Shows a live timer HUD inside dungeons and raids comparing each boss kill time against your best." }),
+                { desc = "Each boss's kill time against your best, on screen while you're inside." }),
         }),
         where = ns.Section("Where", 1, {
             dungeons = option("toggle", "dungeons", "Dungeons", 1, { disabled = off }),
             raids = option("toggle", "raids", "Raids", 2, { disabled = off }),
-            onlyGroup = option("toggle", "onlyGroup", "Group Only", 3,
-                { desc = "Only tracks runs while you are in a party or raid.", disabled = off }),
+            onlyGroup = option("toggle", "onlyGroup", "Group Only", 3, { disabled = off }),
         }),
         timer = ns.Section("Timer", 2, {
             showBosses = option("toggle", "showBosses", "Bosses killed", 2,

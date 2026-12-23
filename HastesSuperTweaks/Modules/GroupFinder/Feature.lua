@@ -493,8 +493,7 @@ function G:BuildOptions()
                     end },
             }),
             find = ns.Section("Find", 2, {
-                searchOnOpen = option("toggle", "searchOnOpen", "Search on Open", 1,
-                    { desc = "Automatically runs a search when the Group Finder window opens." }),
+                searchOnOpen = option("toggle", "searchOnOpen", "Search on Open", 1),
                 markNew = ns.Option(profile, "toggle", "markNew", "Mark new listings", 2,
                     { desc = "Marks groups and players that weren't there at your last search." }, apply),
             }),
@@ -503,9 +502,9 @@ function G:BuildOptions()
                     width = "full", desc = "{level}, {class}, {role}, {activity} and {name} are filled in. Empty "
                         .. "opens an empty whisper." }),
                 playerWhisper = option("input", "playerWhisper", "Player Whisper", 2,
-                    { width = "full", desc = "Default whisper template sent to an individual player." }),
+                    { width = "full", desc = "For players looking for a group. The same words in braces are filled in." }),
                 sendWhispers = option("toggle", "sendWhispers", "Instant Whispers", 3,
-                    { desc = "Sends whispers immediately without opening the edit box first." }),
+                    { desc = "Whispers are sent right away, without a chat box to change them in first." }),
             }),
         } },
     } }

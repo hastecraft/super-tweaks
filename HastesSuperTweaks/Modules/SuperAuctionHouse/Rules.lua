@@ -37,8 +37,8 @@ R.PRESET_ORDER = { "quick", "fair", "patient", "protected" }
 -- duration: 1, 2 or 3 for 2, 8 or 24 hours, the only lengths the game has.
 R.PRESETS = {
     quick = {
-        key = "quick", name = "Quick", tag = "Fast sell, 8 hours",
-        desc = "Matches the lowest price (gear goes 1% under it), above what a vendor pays. Passes over auctions cheap enough to buy and resell. Posts for 8 hours.",
+        key = "quick", name = "Quick", tag = "sells soonest",
+        desc = "Matches the lowest price (gear goes 1% under it), above what a vendor pays. Skips auctions cheap enough to buy and sell again. Posts for 8 hours.",
         min = "vendorsell * 1.1",
         normal = "first(fmv, usual)",
         max = "first(fmv, usual) * 200%",
@@ -46,8 +46,8 @@ R.PRESETS = {
         lifoMatch = true, gearCut = 0.01, skipBait = false,
     },
     fair = {
-        key = "fair", name = "Fair", tag = "Balanced, 24 hours",
-        desc = "Passes over auctions priced far under the rest and matches the lowest of the others, never under 70% of the usual price. Posts for 24 hours.",
+        key = "fair", name = "Fair", tag = "right for most items",
+        desc = "Skips auctions far under the rest and matches the lowest of the others, never under 70% of the usual price. Posts for 24 hours.",
         min = "max(vendorsell * 1.15, first(bandlo, fmv * 70%, usual * 70%))",
         normal = "first(fmv, usual)",
         max = "first(bandhi * 1.35, fmv * 160%, usual * 160%)",
@@ -55,8 +55,8 @@ R.PRESETS = {
         lifoMatch = true, gearCut = 0, skipBait = true,
     },
     patient = {
-        key = "patient", name = "Patient", tag = "High margin, 24 hours",
-        desc = "Waits out dips: posts at 105% of the usual price when the lowest drops under 85% of it. Posts for 24 hours.",
+        key = "patient", name = "Patient", tag = "waits for a better price",
+        desc = "Posts at 105% of the usual price when the lowest drops under 85% of it. Posts for 24 hours.",
         min = "max(vendorsell * 1.2, first(fmv * 85%, usual * 85%))",
         normal = "first(fmv * 105%, usual * 105%)",
         max = "first(fmv * 180%, usual * 180%)",
@@ -64,7 +64,7 @@ R.PRESETS = {
         lifoMatch = true, gearCut = 0, skipBait = true,
     },
     protected = {
-        key = "protected", name = "Protected", tag = "Never dump, 24 hours",
+        key = "protected", name = "Protected", tag = "never sells cheap",
         desc = "Doesn't post while the lowest price is under 85% of the usual price. Posts for 24 hours.",
         min = "max(vendorsell * 1.2, first(fmv * 85%, usual * 85%))",
         normal = "first(fmv, usual)",
@@ -364,8 +364,11 @@ function R.RepostPrice(item, price, nextPrice, percent, commodity, read)
     return target
 end
 
+-- A rule's price in words, for the reasons below.
+local PRICE_WORDS = { min = "the minimum", normal = "the normal price", max = "the maximum" }
+
 ---------------------------------------------------------------------------
--- Unified book-aware evaluation for both Batch Post Scan and Single Selling.
+-- Unified book-aware evaluation for both Post Scan and Single Item.
 -- Uses custom item/group rule if present, else the chosen built-in preset.
 -- Commodities match the lowest price by default (no undercut).
 ---------------------------------------------------------------------------
@@ -435,7 +438,7 @@ function R.Evaluate(item, rows, final, same, presetKey, deposit)
 
     if ownLowest then
         suggested = ownLowest
-        reason = "Matching your top listing"
+        reason = "Same as your own lowest auction"
     elseif book and book.shelf then
         -- Only jump to the depth shelf when real bait listings (>20% under the shelf) exist; on a normal sloped book
         -- with no bait, match/undercut the actual lowest listing instead of landing behind 5% of total supply.
@@ -460,14 +463,14 @@ function R.Evaluate(item, rows, final, same, presetKey, deposit)
         -- LIFO commodities: match the shelf directly (0 undercut) unless user configured non-zero undercut.
         if commodity and raw.lifoMatch and (S.db.profile.undercutPercent or 0) == 0 and (S.db.profile.undercutStatic or 0) == 0 then
             suggested = Round(basePrice, true)
-            reason = baitSkipped and ("Matched the lowest price · passed over " .. baitSkipped .. " priced far under")
+            reason = baitSkipped and ("Skipped " .. baitSkipped .. " far under the rest and matched the next lowest")
                 or "Matched the lowest price"
         elseif not commodity and raw.gearCut and raw.gearCut > 0 and not customRaw then
             suggested = Round(basePrice * (1 - raw.gearCut), false)
-            reason = "Undercut lowest gear by 1%"
+            reason = "1% under the lowest price"
         else
             suggested = R.Undercut(basePrice, commodity)
-            reason = baitSkipped and ("Undercut the rest · passed over " .. baitSkipped .. " priced far under")
+            reason = baitSkipped and ("Skipped " .. baitSkipped .. " far under the rest and undercut the next lowest")
                 or "Undercut the lowest price"
         end
     elseif final then
@@ -475,12 +478,13 @@ function R.Evaluate(item, rows, final, same, presetKey, deposit)
         local fallback = (alone == "max" and maxP) or (alone == "min" and minP) or normP or (metrics and metrics.valid and metrics.fmv)
         if fallback then
             suggested = Round(fallback, commodity, alone == "min")
-            reason = "Nobody else is selling · priced at " .. (metrics and metrics.valid and "the usual price" or alone)
+            reason = "Nobody else is selling, so it's at " .. (metrics and metrics.valid and "the usual price"
+                or PRICE_WORDS[alone] or PRICE_WORDS.normal)
         else
             local last = S.Selling.LastPost(key)
             if last and last.p and last.p > 0 then
                 suggested = Round(last.p, commodity)
-                reason = "Few sales · your last post"
+                reason = "Few sales, so it's the price you last posted at"
             else
                 return { action = "SKIP", price = nil, reason = "No prices and nobody else is selling", source = source, book = book, metrics = metrics, preset = preset.key }
             end
@@ -495,21 +499,21 @@ function R.Evaluate(item, rows, final, same, presetKey, deposit)
         if below == "none" then
             return {
                 action = "HOLD", price = suggested, minPrice = minP,
-                reason = "Lowest price is under your minimum (" .. K.Money(minP) .. ")",
+                reason = "The lowest price is under the minimum (" .. K.Money(minP) .. ")",
                 source = source, book = book, metrics = metrics, preset = preset.key,
             }
         end
         local lift = (below == "normal" and normP) or (below == "max" and maxP) or minP
         suggested = Round(max(lift, minP), commodity, true)
-        reason = "Lifted to " .. below .. " floor (" .. K.Money(suggested) .. ")"
+        reason = "Raised to " .. (PRICE_WORDS[below] or PRICE_WORDS.min) .. " (" .. K.Money(suggested) .. ")"
     elseif maxP and suggested > maxP then
         -- "Never post below" outranks a maximum: a floor above the cap holds the price up rather than being cut away.
         suggested = Round(maxP, commodity)
         if minP and suggested < minP then
             suggested = Round(minP, commodity, true)
-            reason = "Held at floor (" .. K.Money(suggested) .. ")"
+            reason = "Kept at the minimum (" .. K.Money(suggested) .. ")"
         else
-            reason = "Capped at max (" .. K.Money(maxP) .. ")"
+            reason = "Lowered to the maximum (" .. K.Money(maxP) .. ")"
         end
     end
 
@@ -559,11 +563,11 @@ function R.Evaluate(item, rows, final, same, presetKey, deposit)
     end
     local bucket = R.PositionBucket(ahead, book and book.totalQ or 0)
 
-    -- Surface safe Snipe-Bait opportunity when bait exists under FMV upper band!
+    -- A few far under the rest, cheap enough to buy and post again: the row says to.
     local action = (book and book.snipeBait) and "SNIPE_BAIT" or "POST"
     if action == "SNIPE_BAIT" then
-        reason = "Buy the " .. book.baitQty .. " priced far under (" .. K.Money(book.baitCost)
-            .. ", about +" .. K.Money(book.baitProfit) .. ") and post at " .. K.Money(suggested)
+        reason = "Buy the " .. book.baitQty .. " far under the rest for " .. K.Money(book.baitCost)
+            .. " (about " .. K.Money(book.baitProfit) .. " profit), then post at " .. K.Money(suggested)
     end
 
     return {
@@ -652,7 +656,7 @@ end
 
 S.Extend(function(args, option)
     args.selling.args.flow.args.vendorChat = option("toggle", "vendorChat", "Vendor Chat Summary", 10,
-        { desc = "Prints a chat message summarizing what was sold to vendors." })
+        { desc = "What a visit sold from your groups set to sell to vendors, and for how much." })
 end)
 
 ---------------------------------------------------------------------------
@@ -769,7 +773,7 @@ local function Build()
     number("keep", "Keep in your bags")
     number("expiries", "Stop posting after (expired auctions)", "Never")
     v.last = add.heading("Buying")
-    price("snipe", "Buy at or under (Sniper)")
+    price("snipe", "Sniper: buy at or under")
     -- The last two rows are a group's only: an item's own rules don't mail or sell it.
     v.short = -add.y + 56
     v.groupOnly = {}
@@ -829,20 +833,20 @@ local function Build()
         local rule = {}
         for _, field in ipairs(v.fields) do field.write(rule) end
         local str = R.ExportRule(rule)
-        K.Dialog({ title = "Export rule string", text = "Copy this string to share or back up this rule:",
+        K.Dialog({ title = "Export rules", text = "Copy this text to share or back up these rules:",
             input = true, inputText = str, confirm = "Close", onConfirm = function() end })
     end)
     v.importBtn = K.Button(card, "Import")
     v.importBtn:Fit(64)
     v.importBtn:SetPoint("RIGHT", v.exportBtn, "LEFT", -6, 0)
     v.importBtn:SetScript("OnClick", function()
-        K.Dialog({ title = "Import rule string", text = "Paste an HST-RULE1: string below:",
+        K.Dialog({ title = "Import rules", text = "Paste exported rules below. They start with HST-RULE1:",
             input = true, inputText = "", confirm = "Apply",
             onConfirm = function(_, text)
                 local imported, err = R.ImportRule(text)
-                if not imported then return S.Window.Status(err or "Invalid rule string.") end
+                if not imported then return S.Window.Status(err or "Those aren't exported rules.") end
                 for _, field in ipairs(v.fields) do field.read(imported) end
-                S.Window.Status("Rule imported. Click Save to apply.")
+                S.Window.Status("Rules imported. Click Save to keep them.")
             end })
     end)
     v:Hide()
@@ -892,7 +896,7 @@ end
 function R.ImportRule(text)
     text = ns.Trim(text or "")
     local body = text:match("^HST%-RULE1:(.*)$")
-    if not body then return nil, "String must start with HST-RULE1:" end
+    if not body then return nil, "Those aren't exported rules: they start with HST-RULE1:" end
     local rule = {}
     for pair in body:gmatch("[^;]+") do
         local k, raw = pair:match("^([A-Za-z]+)=(.*)$")

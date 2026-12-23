@@ -40,7 +40,7 @@ local BROWSE_ALL = { searchString = "", sorts = SORTS, filters = ALL_QUALITIES, 
 -- Set once the game has been asked for a snapshot and cleared when one arrives. It outlives the scan that asked: the
 -- fifteen minutes are spent at the asking, so an answer that comes after the stand-in gave up is still worth reading.
 local awaitingReplicate
--- What to run once a search or the Deal Radar gives the browse list back, so the wait costs no timer of its own.
+-- What to run once a search or the Sniper gives the browse list back, so the wait costs no timer of its own.
 local whenFree
 -- What a scan is doing: "idle"; "replicateAsked" once the game's list is asked for, "replicateReading" while it's read;
 -- "browse" while pages are asked for; "quick" while a quick scan's searches run. scan is the running scan's token: a
@@ -104,7 +104,7 @@ local function End()
     Forget()
 end
 
--- A search or the Deal Radar has finished with the browse list. Anything that was waiting for it goes next frame:
+-- A search or the Sniper has finished with the browse list. Anything that was waiting for it goes next frame:
 -- a search often ends because another is starting (the radar stops one to start its own), and the one starting
 -- hasn't said so yet.
 function Scan.SearchFreed()
@@ -142,7 +142,7 @@ end
 
 function Scan.ProgressText()
     if phase == "replicateAsked" then
-        return "Requesting AH snapshot..."
+        return "Asking for every auction..."
     end
     if phase == "replicateReading" then
         return "Scanning, " .. replicateAt .. " of " .. AH.GetNumReplicateItems()
@@ -190,8 +190,8 @@ end
 function Scan.Yield()
     if phase == "idle" then return end
     End()
-    Say(awaitingReplicate and "Scan stopped - your search has the auction house. The snapshot, if it comes, is "
-        .. "still read." or "Scan stopped - the auction house is busy with your search.")
+    Say(awaitingReplicate and "Scan stopped for your search. If the game still sends every auction, they're read then."
+        or "Scan stopped for your search.")
     Refresh()
 end
 
@@ -210,7 +210,7 @@ function Scan.Start(mode)
     if replicate and not Scan.CanReplicate() then
         local wait = REPLICATE_GAP - (time() - S.Prices.LastReplicate())
         local minutes = math.ceil(wait / 60)
-        local text = "The game allows a replicate scan once in 15 minutes. Next one in " .. minutes
+        local text = "The game sends every auction at once only once in 15 minutes. Next one in " .. minutes
             .. K.Plural(minutes, " minute.", " minutes.")
         HST:Print(text)
         if S.Window.frame then S.Window.Status(text) end
@@ -252,12 +252,12 @@ function Scan.Start(mode)
             local function Fallback()
                 if scan ~= token or phase ~= "replicateAsked" then return end
                 -- The snapshot didn't answer. Asking page by page takes the browse list, which is what a search or
-                -- the Deal Radar is using: waiting costs nothing and holds nothing, so the scan waits for them
+                -- the Sniper is using: waiting costs nothing and holds nothing, so the scan waits for them
                 -- rather than stopping theirs. A snapshot that turns up meanwhile is still taken.
                 if S.Search.IsRunning() or S.Sniper.IsRunning() then
                     if not token.waited then
                         token.waited = true
-                        Say("Snapshot didn't answer - waiting for your search to finish.")
+                        Say("The game didn't answer. Scanning page by page once your search is done.")
                     end
                     whenFree = Fallback
                     -- A search ending wakes this, but one whose list was taken by the game's own window or another
@@ -265,7 +265,7 @@ function Scan.Start(mode)
                     C_Timer.After(REPLICATE_FALLBACK, Fallback)
                     return
                 end
-                Say("Snapshot didn't answer - asking page by page.")
+                Say("The game didn't answer. Scanning page by page instead.")
                 StartBrowse()
             end
             C_Timer.After(REPLICATE_FALLBACK, Fallback)
@@ -601,8 +601,8 @@ N.On("REPLICATE_ITEM_LIST_UPDATE", function()
             scan, savedBefore = {}, CountSaved()
             S.Prices.ForgetPlain()
         end
-        Say(instead and "The snapshot arrived - the quick scan makes way for it."
-            or "The snapshot arrived - reading it.")
+        Say(instead and "Every auction arrived, so the quick scan stops to read them."
+            or "Every auction arrived. Reading them.")
     else
         return
     end
@@ -623,7 +623,7 @@ function Scan.HistoryColumns()
         { key = "day", title = "Date", width = 90, text = function(e) return DayText(e.day) end },
         { key = "low", title = "Lowest", fill = 1, justify = "RIGHT", money = function(e) return e.low end },
         { key = "typical", title = "Typical", fill = 1, justify = "RIGHT", money = function(e) return e.typical end },
-        { key = "available", title = "Avail", width = 74, justify = "RIGHT",
+        { key = "available", title = "On sale", width = 74, justify = "RIGHT",
           text = function(e) return FormatLargeNumber(e.available) end },
     }
 end
@@ -876,5 +876,5 @@ end)
 
 S.Extend(function(args, option)
     args.general.args.prices.args.scanFound = option("toggle", "scanFound", "Scan Results in Chat", 5.2,
-        { desc = "Prints what a finished scan found in chat: items seen, prices saved and what changed." })
+        { desc = "Items seen, prices saved and what changed, when a scan finishes." })
 end)

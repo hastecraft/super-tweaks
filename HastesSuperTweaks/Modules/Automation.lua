@@ -679,7 +679,7 @@ ns.AutoRepair = A
 Settings(A, { guildFunds = false, summary = true }, function(m) return {
     guildFunds = Toggle(m, "guildFunds", "Use Guild Funds", 1,
         "Pays from the guild bank when your rank allows it, and from your gold for the rest."),
-    summary = Toggle(m, "summary", "Chat Summary", 2, "Prints a chat summary of the repair cost."),
+    summary = Toggle(m, "summary", "Repair cost in chat", 2),
 } end)
 
 A.info.pagePreview = false -- its preview shows in the tweak list, not on its settings page

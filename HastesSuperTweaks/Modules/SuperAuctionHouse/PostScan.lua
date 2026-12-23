@@ -59,21 +59,19 @@ local excludedKeys
 local ACTION_ORDER = { SNIPE_BAIT = 1, POST = 2, HOLD = 3, VENDOR = 4, DISENCHANT = 5, CAPPED = 6, SKIP = 7, SCANNING = 8, DONE = 9 }
 local ACTION_LABEL = {
     POST = "Post",
-    SNIPE_BAIT = "Snipe+Post",
-    HOLD = "Hold",
+    SNIPE_BAIT = "Buy, then post",
+    HOLD = "Don't post",
     VENDOR = "Vendor",
     DISENCHANT = "Disenchant",
-    CAPPED = "Capped",
+    CAPPED = "At your limit",
     SKIP = "Skip",
     SCANNING = "Scanning",
     DONE = "Posted",
 }
--- The ready count's rolling number.
-local ROLL_READY = { suffix = " ready" }
 local PILLS = {
     { "all", "All" },
-    { "ready", "Ready to Post" },
-    { "hold", "Held / Alt" },
+    { "ready", "Ready to post" },
+    { "hold", "Not posting" },
     { "done", "Posted" },
 }
 
@@ -180,7 +178,7 @@ local function GatherBagItems()
             commodityKnown = status ~= nil and status ~= unknownEnum,
             estUnit = est,
             action = "SCANNING",
-            reason = "Queued...",
+            reason = "Waiting...",
             enabled = true,
             damaged = damaged,
         }
@@ -334,7 +332,7 @@ local function RefreshUI(keepScroll)
         view.table:SetEntries(FilteredRows(), keepScroll)
     end
     if view.scanBtn then
-        view.scanBtn:SetText(scanning and "Stop Scan" or "Post Scan")
+        view.scanBtn:SetText(scanning and "Stop" or "Post Scan")
         view.scanBtn:SetStyle(nil)
         view.scanBtn:SetDisabled(not S.Window.IsLive())
     end
@@ -368,13 +366,14 @@ local function RefreshUI(keepScroll)
     end
     if view.kpiReady then
         view.kpiReady:SetAccent(P.accent)
-        S.Anim.RollInt(view.kpiReady.value, readyCount, ROLL_READY)
-        view.kpiReady:SetNote(holdCount > 0 and (holdCount .. " held / alt") or (scanning and ("Scanning " .. scanDoneCount .. "/" .. #scanQueue) or "All scanned items"))
+        S.Anim.RollInt(view.kpiReady.value, readyCount)
+        view.kpiReady:SetNote(scanning and ("Scanned " .. scanDoneCount .. " of " .. #scanQueue)
+            or holdCount > 0 and (holdCount .. " not posting") or "")
     end
     if view.kpiProjected then
         view.kpiProjected:SetAccent(projectedNet > 0 and K.GAIN or nil)
         S.Anim.RollMoney(view.kpiProjected.value, projectedNet)
-        view.kpiProjected:SetNote(projectedDep > 0 and ("Deposit " .. K.Money(projectedDep)) or "Net after 5% cut")
+        view.kpiProjected:SetNote(projectedDep > 0 and ("Deposit " .. K.Money(projectedDep)) or "After the 5% cut")
     end
     if view.kpiPosted then
         view.kpiPosted:SetAccent(postedTotal > 0 and K.GAIN or nil)
@@ -464,11 +463,11 @@ local function Recheck(row)
         activeReq, rechecking = nil, nil
         -- A re-check that found nothing says nothing: pricing the row as if the item were unlisted would drop it
         -- to the usual price. One that answers after the row was posted must not make it ready again either.
-        if failed then return Unanswered(row, "No reply · put it back in the queue to look again") end
+        if failed then return Unanswered(row, "No reply. Put it back in the queue to look again.") end
         -- A post of this very row, not of any row: another row posting while this look came back says nothing
         -- about this one, and throwing the answer away would skip a row that is fine.
         if row.posted or row.failed or (inFlight and inFlight.item == row) or not row.enabled then
-            return Unanswered(row, "Posted while the look came back · put it back in the queue to try again")
+            return Unanswered(row, "Changed while its price was checked. Put it back in the queue to look again.")
         end
         EvaluateRow(row, entries, true)
         RefreshUI(true)
@@ -483,7 +482,7 @@ ScanNext = function()
         scanning = false
         scannedVisit = true
         activeReq = nil
-        Status("Post Scan complete: " .. scanDoneCount .. " items analyzed."
+        Status("Post Scan finished: " .. scanDoneCount .. K.Plural(scanDoneCount, " item priced.", " items priced.")
             .. (unread > 0 and (" " .. unread .. " didn't load: scan again for those.") or ""))
         RefreshUI(true)
         -- A row the press refused for being old was promised another look once the scan was done. This is done.
@@ -494,7 +493,7 @@ ScanNext = function()
     local item = scanQueue[scanIdx]
     local myToken = scanToken
     local myIdx = scanIdx
-    item.reason = "Scanning live book..."
+    item.reason = "Reading the listings..."
     Status("Post Scan (" .. scanIdx .. "/" .. #scanQueue .. "): " .. item.name)
     RefreshUI(true)
 
@@ -514,7 +513,7 @@ ScanNext = function()
             -- it never saw: the row waits for a scan that answers instead.
             EvaluateRow(item, {}, true)
             item.action, item.enabled = "SKIP", false
-            item.reason = "No reply · scan again to price it"
+            item.reason = "No reply. Scan again to price it."
         else
             EvaluateRow(item, entries or {}, true)
         end
@@ -561,7 +560,7 @@ function PS.Stop()
     if activeReq then N.CancelListings(activeReq); activeReq = nil end
     -- The look a row was waiting on is cancelled with it: nothing will answer, and the row says so.
     if rechecking then
-        Unanswered(rechecking, "The look was stopped · put it back in the queue to try again")
+        Unanswered(rechecking, "Stopped. Put it back in the queue to look again.")
         rechecking = nil
     end
     RefreshUI(true)
@@ -588,7 +587,7 @@ local function Begin(token, giveUp)
     end
     if #scanQueue == 0 then
         scanning = false
-        Status(#rows == 0 and "No sellable items found in bags." or "Nothing to scan: every item is capped or needs repair.")
+        Status(#rows == 0 and "No sellable items found in bags." or "Nothing to scan: every item is at your limit or needs repair.")
         return RefreshUI(false)
     end
     Status("Post Scan started: " .. #scanQueue .. " items, highest value first.")
@@ -733,7 +732,7 @@ end
 -- Runs inside the click on HSTSuperAHBatchPost, or the post key bound to it.
 function PS.PostNext()
     if inFlight or not S.Window.IsLive() then return end
-    if AnyPosting() then return Status("The Selling tab is posting. Wait for it to finish.") end
+    if AnyPosting() then return Status("Single Item is posting. Wait for it to finish.") end
     local item = NextReady()
     if not item then return end
     -- A price from long enough ago that the market has moved under it is never posted: the press checks instead, and
@@ -1003,7 +1002,7 @@ local function Build(parent)
     for _, b in ipairs(view.presets.buttons) do
         local info = R.PRESETS[b.key]
         if info then
-            b:HookScript("OnEnter", function(self) W.ShowTooltip(self, info.name .. " (" .. (info.tag or "") .. ")", info.desc) end)
+            b:HookScript("OnEnter", function(self) W.ShowTooltip(self, info.name .. ": " .. info.tag, info.desc) end)
             b:HookScript("OnLeave", function(self) W.HideTooltip(self) end)
         end
     end
@@ -1033,7 +1032,7 @@ local function Build(parent)
             if on then PS.AutoStart() end
         end,
         tip = function(on)
-            return (on and "On" or "Off") .. ": scans your bags when the Sell tab opens on Batch Post Scan, once a visit."
+            return (on and "On" or "Off") .. ": scans your bags when the Sell tab opens on Post Scan, once a visit."
                 .. " Click to turn it " .. (on and "off." or "on.")
         end,
     })
@@ -1051,10 +1050,10 @@ local function Build(parent)
     kpiRow:SetPoint("TOPRIGHT", bar, "BOTTOMRIGHT", 0, -12)
     kpiRow:SetHeight(76)
 
-    view.kpiReady = K.Card(kpiRow, "QUEUE", 180, 76)
+    view.kpiReady = K.Card(kpiRow, "Ready to post", 180, 76)
     view.kpiReady:SetAccent(P.accent)
-    view.kpiProjected = K.Card(kpiRow, "PROJECTED NET", 180, 76)
-    view.kpiPosted = K.Card(kpiRow, "POSTED THIS SCAN", 180, 76)
+    view.kpiProjected = K.Card(kpiRow, "You get if they all sell", 180, 76)
+    view.kpiPosted = K.Card(kpiRow, "Posted this scan", 180, 76)
     local kpis = { view.kpiReady, view.kpiProjected, view.kpiPosted }
     local function layoutKPIs(w)
         w = w or kpiRow:GetWidth() or 900
@@ -1086,7 +1085,7 @@ local function Build(parent)
     hintLbl:SetPoint("TOPLEFT", view.pills, "TOPRIGHT", 12, -7)
     hintLbl:SetPoint("TOPRIGHT", sep, "BOTTOMRIGHT", 0, -19)
     hintLbl:SetWordWrap(false)
-    hintLbl:SetText("Click a row to see how its price was worked out · Right-click for more")
+    hintLbl:SetText("Click a row to see how its price was worked out")
 
     view.progress = K.Progress(parent)
     view.progress:SetPoint("TOPLEFT", sep, "BOTTOMLEFT", 0, -44)
@@ -1097,9 +1096,9 @@ local function Build(parent)
         id = "postScan",
         accentRail = true,
         rollAt = function(e) return e.scannedAt end,
-        empty = "Click Post Scan to analyze every sellable item in your bags.",
+        empty = "Click Post Scan to price every item you can sell from your bags.",
         columns = {
-            { key = "status", title = "Action", width = 84,
+            { key = "status", title = "Action", width = 104,
               text = function(e) return ACTION_LABEL[e.action] or e.action end,
               sort = function(e) return ACTION_ORDER[e.action] or 99 end,
               color = ActionColor },
@@ -1113,11 +1112,11 @@ local function Build(parent)
             { key = "qty", title = "Qty", width = 46, justify = "RIGHT", roll = "int",
               value = function(e) return e.action == "SCANNING" and 0 or e.postQty end,
               sort = function(e) return e.postQty or 0 end },
-            { key = "price", title = "Unit Price", width = 120, justify = "RIGHT", roll = "money",
+            { key = "price", title = "Price each", width = 120, justify = "RIGHT", roll = "money",
               money = function(e) return e.price end,
               sort = function(e) return e.price or 0 end,
               color = function(e) return IsReady(e) and P.bright or P.muted end },
-            { key = "total", title = "Net Total", width = 124, justify = "RIGHT", roll = "money",
+            { key = "total", title = "You get", width = 124, justify = "RIGHT", roll = "money",
               money = function(e) return e.price and floor(e.price * e.postQty * AH_NET) or nil end,
               sort = function(e) return e.price and e.price * e.postQty or 0 end,
               color = function(e) return IsReady(e) and K.GAIN or P.muted end },
@@ -1142,7 +1141,7 @@ local function Build(parent)
                   local diff = (e.price - m.fmv) / m.fmv
                   return diff >= 0.05 and K.GAIN or diff <= -0.10 and K.LOSS or P.text
               end },
-            { key = "reason", title = "Reason / Source", fill = 2.2,
+            { key = "reason", title = "Why", fill = 2.2,
               text = function(e) return e.reason or "" end,
               color = function(e) return e.failed and K.LOSS or P.muted end },
         },
@@ -1159,13 +1158,13 @@ local function Build(parent)
                         K.ShowProvenance(row, e.priceKey, e.name, e.decision)
                     end)
                     if e.action == "SNIPE_BAIT" then
-                        root:CreateButton("Snipe bait in Buy tab", function()
+                        root:CreateButton("Buy the cheap ones", function()
                             S.Window.Select("shopping")
                             S.Shopping.SearchExact(e.name)
                         end)
                     end
-                    root:CreateButton("Open in Single Sell", function() S.Selling.ShowSingle(e) end)
-                    root:CreateButton(e.enabled and "Exclude from queue" or "Include in queue", function()
+                    root:CreateButton("Open in Single Item", function() S.Selling.ShowSingle(e) end)
+                    root:CreateButton(e.enabled and "Take out of the queue" or "Put back in the queue", function()
                         e.enabled = not e.enabled
                         -- Taken out by hand stays out, even when its scan finishes later and prices it.
                         e.excluded = not e.enabled or nil
@@ -1182,7 +1181,7 @@ local function Build(parent)
                         end
                         RefreshUI(true)
                     end)
-                    root:CreateButton("Edit item rules", function() R.EditItem(e) end)
+                    root:CreateButton("Edit rules for this item", function() R.EditItem(e) end)
                 end)
             elseif e.decision then
                 K.ShowProvenance(row, e.priceKey, e.name, e.decision)

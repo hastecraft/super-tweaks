@@ -650,7 +650,7 @@ function Compat.FormatSaleRate(tsm)
         local spdText = spd >= 100 and FormatLargeNumber(rounded)
             or spd >= 10 and string.format("%.0f", spd)
             or string.format("%.1f", spd)
-        parts[#parts + 1] = spdText .. "/day"
+        parts[#parts + 1] = spdText .. " a day"
     end
-    return table.concat(parts, " · ")
+    return table.concat(parts, ", ")
 end
