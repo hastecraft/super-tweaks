@@ -5,11 +5,14 @@
 - tools/check.py against the base branch (as a release, on a release/* branch);
 - the bench for this checkout and for the base branch, and their comparison (tools/bench_compare.py).
 
-The base is where this branch left REF (origin/master unless --base names another). Nothing is written to the checkout.
+The base is where this branch left REF (origin/master unless --base names another). Its bench result is kept in .cache
+(ignored by git) and reused until the base, the bench or its mocks change. Nothing else is written to the checkout.
 
 Usage: python tools/verify.py [--base REF]
 """
+from importlib.metadata import version
 from pathlib import Path
+import hashlib
 import io
 import os
 import shutil
@@ -23,6 +26,7 @@ PROJECT = Path(__file__).resolve().parent.parent
 LUACHECK_IMAGE = ('ghcr.io/lunarmodules/luacheck'
                   '@sha256:46601a794d24e86dda2a94d957cfba6a451db7c0f4f61f8abe04c4fcd5184e0f')
 TOOLS = PROJECT / 'tools'
+BASES = PROJECT / '.cache' / 'verify'
 
 
 def git(*args, binary=False):
@@ -37,6 +41,15 @@ def tool(name, *args, env=None, out=None):
         return subprocess.run(command, cwd=PROJECT, env=env).returncode
     with open(out, 'wb') as file:
         return subprocess.run(command, cwd=PROJECT, env=env, stdout=file).returncode
+
+
+def base_result(base):
+    """Where the bench result of this base is kept: its name covers all that the result depends on."""
+    key = hashlib.sha256(f'{base} {sys.version} {version("lupa")}'.encode())
+    mocks = (p for p in (TOOLS / 'mockgame').iterdir() if p.suffix in ('.py', '.lua'))
+    for path in [TOOLS / 'bench.py', *sorted(mocks)]:
+        key.update(path.name.encode() + path.read_bytes())
+    return BASES / f'{key.hexdigest()[:16]}.json'
 
 
 def main():
@@ -74,12 +87,21 @@ def main():
         temp = Path(temp)
         if tool('bench.py', '--json', out=temp / 'head.json') != 0:
             failed.append('bench.py')
-        with tarfile.open(fileobj=io.BytesIO(git('archive', base, 'HastesSuperTweaks', binary=True))) as archive:
-            archive.extractall(temp / 'base', filter='data')
-        # Both sides run this checkout's bench, mocks and scenarios, as CI does; only the addon differs.
-        if tool('bench.py', '--json', env={**os.environ, 'HST_ROOT': str(temp / 'base')}, out=temp / 'base.json') != 0:
-            print('Some scenarios failed on the base; they are compared as new.')
-        if tool('bench_compare.py', str(temp / 'base.json'), str(temp / 'head.json'), out=temp / 'report.md') != 0:
+        base_json, kept = temp / 'base.json', base_result(base)
+        if kept.exists():
+            base_json = kept
+        else:
+            with tarfile.open(fileobj=io.BytesIO(git('archive', base, 'HastesSuperTweaks', binary=True))) as archive:
+                archive.extractall(temp / 'base', filter='data')
+            # Both sides run this checkout's bench, mocks and scenarios, as CI does; only the addon differs.
+            if tool('bench.py', '--json', env={**os.environ, 'HST_ROOT': str(temp / 'base')}, out=base_json) != 0:
+                print('Some scenarios failed on the base; they are compared as new.')
+            else:
+                shutil.rmtree(BASES, ignore_errors=True)
+                BASES.mkdir(parents=True)
+                shutil.copy(base_json, kept.with_suffix('.tmp'))
+                kept.with_suffix('.tmp').replace(kept)
+        if tool('bench_compare.py', str(base_json), str(temp / 'head.json'), out=temp / 'report.md') != 0:
             failed.append('the bench comparison (a major regression)')
         sys.stdout.flush()
         sys.stdout.buffer.write((temp / 'report.md').read_bytes())
