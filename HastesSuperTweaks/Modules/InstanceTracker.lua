@@ -186,6 +186,9 @@ local NO_LIMIT = { [249] = true, [409] = true, [469] = true, [531] = true, [533]
 -- Whether the hourly limit counts a run: nc is set on one you said wasn't a new instance.
 local function Counted(run) return not (run.nc or NO_LIMIT[run.map]) end
 I.Counted = Counted
+-- The realm the hourly limit is counted on: on WoW Forever the ruleset (ns.RealmName), since the realm the game names
+-- there changes with the shard.
+local function Realm() return ns.RegionalNames() and ns.RealmName() or HST.db.keys.realm end
 -- This character's entry in the saved data (made at first use), and its key; nil while the game doesn't know the name.
 function I:Character()
     HST:EnsureCharacterKey()
@@ -197,7 +200,7 @@ function I:Character()
         char = { runs = {} }
         chars[key] = char
     end
-    char.realm = HST.db.keys.realm
+    char.realm = Realm()
     local _, class = UnitClass("player")
     if not IsSecret(class) and type(class) == "string" then char.class = class end
     local level = UnitLevel("player")
@@ -272,9 +275,10 @@ end
 -- while you're inside).
 function I:Entries(seconds, out)
     if out then wipe(out) end
-    local cutoff, realm, count = time() - seconds, HST.db.keys.realm, 0
+    -- A character saved under a shard's name still counts by it, until it logs in again.
+    local cutoff, realm, shard, count = time() - seconds, Realm(), HST.db.keys.realm, 0
     for _, char in pairs(self.db.global.chars) do
-        if char.realm == realm then
+        if char.realm == realm or char.realm == shard then
             local runs = char.runs
             for i = #runs, 1, -1 do
                 local run = runs[i]

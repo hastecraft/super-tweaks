@@ -3160,6 +3160,8 @@ do
         bar:RegisterForDrag("LeftButton")
         bar:SetScript("OnDragStart", StartMove)
         bar:SetScript("OnDragStop", StopMove)
+        -- Hidden during a drag (Escape, Alt+Z), the game sends no OnDragStop: it stays where it was.
+        bar:HookScript("OnHide", StopMove)
         return f.hstPlace
     end
 

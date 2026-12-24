@@ -389,23 +389,33 @@ ns.Listen(F, EVENTS, function(self, event, a, b, c)
     if event == "PLAYER_REGEN_DISABLED" then return self:Mouse(true) end
     if event == "PLAYER_REGEN_ENABLED" then return self:Mouse(false) end
     if event == "PLAYER_LOGOUT" then return self:Save() end
+    if event == "PLAYER_ENTERING_WORLD" then
+        -- The game may not have known your name at login: the session and stats read then weren't this character's.
+        HST:EnsureCharacterKey()
+        if self.session ~= self.db.char.session then self:Resume() end
+    end
     -- Entering the world or a zone.
     self:Zone()
 end)
 
-function F:OnListen()
+-- Goes on with this character's session, or starts one: a session left as long ago as the setting says is over (at 0,
+-- even one left this very second).
+function F:Resume()
+    self.session = nil
     self:NewDay()
     self:Prune()
     self:Zone(true)
-    -- A session left longer ago than the setting says is over.
     local s, now = self.db.char.session, time()
-    if not s or not s.q or now - (s.s or 0) > self.db.profile.newAfter * 60 then
-        self.session = nil
+    if not s or not s.q or now - (s.s or 0) >= self.db.profile.newAfter * 60 then
         self:NewSession()
     else
         self.session, self.since = s, GetTime()
         self:Buckets()
     end
+end
+
+function F:OnListen()
+    self:Resume()
     if self.db.global.partyKill then
         self:StopGuessing()
     else
@@ -723,11 +733,8 @@ local function Title(menu, text)
     return menu:CreateButton(text)
 end
 
--- One set of stats: its numbers, its mobs and items, and where to say it.
-local function StatsMenu(root, name, label, b)
-    local menu = root:CreateButton(name)
-    local seconds = b == F.session and F:Seconds() or b.d
-    Title(menu, Clock(seconds))
+-- What a set of stats' menu lists under its time.
+local function FillStats(menu, label, b)
     Title(menu, ("Mobs killed: %d"):format(b.kills))
     Title(menu, ("Items looted: %d"):format(b.items))
     Title(menu, "Quest gold: " .. ns.Money(b.quests))
@@ -773,6 +780,20 @@ local function StatsMenu(root, name, label, b)
     channel("Party", "PARTY", IsInGroup())
     channel("Raid", "RAID", IsInRaid())
     channel("Guild", "GUILD", IsInGuild())
+end
+
+-- One set of stats: its numbers, its mobs and items, and where to say it. There's one for every day and zone kept, so
+-- the time alone is there from the start (the game draws a submenu's arrow only for one with a line), and the rest is
+-- listed when it's first pointed at, before the game opens it.
+local function StatsMenu(root, name, label, b)
+    local menu = root:CreateButton(name)
+    Title(menu, Clock(b == F.session and F:Seconds() or b.d))
+    local filled = false
+    menu:SetOnEnter(function()
+        if filled then return end
+        filled = true
+        FillStats(menu, label, b)
+    end)
 end
 
 function F:OpenMenu()

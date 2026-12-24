@@ -276,10 +276,11 @@ end
 function M:RecordMail()
     local c = GetRecord()
     if not c or not (GetInboxNumItems and GetInboxHeaderInfo) then return end
-    local num = GetInboxNumItems() or 0
-    c.mailCount = num
+    -- The inbox lists at most 50 letters; the rest are only counted.
+    local shown, total = GetInboxNumItems()
+    c.mailCount = total or shown or 0
     local soonest
-    for i = 1, num do
+    for i = 1, shown or 0 do
         local _, _, _, _, _, _, daysLeft = GetInboxHeaderInfo(i)
         if type(daysLeft) == "number" and (not soonest or daysLeft < soonest) then
             soonest = daysLeft
@@ -368,8 +369,9 @@ function M:CheckMailWarnings()
     local limit = (self.db.profile.mailWarnDays or 5) * 86400
     local warns = {}
     for _, c in pairs(self.db.global.chars) do
-        if c.mailExpiry and (c.mailCount or 0) > 0 then
-            local rem = c.mailExpiry - now
+        local count, expiry = CharMail(c)
+        if expiry and count > 0 then
+            local rem = expiry - now
             if rem <= limit then
                 warns[#warns + 1] = format("%s (%s)", c.name, rem <= 0 and "expired" or Duration(rem))
             end
@@ -820,9 +822,21 @@ HST.commands.alts = function(rest) M:OnCommand(rest) end
 ---------------------------------------------------------------------------
 local EVENTS = {
     "PLAYER_ENTERING_WORLD", "PLAYER_MONEY", "PLAYER_XP_UPDATE", "UPDATE_EXHAUSTION",
-    "PLAYER_UPDATE_RESTING", "ZONE_CHANGED_NEW_AREA", "MAIL_SHOW", "MAIL_INBOX_UPDATE",
+    "PLAYER_UPDATE_RESTING", "ZONE_CHANGED_NEW_AREA", "MAIL_INBOX_UPDATE", "MAIL_CLOSED",
     "UPDATE_INSTANCE_INFO", "PLAYER_LOGOUT",
 }
+
+-- The inbox is read once after a burst of its updates (taking every letter sends one for each), or as the mailbox
+-- closes. Not as it opens: the game has no letters to give until its first update.
+local SCAN_AFTER = 0.3 -- seconds
+local mailQueued = false
+local function RecordQueued()
+    if not mailQueued then return end
+    mailQueued = false
+    if not M:IsEnabled() then return end
+    M:RecordMail()
+    if win and win:IsShown() then M:RefreshUI() end
+end
 
 ns.Listen(M, EVENTS, function(self, event, initial)
     local c = cachedEntry
@@ -836,8 +850,14 @@ ns.Listen(M, EVENTS, function(self, event, initial)
     elseif event == "ZONE_CHANGED_NEW_AREA" and c then
         local z = GetRealZoneText()
         if z and z ~= "" then c.zone = z end
-    elseif event == "MAIL_SHOW" or event == "MAIL_INBOX_UPDATE" then
-        self:RecordMail()
+    elseif event == "MAIL_INBOX_UPDATE" then
+        if not mailQueued then
+            mailQueued = true
+            C_Timer.After(SCAN_AFTER, RecordQueued)
+        end
+        return
+    elseif event == "MAIL_CLOSED" then
+        return RecordQueued()
     elseif event == "UPDATE_INSTANCE_INFO" then
         self:RecordLockouts()
     elseif event == "PLAYER_ENTERING_WORLD" then

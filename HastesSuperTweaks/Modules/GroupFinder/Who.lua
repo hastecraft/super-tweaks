@@ -410,6 +410,12 @@ end
 ---------------------------------------------------------------------------
 -- The tab.
 ---------------------------------------------------------------------------
+local columnsOf -- the profile's column widths the list was last laid out by
+local function ShowSort()
+    local p = G.db.profile
+    list:SetSort(p.whoSort, p.whoReverse)
+end
+
 function Who.Build(page)
     K, P = Win.K, Win.P
     local toolbar = G.Toolbar(page, TOOLBAR)
@@ -483,8 +489,19 @@ function Who.Build(page)
     })
     list:SetPoint("TOPLEFT", page, "TOPLEFT", 8, -(TOOLBAR + 6))
     list:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", -6, 4)
-    local p = G.db.profile
-    list:SetSort(p.whoSort, p.whoReverse)
+    ShowSort()
+end
+
+function Who.Apply()
+    -- Another profile has a sort and column widths of its own. Out of sight, the rest waits until the tab shows.
+    ShowSort()
+    if Win.current ~= "who" or not Win.IsOpen() then return end
+    local columns = G.db.profile.columns
+    if columnsOf ~= columns then
+        columnsOf = columns
+        list:Layout()
+    end
+    Show(true)
 end
 
 function Who.Shown()

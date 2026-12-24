@@ -704,12 +704,12 @@ local function Style(v, p)
     PaintWindowChrome(v, p)
     v.rowH = p.fontSize + 6
     v.mask = nil
-    for _, l in ipairs(v.lines) do l.nameRow, l.nameText = nil, nil end
+    for _, l in ipairs(v.lines) do l.nameRow, l.nameText, l.nameClass = nil, nil, nil end
 end
 
 local function SetName(l, row)
-    if l.nameRow == row and l.nameText == row.name then return end
-    l.nameRow, l.nameText = row, row.name
+    if l.nameRow == row and l.nameText == row.name and l.nameClass == row.class then return end
+    l.nameRow, l.nameText, l.nameClass = row, row.name, row.class
     l.name:SetText(row.name)
     l.name:SetTextColor(ClassColor(row.class))
 end
@@ -1426,8 +1426,9 @@ end
 local function ReadRestriction()
     local was = R.restricted
     R.restricted = AurasAreHidden()
-    -- Rows put aside while the game was hiding auras are read again as soon as it stops.
-    if was and not R.restricted and R.mode then
+    -- Rows put aside while the game was hiding auras are read again as soon as it stops. Only members' rows: the
+    -- window may show samples by now.
+    if was and not R.restricted and R.live then
         R:UpdateStates()
         R.dirty = true
     end
