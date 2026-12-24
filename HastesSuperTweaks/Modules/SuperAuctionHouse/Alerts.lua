@@ -44,7 +44,7 @@ end
 local function Note(row, price)
     if row.noted or price <= 0 then return end
     row.noted = true
-    S.History.NoteSold(row.name, row.itemID, row.quantity or 1, price, row.id)
+    S.History.NoteSold(row.name, row.itemID, row.quantity or 1, price, row.id, row.due, row.material)
 end
 
 -- A sold auction in the game's list, read at an auction house: what it lists is exact.
