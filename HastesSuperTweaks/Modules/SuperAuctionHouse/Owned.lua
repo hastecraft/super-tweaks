@@ -15,8 +15,9 @@ local floor, max = math.floor, math.max
 -- counted the auctions that ran out, rows = { saved rows }, bids = { IDs of the auctions it has bid on }, bidsAt = when
 -- a bid of its own was last seen }.
 -- A saved row: id (auction ID), itemID, key (its price key), name, link (gear and pets), quantity, buyout and bid (each),
--- ends (server time its time runs out; for a sold one, when its gold arrives), sold, quality, material (it can sell a
--- few at a time), bidder (the high bidder's name, or true while the game hasn't named them), noted (its sale is in
+-- ends (server time its time runs out; for a sold one, when its gold arrives), sold, due (when its gold arrives, if the
+-- game said), quality, material (it can sell a few at a time; nil while the game hasn't said), bidder (the high bidder's
+-- name, or true while the game hasn't named them), noted (its sale is in
 -- your history), and what the last undercut check found: checked (server time), lowest (the lowest price someone else
 -- asks), place and of (where it stands among the item's prices), ahead (items cheaper than it) and undercut.
 S.defaults.global.owned = {}
@@ -331,7 +332,8 @@ function O.Read()
             if e.name ~= "" then row.name = e.name end
             row.link = not e.isCommodity and e.link or nil
             row.quantity, row.buyout, row.bid, row.total, row.ends = e.quantity, e.buyout, e.bid, e.total, e.ends
-            row.sold, row.material, row.quality = sold or nil, e.isCommodity or nil, e.quality
+            row.sold, row.material, row.quality = sold or nil, e.isCommodity, e.quality
+            row.due = sold and info.timeLeftSeconds and e.ends or nil
             row.bidder = e.bidderName or e.hasBid or nil
             e.row = row
             rows[#rows + 1] = row
@@ -576,6 +578,7 @@ function O.MarkSold(row, each)
     -- What the last check found was about an auction on sale.
     row.undercut, row.checked, row.lowest, row.place, row.of, row.ahead, row.low = nil, nil, nil, nil, nil, nil, nil
     row.ends = GetServerTime() + SOLD_WAIT
+    row.due = row.ends
     -- At an auction house the list shows it sold at once; the game's own word follows when the list is read again.
     local e = active[row.id]
     if e and e.row == row then
