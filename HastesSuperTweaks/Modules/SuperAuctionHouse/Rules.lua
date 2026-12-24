@@ -271,6 +271,12 @@ local function EndsSoon(row, short)
     return limit ~= nil and row.seconds ~= nil and row.seconds < limit
 end
 
+-- Whether rules pass over a listing that isn't yours: one about to end, or one under the minimum (least).
+local function PassesOver(rule, row, least)
+    return not row.owned and (EndsSoon(row, rule.short) or (rule.ignoreLow and least and row.price and row.price < least)) or false
+end
+R.PassesOver = PassesOver
+
 -- The price an item's rules give it against what's listed. rows: its auctions, cheapest first; final: all of them have
 -- come; same(row): whether a row is the same item as yours; undercut(price): what undercutting a price comes to.
 -- Returns whether the rules priced it (false: the caller prices it its own way), the price (nil: leave it as it is),
@@ -289,7 +295,7 @@ function R.Price(item, rows, final, same, undercut)
                 lowest, mine = price, true
                 break
             end
-            if not ((rule.short and EndsSoon(row, rule.short)) or (rule.ignoreLow and least and price < least)) then
+            if not PassesOver(rule, row, least) then
                 lowest = price
                 break
             end
@@ -410,43 +416,32 @@ function R.Evaluate(item, rows, final, same, presetKey, deposit)
     end
 
     local book = S.Prices.AnalyzeBook(matched, metrics, deposit)
+    -- What it's priced against: the auctions your own rules don't pass over.
+    local counted, priced = matched, book
+    if customRaw and (raw.short or raw.ignoreLow) then
+        counted = {}
+        for i = 1, #matched do
+            if not PassesOver(raw, matched[i], minP) then counted[#counted + 1] = matched[i] end
+        end
+        if #counted < #matched then priced = S.Prices.AnalyzeBook(counted, metrics, deposit) end
+    end
     local commodity = item.commodity and true or false
     local suggested, reason, baitSkipped
 
     -- Check if our own auction is already cheapest on the book
-    local ownLowest
-    for i = 1, #matched do
-        local row = matched[i]
-        if row.owned then
-            ownLowest = row.price
-            break
-        end
-        if not (raw.short and EndsSoon(row, raw.short)) then break end
-    end
+    local ownLowest = counted[1] and counted[1].owned and counted[1].price
 
     if ownLowest then
         suggested = ownLowest
         reason = "Same as your own lowest auction"
-    elseif book and book.shelf then
+    elseif priced then
         -- Only jump to the depth shelf when real bait listings (>20% under the shelf) exist; on a normal sloped book
         -- with no bait, match/undercut the actual lowest listing instead of landing behind 5% of total supply.
         -- Listings cheap enough to buy and resell are never matched, whatever the preset: the row says to buy them.
-        local useShelf = (raw.skipBait ~= false or book.snipeBait) and (book.baitQty or 0) > 0
-        local basePrice = useShelf and book.shelf or book.lowest
+        local useShelf = (raw.skipBait ~= false or priced.snipeBait) and priced.baitQty > 0
+        local basePrice = useShelf and priced.shelf or priced.lowest
         if useShelf then
-            baitSkipped = book.baitQty
-        end
-        -- Ignore short/below-min listings if custom rule asks
-        if customRaw and (raw.short or raw.ignoreLow) then
-            local found
-            for i = 1, #matched do
-                local row = matched[i]
-                if not row.owned and not row.account then
-                    local skip = (raw.short and EndsSoon(row, raw.short)) or (raw.ignoreLow and minP and row.price < minP)
-                    if not skip then found = row.price; break end
-                end
-            end
-            if found then basePrice = found end
+            baitSkipped = priced.baitQty
         end
         -- LIFO commodities: match the shelf directly (0 undercut) unless user configured non-zero undercut.
         if commodity and raw.lifoMatch and (S.db.profile.undercutPercent or 0) == 0 and (S.db.profile.undercutStatic or 0) == 0 then
@@ -459,14 +454,15 @@ function R.Evaluate(item, rows, final, same, presetKey, deposit)
         else
             suggested = R.Undercut(basePrice, commodity)
             reason = baitSkipped and ("Skipped " .. baitSkipped .. " far under the rest and undercut the next lowest")
-                or "Undercut the lowest price"
+                or #counted < #matched and "Undercut the lowest price your rules count" or "Undercut the lowest price"
         end
     elseif final then
         local alone = raw.alone or "normal"
         local fallback = (alone == "max" and maxP) or (alone == "min" and minP) or normP or (metrics and metrics.valid and metrics.fmv)
         if fallback then
             suggested = Round(fallback, commodity, alone == "min")
-            reason = "Nobody else is selling, so it's at " .. (metrics and metrics.valid and "the usual price"
+            reason = (book and "Your rules pass over every auction, so it's at " or "Nobody else is selling, so it's at ")
+                .. (metrics and metrics.valid and "the usual price"
                 or PRICE_WORDS[alone] or PRICE_WORDS.normal)
         else
             local last = S.Selling.LastPost(key)

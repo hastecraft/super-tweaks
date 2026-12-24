@@ -651,9 +651,16 @@ local function Build()
         palKey:SetShown(paletteKey ~= nil and palSearch:IsShown())
     end
 
-    -- At an auction house, closing the window closes the auction house.
+    -- At an auction house, closing the window closes the auction house. In combat an addon can't hide one of the game's
+    -- panels: it ends the visit instead, and the game hides its own frame.
     close:SetScript("OnClick", function()
-        if Win.mode == "saved" then f:Hide() else HideUIPanel(AuctionHouseFrame) end
+        if Win.mode == "saved" then
+            f:Hide()
+        elseif InCombatLockdown() then
+            C_AuctionHouse.CloseAuctionHouse()
+        else
+            HideUIPanel(AuctionHouseFrame)
+        end
     end)
 
     local optsBtn = BuildOptions(f, head, cog)

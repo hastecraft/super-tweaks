@@ -23,16 +23,25 @@ S.defaults.global.tsmLedger = {}
 
 local DAY = 86400
 local MAIL_DAYS = 30 -- how long the game keeps auction mail, which says how long ago a letter came
-local SAME_LETTER = 3600 -- seconds a letter's expiry can seem to move between looks at it
+local SAME_LETTER = 30 -- seconds a letter's date can seem to move between two lists of the mailbox
+local OLD_LETTER = 3600 -- and one whose date isn't exact: read before 7.2.3, or from a list of unknown age
 local SAME_ROW = 120 -- seconds apart an imported row and one already here can be and still be the same
 local QUESTION_MARK = 134400
 local SEARCH_WAIT = 0.25 -- seconds after the last key before the history is searched
 
 ---------------------------------------------------------------------------
 -- The record: { k = kind, t = time, n = item name, i = item ID, q = quantity, g = gold, f = auction house cut,
--- d = deposit returned, w = the other player, c = your character, m = when its letter expires, x = its letter was
--- taken, so no letter in the mailbox is that one any more, p = a sale noted as it happened whose letter hasn't been
--- read yet (its gold is worked out until then), a = that sale's auction }
+-- d = deposit returned, w = the other player, c = your character, a = its auction, if noted as it happened }, and:
+--   m: when its letter expires. x: its letter was taken, so no letter in the mailbox is that one any more. y: it was
+--     being taken when last seen. o: its date isn't exact (OLD_LETTER). u: it hadn't named the other player yet
+--     (without u and w they're several).
+--   p: a sale noted as it happened whose letter hasn't been read yet; its gold is worked out until then. e: when its
+--     gold is due. l: what its letter is dated by (LetterDates): true the mailbox, false the sale.
+--   s: the save time of the TradeSkillMaster row it answered.
+--
+-- One sale is one record, and what tells of it (the game's word, its letter, TradeSkillMaster's row) goes to one record
+-- once. The game gives a letter no ID, but its date is exact, and the letters and rows of a look are matched together,
+-- so that two sales alike stay two and one stays one.
 ---------------------------------------------------------------------------
 local function Keeping() return S.db.profile.keepHistory end
 
@@ -40,11 +49,12 @@ local function Keeping() return S.db.profile.keepHistory end
 local changes = 0
 local function Changed() changes = changes + 1 end
 
-local MergeTwice, RepairSoldTotals, DropImportedTwice, Rename
+local MergeTwice, RepairSoldTotals, DropImportedTwice, MarkOld, Rename
 
 local function Book()
+    -- Opening the realm's prices joins books saved under its older names into this one, which has to come first.
+    if not S.Prices.Activate() then return nil end
     local realm = S.Prices.RealmName()
-    if not realm then return nil end
     local ledger = S.db.global.ledger
     local book = ledger[realm]
     if not book then
@@ -54,6 +64,7 @@ local function Book()
     MergeTwice(book, realm)
     RepairSoldTotals(book, realm)
     DropImportedTwice(book, realm)
+    MarkOld(book, realm)
     Rename(book, realm)
     return book
 end
@@ -118,15 +129,15 @@ end)
 ---------------------------------------------------------------------------
 -- The mailbox
 ---------------------------------------------------------------------------
-local letters -- from the book, while a mailbox is open: its letters by what they say
+local letters -- while a mailbox is open: the book's records whose letters may be in it, by what they say
 local rowOf = {} -- the History tab's rows by record, emptied when the history is deleted
 local listener, queued, again
 local visit = 0 -- which mailbox visit a queued read is for
 -- Sales noted as they happened (H.NoteSold) that still wait for their letters, while a mailbox is open.
 local waiting = {}
 local CUT = 0.05 -- the auction house's share of a sale, until its letter says what it was
-local SALE_DELAY = 3600 -- seconds after a sale that its letter comes
-local NOTED_BACK = 50 -- how many records back a sale is looked for before it's noted again
+local SALE_DELAY = 3600 -- seconds after a sale that its gold comes
+local SLACK = 600 -- seconds a letter's date can be off from when its sale says
 
 -- Not the other player: the game can name a sale's buyer only on a later look at its letter.
 -- Records saved before surnames were kept name a character by first name only, so letters (and imports) are matched by
@@ -141,8 +152,16 @@ local function FirstName(character)
     end
     return first
 end
-local function LetterKey(kind, name, gold, character)
-    return kind .. "|" .. name .. "|" .. gold .. "|" .. FirstName(character)
+local function LetterKey(kind, name, quantity, gold, character)
+    return kind .. "|" .. name .. "|" .. (quantity or 1) .. "|" .. gold .. "|" .. FirstName(character)
+end
+
+-- Whether two records can be the same character's: a whole name against a whole name, or against a first name from before
+-- surnames were kept.
+local function MaybeSameCharacter(a, b)
+    if a == nil or b == nil or a == b then return true end
+    if a:find(" ", 1, true) and b:find(" ", 1, true) then return false end
+    return FirstName(a) == FirstName(b)
 end
 
 -- A sale or purchase read before its letter named the other player was saved again once it did, as two. Each realm's
@@ -163,7 +182,7 @@ MergeTwice = function(book, realm)
     local named = {}
     for _, record in ipairs(book) do
         if record.w and record.m and (record.k == "sold" or record.k == "bought") then
-            local key = LetterKey(record.k, record.n, record.g, record.c)
+            local key = LetterKey(record.k, record.n, record.q, record.g, record.c)
             named[key] = named[key] or {}
             table.insert(named[key], record)
         end
@@ -171,10 +190,10 @@ MergeTwice = function(book, realm)
     for i = #book, 1, -1 do
         local record = book[i]
         if not record.w and record.m and (record.k == "sold" or record.k == "bought") then
-            local list = named[LetterKey(record.k, record.n, record.g, record.c)]
+            local list = named[LetterKey(record.k, record.n, record.q, record.g, record.c)]
             for j = #(list or {}), 1, -1 do
                 local other = list[j]
-                if abs(other.m - record.m) < SAME_LETTER then
+                if abs(other.m - record.m) < OLD_LETTER and MaybeSameCharacter(other.c, record.c) then
                     other.x = other.x or record.x
                     table.remove(list, j)
                     table.remove(book, i)
@@ -245,9 +264,9 @@ RepairSoldTotals = function(book, realm)
                 local best
                 for j = 1, #list do
                     local other = list[j]
-                    if not claimed[other] then
+                    if not claimed[other] and MaybeSameCharacter(other.c, record.c) then
                         local dt = (other.t or 0) - rt
-                        if dt >= -SAME_LETTER and dt <= 48 * 3600 then
+                        if dt >= -OLD_LETTER and dt <= 48 * 3600 then
                             local oq, og = other.q or 1, other.g or 0
                             local sameQty = oq == rq and abs(og - rg) <= max(2, floor(rg * 0.02))
                             local mergedQty = oq > rq and abs(og * rq - rg * oq) <= max(2 * oq, floor(rg * oq * 0.02))
@@ -269,25 +288,25 @@ RepairSoldTotals = function(book, realm)
     end
 end
 
--- How far a record is from a time TSM gave its row. TSM dates a row by its letter; a sale noted as it happened keeps
--- the time it sold, so the time its letter came (m) counts as well.
-local TSM_SAME = 600 -- TSM groups a character's like rows within five minutes into one, dated by the first of them
-local function TSMGap(record, when)
-    local gap = abs((record.t or 0) - when)
-    if record.m then gap = min(gap, abs(record.m - MAIL_DAYS * DAY - when)) end
-    return gap
+-- The dates the letter of a sale noted as it happened can have, from and to, and the likeliest. Its gold comes an hour
+-- after the sale. Gear's letter is dated by the sale. A material's is dated by the first time the mailbox lists it with
+-- its gold due, which can be days later. A sale made while you were away is noted once an auction house lists it, up to
+-- that hour late: when its gold is due (e) tells when it was. Without knowing which of the two it is (l is nil), it can
+-- be either.
+local function LetterDates(record)
+    local noted = record.t or 0
+    if record.l then
+        local due = max(noted, record.e or 0)
+        return due - SLACK, math.huge, due
+    end
+    local sold = record.e and min(record.e - SALE_DELAY, noted) or noted - SALE_DELAY
+    return sold - SLACK, record.l == false and noted + SLACK or math.huge, record.e and sold or noted
 end
+
+local TSM_SAME = 600 -- TSM groups a character's like rows within five minutes into one, dated by the first of them
 -- Whether a record's gold is a TSM row's, which rounds the price each.
 local function SameGold(record, gold, quantity)
     return abs((record.g or 0) - gold) <= quantity + floor((record.g or 0) / 200)
-end
-
--- Whether two records can be the same character's: a whole name against a whole name, or against a first name from before
--- surnames were kept.
-local function MaybeSameCharacter(a, b)
-    if a == nil or b == nil or a == b then return true end
-    if a:find(" ", 1, true) and b:find(" ", 1, true) then return false end
-    return FirstName(a) == FirstName(b)
 end
 
 -- The import used to look for a sale only by the time it sold, so one whose letter came more than TSM_SAME later was
@@ -341,6 +360,17 @@ DropImportedTwice = function(book, realm)
     end
 end
 
+-- Once: the letters that may still be in a mailbox were dated less exactly before 7.2.3.
+MarkOld = function(book, realm)
+    local marked = S.db.global.ledgerExact or {}
+    S.db.global.ledgerExact = marked
+    if marked[realm] then return end
+    marked[realm] = true
+    for _, record in ipairs(book) do
+        if record.m and not record.x then record.o = true end
+    end
+end
+
 -- Records saved before surnames were kept name your character by first name. Once a session they're given its whole
 -- name, unless another character of yours shares that first name: then they can't be told apart, and keep it.
 local renamedThisSession = {}
@@ -386,237 +416,451 @@ end
 
 -- A sale, noted the moment the game says an auction sold (the alerts do this). Its letter comes later with the exact
 -- figures and fills them in when a mailbox is next read; until then the gold is the price less the usual cut.
--- price: what the auction sold for in all. One auction is noted once.
-function H.NoteSold(name, itemID, quantity, price, auctionID)
+-- price: what the auction sold for in all; due: when its gold comes, if the game said; material: whether it's sold as a
+-- material, or nil for not known. One auction is noted once: a part of it that sells later comes with its own letter.
+local notedIDs -- the auctions noted, made from the book once a session, then kept up
+function H.NoteSold(name, itemID, quantity, price, auctionID, due, material)
     if not Keeping() or not name or name == "" then return end
     local book = Book()
     if not book then return end
     if auctionID then
-        for at = #book, max(1, #book - NOTED_BACK), -1 do
-            if book[at].a == auctionID then return end
+        if not notedIDs then
+            notedIDs = {}
+            for _, record in ipairs(book) do
+                if record.a then notedIDs[record.a] = true end
+            end
         end
+        if notedIDs[auctionID] then return end
+        notedIDs[auctionID] = true
     end
     price = max(0, floor(price or 0))
     local cut = floor(price * CUT + 0.5)
     local record = { k = "sold", t = GetServerTime(), n = name, i = itemID or IDByName(book)[name], q = quantity or 1,
-        g = price - cut, f = cut, p = 1, a = auctionID }
+        g = price - cut, f = cut, p = 1, a = auctionID, e = due, l = material }
     Add(book, record)
     if letters then waiting[#waiting + 1] = record end
     Refill()
 end
 
--- The noted sale a letter is for: the same item sold by this character, about as long before the letter as letters
--- take, with the same quantity if one has it. Failing that, one of the same quantity and price whenever it sold. It
--- leaves the list: one letter answers for one sale.
-local function TakeWaiting(name, quantity, character, price, delivered)
-    local best, bestRank, bestGap
-    local first = FirstName(character)
-    for i = 1, #waiting do
-        local record = waiting[i]
-        if record.p and record.n == name and FirstName(record.c) == first then
-            local since = delivered - record.t
-            local near = since > -SAME_LETTER and since < SALE_DELAY + 2 * SAME_LETTER
-            local rq = record.q or 1
-            local same = rq == quantity
-            local notedGross = (record.g or 0) + (record.f or 0)
-            local samePrice = same and notedGross == price
-            local partialMerged = quantity > rq and since > -SAME_LETTER and since < 48 * 3600
-                and abs(price * rq - notedGross * quantity) <= quantity
-            if near or samePrice or partialMerged then
-                local rank = near and (same and 4 or 3) or samePrice and 2 or 1
-                local gap = abs(since - SALE_DELAY)
-                if not best or rank > bestRank or (rank == bestRank and gap < bestGap) then
-                    best, bestRank, bestGap = i, rank, gap
+-- The records whose letters are being taken, with how many letters in the mailbox said the same (same) and had its date
+-- (dated) as it was, and when (at, GetTime): once it's taken, no letter is that record's any more.
+local taking = {}
+
+do
+    -- The noted sale a letter is for: the same item sold by this character, whose letter can have this date (LetterDates),
+    -- the likeliest of them. exact: only one of the same quantity and price; every letter is offered those before any is
+    -- offered the rest (a bid's price, or an auction that sold in parts, can be noted otherwise). It leaves the list.
+    local function TakeWaiting(letter, exact)
+        local best, bestGap
+        for i = 1, #waiting do
+            local record = waiting[i]
+            if record.p and record.n == letter.name and MaybeSameCharacter(record.c, letter.character)
+                and (not exact or (record.q or 1) == letter.quantity
+                    and (record.g or 0) + (record.f or 0) == letter.gold + (letter.cut or 0)) then
+                local from, to, likely = LetterDates(record)
+                local gap = abs(letter.dated - likely)
+                if letter.dated >= from and letter.dated <= to and (not best or gap < bestGap) then
+                    best, bestGap = i, gap
+                end
+            end
+        end
+        if not best then return nil end
+        local record = waiting[best]
+        waiting[best] = waiting[#waiting]
+        waiting[#waiting] = nil
+        return record
+    end
+
+    -- The letters in the mailbox as last read, by their place in it (tables kept for the next read), and how many.
+    local inbox, inboxCount = {}, 0
+    local TAKE_TIME = 2 -- seconds after which the mailbox no longer lists a letter that was taken
+    local failHeard = false -- whether MAIL_FAILED is listened to: only once a letter is being taken
+    local used, held = {}, {}
+    local unknownList -- a list the mailbox opened with that this never saw arrive: its first letter to expire
+    local RELOAD_TIME = 120 -- seconds a reload of the UI takes at most
+    local loadedAt, reloaded -- when the UI loaded, and whether what was saved then is looked at
+
+    local function ForgetList(store)
+        if store then store.left, store.at = nil, nil end
+    end
+    S.On("PLAYER_LOGOUT", function()
+        local store = S.CharStore("inbox")
+        if store then store.out = GetServerTime() end
+    end)
+    S.WhenOn(function() loadedAt = loadedAt or GetServerTime() end)
+    -- Turned off, the lists the game gets aren't seen.
+    S.WhenOff(function() ForgetList(S.CharStore("inbox")) end)
+
+    -- What a letter in a list is known by: how long it had left, and its subject.
+    local function ListKey(left, subject) return left .. " " .. (subject or "") end
+
+    -- When the game sent the list it has of the mailbox, for each letter in it. It says how long each letter has left as of
+    -- then, and keeps saying so until the next list, a minute or more later, even after the mailbox is closed or the UI
+    -- reloaded: what it said last is saved, and a list that says the same is still that one. A new list has less left for
+    -- every letter, the one that expires first too. A mailbox can open with a list from while this was off, of any age:
+    -- the next one is waited for, unless a letter is taken from it (then its dates aren't exact).
+    -- why: "opening", "taking" or nil. Returns the saved list, or nil when the letters can't be dated, and whether it's new.
+    local function DateLetters(count, why)
+        local store = S.CharStore("inbox", true)
+        if not store then return nil end
+        local now = GetServerTime()
+        -- A saved list is of use for a reload only: after anything longer the game may have had others since.
+        if not reloaded and abs((loadedAt or now) - (store.out or 0)) > RELOAD_TIME then ForgetList(store) end
+        reloaded = true
+        local lefts, times = store.left or {}, store.at or {}
+        store.left, store.at = lefts, times
+        wipe(held)
+        for i = 1, #lefts do held[lefts[i]] = times[i] end
+        local first, new
+        for i = 1, count do
+            local letter = inbox[i]
+            if not letter then
+                letter = {}
+                inbox[i] = letter
+            end
+            local _, _, _, subject, _, _, days, _, _, _, _, _, _, quantity, link = GetInboxHeaderInfo(i)
+            local left = days and floor(days * DAY + 0.5) or false
+            letter.left, letter.listed = left, left and ListKey(left, subject)
+            letter.subject, letter.quantity, letter.link = subject, quantity, link
+            if left and (not first or left < first.left) then first = letter end
+        end
+        first = first and first.listed
+        if first and not held[first] then
+            if why == "opening" then unknownList = first end
+            if unknownList == first and why ~= "taking" then return nil end
+            store.unsure = unknownList == first or nil
+            unknownList = nil
+            wipe(held)
+            new = true
+        end
+        wipe(lefts)
+        wipe(times)
+        for i = 1, count do
+            local letter = inbox[i]
+            if letter.left then
+                letter.at = held[letter.listed] or now
+                lefts[#lefts + 1], times[#times + 1] = letter.listed, letter.at
+            end
+        end
+        return store, new
+    end
+
+    -- Reads what a letter (dated by DateLetters) says of a sale, a purchase or an expired auction: its kind, or nil for any
+    -- other letter. Returns true for a sale or purchase the game hasn't loaded yet.
+    local function ReadLetter(letter, i, now, character, from)
+        letter.kind, letter.record, letter.unnamed = nil, nil, nil
+        if not letter.left then return false end
+        local kind, name, who, gold, cut, back, count
+        local invoice, itemName, player, bid, _, deposit, consignment, _, _, _, sold = GetInboxInvoiceInfo(i)
+        if invoice == "buyer" then
+            kind, name, who, gold, count = "bought", itemName, player, bid, sold
+        elseif invoice == "seller" then
+            kind, name, who, gold, cut, back, count = "sold", itemName, player, bid - consignment, consignment, deposit, sold
+        elseif not invoice then
+            name = ExpiredName(letter.subject)
+            if name then kind, gold = "expired", 0
+            elseif IsSaleOrPurchase(letter.subject) then return true end
+        end
+        if not (kind and name) then return kind ~= nil end
+        local expires = letter.at + letter.left
+        local dated = min(now, expires - MAIL_DAYS * DAY)
+        if dated < from - SAME_LETTER then return false end
+        letter.kind, letter.name, letter.gold, letter.cut, letter.back = kind, name, gold, cut, back
+        -- Until the letter's text loads, the game names the other player as "".
+        letter.unnamed = who == "" or nil
+        letter.who = who ~= "" and who or nil
+        letter.quantity = count or letter.quantity or 1
+        letter.expires, letter.dated, letter.character = expires, dated, character
+        letter.key = LetterKey(kind, name, letter.quantity, gold, character)
+        return false
+    end
+
+    -- Whether a letter's other player is a record's, the surest first: 1 when both say the same, 2 when the letter names
+    -- one the record didn't yet, 3 when the letter doesn't yet, 4 for the rest that can be.
+    local WHO_PASSES = 4
+    local function SameWho(letter, record, pass)
+        if pass == 1 then return letter.who == record.w and letter.unnamed == record.u and not letter.unnamed end
+        if pass == 2 then return letter.who ~= nil and record.u end
+        if pass == 3 then return letter.unnamed and (record.u or record.w ~= nil) end
+        return letter.who == nil or record.w == nil or letter.who == record.w
+    end
+
+    -- How far off a letter's date can be from its record's, the surest first; the last is for dates that aren't exact, the
+    -- record's or this list's.
+    local WITHIN = { 5, SAME_LETTER, OLD_LETTER }
+
+    -- Finds the record of a letter read before: it says the same, and its date is nearest.
+    local function FindRecord(letter, within, pass, unsure)
+        local same = letters[letter.key]
+        local best, bestGap
+        for i = 1, same and #same or 0 do
+            local record = same[i]
+            if not used[record] and (within < OLD_LETTER or unsure or record.o)
+                and SameWho(letter, record, pass) and MaybeSameCharacter(record.c, letter.character) then
+                local gap = abs(record.m - letter.expires)
+                if gap <= within and (not best or gap < bestGap) then best, bestGap = record, gap end
+            end
+        end
+        return best
+    end
+
+    local function Keep(letter, record)
+        letter.record = record
+        used[record] = true
+    end
+
+    -- How many letters in the mailbox say the same as a record of this date, and how many have the date at all.
+    local function CountLetters(key, expires)
+        local same, dated = 0, 0
+        for i = 1, inboxCount do
+            local letter = inbox[i]
+            if letter.left and abs(letter.at + letter.left - expires) <= SAME_LETTER then
+                dated = dated + 1
+                if letter.kind and letter.key == key then same = same + 1 end
+            end
+        end
+        return same, dated
+    end
+
+    local function RecordKey(record) return LetterKey(record.k, record.n, record.q, record.g, record.c) end
+
+    -- A letter was taken: no letter is this record's any more, however alike.
+    local function Taken(record)
+        record.x, record.y = true, nil
+        taking[record] = nil
+        local same = letters[RecordKey(record)]
+        for i = #(same or {}), 1, -1 do
+            if same[i] == record then table.remove(same, i) end
+        end
+    end
+
+    -- Which of the letters being taken are gone, before the ones that are left are matched: a letter just like it can have
+    -- loaded since. The same list with fewer of them, or fewer of that date, has lost it. In a new list one like it may have
+    -- moved up (it holds only so many): a sale's gold always comes along, so that one is gone.
+    local function DropTaken(new)
+        for pass = 1, 2 do
+            for record, was in pairs(taking) do
+                local same, dated = CountLetters(RecordKey(record), record.m)
+                local gone
+                if new then gone = record.k == "sold" and GetTime() - was.at >= TAKE_TIME
+                else gone = pass == 1 and same < was.same or pass == 2 and dated < was.dated end
+                if gone then
+                    Taken(record)
+                    -- It's what is missing for the others as well.
+                    for other, its in pairs(taking) do
+                        if abs(other.m - record.m) <= SAME_LETTER then
+                            its.dated = its.dated - 1
+                            if RecordKey(other) == RecordKey(record) then its.same = its.same - 1 end
+                        end
+                    end
                 end
             end
         end
     end
-    if not best then return nil end
-    local record = waiting[best]
-    waiting[best] = waiting[#waiting]
-    waiting[#waiting] = nil
-    return record
-end
 
--- A letter stays in the mailbox between looks at it, and the game gives it no ID: it's known by what it says and when
--- it expires. Two the same at once are two sales, so one record answers for one letter per look. A record whose letter
--- was here on this visit and then went was taken: no later letter is that one.
-local seenThisVisit, inboxCount
-local function ReadMail()
-    if not letters or not Keeping() then return end
-    local book = Book()
-    if not book then return end
-    local now = GetServerTime()
-    local character = Me()
-    local from = From()
-    local used, added = {}, false
-    for i = 1, GetInboxNumItems() do
-        local _, _, _, subject, _, _, days, _, _, _, _, _, _, firstQuantity, firstLink = GetInboxHeaderInfo(i)
-        if days then
-            local kind, name, who, gold, cut, back, count
-            local invoice, itemName, player, bid, _, deposit, consignment, _, _, _, sold = GetInboxInvoiceInfo(i)
-            if invoice == "buyer" then
-                kind, name, who, gold, count = "bought", itemName, player, bid, sold
-            elseif invoice == "seller" then
-                kind, name, who, gold, cut, back, count = "sold", itemName, player, bid - consignment, consignment, deposit, sold
-            elseif not invoice then
-                name = ExpiredName(subject)
-                if name then kind, gold = "expired", 0 end
+    -- Reads the mailbox into the book. The whole of it is matched at once, the surest first, so each letter answers for one
+    -- record and each record for one letter: letters read before by their dates, then sales noted as they happened. What's
+    -- left is new.
+    local function ReadMail(why)
+        if not letters then return end
+        if not Keeping() then return ForgetList(S.CharStore("inbox")) end
+        local book = Book()
+        if not book then return end
+        local count = GetInboxNumItems()
+        local list, new = DateLetters(count, why)
+        if not list then return end
+        inboxCount = count
+        if count == 0 and why == "opening" then return end -- the list may not have come yet
+        local unsure = list.unsure
+        local now, character, from = GetServerTime(), Me(), From()
+        local changed, unread, left = false, false, 0
+        wipe(used)
+        for i = 1, count do
+            if ReadLetter(inbox[i], i, now, character, from) then unread = true end
+            if inbox[i].kind then left = left + 1 end
+        end
+        if next(taking) then DropTaken(new) end
+        for pass = 0, #WITHIN * WHO_PASSES - 1 do
+            local within = WITHIN[floor(pass / WHO_PASSES) + 1]
+            for i = 1, left > 0 and count or 0 do
+                local letter = inbox[i]
+                local record = letter.kind and not letter.record and FindRecord(letter, within, pass % WHO_PASSES + 1, unsure)
+                if record then
+                    Keep(letter, record)
+                    left = left - 1
+                    if record.o and not unsure then record.m, record.o = floor(letter.expires), nil end
+                    -- The buyer, now that the letter names them.
+                    if letter.who and not record.w then
+                        record.w, record.u = letter.who, nil
+                        rowOf[record] = nil
+                        changed = true
+                    end
+                end
             end
-            -- Until the letter's text loads, the game names the other player as "".
-            if who == "" then who = nil end
-            local expires = now + days * DAY
-            -- A letter's time is only known to within its delivery, so one from just before the history was deleted can
-            -- come back; older ones don't.
-            if kind and name and math.min(now, expires - MAIL_DAYS * DAY) < from - SAME_LETTER then kind = nil end
-            if kind and name then
-                local key = LetterKey(kind, name, gold, character)
+        end
+        for pass = 1, 3 do
+            for i = 1, left > 0 and count or 0 do
+                local letter = inbox[i]
+                local record
+                if letter.kind and not letter.record then
+                    if pass < 3 then
+                        record = letter.kind == "sold" and #waiting > 0 and TakeWaiting(letter, pass == 1)
+                        if record then
+                            -- Noted when it sold: its letter has the exact figures, and gear's the time.
+                            record.q, record.g, record.f, record.d, record.w = letter.quantity, letter.gold, letter.cut, letter.back, letter.who
+                            record.t = min(record.t, floor(letter.dated))
+                            record.m, record.o, record.u = floor(letter.expires), unsure, letter.unnamed
+                            record.p, record.e, record.l = nil, nil, nil
+                            rowOf[record] = nil
+                            Changed()
+                        end
+                    else
+                        local itemID = letter.link and tonumber(letter.link:match("item:(%d+)"))
+                            or IDByName(book)[letter.name] or C_Item.GetItemInfoInstant(letter.name)
+                        record = { k = letter.kind, t = floor(letter.dated), n = letter.name, i = itemID, q = letter.quantity,
+                            g = letter.gold, f = letter.cut, d = letter.back, w = letter.who, m = floor(letter.expires),
+                            o = unsure, u = letter.unnamed }
+                        Add(book, record)
+                    end
+                end
+                if record then
+                    Keep(letter, record)
+                    left = left - 1
+                    local same = letters[letter.key]
+                    if not same then
+                        same = {}
+                        letters[letter.key] = same
+                    end
+                    same[#same + 1] = record
+                    changed = true
+                end
+            end
+        end
+        -- One being taken that isn't in it was taken, and one that still is after a while couldn't be. One that's missing
+        -- otherwise (it holds only so many) may be back. With a letter that hasn't loaded, it can be that one.
+        for record, was in pairs(taking) do
+            if used[record] then
+                if GetTime() - was.at >= TAKE_TIME then record.y, taking[record] = nil, nil end
+            elseif not unread and MaybeSameCharacter(record.c, character) then
+                Taken(record)
+            end
+        end
+        if changed then Refill() end
+    end
+
+    -- The game says the inbox changed many times in a row while mail is being taken.
+    local InboxChanged
+    local queuedFor
+    local function InboxSettled()
+        if queuedFor ~= visit then return end -- a closed mailbox's
+        queued = false
+        if again then
+            again = false
+            InboxChanged()
+        end
+    end
+    InboxChanged = function(why)
+        if queued then
+            again = true
+            return
+        end
+        ReadMail(why)
+        queued, queuedFor = true, visit
+        C_Timer.After(0.2, InboxSettled)
+    end
+
+    -- A letter's invoice may need its text, which the game loads when a letter is read: so a letter you take is read
+    -- then, as it goes, and one you read is too. Letters left in the mailbox keep their unread marks.
+    local function TakingLetter(i)
+        if not letters or type(i) ~= "number" then return end
+        local letter = inbox[i]
+        local _, _, _, subject, _, _, days = GetInboxHeaderInfo(i)
+        -- Read in full already, unless the list changed since, or its invoice or other player was missing.
+        if not (letter and letter.record and not letter.unnamed and inboxCount == GetInboxNumItems()
+            and days and letter.left == floor(days * DAY + 0.5)) then
+            local trade = IsSaleOrPurchase(subject)
+            if not trade and not ExpiredName(subject) then return end
+            if trade and not GetInboxInvoiceInfo(i) then GetInboxText(i) end
+            ReadMail("taking")
+            letter = inbox[i]
+        end
+        local record = letter and letter.record
+        if record then
+            local same, dated = CountLetters(letter.key, record.m)
+            taking[record] = { same = same, dated = dated, at = GetTime() }
+            record.y = true
+            if not failHeard then
+                failHeard = true
+                listener:RegisterEvent("MAIL_FAILED")
+            end
+        end
+    end
+    local takeHooked = false
+
+    -- Records are added in the order they're read, and a letter's record is dated up to MAIL_DAYS before that (imports
+    -- sort the book by date). Either way, past twice that nothing is from a letter still in the mailbox.
+    function H.MailOpened()
+        if letters then return end
+        letters, inboxCount = {}, 0
+        if not takeHooked then
+            takeHooked = true
+            for _, name in ipairs({ "TakeInboxMoney", "TakeInboxItem", "AutoLootMailItem" }) do
+                if type(_G[name]) == "function" then hooksecurefunc(name, TakingLetter) end
+            end
+        end
+        local now = GetServerTime()
+        local book = Book() or {}
+        local oldest = now - (2 * MAIL_DAYS + 1) * DAY
+        for i = #waiting, 1, -1 do waiting[i] = nil end
+        for at = #book, 1, -1 do
+            local record = book[at]
+            if (record.t or 0) < oldest then break end
+            if record.p then
+                -- A letter is kept MAIL_DAYS: past that none is coming, and the figures noted stay.
+                if record.t + (MAIL_DAYS + 1) * DAY < now then
+                    record.p = nil
+                else
+                    waiting[#waiting + 1] = record
+                end
+            elseif record.m and not record.x and record.m + OLD_LETTER > now then
+                local key = LetterKey(record.k, record.n, record.q, record.g, record.c)
                 local same = letters[key]
                 if not same then
                     same = {}
                     letters[key] = same
                 end
-                local known = false
-                for _, record in ipairs(same) do
-                    if not used[record] and abs(record.m - expires) < SAME_LETTER
-                        and (record.w == nil or who == nil or record.w == who) then
-                        used[record], known = true, true
-                        seenThisVisit[record] = true
-                        -- The buyer, now that the letter names them.
-                        if who and not record.w then
-                            record.w = who
-                            rowOf[record] = nil
-                            added = true
-                        end
-                        break
-                    end
-                end
-                if not known then
-                    local delivered = math.min(now, floor(expires - MAIL_DAYS * DAY))
-                    local record = kind == "sold" and #waiting > 0
-                        and TakeWaiting(name, count or firstQuantity or 1, character, gold + (cut or 0), delivered)
-                    if record then
-                        -- Noted when it sold: its letter has the exact figures.
-                        record.q, record.g, record.f, record.d, record.w = count or firstQuantity or record.q, gold, cut, back, who
-                        record.m, record.p = floor(expires), nil
-                        rowOf[record] = nil
-                        Changed()
-                    else
-                        local itemID = firstLink and tonumber(firstLink:match("item:(%d+)"))
-                            or IDByName(book)[name] or C_Item.GetItemInfoInstant(name)
-                        record = { k = kind, t = delivered, n = name, i = itemID,
-                            q = count or firstQuantity or 1, g = gold, f = cut, d = back, w = who, m = floor(expires) }
-                        Add(book, record)
-                    end
-                    same[#same + 1] = record
-                    used[record] = true
-                    seenThisVisit[record] = true
-                    added = true
+                same[#same + 1] = record
+                -- Closed, or logged out, before the mailbox said so: a sale's gold always comes along.
+                if record.y and not taking[record] then
+                    local gone = record.k == "sold" and math.huge or 0
+                    taking[record] = { same = gone, dated = gone, at = 0 }
                 end
             end
         end
+        if not listener then
+            listener = CreateFrame("Frame")
+            listener:SetScript("OnEvent", function(_, event)
+                if event ~= "MAIL_FAILED" then return InboxChanged() end
+                for record in pairs(taking) do record.y = nil end
+                wipe(taking)
+            end)
+        end
+        listener:RegisterEvent("MAIL_INBOX_UPDATE")
+        InboxChanged("opening")
     end
-    -- A letter counts as taken only when the inbox got shorter: one that didn't read this time (the inbox reloads while
-    -- mail is taken) is still there.
-    local count = GetInboxNumItems()
-    local shorter = count > 0 and inboxCount and count < inboxCount
-    inboxCount = count
-    for record in pairs(seenThisVisit) do
-        if shorter and not used[record] then
-            record.x = true
-            seenThisVisit[record] = nil
-            local same = letters[LetterKey(record.k, record.n, record.g, record.c)]
-            for i = #(same or {}), 1, -1 do
-                if same[i] == record then table.remove(same, i) end
-            end
+
+    function H.MailClosed()
+        if not letters then return end
+        if again then ReadMail() end
+        letters = nil
+        queued, again, visit = false, false, visit + 1
+        listener:UnregisterEvent("MAIL_INBOX_UPDATE")
+        -- Whether the last one could be taken may not have been said yet.
+        if failHeard and not next(taking) then
+            failHeard = false
+            listener:UnregisterEvent("MAIL_FAILED")
         end
     end
-    if added then Refill() end
-end
-
--- The game says the inbox changed many times in a row while mail is being taken.
-local InboxChanged
-local queuedFor
-local function InboxSettled()
-    if queuedFor ~= visit then return end -- a closed mailbox's
-    queued = false
-    if again then
-        again = false
-        InboxChanged()
-    end
-end
-InboxChanged = function()
-    if queued then
-        again = true
-        return
-    end
-    ReadMail()
-    queued, queuedFor = true, visit
-    C_Timer.After(0.2, InboxSettled)
-end
-
--- A letter's invoice may need its text, which the game loads when a letter is read: so a letter you take is read
--- then, as it goes, and one you read is too. Letters left in the mailbox keep their unread marks.
-local function TakingLetter(i)
-    if not letters or type(i) ~= "number" then return end
-    local subject = select(4, GetInboxHeaderInfo(i))
-    if not IsSaleOrPurchase(subject) then return end
-    -- Read in full already when the inbox was: only a letter whose invoice or other player was missing is read again.
-    local invoice, _, player = GetInboxInvoiceInfo(i)
-    if invoice and player and player ~= "" then return end
-    if not invoice then GetInboxText(i) end
-    ReadMail()
-end
-local takeHooked = false
-
--- Records are added in the order they're read, and a letter's record is dated up to MAIL_DAYS before that (imports
--- sort the book by date). Either way, past twice that nothing is from a letter still in the mailbox.
-function H.MailOpened()
-    if letters then return end
-    letters, seenThisVisit, inboxCount = {}, {}, nil
-    if not takeHooked then
-        takeHooked = true
-        for _, name in ipairs({ "TakeInboxMoney", "TakeInboxItem", "AutoLootMailItem" }) do
-            if type(_G[name]) == "function" then hooksecurefunc(name, TakingLetter) end
-        end
-    end
-    local now = GetServerTime()
-    local book = Book() or {}
-    local oldest = now - (2 * MAIL_DAYS + 1) * DAY
-    for i = #waiting, 1, -1 do waiting[i] = nil end
-    for at = #book, 1, -1 do
-        local record = book[at]
-        if (record.t or 0) < oldest then break end
-        if record.p then
-            -- A letter is kept MAIL_DAYS: past that none is coming, and the figures noted stay.
-            if record.t + (MAIL_DAYS + 1) * DAY < now then
-                record.p = nil
-            else
-                waiting[#waiting + 1] = record
-            end
-        elseif record.m and not record.x and record.m + SAME_LETTER > now then
-            local key = LetterKey(record.k, record.n, record.g, record.c)
-            local same = letters[key]
-            if not same then
-                same = {}
-                letters[key] = same
-            end
-            same[#same + 1] = record
-        end
-    end
-    if not listener then
-        listener = CreateFrame("Frame")
-        listener:SetScript("OnEvent", InboxChanged)
-    end
-    listener:RegisterEvent("MAIL_INBOX_UPDATE")
-    InboxChanged()
-end
-
-function H.MailClosed()
-    if not letters then return end
-    letters, seenThisVisit = nil, nil
-    queued, again, visit = false, false, visit + 1
-    listener:UnregisterEvent("MAIL_INBOX_UPDATE")
 end
 
 function H.ResetRealm()
@@ -626,6 +870,7 @@ function H.ResetRealm()
         S.db.global.ledgerFrom[realm] = GetServerTime()
     end
     idByName = nil
+    wipe(taking)
     wipe(rowOf)
     Changed()
     if letters then
@@ -1581,8 +1826,12 @@ local function ParseRow(line)
     return record
 end
 
-local function RowKey(record)
-    return record.k .. "|" .. record.n .. "|" .. (record.w or "") .. "|" .. record.g .. "|" .. FirstName(record.c)
+local function RowKey(record) return record.k .. "|" .. record.n .. "|" .. record.q .. "|" .. FirstName(record.c) end
+-- Whether a record is an exported row. A sale's gold and buyer can be from before its letter in one of them.
+local function IsRow(record, row)
+    return MaybeSameCharacter(record.c, row.c) and (not record.w or not row.w or record.w == row.w)
+        and (record.g == row.g or (record.a ~= nil and row.m == nil)) and abs(record.t - row.t) < SAME_ROW
+        and (not record.m or not row.m or abs(record.m - row.m) < SAME_ROW)
 end
 
 -- Adds a pasted export to this realm's history. What's already here stays one: the times in an export are to the
@@ -1594,7 +1843,7 @@ function H.Import(text)
     for _, record in ipairs(book) do
         local key = RowKey(record)
         here[key] = here[key] or {}
-        table.insert(here[key], record.t)
+        table.insert(here[key], record)
     end
     local added, known, unread = 0, 0, 0
     for line in text:gmatch("[^\r\n]+") do
@@ -1603,15 +1852,14 @@ function H.Import(text)
             if not record then
                 unread = unread + 1
             else
-                local found = false
-                for i, when in ipairs(here[RowKey(record)] or {}) do
-                    if abs(when - record.t) < SAME_ROW then
-                        table.remove(here[RowKey(record)], i)
-                        found = true
-                        break
+                local same, best = here[RowKey(record)] or {}, nil
+                for i = 1, #same do
+                    if IsRow(same[i], record) and (not best or abs(same[i].t - record.t) < abs(same[best].t - record.t)) then
+                        best = i
                     end
                 end
-                if found then
+                if best then
+                    table.remove(same, best)
                     known = known + 1
                 else
                     book[#book + 1] = record
@@ -1650,299 +1898,379 @@ end
 -- realm ("r@<realm>@internalData@csvSales" and so on) when you log out, and stamps each row with the time it was
 -- first saved, in a list beside it: rows stamped after the newest one read last time are new, so nothing is read
 -- twice. A row this history already has, from a letter it read itself, is the same sale: same kind, item, character,
--- quantity and price, within TSM_SAME seconds. Its vendor, trade and COD rows, its other income and expenses and its
--- gold log aren't auction house rows, and stay where they are.
+-- quantity and price, and dated as its letter. All rows read are matched together, each to a record of its own (s), so
+-- one alike that TSM reads later is looked for elsewhere. Its vendor, trade and COD rows, its other income and expenses
+-- and its gold log aren't auction house rows, and stay where they are.
 ---------------------------------------------------------------------------
-local TSM_BATCH = 100 -- rows read a frame
-local TSM_WAIT = 2 -- seconds after login before reading starts
-local TSM_NAME_TRIES = 3 -- passes over rows whose item the game hadn't loaded yet
-local TSM_SOURCES = {
-    { kind = "sold", csv = "csvSales", times = "saveTimeSales", tag = "sale", priced = true },
-    { kind = "bought", csv = "csvBuys", times = "saveTimeBuys", tag = "buy", priced = true },
-    { kind = "expired", csv = "csvExpired", times = "saveTimeExpires", tag = "expire" },
-    { kind = "cancelled", csv = "csvCancelled", times = "saveTimeCancels", tag = "cancel" },
-}
-local PRICED_ROW = "^([^,]*),(%d+),(%d+),(%d+),([^,]*),([^,]*),([%d%.]+),([^,]*)$"
-local PLAIN_ROW = "^([^,]*),(%d+),(%d+),([^,]*),([%d%.]+)$"
+do
+    local TSM_BATCH = 100 -- rows read a frame
+    local TSM_WAIT = 2 -- seconds after login before reading starts
+    local TSM_NAME_TRIES = 3 -- passes over rows whose item the game hadn't loaded yet
+    local TSM_NEAR = 60 -- seconds a row's date is off from its letter's here, but for those TSM_SAME is for
+    local TSM_SOURCES = {
+        { kind = "sold", csv = "csvSales", times = "saveTimeSales", tag = "sale", priced = true },
+        { kind = "bought", csv = "csvBuys", times = "saveTimeBuys", tag = "buy", priced = true },
+        { kind = "expired", csv = "csvExpired", times = "saveTimeExpires", tag = "expire" },
+        { kind = "cancelled", csv = "csvCancelled", times = "saveTimeCancels", tag = "cancel" },
+    }
+    local PRICED_ROW = "^([^,]*),(%d+),(%d+),(%d+),([^,]*),([^,]*),([%d%.]+),([^,]*)$"
+    local PLAIN_ROW = "^([^,]*),(%d+),(%d+),([^,]*),([%d%.]+)$"
 
--- The realm TSM keeps this character's accounting under: on WoW Forever that's the realm's rules ("PvP", "Normal"),
--- not its name. Its own list of characters says, as "First Surname - Realm".
-local function TSMRealm(db, me, realmName)
-    local scopes = type(db._scopeKeys) == "table" and db._scopeKeys or nil
-    local chars = scopes and scopes.char
-    if type(chars) == "table" then
-        local prefix = me .. " - "
-        for _, entry in ipairs(chars) do
-            if type(entry) == "string" and entry:sub(1, #prefix) == prefix then return entry:sub(#prefix + 1) end
-        end
-    end
-    if realmName and type(db["r@" .. realmName .. "@internalData@csvSales"]) == "string" then return realmName end
-    local realms = scopes and scopes.realm
-    if type(realms) == "table" and #realms == 1 then return realms[1] end
-    return nil
-end
-
--- An item's ID and its name from TSM's item string ("i:6563::1:12719": item, suffix, then bonus IDs), as its letter
--- would name it. The name is nil while the game hasn't loaded the item; asking loads it. A plain item's name can also
--- come from the names saved at the auction house.
-local function TSMItem(itemString)
-    local id, suffix, bonus = itemString:match("^i:(%d+):?([^:]*):?(.*)$")
-    id = tonumber(id)
-    if not id then return nil end
-    if suffix == "" and bonus == "" then return id, C_Item.GetItemInfo(id) or (S.Prices.NameOf(id)) end
-    return id, (C_Item.GetItemInfo("item:" .. id .. "::::::" .. suffix .. "::::::" .. bonus))
-end
-
--- A record of the history written by this character, or by its first name before surnames were kept.
-local function SameCharacter(record, character)
-    local c = record.c
-    return c == nil or c == character or (not c:find(" ", 1, true) and c == FirstName(character))
-end
-
--- The record already here that is this part of a TSM row, taken so it answers for one part only. character: nil for
--- anyone's.
-local function TakeKnown(bucket, used, character, when, quantity, gold, priced)
-    if not bucket then return nil end
-    for i = 1, #bucket do
-        local record = bucket[i]
-        if not used[record] and record.q == quantity and (not character or SameCharacter(record, character)) then
-            local gap = TSMGap(record, when)
-            -- A noted sale whose letter hasn't been read here (or never was): TSM's row is about an hour later.
-            local near = gap <= TSM_SAME or (record.a and not record.m and gap <= SALE_DELAY + 2 * SAME_LETTER)
-            if near and (not priced or SameGold(record, gold, quantity)) then
-                used[record] = true
-                return record
+    -- The realm TSM keeps this character's accounting under: on WoW Forever that's the realm's rules ("PvP", "Normal"),
+    -- not its name. Its own list of characters says, as "First Surname - Realm".
+    local function TSMRealm(db, me, realmName)
+        local scopes = type(db._scopeKeys) == "table" and db._scopeKeys or nil
+        local chars = scopes and scopes.char
+        if type(chars) == "table" then
+            local prefix = me .. " - "
+            for _, entry in ipairs(chars) do
+                if type(entry) == "string" and entry:sub(1, #prefix) == prefix then return entry:sub(#prefix + 1) end
             end
         end
+        if realmName and type(db["r@" .. realmName .. "@internalData@csvSales"]) == "string" then return realmName end
+        local realms = scopes and scopes.realm
+        if type(realms) == "table" and #realms == 1 then return realms[1] end
+        return nil
     end
-    return nil
-end
 
-local tsmRun -- the import under way
-local tsmDone = false -- it's run, or can't, this session
+    -- An item's ID and its name from TSM's item string ("i:6563::1:12719": item, suffix, then bonus IDs), as its letter
+    -- would name it. The name is nil while the game hasn't loaded the item; asking loads it. A plain item's name can also
+    -- come from the names saved at the auction house.
+    local function TSMItem(itemString)
+        local id, suffix, bonus = itemString:match("^i:(%d+):?([^:]*):?(.*)$")
+        id = tonumber(id)
+        if not id then return nil end
+        if suffix == "" and bonus == "" then return id, C_Item.GetItemInfo(id) or (S.Prices.NameOf(id)) end
+        return id, (C_Item.GetItemInfo("item:" .. id .. "::::::" .. suffix .. "::::::" .. bonus))
+    end
 
-local function TSMFinish(run, keepMarks)
-    tsmRun, tsmDone = nil, true
-    if keepMarks then
-        for tag, mark in pairs(run.marks) do run.from[tag] = mark end
+    -- A record of the history written by this character, or by its first name before surnames were kept.
+    local function SameCharacter(record, character)
+        local c = record.c
+        return c == nil or c == character or (not c:find(" ", 1, true) and c == FirstName(character))
     end
-    if run.added > 0 then
-        table.sort(run.book, function(a, b) return (a.t or 0) < (b.t or 0) end)
-        idByName = nil
-        Changed()
-        Refill()
-        if S.Desk and S.Desk.Refresh then S.Desk.Refresh() end
-        ns.HST:Print("Ledger: " .. run.added .. K.Plural(run.added, " row", " rows") .. " added from TradeSkillMaster.")
-    end
-end
 
--- One TSM row. TSM adds like rows together, so a row of quantity 6 in stacks of 2 is three auctions, as three letters
--- would be; each is looked for here, and what isn't found is added. Returns false, having taken nothing, when a part
--- is to be added and the game hasn't named the item yet.
-local function TSMRow(run, row)
-    local source = row.source
-    local itemID, name = TSMItem(row.itemString)
-    if not itemID then
-        run.skipped = run.skipped + 1
-        return true
+    -- Whether a record's item can be a TSM row's: gear of one item ID sells under many names. One name inside the other is
+    -- the same item, named with its suffix in one place and without it in the other.
+    local function MaybeSameItem(record, name)
+        local n = record.n
+        return not (n and name) or n == name or n:find(name, 1, true) ~= nil or name:find(n, 1, true) ~= nil
     end
-    local stack, quantity, price = max(1, row.stack), row.quantity, row.price
-    local bucket = run.index[source.kind .. itemID]
-    local taken, missing = {}, {}
-    local whole, rest = floor(quantity / stack), quantity % stack
-    for part = 1, whole + (rest > 0 and 1 or 0) do
-        local q = part <= whole and stack or rest
-        local record = TakeKnown(bucket, run.used, row.character, row.when, q, price * q, source.priced)
-        -- With every row of TSM's read together, each record answers for one of them, whoever it names: a character
-        -- renamed since is written under its new name there and under its old one here.
-        if not record and row.all then
-            record = TakeKnown(bucket, run.used, nil, row.when, q, price * q, source.priced)
+
+    -- How surely a record's other player is a TSM row's: 1 when both say the same (a row says "?" or the game's words for
+    -- several), 2 when the record's letter hadn't named them, 3 when only one of them names one, nil for two players.
+    local function SamePlayer(record, who)
+        local several = who == nil or who == "" or who == "?" or who == AUCTION_HOUSE_MAIL_MULTIPLE_BUYERS
+            or who == AUCTION_HOUSE_MAIL_MULTIPLE_SELLERS
+        if record.u or (record.a and not record.m) then return 2 end
+        if several or record.w == nil then return several and record.w == nil and 1 or 3 end
+        return MaybeSameCharacter(record.w, who) and 1 or nil
+    end
+
+    -- When a record's letter came, or nil when that's further than this from a TSM row's time; and whether its letter was
+    -- read, rather than only the sale noted as it happened.
+    local function TSMDate(record, when, within)
+        local dated = record.m and record.m - MAIL_DAYS * DAY or not record.a and record.t
+        if dated then return abs(dated - when) <= within and dated or nil, true end
+        local from, to, likely = LetterDates(record)
+        if within < TSM_SAME then return abs(likely - when) <= within and likely or nil, false end
+        return when >= from and when <= to and likely or nil, false
+    end
+
+    -- Whether a record can be a part of a TSM row: its date (TSMDate), or nil. One that answered a row of an earlier import
+    -- isn't free. sure: only by a player this sure (SamePlayer), or false for whoever sold it to whoever.
+    local function Fits(record, row, quantity, within, sure)
+        if record.q ~= quantity or (record.s and record.s <= row.since)
+            or (row.source.priced and not SameGold(record, row.price * quantity, quantity))
+            or not MaybeSameItem(record, row.name) then return nil end
+        if sure ~= false then
+            local player = SamePlayer(record, row.who)
+            if not player or (sure and player ~= sure) or not SameCharacter(record, row.character) then return nil end
         end
-        if record then taken[#taken + 1] = record else missing[#missing + 1] = q end
+        return TSMDate(record, row.when, within)
     end
-    if #missing > 0 and not name then
-        for i = 1, #taken do run.used[taken[i]] = nil end
+
+    -- Takes the record already here that is this part of a TSM row, so it answers for one part only: those with a letter
+    -- first, and the earliest of them.
+    local function TakeKnown(run, row, quantity, within, sure)
+        local bucket, used = run.index[row.source.kind .. row.itemID], run.used
+        local best, bestDate, bestRead
+        for i = 1, bucket and #bucket or 0 do
+            local record = bucket[i]
+            if not used[record] then
+                local date, read = Fits(record, row, quantity, within, sure)
+                local better = date and not best
+                if date and best then
+                    if read ~= bestRead then better = read
+                    elseif read then better = date < bestDate
+                    else better = abs(date - row.when) < abs(bestDate - row.when) end
+                end
+                if better then best, bestDate, bestRead = record, date, read end
+            end
+        end
+        if best then used[best] = row end
+        return best ~= nil
+    end
+
+    -- With none free, takes one from a row that can have another instead, however many have to move over: a part is left
+    -- without a record only when there's none for it. tried: the records asked for already.
+    local function MoveOver(run, row, quantity, tried)
+        local bucket, used = run.index[row.source.kind .. row.itemID], run.used
+        tried = tried or {}
+        for i = 1, bucket and #bucket or 0 do
+            local record = bucket[i]
+            if not tried[record] and Fits(record, row, quantity, TSM_SAME) then
+                tried[record] = true
+                if not used[record] or MoveOver(run, used[record], quantity, tried) then
+                    used[record] = row
+                    return true
+                end
+            end
+        end
         return false
     end
-    run.known = run.known + #taken
-    for i = 1, #missing do
-        local q = missing[i]
-        local record = { k = source.kind, t = row.when, n = name, i = itemID, q = q, g = price * q, c = row.character }
-        if row.who and row.who ~= "" then record.w = row.who end
-        run.book[#run.book + 1] = record
-        run.added = run.added + 1
-    end
-    return true
-end
 
--- Starts reading the next kind of row. After the last: the rows whose item hadn't loaded are read again a second
--- later, a few times; then the import is done, and what's still unnamed is left for the next session by keeping the
--- mark of its kind before it.
-local function TSMNextSource(run)
-    run.at = run.at + 1
-    local source = TSM_SOURCES[run.at]
-    if source then
-        local prefix = "r@" .. run.realm .. "@internalData@"
-        local csv, times = run.data[prefix .. source.csv], run.data[prefix .. source.times]
-        if type(csv) ~= "string" or type(times) ~= "string" then return TSMNextSource(run) end
-        run.source, run.csv, run.times = source, csv, times
-        -- The first line names the columns.
-        local header = csv:find("\n", 1, true)
-        run.pos, run.timePos = header and header + 1 or #csv + 1, 1
-        run.since = run.from[source.tag] or 0
-        run.marks[source.tag] = run.marks[source.tag] or run.since
-        return
-    end
-    if #run.later > 0 and run.tries < TSM_NAME_TRIES then
-        run.tries = run.tries + 1
-        run.again, run.againAt, run.later = run.later, 1, {}
-        run.delay = 1
-        return
-    end
-    run.unnamed = #run.later
-    for i = 1, #run.later do
-        local row = run.later[i]
-        local tag = row.source.tag
-        if row.saved - 1 < run.marks[tag] then run.marks[tag] = row.saved - 1 end
-    end
-    TSMFinish(run, true)
-end
+    local tsmRun -- the import under way
+    local tsmDone = false -- it's run, or can't, this session
 
--- The next save time from the list beside a kind's rows.
-local function NextSaved(run)
-    local times = run.times
-    if run.timePos > #times then return nil end
-    local comma = times:find(",", run.timePos, true)
-    local value = tonumber(times:sub(run.timePos, (comma or #times + 1) - 1))
-    run.timePos = comma and comma + 1 or #times + 1
-    return value
-end
-
--- The history, by kind and item: what TSM's rows are looked for in.
-local function IndexBook(run)
-    local index, ids = {}, IDByName(run.book)
-    for _, record in ipairs(run.book) do
-        local itemID = record.i or ids[record.n]
-        if itemID then
-            local key = record.k .. itemID
-            local bucket = index[key]
-            if not bucket then
-                bucket = {}
-                index[key] = bucket
-            end
-            bucket[#bucket + 1] = record
-        end
-    end
-    run.index = index
-end
-
--- Reads up to TSM_BATCH lines of the kind under way.
-local function ReadLines(run)
-    local source, csv = run.source, run.csv
-    for _ = 1, TSM_BATCH do
-        if run.pos > #csv then break end
-        local stop = csv:find("\n", run.pos, true)
-        local line = csv:sub(run.pos, (stop or #csv + 1) - 1)
-        run.pos = stop and stop + 1 or #csv + 1
-        local itemString, stack, quantity, price, who, character, when, origin
-        if source.priced then
-            itemString, stack, quantity, price, who, character, when, origin = line:match(PRICED_ROW)
-            origin = origin or line:match(",([^,]*)$")
-        else
-            itemString, stack, quantity, character, when = line:match(PLAIN_ROW)
-            price, origin = 0, "Auction"
-        end
-        -- Only TSM's auction house rows have a save time; its vendor, trade and COD rows aren't this history's.
-        local saved = origin == "Auction" and NextSaved(run) or nil
-        if origin ~= "Auction" then
-            run.other = run.other + 1
-        elseif not (itemString and saved) then
-            run.skipped = run.skipped + 1
-        elseif saved > run.since then
-            if saved > run.marks[source.tag] then run.marks[source.tag] = saved end
-            when = floor(tonumber(when))
-            -- Deleting the history leaves out what came before.
-            if when < run.ledgerFrom then
-                run.skipped = run.skipped + 1
-            else
-                local row = { source = source, itemString = itemString, stack = tonumber(stack),
-                    quantity = tonumber(quantity), price = tonumber(price), who = who, character = character,
-                    when = when, saved = saved, all = run.since == 0 }
-                if not TSMRow(run, row) then run.later[#run.later + 1] = row end
+    -- The history, by kind and item: what TSM's rows are looked for in.
+    local function IndexBook(run)
+        local index, ids = {}, IDByName(run.book)
+        for _, record in ipairs(run.book) do
+            local itemID = record.i or ids[record.n]
+            if itemID then
+                local key = record.k .. itemID
+                local bucket = index[key]
+                if not bucket then
+                    bucket = {}
+                    index[key] = bucket
+                end
+                bucket[#bucket + 1] = record
             end
         end
+        run.index = index
     end
-    if run.pos > #csv then TSMNextSource(run) end
-end
 
--- Reads up to TSM_BATCH of the rows waiting for their item's name.
-local function ReadAgain(run)
-    local again, at = run.again, run.againAt
-    local last = min(#again, at + TSM_BATCH - 1)
-    for i = at, last do
-        if not TSMRow(run, again[i]) then run.later[#run.later + 1] = again[i] end
-    end
-    run.againAt = last + 1
-    if run.againAt > #again then
-        run.again = nil
-        TSMNextSource(run)
-    end
-end
-
-local function TSMStep()
-    local run = tsmRun
-    if not run then return end
-    run.delay = nil
-    if S.db.global.ledger[run.realmName] ~= run.book then
-        -- The history was deleted: nothing read goes in, and the mark stays.
+    local function TSMFinish(run, keepMarks)
         tsmRun, tsmDone = nil, true
-        return
+        if keepMarks then
+            for tag, mark in pairs(run.marks) do run.from[tag] = mark end
+        end
+        if run.added > 0 then
+            table.sort(run.book, function(a, b) return (a.t or 0) < (b.t or 0) end)
+            idByName = nil
+            Changed()
+            Refill()
+            if S.Desk and S.Desk.Refresh then S.Desk.Refresh() end
+            ns.HST:Print("Ledger: " .. run.added .. K.Plural(run.added, " row", " rows") .. " added from TradeSkillMaster.")
+        end
     end
-    if not (S:IsEnabled() and Keeping() and S.Compat.TSMEnabled()) then
-        -- Turned off: what's read so far stays, and the mark stays, so the rest is read next time.
-        return TSMFinish(run, false)
-    end
-    if not run.index then
-        IndexBook(run)
-        TSMNextSource(run)
-    elseif run.again then
-        ReadAgain(run)
-    else
-        ReadLines(run)
-    end
-    if tsmRun then C_Timer.After(run.delay or 0, TSMStep) end
-end
 
--- Starts the import, unless it's run this session or can't: TSM prices off, the history not kept, no TSM data, or the
--- game not knowing this character or realm yet (it's tried again later then).
-function H.ImportTSM()
-    if tsmDone or tsmRun or not (Keeping() and S.Compat.TSMEnabled()) then return end
-    local data = _G.TradeSkillMasterDB
-    if type(data) ~= "table" then
-        tsmDone = true
-        return
+    -- Looks for a row's parts that haven't been found (missing: their quantities). TSM adds like rows together, so a row of
+    -- quantity 6 in stacks of 2 is three auctions, as three letters would be.
+    local function Look(run, row, take, ...)
+        local missing = row.missing
+        for i = missing and #missing or 0, 1, -1 do
+            if take(run, row, missing[i], ...) then table.remove(missing, i) end
+        end
     end
-    local me, realmName = Me(), S.Prices.RealmName()
-    local book = realmName and me and Book()
-    if not book then return C_Timer.After(TSM_WAIT, H.ImportTSM) end
-    local realm = TSMRealm(data, me, realmName)
-    if not realm then
-        tsmDone = true
-        return
-    end
-    local all = S.db.global.tsmLedger
-    local from = all[realmName]
-    if not from then
-        from = {}
-        all[realmName] = from
-    end
-    tsmRun = { data = data, realm = realm, realmName = realmName, book = book, from = from, marks = {}, used = {},
-        later = {}, at = 0, tries = 0, added = 0, known = 0, skipped = 0, other = 0, unnamed = 0,
-        ledgerFrom = From() }
-    C_Timer.After(0, TSMStep)
-end
 
-S.WhenOn(function() C_Timer.After(TSM_WAIT, H.ImportTSM) end)
+    -- What's done with the rows once all are read, for each row in turn; the next begins when the one before is through:
+    -- the surest are found first, and what isn't found is added.
+    local TSM_STEPS = {
+        -- The item, asked for if the game hasn't loaded it. Again a second later, a few times, while any hasn't.
+        function(run, row)
+            if row.name then return end
+            row.itemID, row.name = TSMItem(row.itemString)
+            if row.itemID and not row.name then run.unnamed = run.unnamed + 1 end
+        end,
+        function(run, row)
+            if row.itemID then
+                local missing, stack = {}, max(1, row.stack)
+                for left = row.quantity, 1, -stack do missing[#missing + 1] = min(left, stack) end
+                row.missing = missing
+                Look(run, row, TakeKnown, TSM_NEAR, 1)
+            else
+                run.skipped = run.skipped + 1
+            end
+        end,
+        function(run, row) Look(run, row, TakeKnown, TSM_NEAR, 2) end,
+        function(run, row) Look(run, row, TakeKnown, TSM_NEAR, 3) end,
+        function(run, row) Look(run, row, TakeKnown, TSM_SAME) end,
+        function(run, row) Look(run, row, MoveOver) end,
+        -- What's left on both sides is the same sale under another name: a character renamed since is written under its new
+        -- name there and under its old one here. With every row of TSM's read together, the date can be off as well.
+        function(run, row) Look(run, row, TakeKnown, row.since == 0 and TSM_SAME or TSM_NEAR, false) end,
+        -- An item still not loaded is left for the next session, by keeping the mark of its kind before it.
+        function(run, row)
+            if not (row.missing and row.missing[1]) then return end
+            local tag = row.source.tag
+            if not row.name then
+                run.marks[tag] = min(run.marks[tag], row.saved - 1)
+                return
+            end
+            for i = 1, #row.missing do
+                local quantity = row.missing[i]
+                local record = { k = row.source.kind, t = row.when, n = row.name, i = row.itemID, q = quantity,
+                    g = row.price * quantity, c = row.character, s = row.saved }
+                if row.who and row.who ~= "" then record.w = row.who end
+                run.book[#run.book + 1] = record
+                run.added = run.added + 1
+            end
+        end,
+    }
+
+    -- Takes up to TSM_BATCH rows through the step under way.
+    local function MatchRows(run)
+        local rows, step = run.rows, TSM_STEPS[run.step]
+        local last = min(#rows, run.row + TSM_BATCH - 1)
+        for i = run.row, last do step(run, rows[i]) end
+        run.row = last + 1
+        if run.row <= #rows then return end
+        run.row = 1
+        if run.step == 1 and run.unnamed > 0 and run.tries < TSM_NAME_TRIES then
+            run.tries, run.unnamed, run.delay = run.tries + 1, 0, 1
+            return
+        end
+        run.step = run.step + 1
+        if run.step == 2 then
+            table.sort(rows, function(a, b) return a.when < b.when end)
+            IndexBook(run)
+        elseif run.step > #TSM_STEPS then
+            for record, row in pairs(run.used) do
+                record.s = row.saved
+                -- TSM writes a row as its letter is taken: a noted sale waits for that letter no longer.
+                if record.p then
+                    record.m, record.x = row.when + MAIL_DAYS * DAY, true
+                    record.p, record.e, record.l = nil, nil, nil
+                end
+            end
+            TSMFinish(run, true)
+        end
+    end
+
+    -- Starts reading the next kind of row. After the last, the rows are matched.
+    local function TSMNextSource(run)
+        run.at = run.at + 1
+        local source = TSM_SOURCES[run.at]
+        if source then
+            local prefix = "r@" .. run.realm .. "@internalData@"
+            local csv, times = run.data[prefix .. source.csv], run.data[prefix .. source.times]
+            if type(csv) ~= "string" or type(times) ~= "string" then return TSMNextSource(run) end
+            run.source, run.csv, run.times = source, csv, times
+            -- The first line names the columns.
+            local header = csv:find("\n", 1, true)
+            run.pos, run.timePos = header and header + 1 or #csv + 1, 1
+            run.since = run.from[source.tag] or 0
+            run.marks[source.tag] = run.marks[source.tag] or run.since
+            return
+        end
+        if #run.rows == 0 then return TSMFinish(run, true) end
+        run.step, run.row = 1, 1
+    end
+
+    -- The next save time from the list beside a kind's rows.
+    local function NextSaved(run)
+        local times = run.times
+        if run.timePos > #times then return nil end
+        local comma = times:find(",", run.timePos, true)
+        local value = tonumber(times:sub(run.timePos, (comma or #times + 1) - 1))
+        run.timePos = comma and comma + 1 or #times + 1
+        return value
+    end
+
+    -- Reads up to TSM_BATCH lines of the kind under way.
+    local function ReadLines(run)
+        local source, csv = run.source, run.csv
+        for _ = 1, TSM_BATCH do
+            if run.pos > #csv then break end
+            local stop = csv:find("\n", run.pos, true)
+            local line = csv:sub(run.pos, (stop or #csv + 1) - 1)
+            run.pos = stop and stop + 1 or #csv + 1
+            local itemString, stack, quantity, price, who, character, when, origin
+            if source.priced then
+                itemString, stack, quantity, price, who, character, when, origin = line:match(PRICED_ROW)
+                origin = origin or line:match(",([^,]*)$")
+            else
+                itemString, stack, quantity, character, when = line:match(PLAIN_ROW)
+                price, origin = 0, "Auction"
+            end
+            -- Only TSM's auction house rows have a save time; its vendor, trade and COD rows aren't this history's.
+            local saved = origin == "Auction" and NextSaved(run) or nil
+            if origin ~= "Auction" then
+                run.other = run.other + 1
+            elseif not (itemString and saved) then
+                run.skipped = run.skipped + 1
+            elseif saved > run.since then
+                if saved > run.marks[source.tag] then run.marks[source.tag] = saved end
+                when = floor(tonumber(when))
+                -- Deleting the history leaves out what came before.
+                if when < run.ledgerFrom then
+                    run.skipped = run.skipped + 1
+                else
+                    run.rows[#run.rows + 1] = { source = source, itemString = itemString, stack = tonumber(stack),
+                        quantity = tonumber(quantity), price = tonumber(price), who = who, character = character,
+                        when = when, saved = saved, since = run.since }
+                end
+            end
+        end
+        if run.pos > #csv then TSMNextSource(run) end
+    end
+
+    local function TSMStep()
+        local run = tsmRun
+        if not run then return end
+        run.delay = nil
+        if S.db.global.ledger[run.realmName] ~= run.book then
+            -- The history was deleted: nothing read goes in, and the mark stays.
+            tsmRun, tsmDone = nil, true
+            return
+        end
+        if not (S:IsEnabled() and Keeping() and S.Compat.TSMEnabled()) then
+            -- Turned off: what's added so far stays, and the mark stays, so all of it is read and matched next time.
+            return TSMFinish(run, false)
+        end
+        if run.at == 0 then
+            TSMNextSource(run)
+        elseif run.step then
+            MatchRows(run)
+        else
+            ReadLines(run)
+        end
+        if tsmRun then C_Timer.After(run.delay or 0, TSMStep) end
+    end
+
+    -- Starts the import, unless it's run this session or can't: TSM prices off, the history not kept, no TSM data, or the
+    -- game not knowing this character or realm yet (it's tried again later then).
+    function H.ImportTSM()
+        if tsmDone or tsmRun or not (Keeping() and S.Compat.TSMEnabled()) then return end
+        local data = _G.TradeSkillMasterDB
+        if type(data) ~= "table" then
+            tsmDone = true
+            return
+        end
+        local me, realmName = Me(), S.Prices.RealmName()
+        local book = realmName and me and Book()
+        if not book then return C_Timer.After(TSM_WAIT, H.ImportTSM) end
+        local realm = TSMRealm(data, me, realmName)
+        if not realm then
+            tsmDone = true
+            return
+        end
+        local all = S.db.global.tsmLedger
+        local from = all[realmName]
+        if not from then
+            from = {}
+            all[realmName] = from
+        end
+        tsmRun = { data = data, realm = realm, realmName = realmName, book = book, from = from, marks = {}, used = {},
+            rows = {}, at = 0, tries = 0, added = 0, skipped = 0, other = 0, unnamed = 0,
+            ledgerFrom = From() }
+        C_Timer.After(0, TSMStep)
+    end
+
+    S.WhenOn(function() C_Timer.After(TSM_WAIT, H.ImportTSM) end)
+end
 
 ---------------------------------------------------------------------------
 -- Building it

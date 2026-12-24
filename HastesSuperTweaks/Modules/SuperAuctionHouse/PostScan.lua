@@ -406,6 +406,12 @@ local function SameItem(item)
     return function(row) return Matches(item, row) end
 end
 
+-- The game couldn't say yet whether an item is a material when the bags were read: its listings do.
+local function LearnKind(item, isCommodity, failed)
+    if item.commodityKnown or failed then return end
+    item.commodity, item.commodityKnown = isCommodity, true
+end
+
 -- The row a look is out for, so a stop can tell it nothing is coming.
 local rechecking
 
@@ -458,9 +464,10 @@ local function Recheck(row)
     if not row or scanning or activeReq or inFlight then return false end
     rechecking = row
     local known = row.commodityKnown and (row.commodity and true or false) or nil
-    activeReq = N.Listings(row.itemKey, known ~= nil and { commodity = known } or nil, function(entries, _, final, failed)
+    activeReq = N.Listings(row.itemKey, known ~= nil and { commodity = known } or nil, function(entries, isCommodity, final, failed)
         if not final then return end
         activeReq, rechecking = nil, nil
+        LearnKind(row, isCommodity, failed)
         -- A re-check that found nothing says nothing: pricing the row as if the item were unlisted would drop it
         -- to the usual price. One that answers after the row was posted must not make it ready again either.
         if failed then return Unanswered(row, "No reply. Put it back in the queue to look again.") end
@@ -526,17 +533,22 @@ ScanNext = function()
     -- can miss gear listings on WoW Forever.
     local known
     if item.commodityKnown then known = item.commodity and true or false end
-    req = N.Listings(item.itemKey, known ~= nil and { commodity = known } or nil, function(entries, _, final, failed)
+    req = N.Listings(item.itemKey, known ~= nil and { commodity = known } or nil, function(entries, isCommodity, final, failed)
         if settled or not scanning or scanToken ~= myToken then return end
         spoke = GetTime()
+        LearnKind(item, isCommodity, failed)
         -- First page is sorted cheapest-first: enough to compute shelf, bait, floor, vendor, and DE immediately.
         if final or failed then
             advance(entries, final, failed)
         elseif entries and #entries > 0 then
             -- A page with none of your item on it says nothing about its price: for gear the search answers with
-            -- every item level, so the cheapest page can be all of someone else's. Wait for one that has it.
+            -- every item level, so the cheapest page can be all of someone else's. Wait for one that has it, and that
+            -- your rules don't pass over.
+            local rule = item.rule
             for i = 1, #entries do
-                if Matches(item, entries[i]) then return advance(entries, final, failed) end
+                if Matches(item, entries[i]) and not (rule and R.PassesOver(rule, entries[i], item.floor)) then
+                    return advance(entries, final, failed)
+                end
             end
         end
     end)

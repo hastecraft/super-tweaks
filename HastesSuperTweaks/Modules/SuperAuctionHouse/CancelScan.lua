@@ -70,6 +70,10 @@ function CS.Classify(auction, entries, presetKey)
     end
     local raw = customRaw or R.PRESETS[presetKey] or R.ActivePreset()
     local minP = raw.min and S.Formula.Price(raw.min, key) or nil
+    -- "Never post below" holds a repost up as well, whichever is higher.
+    local floors = S.RealmStore("floors")
+    local least = floors and (floors[key] or floors[auction.itemID])
+    if least and (not minP or least > minP) then minP = least end
 
     -- Case 1: Nobody is cheaper -> check for market spike ("repost higher" opportunity!)
     if aheadMin == 0 then

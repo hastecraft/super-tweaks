@@ -2431,9 +2431,10 @@ end)
 Section('Super Auction House: auction mail', function()
     local letters = {}
     for i = 1, 20 do letters[i] = { 'Linen Cloth', 'Buyer' .. i, 1000 + i } end
+    local days = 29.5001
     function GetInboxNumItems() return #letters end
     function GetInboxHeaderInfo(i)
-        return nil, nil, 'Auction House', 'Auction successful: Linen Cloth', letters[i][3], 0, 29.5, 0, true, false,
+        return nil, nil, 'Auction House', 'Auction successful: Linen Cloth', letters[i][3], 0, days, 0, true, false,
             true, false, false, 0, nil
     end
     function GetInboxInvoiceInfo(i)
@@ -2444,9 +2445,20 @@ Section('Super Auction House: auction mail', function()
     local book = {}
     for i = 1, 5000 do book[i] = { k = 'sold', t = 1700000000 + i * 60, n = 'Old Item', i = 1, q = 1, g = 10, c = 'Haste' } end
     S.db.global.ledger.TestRealm = book
+    -- The first visit's letters are read as the game's list of them arrives.
+    local listener
+    local Create = CreateFrame
+    function CreateFrame(...)
+        listener = Create(...)
+        return listener
+    end
     S.History.MailOpened()
-    RunTimers()
+    CreateFrame = Create
+    days = 29.5
+    CallIn(listener.scripts.OnEvent, listener, 'MAIL_INBOX_UPDATE')
+    for _ = 1, 3 do RunTimers() end
     S.History.MailClosed()
+    assert(#book == 5020, 'the letters were not read')
     Measure('Mailbox opened: 20 auction letters already read, 5000 older records', 50, function()
         S.History.MailOpened()
         RunTimers()

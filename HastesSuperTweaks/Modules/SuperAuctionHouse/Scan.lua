@@ -503,13 +503,44 @@ local function Take(key, unit, quantity)
     return was == nil
 end
 
+-- The end of a replicate read: saves each key's lowest and middle price, for a moment each frame like the reading. An
+-- item's plain key is the lowest of all its levels, which have keys of their own.
+local saving, savedAt = false, nil -- whether the list has been read, and the key last saved
+local function SaveRead()
+    local P = S.Prices
+    local deadline, done = debugprofilestop() + READ_MS, 0
+    for key, unit in next, lowest, savedAt do
+        local middle = P.Middle(units[key], #units[key])
+        local itemID, level
+        if type(key) == "string" then itemID, level = match(key, "^g:(%d+):(%d+)$") end
+        if level then
+            P.RecordLevel(tonumber(itemID), tonumber(level), unit, totals[key], middle)
+        else
+            P.Record(key, unit, totals[key], middle)
+            seen = seen + 1
+        end
+        savedAt, done = key, done + 1
+        if done % READ_CHECK == 0 and debugprofilestop() > deadline then return false end
+    end
+    Forget()
+    writing = seen > 0 and S.db.profile.record
+    Finish()
+    writing = false
+    return true
+end
+
 -- The replicate list: one row per auction. Reads for a moment each frame, and saves the lowest unit price of each item
--- at the end. Battle pets are priced by species and gear also by item level, as browse results are, which takes the
--- row's link; nothing else asks for one. One frame's batch is queued at a time.
+-- at the end (SaveRead). Battle pets are priced by species and gear also by item level, as browse results are, which
+-- takes the row's link; nothing else asks for one. One frame's batch is queued at a time.
 local batchQueued = false
 local function ReplicateBatch()
     batchQueued = false
     if phase ~= "replicateReading" then return end
+    if saving then
+        if SaveRead() then return end
+        batchQueued = true
+        return C_Timer.After(0, ReplicateBatch)
+    end
     local count = AH.GetNumReplicateItems()
     local deadline = debugprofilestop() + READ_MS
     local i = replicateAt
@@ -553,23 +584,8 @@ local function ReplicateBatch()
     end
     replicateAt = i
     if replicateAt >= count then
-        -- Each level's price, then the plain keys: an item's plain key is the lowest of all its levels.
-        for key, unit in pairs(lowest) do
-            if type(key) == "string" and key:sub(1, 2) == "g:" then
-                local itemID, level = key:match("^g:(%d+):(%d+)$")
-                P.RecordLevel(tonumber(itemID), tonumber(level), unit, totals[key], P.Middle(units[key], #units[key]))
-            end
-        end
-        for key, unit in pairs(lowest) do
-            if not (type(key) == "string" and key:sub(1, 2) == "g:") then
-                P.Record(key, unit, totals[key], P.Middle(units[key], #units[key]))
-                seen = seen + 1
-            end
-        end
-        Forget()
-        writing = seen > 0 and S.db.profile.record
-        Finish()
-        writing = false
+        saving, savedAt, batchQueued = true, nil, true
+        C_Timer.After(0, ReplicateBatch)
     else
         local now = GetTime()
         if now >= nextRefresh then
@@ -606,7 +622,7 @@ N.On("REPLICATE_ITEM_LIST_UPDATE", function()
     else
         return
     end
-    phase, replicateAt = "replicateReading", 0
+    phase, replicateAt, saving = "replicateReading", 0, false
     lowest, totals, units, classOf = {}, {}, {}, {}
     if not batchQueued then ReplicateBatch() end
 end)
