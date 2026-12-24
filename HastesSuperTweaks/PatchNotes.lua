@@ -16,6 +16,29 @@ local HST = ns.HST
 -- that tweak's settings (its page at path, flashing the setting), so name one when it's about one tweak.
 HST.patchNotes = {
     {
+        version = "7.2.3", date = "2026-12-23",
+        fixed = {
+            { "Super Auction House: the ledger tells sales that look the same apart, so none is missed or counted twice.", module = "SuperAuctionHouse" },
+            { "Super Auction House: Post Scan prices correctly when your rules pass over every auction, and right after you log in.", module = "SuperAuctionHouse" },
+            { "Super Auction House: the undercut check keeps your auction when the others are under your Never post below price.", module = "SuperAuctionHouse" },
+            { "Super Auction House: the close button works in combat, and the Desk no longer gets stuck reading prices.", module = "SuperAuctionHouse" },
+            { "Super Auction House: less stutter in the Desk, the Buy and Craft tabs and at the end of a full scan.", module = "SuperAuctionHouse" },
+            { "Group Finder: a smoother first search, and it follows profile changes.", module = "GroupFinder" },
+            { "Gear Shift: an item the game refuses to equip no longer stays on your cursor.", module = "GearShift" },
+            { "Gear Upgrades: a ring or trinket you already wear no longer shows as an upgrade for the other slot.", module = "GearUpgrades" },
+            { "Alt Dashboard: mail counts stay right, also past 50 letters.", module = "AltDashboard" },
+            { "Instance Tracker: on WoW Forever, the hourly count covers all your characters on the same ruleset.", module = "InstanceTracker" },
+            { "Dungeon Timer: after a reset, clicking a boss targets the right one, and it follows the global bar texture.", module = "InstanceTracker" },
+            { "Farm Tracker: its menu opens without a stall, and your session is kept when the game is slow to load your name.", module = "FarmTracker" },
+            { "Death Recap: deaths are kept when the game is slow to load your name, and a test no longer stays under a real one.", module = "DeathRecap" },
+            { "Campfire Helper: the fire and glow move again after being hidden.", module = "CampfireHelper" },
+            { "Bags: a new bag is equipped once it has loaded, and the sort button stays after Alt+Z.", module = "BagTweaks" },
+            { "Better Ready Check: names no longer stay gray when their class loads late.", module = "ReadyCheck" },
+            { "Battleground Alerts: no more error on a countdown the game hides.", module = "BattlegroundAlerts" },
+            "Windows closed while you drag them can be moved again, and shared profiles keep your column widths.",
+        },
+    },
+    {
         version = "7.2.2", date = "2026-12-23",
         fixed = {
             { "Super Auction House: the cleanup in 7.2.0 could remove a real sale from your history. It can't any more, and with TradeSkillMaster those sales come back.", module = "SuperAuctionHouse" },

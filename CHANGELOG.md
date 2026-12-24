@@ -2,6 +2,29 @@
 
 Generated from `HastesSuperTweaks/PatchNotes.lua` by `tools/changelog.py`; don't edit it by hand. The same notes show in game: click the version beside the settings window's title.
 
+## 7.2.3 (2026-12-23)
+
+### Bug Fixes
+
+- Super Auction House: the ledger tells sales that look the same apart, so none is missed or counted twice.
+- Super Auction House: Post Scan prices correctly when your rules pass over every auction, and right after you log in.
+- Super Auction House: the undercut check keeps your auction when the others are under your Never post below price.
+- Super Auction House: the close button works in combat, and the Desk no longer gets stuck reading prices.
+- Super Auction House: less stutter in the Desk, the Buy and Craft tabs and at the end of a full scan.
+- Group Finder: a smoother first search, and it follows profile changes.
+- Gear Shift: an item the game refuses to equip no longer stays on your cursor.
+- Gear Upgrades: a ring or trinket you already wear no longer shows as an upgrade for the other slot.
+- Alt Dashboard: mail counts stay right, also past 50 letters.
+- Instance Tracker: on WoW Forever, the hourly count covers all your characters on the same ruleset.
+- Dungeon Timer: after a reset, clicking a boss targets the right one, and it follows the global bar texture.
+- Farm Tracker: its menu opens without a stall, and your session is kept when the game is slow to load your name.
+- Death Recap: deaths are kept when the game is slow to load your name, and a test no longer stays under a real one.
+- Campfire Helper: the fire and glow move again after being hidden.
+- Bags: a new bag is equipped once it has loaded, and the sort button stays after Alt+Z.
+- Better Ready Check: names no longer stay gray when their class loads late.
+- Battleground Alerts: no more error on a countdown the game hides.
+- Windows closed while you drag them can be moved again, and shared profiles keep your column widths.
+
 ## 7.2.2 (2026-12-23)
 
 ### Bug Fixes
