@@ -522,6 +522,7 @@ local function UpdateVisibility()
 end
 
 local function UpdateCursor()
+    if not M.db.profile.outline then return end
     -- With a button held on the world the game forgets what's under the pointer, and its cursor stays as it was.
     if pressX then return end
     local shape = ReadShape()
@@ -859,6 +860,8 @@ function M:Apply()
         holding = GetCursorInfo() ~= nil
         targeting = SpellIsTargeting() == true
         cursorShape = ReadShape()
+    else
+        overUnit, follow = false, false
     end
 
     -- Highlight ring
@@ -911,8 +914,8 @@ local function SetSteering()
     else
         pressX, pressY = nil, nil
         Steer(false)
-        -- Looked at again in a moment, once the game knows what's under the pointer.
-        follow, asking = true, 0
+        -- The outline looks again in a moment, once the game knows what's under the pointer.
+        follow, asking = M.db.profile.outline, 0
     end
     if following and anchor then SyncUpdate() end
 end

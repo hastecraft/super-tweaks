@@ -1556,13 +1556,15 @@ function ns.Media(kind, name, path)
     return HST.LSM:Fetch(kind, name, true) or (kind == "font" and ns.FALLBACK_FONT or ns.WHITE)
 end
 
--- The tweaks with a bar texture setting: those whose defaults have one.
+-- The tweaks with a bar texture setting: those whose defaults have one, and Dungeon Timer, whose settings are Instance
+-- Tracker's.
 local function TextureFeatures()
     local list = {}
     for _, module in ipairs(HST:Features()) do
         local defaults = module.defaults and module.defaults.profile
         if defaults and defaults.texture ~= nil and module.db then list[#list + 1] = module end
     end
+    list[#list + 1] = ns.DungeonTimer
     return list
 end
 local function ApplyTextures()
@@ -1585,9 +1587,9 @@ end
 function HST:UseGlobalTextureEverywhere()
     for _, module in ipairs(TextureFeatures()) do
         -- AceDB copies defaults into the profile, so a cleared value wouldn't fall back to its default: set it.
-        local p, defaults = module.db.profile, module.defaults.profile
+        local p, defaults = module.db.profile, module.defaults and module.defaults.profile
         p.texture = ns.GLOBAL_TEXTURE
-        if defaults.texturePath ~= nil then p.texturePath = defaults.texturePath end
+        if defaults and defaults.texturePath ~= nil then p.texturePath = defaults.texturePath end
     end
     ApplyTextures()
 end

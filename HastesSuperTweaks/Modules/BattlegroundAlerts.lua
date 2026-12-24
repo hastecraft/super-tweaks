@@ -618,7 +618,8 @@ function C:ReadTimers()
     if not list then return end
     local now = GetTime()
     for _, t in ipairs(list) do
-        if not t.isFree and t.type and type(t.endTime) == "number" and t.endTime > now then
+        -- A player's countdown can be hidden from addons: there's no telling how long it has left.
+        if not t.isFree and t.type and not IsSecret(t.endTime) and type(t.endTime) == "number" and t.endTime > now then
             local _, total = t.bar:GetMinMaxValues()
             self:Start(t.type, t.endTime - now, total)
         end
