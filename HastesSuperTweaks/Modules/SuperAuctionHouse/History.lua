@@ -474,6 +474,7 @@ do
     -- The letters in the mailbox as last read, by their place in it (tables kept for the next read), and how many.
     local inbox, inboxCount = {}, 0
     local TAKE_TIME = 2 -- seconds after which the mailbox no longer lists a letter that was taken
+    local failHeard = false -- whether MAIL_FAILED is listened to: only once a letter is being taken
     local used, held = {}, {}
     local unknownList -- a list the mailbox opened with that this never saw arrive: its first letter to expire
     local RELOAD_TIME = 120 -- seconds a reload of the UI takes at most
@@ -517,9 +518,10 @@ do
                 letter = {}
                 inbox[i] = letter
             end
-            local _, _, _, subject, _, _, days = GetInboxHeaderInfo(i)
+            local _, _, _, subject, _, _, days, _, _, _, _, _, _, quantity, link = GetInboxHeaderInfo(i)
             local left = days and floor(days * DAY + 0.5) or false
             letter.left, letter.listed = left, left and ListKey(left, subject)
+            letter.subject, letter.quantity, letter.link = subject, quantity, link
             if left and (not first or left < first.left) then first = letter end
         end
         first = first and first.listed
@@ -543,12 +545,11 @@ do
         return store, new
     end
 
-    -- Reads what a letter says of a sale, a purchase or an expired auction: its kind, or nil for any other letter. Returns
-    -- true for a sale or purchase the game hasn't loaded yet.
-    local function ReadLetter(letter, i, character, from)
+    -- Reads what a letter (dated by DateLetters) says of a sale, a purchase or an expired auction: its kind, or nil for any
+    -- other letter. Returns true for a sale or purchase the game hasn't loaded yet.
+    local function ReadLetter(letter, i, now, character, from)
         letter.kind, letter.record, letter.unnamed = nil, nil, nil
         if not letter.left then return false end
-        local _, _, _, subject, _, _, _, _, _, _, _, _, _, firstQuantity, firstLink = GetInboxHeaderInfo(i)
         local kind, name, who, gold, cut, back, count
         local invoice, itemName, player, bid, _, deposit, consignment, _, _, _, sold = GetInboxInvoiceInfo(i)
         if invoice == "buyer" then
@@ -556,19 +557,19 @@ do
         elseif invoice == "seller" then
             kind, name, who, gold, cut, back, count = "sold", itemName, player, bid - consignment, consignment, deposit, sold
         elseif not invoice then
-            name = ExpiredName(subject)
+            name = ExpiredName(letter.subject)
             if name then kind, gold = "expired", 0
-            elseif IsSaleOrPurchase(subject) then return true end
+            elseif IsSaleOrPurchase(letter.subject) then return true end
         end
         if not (kind and name) then return kind ~= nil end
         local expires = letter.at + letter.left
-        local dated = min(GetServerTime(), expires - MAIL_DAYS * DAY)
+        local dated = min(now, expires - MAIL_DAYS * DAY)
         if dated < from - SAME_LETTER then return false end
         letter.kind, letter.name, letter.gold, letter.cut, letter.back = kind, name, gold, cut, back
         -- Until the letter's text loads, the game names the other player as "".
         letter.unnamed = who == "" or nil
         letter.who = who ~= "" and who or nil
-        letter.quantity, letter.link = count or firstQuantity or 1, firstLink
+        letter.quantity = count or letter.quantity or 1
         letter.expires, letter.dated, letter.character = expires, dated, character
         letter.key = LetterKey(kind, name, letter.quantity, gold, character)
         return false
@@ -671,11 +672,11 @@ do
         inboxCount = count
         if count == 0 and why == "opening" then return end -- the list may not have come yet
         local unsure = list.unsure
-        local character, from = Me(), From()
+        local now, character, from = GetServerTime(), Me(), From()
         local changed, unread, left = false, false, 0
         wipe(used)
         for i = 1, count do
-            if ReadLetter(inbox[i], i, character, from) then unread = true end
+            if ReadLetter(inbox[i], i, now, character, from) then unread = true end
             if inbox[i].kind then left = left + 1 end
         end
         if next(taking) then DropTaken(new) end
@@ -788,6 +789,10 @@ do
             local same, dated = CountLetters(letter.key, record.m)
             taking[record] = { same = same, dated = dated, at = GetTime() }
             record.y = true
+            if not failHeard then
+                failHeard = true
+                listener:RegisterEvent("MAIL_FAILED")
+            end
         end
     end
     local takeHooked = false
@@ -841,7 +846,6 @@ do
             end)
         end
         listener:RegisterEvent("MAIL_INBOX_UPDATE")
-        listener:RegisterEvent("MAIL_FAILED")
         InboxChanged("opening")
     end
 
@@ -852,7 +856,10 @@ do
         queued, again, visit = false, false, visit + 1
         listener:UnregisterEvent("MAIL_INBOX_UPDATE")
         -- Whether the last one could be taken may not have been said yet.
-        if not next(taking) then listener:UnregisterEvent("MAIL_FAILED") end
+        if failHeard and not next(taking) then
+            failHeard = false
+            listener:UnregisterEvent("MAIL_FAILED")
+        end
     end
 end
 
