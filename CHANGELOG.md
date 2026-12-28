@@ -2,6 +2,13 @@
 
 Generated from `HastesSuperTweaks/PatchNotes.lua` by `tools/changelog.py`; don't edit it by hand. The same notes show in game: click the version beside the settings window's title.
 
+## 7.2.4 (2026-12-27)
+
+### Bug Fixes
+
+- Upgrade Spell Ranks: in a stance or form, new spells go on the bar you see, not the one hidden behind it.
+- Better Ready Check: shows first and last names on WoW Forever.
+
 ## 7.2.3 (2026-12-23)
 
 ### Bug Fixes
