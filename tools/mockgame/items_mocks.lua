@@ -64,7 +64,7 @@ if MODERN_SPELLBOOK then
             if a and a[1] == 'spell' and a[2] == spellID then slots[#slots + 1] = slot end
         end
         return slots
-    end }
+    end, HasBonusActionBar = function() return BONUS_BAR ~= nil end, GetBonusBarIndex = function() return BONUS_BAR or 0 end }
 end
 function GetCursorInfo() if CURSOR then return CURSOR.kind, CURSOR.id end end
 function ClearCursor() CURSOR = nil end

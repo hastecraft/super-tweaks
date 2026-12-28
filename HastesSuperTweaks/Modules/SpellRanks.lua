@@ -200,15 +200,23 @@ function R:Report(changed, spells)
 end
 
 -- Where a new spell may go, in order: the main bar, then the game's other bars while they show ({ first slot, bar }).
-local PLACE_SLOTS = { { 1 }, { 61, "MultiBarBottomLeft" }, { 49, "MultiBarBottomRight" }, { 25, "MultiBarRight" },
+local PLACE_SLOTS = { { 61, "MultiBarBottomLeft" }, { 49, "MultiBarBottomRight" }, { 25, "MultiBarRight" },
     { 37, "MultiBarLeft" } }
+local function EmptyIn(first)
+    for slot = first, first + 11 do
+        if not C_ActionBar.HasAction(slot) then return slot end
+    end
+end
 local function EmptySlot()
+    -- In a stance or form with its own bar, the main bar shows that one, and slots 1 to 12 are out of sight.
+    local page = C_ActionBar.HasBonusActionBar() and C_ActionBar.GetBonusBarIndex() or 1
+    local slot = EmptyIn((page - 1) * 12 + 1)
+    if slot then return slot end
     for _, range in ipairs(PLACE_SLOTS) do
-        local bar = range[2] and _G[range[2]]
-        if not range[2] or (bar and bar:IsShown()) then
-            for slot = range[1], range[1] + 11 do
-                if not C_ActionBar.HasAction(slot) then return slot end
-            end
+        local bar = _G[range[2]]
+        if bar and bar:IsShown() then
+            slot = EmptyIn(range[1])
+            if slot then return slot end
         end
     end
 end
