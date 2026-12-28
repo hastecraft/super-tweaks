@@ -724,7 +724,7 @@ local function Layout(v, rows, ctx)
         SetName(l, row)
         nameW = max(nameW, (l.name.GetUnboundedStringWidth or l.name.GetStringWidth)(l.name))
     end
-    nameW = min(ceil(nameW), fs * 10)
+    nameW = min(ceil(nameW), fs * 16) -- room for a first and last name
 
     local titleH = fs + 12
     v.titleBg:ClearAllPoints()
@@ -936,27 +936,27 @@ end
 ---------------------------------------------------------------------------
 -- Samples: a group of ten for Play sample and Edit Mode, the first five for the settings preview. Each: name, class,
 -- group, its answer and when (seconds into the check), its buffs (minutes left), how many elixirs (low: a leveling one),
--- its weapon buffs (minutes, 0 for none), blessings and durability.
+-- its weapon buffs (minutes, 0 for none), blessings and durability. The surname shows where the game has them.
 ---------------------------------------------------------------------------
 local PHYSICAL, CASTER = { 3, 1, 4, 5 }, { 3, 2, 4, 5 }
 local SAMPLES = {
-    { "Aldric", "WARRIOR", 1, "ready", 1, food = 14, flask = 95, elixirs = 3, main = 26, off = 26, fort = 48, mark = 52,
-        bless = 4, world = 2, resist = 214, durability = 92 },
-    { "Brenna", "PRIEST", 1, "ready", 2, food = 12, elixirs = 2, main = 41, fort = 48, spirit = 30, mark = 52,
-        intellect = 3, bless = 3, world = 3, soulstone = 28, durability = 100 },
-    { "Corwin", "MAGE", 1, "notready", 4, elixirs = 1, low = true, main = 0, fort = 48, intellect = 55, bless = 2,
-        durability = 23 },
-    { "Daela", "DRUID", 1, "ready", 3, food = 13, flask = 80, fort = 2, spirit = 30, mark = 52, intellect = 55,
-        bless = 4, world = 1, resist = 96, durability = 77 },
-    { "Eamon", "PALADIN", 1, "waiting", nil, food = 4, elixirs = 2, main = 18, fort = 48, mark = 52, intellect = 55,
-        bless = 3, durability = 54 },
-    { "Fenna", "ROGUE", 2, "ready", 2, food = 14, flask = 60, elixirs = 2, main = 25, off = 25, fort = 48, mark = 50,
-        bless = 3, durability = 88 },
-    { "Garrick", "HUNTER", 2, "ready", 5, mark = 50, intellect = 55, bless = 4, durability = 45 },
-    { "Hollis", "WARLOCK", 2, "waiting", nil, state = "offline" },
-    { "Isolde", "PRIEST", 2, "ready", 6, food = 11, flask = 70, elixirs = 1, main = 41, fort = 48, spirit = 30,
-        mark = 50, intellect = 55, bless = 4, durability = 81 },
-    { "Jorund", "WARRIOR", 2, "ready", 3, state = "far" },
+    { "Aldric", "WARRIOR", 1, "ready", 1, surname = "Thorne", food = 14, flask = 95, elixirs = 3, main = 26, off = 26,
+        fort = 48, mark = 52, bless = 4, world = 2, resist = 214, durability = 92 },
+    { "Brenna", "PRIEST", 1, "ready", 2, surname = "Ashdown", food = 12, elixirs = 2, main = 41, fort = 48,
+        spirit = 30, mark = 52, intellect = 3, bless = 3, world = 3, soulstone = 28, durability = 100 },
+    { "Corwin", "MAGE", 1, "notready", 4, surname = "Pryce", elixirs = 1, low = true, main = 0, fort = 48,
+        intellect = 55, bless = 2, durability = 23 },
+    { "Daela", "DRUID", 1, "ready", 3, surname = "Rowan", food = 13, flask = 80, fort = 2, spirit = 30, mark = 52,
+        intellect = 55, bless = 4, world = 1, resist = 96, durability = 77 },
+    { "Eamon", "PALADIN", 1, "waiting", nil, surname = "Frost", food = 4, elixirs = 2, main = 18, fort = 48,
+        mark = 52, intellect = 55, bless = 3, durability = 54 },
+    { "Fenna", "ROGUE", 2, "ready", 2, surname = "Blackwood", food = 14, flask = 60, elixirs = 2, main = 25, off = 25,
+        fort = 48, mark = 50, bless = 3, durability = 88 },
+    { "Garrick", "HUNTER", 2, "ready", 5, surname = "Moss", mark = 50, intellect = 55, bless = 4, durability = 45 },
+    { "Hollis", "WARLOCK", 2, "waiting", nil, surname = "Grey", state = "offline" },
+    { "Isolde", "PRIEST", 2, "ready", 6, surname = "Marrow", food = 11, flask = 70, elixirs = 1, main = 41, fort = 48,
+        spirit = 30, mark = 50, intellect = 55, bless = 4, durability = 81 },
+    { "Jorund", "WARRIOR", 2, "ready", 3, surname = "Stone", state = "far" },
 }
 -- Mongoose, Greater Strength and firewater; Greater Arcane, the Owl and Greater Mageblood; Minor Fortitude.
 local PHYSICAL_ELIXIRS, CASTER_ELIXIRS, LOW_SAMPLE = { 17538, 11405, 17038 }, { 17539, 1250940, 1250948 }, 2378
@@ -968,7 +968,7 @@ local function SampleRows(list, count, now, answered)
         local s = SAMPLES[i]
         local row = list[i] or NewRow()
         list[i] = row
-        row.name, row.class, row.group, row.answer, row.at = s[1], s[2], s[3], s[4], s[5]
+        row.name, row.class, row.group, row.answer, row.at = ns.FullName(s[1], s.surname), s[2], s[3], s[4], s[5]
         row.status = answered and s[4] or (s[5] == 0 and s[4]) or "waiting"
         row.state, row.durability, row.me, row.sample = s.state, s.durability, i == 1, true
         Clear(row)
@@ -1071,8 +1071,12 @@ function R:Roster()
                 rowByGuid[guid] = row
             end
             row.unit, row.index, row.stamp, row.me = unit, i, stamp, guid == me or nil
-            local name = UnitName(unit)
-            row.name = not IsSecret(name) and name or row.name or "?"
+            local name, surname = UnitName(unit)
+            if not IsSecret(name) and name then
+                row.first, row.name = name, IsSecret(surname) and name or ns.FullName(name, surname)
+            else
+                row.first, row.name = nil, row.name or "?"
+            end
             local _, class = UnitClass(unit)
             row.class = not IsSecret(class) and class or nil
             local level = UnitLevel(unit)
@@ -1247,6 +1251,18 @@ function R:Mine(me)
     self.resist[me] = resist
 end
 
+-- Who started the check, with their surname when the game gives only a first name that one member has.
+local function FullInitiator(initiator)
+    local found
+    for _, row in ipairs(rows) do
+        if row.first == initiator then
+            if found then return initiator end
+            found = row.name
+        end
+    end
+    return found or initiator
+end
+
 -- Opens the window: "check" for a ready check (seconds long), "buffs" without one, "sample" for Play sample, "edit"
 -- for Edit Mode.
 function R:Open(mode, initiator, seconds)
@@ -1283,7 +1299,8 @@ function R:Open(mode, initiator, seconds)
         f.title:SetText("Buffs")
     elseif mode == "check" and (IsSecret(initiator) or type(initiator) == "string" and initiator ~= "") then
         -- The name may be hidden from addons (in some instances); the window can still show it.
-        f.title:SetFormattedText("Ready check  |cff9e9e9e%s|r", initiator)
+        f.title:SetFormattedText("Ready check  |cff9e9e9e%s|r",
+            IsSecret(initiator) and initiator or FullInitiator(initiator))
     else
         f.title:SetText("Ready check")
     end
