@@ -16,6 +16,13 @@ local HST = ns.HST
 -- that tweak's settings (its page at path, flashing the setting), so name one when it's about one tweak.
 HST.patchNotes = {
     {
+        version = "7.2.4", date = "2026-12-27",
+        fixed = {
+            { "Upgrade Spell Ranks: in a stance or form, new spells go on the bar you see, not the one hidden behind it.", module = "SpellRanks" },
+            { "Better Ready Check: shows first and last names on WoW Forever.", module = "ReadyCheck" },
+        },
+    },
+    {
         version = "7.2.3", date = "2026-12-23",
         fixed = {
             { "Super Auction House: the ledger tells sales that look the same apart, so none is missed or counted twice.", module = "SuperAuctionHouse" },
