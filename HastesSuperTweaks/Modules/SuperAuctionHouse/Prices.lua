@@ -1105,7 +1105,7 @@ function P.ResetScanTimer()
     if r then r.lastScan, r.lastReplicate = 0, 0 end
 end
 local pending, pendingAt, pendingEnd, running = {}, 1, 0, false
-local plainSeen, plainFrom = {}, {}
+local plainSeen, plainFrom, plainQty = {}, {}, {}
 
 function P.ResetRealm()
     if not P.Activate() then return end
@@ -1113,8 +1113,7 @@ function P.ResetRealm()
     -- Writes still waiting were for the old tables.
     wipe(pending)
     pendingAt, pendingEnd = 1, 0
-    wipe(plainSeen)
-    wipe(plainFrom)
+    P.ForgetPlain()
     realm = NewRealm()
     S.db.global.realms[realmName] = realm
     if metricsCount > 0 then metricsCache, metricsCount = {}, 0 end
@@ -1254,14 +1253,33 @@ end
 function P.ForgetPlain()
     wipe(plainSeen)
     wipe(plainFrom)
+    wipe(plainQty)
 end
 
--- Whether a level's or suffix's price is now the item's lowest.
-local function PlainLowest(itemID, variant, price)
-    local lowest = plainSeen[itemID]
-    if lowest and lowest <= price and plainFrom[itemID] ~= variant then return false end
-    plainSeen[itemID], plainFrom[itemID] = price, variant
-    return true
+-- Keep single-variant items flat. Only a second variant needs tables, and only a rise in the
+-- cheapest one's price needs a walk through the others to find the new winner and its quantity.
+local function RecordPlain(itemID, variant, price, available)
+    local winner, prices, quantities = plainFrom[itemID], plainSeen[itemID], plainQty[itemID]
+    if type(prices) ~= "table" then
+        if not winner or winner == variant then
+            plainFrom[itemID], plainSeen[itemID], plainQty[itemID] = variant, price, available
+            return P.Record(itemID, price, available)
+        end
+        prices, quantities = { [winner] = prices }, { [winner] = quantities }
+        plainSeen[itemID], plainQty[itemID] = prices, quantities
+    end
+    local lowest = prices[winner]
+    prices[variant], quantities[variant] = price, available
+    if variant ~= winner then
+        if price >= lowest then return end
+        winner = variant
+    elseif price > lowest then
+        for other, cost in pairs(prices) do
+            if cost < price then winner, price = other, cost end
+        end
+    end
+    plainFrom[itemID] = winner
+    P.Record(itemID, price, quantities[winner])
 end
 
 -- Saves a price for one item level of gear, leaving the item's plain key alone.
@@ -1273,6 +1291,7 @@ end
 
 -- Saves what an auction listing or browse result says of an item key.
 function P.RecordItemKey(itemKey, price, available, typical)
+    if not S.db.profile.record or not price or price <= 0 then return end
     if itemKey.battlePetSpeciesID and itemKey.battlePetSpeciesID ~= 0 then
         return P.Record("p:" .. itemKey.battlePetSpeciesID, price, available, typical)
     end
@@ -1280,14 +1299,10 @@ function P.RecordItemKey(itemKey, price, available, typical)
     local suffix = itemKey.itemSuffix
     if suffix and suffix ~= 0 then
         P.Record("s:" .. itemKey.itemID .. ":" .. suffix, price, available, typical)
-        if not PlainLowest(itemKey.itemID, suffix + 0.5, price) then return end
-        -- One suffix's or level's middle price isn't the item's.
-        typical = nil
+        return RecordPlain(itemKey.itemID, suffix + 0.5, price, available)
     elseif level and level >= GEAR_LEVEL then
         P.RecordLevel(itemKey.itemID, level, price, available, typical)
-        -- The plain key holds the lowest of an item's levels: what an item whose level isn't known shows.
-        if not PlainLowest(itemKey.itemID, level, price) then return end
-        typical = nil
+        return RecordPlain(itemKey.itemID, level, price, available)
     end
     P.Record(itemKey.itemID, price, available, typical)
 end
