@@ -112,7 +112,7 @@ ns.Configure(M, defaults, function(self)
     macros.eatdrink.desc = "Eats and drinks in one click. In combat it uses a Healthstone with a mana potion, or a "
         .. "healing potion alone."
     macros.pet.desc = "Hunters: feeds your pet the best food it eats from your bags, while it's out. Food a quest "
-        .. "in your log asks for is never fed."
+        .. "in your log asks for is never fed. Waits while quests are loading or hidden under collapsed headers."
     macros.mainhand.desc = "Puts your best sharpening stone (edged weapons) or weightstone (blunt ones), oil or poison "
         .. "on your main hand weapon."
     macros.offhand.desc = "The same for your off hand weapon."
@@ -480,21 +480,25 @@ end
 
 -- Whether a quest in your log asks for this pet food: its name is in one of the quest log's item objectives (as Sell
 -- Clutter keeps them). The objectives are read the first time it's asked after your quests change (QUEST_ACCEPTED,
--- QUEST_REMOVED), and the answers kept until then. While some quests' data is still loading (it's asked for once a
--- session), QUEST_LOG_UPDATE says when to read them again.
+-- QUEST_REMOVED), and the answers kept until then. While quests are hidden or their data is still loading,
+-- QUEST_LOG_UPDATE says when to read them again.
 M.questFood, M.questsAsked = {}, {}
 local LoadQuest = C_QuestLog and C_QuestLog.RequestLoadQuestByID
 function M:QuestNeeds(item)
     local needs = self.questFood[item.itemID]
     if needs ~= nil then return needs end
-    if not self.objectives then
-        local objectives, complete, missing = ns.QuestItemObjectives()
-        self.objectives = objectives
-        Follow(self.events, "QUEST_LOG_UPDATE", not complete)
-        for _, questID in ipairs(LoadQuest and missing or {}) do
-            if not self.questsAsked[questID] then self.questsAsked[questID] = true; LoadQuest(questID) end
+    if self.objectives == nil then
+        local objectives, complete, missing, hidden = ns.QuestItemObjectives()
+        -- False keeps all food until the log is readable, without scanning again for each stack.
+        self.objectives = complete and not hidden and objectives or false
+        Follow(self.events, "QUEST_LOG_UPDATE", not self.objectives)
+        if LoadQuest then
+            for _, questID in ipairs(missing) do
+                if not self.questsAsked[questID] then self.questsAsked[questID] = true; LoadQuest(questID) end
+            end
         end
     end
+    if not self.objectives then return true end
     needs = false
     local name = item.name
     if type(name) == "string" and name ~= "" then
