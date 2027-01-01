@@ -991,12 +991,20 @@ end
 
 -- Quest rewards: the choice that's the biggest upgrade, when one is.
 local questButtons = {}
+-- An empty slot and gear with no weighted stats have no meaningful percent. An unweighted
+-- reward can still qualify with Unweighted Items on; it loses to any positive gain.
+local function QuestGain(scale, link)
+    local _, _, gain = U:Evaluate(scale, link)
+    return gain or 0
+end
+
 function U:MarkQuest()
     for button in pairs(questButtons) do SetArrow(button, false) end
     local frame = QuestInfoFrame
     local rewards = frame and (frame.rewardsFrame or QuestInfoRewardsFrame)
     if not (self:IsEnabled() and self.db.profile.quests and rewards and rewards:IsShown()) then return end
-    local scale, best, bestButton = self:Active(), 0, nil
+    local scale, best = self:Active(), 0
+    local bestButton, bestLink, bestGain
     for _, button in ipairs(rewards.RewardButtons or {}) do
         if button:IsShown() and button.type == "choice" and button.objectType == "item" then
             questButtons[button] = true
@@ -1004,8 +1012,15 @@ function U:MarkQuest()
             local link
             if frame.questLog then link = GetQuestLogItemLink and GetQuestLogItemLink("choice", index)
             else link = GetQuestItemLink("choice", index) end
-            local result = link and self:Result(scale, link)
-            if result and result[1] > best then best, bestButton = result[1], button end
+            local result = self:Result(scale, link)
+            local percent = result and result[1]
+            if percent and percent >= OVER_NOTHING and best >= OVER_NOTHING then
+                bestGain = bestGain or QuestGain(scale, bestLink)
+                local gain = QuestGain(scale, link)
+                if gain > bestGain then bestGain, bestButton = gain, button end
+            elseif percent and percent > best then
+                best, bestButton, bestLink = percent, button, link
+            end
         end
     end
     if bestButton and best >= max(self.db.profile.markFrom, 0.05) then SetArrow(bestButton, true) end
