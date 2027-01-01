@@ -16,6 +16,25 @@ local HST = ns.HST
 -- that tweak's settings (its page at path, flashing the setting), so name one when it's about one tweak.
 HST.patchNotes = {
     {
+        version = "7.2.5", date = "2026-12-31",
+        summary = "This update also includes the 7.2.4 fixes for Upgrade Spell Ranks and Better Ready Check.",
+        changed = {
+            { "Super Auction House: the Buy tab and command palette wait for a short pause in typing before looking up item suggestions.", module = "SuperAuctionHouse" },
+            { "Super Auction House: leaving Below vendor or Disenchant stops loading items for that view.", module = "SuperAuctionHouse" },
+        },
+        fixed = {
+            { "Auto-Sell: Keep Grey Gear now protects grey weapons and armor from Sell Leveling Clutter too.", module = "SellClutter", path = { "general" }, setting = "keepGreyGear" },
+            { "Gear Upgrades: the quest reward arrow picks the bigger upgrade when several choices fill empty slots or replace gear with no useful stats.", module = "GearUpgrades", path = { "general" }, setting = "quests" },
+            { "Consumable Macros: Feed Pet waits while quests are loading or hidden under collapsed headers so it won't use quest food.", module = "ConsumableMacros", path = { "general" }, setting = "pet" },
+            { "Aura Alerts: a buff from another player no longer shows as missing just because combat hides it.", module = "AuraReminders" },
+            { "Super Auction House: shopping lists count purchases from every tab while the items are still in your mail.", module = "SuperAuctionHouse" },
+            { "Super Auction House: Scan on open runs the first time you open Upgrades on each visit.", module = "SuperAuctionHouse", path = { "upgrades" }, setting = "upgradesAutoScan" },
+            { "Super Auction House: changing your selection while a purchase goes through no longer lets you spend past your Upgrades budget.", module = "SuperAuctionHouse", path = { "upgrades" }, setting = "upgradesTotalBudget" },
+            { "Super Auction House: closing the bank or mailbox right after taking an item no longer counts it twice on an alt.", module = "SuperAuctionHouse" },
+            { "Super Auction House: when the cheapest version of an item goes up in price, the item still shows the lowest price across all versions.", module = "SuperAuctionHouse" },
+        },
+    },
+    {
         version = "7.2.4", date = "2026-12-27",
         fixed = {
             { "Upgrade Spell Ranks: in a stance or form, new spells go on the bar you see, not the one hidden behind it.", module = "SpellRanks" },
