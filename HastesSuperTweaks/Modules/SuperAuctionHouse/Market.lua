@@ -120,6 +120,22 @@ local function Answer()
     for i = 1, #list do securecallfunction(list[i]) end
 end
 
+-- An asynchronous Ensure returns its callback as a cancellation handle. The shared index is still
+-- needed if, for example, the Desk or a scan is waiting for it too.
+function M.Unwait(done)
+    if not done or not building then return end
+    for i = 1, #waiting do
+        if waiting[i] == done then
+            table.remove(waiting, i)
+            if not waiting[1] then
+                M.Stop(building)
+                building, stale = nil, true
+            end
+            return
+        end
+    end
+end
+
 function M.Ensure(done)
     M.Touch()
     if done then waiting[#waiting + 1] = done end
@@ -129,7 +145,7 @@ function M.Ensure(done)
         Reset()
         indexRealm = r
     end
-    if building then return end
+    if building then return done end
     if not r or not stale then return Answer() end
     stale = false
     for key in pairs(r.p) do
@@ -147,6 +163,7 @@ function M.Ensure(done)
         building = nil
         Answer()
     end)
+    return done
 end
 
 function M.Index() return keys, usual, avail, days, count, latest end

@@ -47,7 +47,7 @@ local oppMode = "down"
 local oppLiquidOnly = false
 local oppRows = {}
 local oppSerial = 0
-local oppJob -- the read of the market's index under way
+local oppWait, oppJob -- waiting for the market's index, then reading it
 
 local function SaleRateColor(rate)
     if not rate then return P.muted end
@@ -241,12 +241,18 @@ local function PaintOppAge()
     W.Paint(oppAge, mins > 360 and not tsmMode and P.warning or P.muted)
 end
 
+local function StopOpportunities()
+    oppSerial = oppSerial + 1
+    S.Market.Unwait(oppWait)
+    S.Market.Stop(oppJob)
+    oppWait, oppJob = nil, nil
+    S.Smart.Stop(M)
+end
+
 local function FillOpportunities()
     if not (oppTable and frame and frame:IsVisible()) then return end
     PaintOppAge()
-    S.Market.Stop(oppJob)
-    oppJob = nil
-    oppSerial = oppSerial + 1
+    StopOpportunities()
     local serial = oppSerial
     local realm = S.Prices.Realm()
     if not realm or next(realm.p) == nil then
@@ -287,13 +293,14 @@ local function FillOpportunities()
             end
             if done then oppTable:SetLoading(false) end
             oppTable:SetEntries(oppRows, true)
-        end)
+        end, M)
         return
     end
 
     oppTable:SetLoading(true)
-    S.Market.Ensure(function()
+    oppWait = S.Market.Ensure(function()
         if serial ~= oppSerial or not (frame and frame:IsVisible()) then return end
+        oppWait = nil
         local keys, usual, avail, days, count, latest = S.Market.Index()
         local prices = realm.p
         local today = S.Prices.Today()
@@ -509,7 +516,7 @@ local function Build(parent)
 
     frame:SetScript("OnSizeChanged", Layout)
     frame:SetScript("OnShow", function() stale = nil; M.Refresh() end)
-    frame:SetScript("OnHide", function() S.Market.Stop(oppJob) end)
+    frame:SetScript("OnHide", StopOpportunities)
     S.Watch.Listen("home", M.RefreshCards)
     S.Prices.Listen("home", PricesChanged)
     -- The scan line is redrawn on every way a scan ends, and only a batch skipped during the scan needs it.
