@@ -379,7 +379,7 @@ local function ReadTracked(r, now)
     if not (viewer and viewer:IsVisible()) then return nil end
     local ok, active = pcall(frame.IsActive, frame)
     if not ok or IsSecret(active) or type(active) ~= "boolean" then return nil end
-    if not active then r.ends, r.stacks = nil, 0; return false end
+    if not active then return false end
     local got, aura = pcall(frame.GetAuraDataCached, frame)
     if got and type(aura) == "table" then Times(r, aura, now) end
     return true
