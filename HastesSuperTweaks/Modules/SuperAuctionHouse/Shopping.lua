@@ -91,17 +91,6 @@ local function Status(text) S.Window.Status(text) end
 local MAIL_KEPT = 30 * 86400 -- the game returns or deletes a letter by then
 local atMail = {} -- how many of each you had when the mailbox opened
 
-function Sh.NoteBought(itemID, quantity)
-    if not (itemID and quantity) then return end
-    local bought = S.db.char.bought
-    local e = bought[itemID]
-    if e then
-        e.q, e.t = e.q + quantity, time()
-    else
-        bought[itemID] = { q = quantity, t = time() }
-    end
-end
-
 function Sh.Bought(itemID)
     local e = S.db.char.bought[itemID]
     return e and e.q or 0
@@ -383,6 +372,34 @@ local function ItemIDOf(e)
     return key and tonumber(key:match("^[gs]:(%d+)")) or nil
 end
 
+local stockDirty
+local function RefreshStock()
+    stockDirty = false
+    PaintCost()
+    if Sh.results then Sh.results:Redraw() end
+end
+
+-- Purchases made in any tab count toward every result for the item, even on a list already on screen.
+function Sh.NoteBought(itemID, quantity)
+    local bought = S.db.char.bought
+    local e = bought[itemID]
+    if e then
+        e.q, e.t = e.q + quantity, time()
+    else
+        bought[itemID] = { q = quantity, t = time() }
+    end
+    if not Sh.entries then return end
+    for _, row in ipairs(Sh.entries) do
+        if row.have ~= nil and ItemIDOf(row) == itemID then
+            row.have, stockDirty = nil, true
+        end
+    end
+    if S.Window.current == "shopping" and not S.Buy.IsOpen() then
+        if stockDirty then RefreshStock() end
+        RefreshSide()
+    end
+end
+
 -- How many you have: bags, bank, and what you've just bought.
 local function HaveOf(e)
     local have = e.have
@@ -448,6 +465,7 @@ end
 local shownLevels, shownNotes, shownBuys = false, false, false
 
 local function ResultsChanged()
+    stockDirty = false
     local levels, notes, buys = false, false, false
     for _, e in ipairs(Sh.entries) do
         if e.level and e.level > 0 then levels = true end
@@ -1743,8 +1761,7 @@ local function BuyClosed(boughtSome)
         e.have, e.change = nil, nil
         if openedByKey and not boughtSome and Buyable(e) then skipped[e] = true end
     end
-    PaintCost()
-    if Sh.results then Sh.results:Redraw() end
+    RefreshStock()
     RefreshSide()
 end
 
@@ -2134,7 +2151,9 @@ function Sh.Build(frame)
 end
 
 function Sh.OnShow()
-    if Sh.frame then RefreshSide() end
+    if not Sh.frame then return end
+    RefreshSide()
+    if stockDirty and not S.Buy.IsOpen() then RefreshStock() end
 end
 
 function Sh.OnHide()
