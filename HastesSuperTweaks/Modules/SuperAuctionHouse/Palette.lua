@@ -98,6 +98,7 @@ local function ScoreMatch(q, text, tags)
     return nil
 end
 
+local ITEM_SCORE = 45
 local function BuildMatches(raw)
     wipe(matches)
     local q = lower(ns.Trim(raw or ""))
@@ -146,47 +147,52 @@ local function BuildMatches(raw)
             end
         end
 
-        -- 4. Known items from price database (when query >= 2 chars)
-        if #q >= 2 then
-            local keys = S.Prices.FindNames(q, 8)
-            for i = 1, #keys do
-                local key = keys[i]
-                local name, quality = S.Prices.NameOf(key)
-                if name then
-                    local m = S.Prices.Metrics(key)
-                    local price = S.Prices.Get(key)
-                    local right = price and K.Money(price) or ""
-                    if m and m.valid and m.fmv and price then
-                        local diff = (price - m.fmv) / m.fmv
-                        local c = diff <= -0.05 and K.GAIN or diff >= 0.05 and K.LOSS or P.muted
-                        right = right .. "  " .. K.ColorCode(c) .. K.Percent(diff) .. "|r"
-                    end
-                    matches[#matches + 1] = {
-                        kind = "item", badge = "Item",
-                        icon = S.Prices.IconOf(key),
-                        title = K.QualityCode(quality) .. name .. "|r",
-                        right = right,
-                        score = 45 - i,
-                        run = function(shift)
-                            if not shift and S.Window.IsLive() then
-                                S.Window.Select("shopping")
-                                S.Shopping.SearchExact(name)
-                            else
-                                S.ItemPage.Open({ key = key, name = name, quality = quality })
-                            end
-                        end,
-                    }
-                end
+        if #q >= 2 then return q end
+    end
+end
+
+local function AddItems(q)
+    local keys = S.Prices.FindNames(q, 8)
+    for i = 1, #keys do
+        local key = keys[i]
+        local name, quality = S.Prices.NameOf(key)
+        if name then
+            local m = S.Prices.Metrics(key)
+            local price = S.Prices.Get(key)
+            local right = price and K.Money(price) or ""
+            if m and m.valid and m.fmv and price then
+                local diff = (price - m.fmv) / m.fmv
+                local c = diff <= -0.05 and K.GAIN or diff >= 0.05 and K.LOSS or P.muted
+                right = right .. "  " .. K.ColorCode(c) .. K.Percent(diff) .. "|r"
             end
+            matches[#matches + 1] = {
+                kind = "item", badge = "Item",
+                icon = S.Prices.IconOf(key),
+                title = K.QualityCode(quality) .. name .. "|r",
+                right = right,
+                score = ITEM_SCORE - i,
+                run = function(shift)
+                    if not shift and S.Window.IsLive() then
+                        S.Window.Select("shopping")
+                        S.Shopping.SearchExact(name)
+                    else
+                        S.ItemPage.Open({ key = key, name = name, quality = quality })
+                    end
+                end,
+            }
         end
     end
+    return #keys > 0
+end
 
-    table.sort(matches, function(a, b)
-        if a.score ~= b.score then return a.score > b.score end
-        return (a.title or "") < (b.title or "")
-    end)
+local function ByScore(a, b)
+    if a.score ~= b.score then return a.score > b.score end
+    return (a.title or "") < (b.title or "")
+end
+
+local function SortMatches()
+    table.sort(matches, ByScore)
     for i = #matches, MAX_ROWS + 1, -1 do matches[i] = nil end
-    cursor = #matches > 0 and min(max(1, cursor), #matches) or 1
 end
 
 -- The parts of a row that follow the cursor and the mouse.
@@ -200,11 +206,10 @@ local function PaintState(i)
     W.Paint(row.title, sel and P.bright or P.text)
 end
 
-local function Render()
-    local n = #matches
+local function Render(n)
     for i = 1, MAX_ROWS do
         local row = rows[i]
-        local item = matches[i]
+        local item = i <= n and matches[i]
         if item then
             PaintState(i)
             row.badge:SetText(item.badge or "")
@@ -227,6 +232,27 @@ local function Render()
     end
     local height = 64 + max(1, n) * ROW_H + 32
     W.UnrollHeight(card, height)
+end
+
+local visible
+local function Matches(text, typing)
+    cursor = 1
+    local pending = BuildMatches(text)
+    if pending and not typing then AddItems(pending); pending = nil end
+    SortMatches()
+    visible = #matches
+    -- Only show rows that no arriving item can displace beneath the pointer or keyboard cursor.
+    if pending then
+        while visible > 0 and matches[visible].score < ITEM_SCORE do visible = visible - 1 end
+        if visible == MAX_ROWS then pending = nil end
+    end
+    Render(visible)
+    return pending
+end
+
+local function Complete(query)
+    if AddItems(query) then SortMatches() elseif visible == #matches then return end
+    Render(#matches)
 end
 
 local function Execute(index)
@@ -255,21 +281,15 @@ local function Build()
     input = K.Input(card, {
         placeholder = "Search items, tabs, lists, or type > for commands",
         clear = true, height = 34,
-        onChange = function(text)
-            cursor = 1
-            BuildMatches(text)
-            Render()
-        end,
+        onChange = function(text) return Matches(text, true) end,
+        onPause = Complete, completeOnEnter = true,
         onEnter = function() Execute(cursor) end,
         onArrow = function(key)
             if #matches == 0 then return end
-            if key == "DOWN" then
-                cursor = cursor % #matches + 1
-                Render()
-            elseif key == "UP" then
-                cursor = (cursor - 2) % #matches + 1
-                Render()
-            end
+            local old = cursor
+            if key == "DOWN" then cursor = cursor % #matches + 1
+            elseif key == "UP" then cursor = (cursor - 2) % #matches + 1 end
+            if old ~= cursor then PaintState(old); PaintState(cursor) end
         end,
     })
     input:SetPoint("TOPLEFT", 16, -14)
@@ -345,10 +365,8 @@ end
 function Pal.Open(prefill)
     if not S.Window.frame then return end
     if not overlay then Build() end
-    cursor = 1
     input:SetText(prefill or "")
-    BuildMatches(prefill or "")
-    Render()
+    Matches(prefill or "")
     overlay:Show()
     W.Unroll(card, card:GetHeight(), 0.16)
     input:Focus()

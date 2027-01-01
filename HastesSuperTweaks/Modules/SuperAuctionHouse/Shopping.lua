@@ -2008,9 +2008,20 @@ function Sh.Build(frame)
     filters:Fit(68)
     filters:SetPoint("RIGHT", search, "LEFT", -6, 0)
     filters:SetScript("OnClick", function() Sh.OpenFilters(T.Compose(BoxTerm(strtrim(Sh.box:GetText())))) end)
+    local hideTimer
+    local function HideSuggestions()
+        hideTimer = nil
+        Sh.flyout:Hide()
+    end
     Sh.box = K.Input(searchPane, { placeholder = 'Search for an item, like "ore <50s"', clear = true,
         onClear = function() Sh.Clear() end,
-        onChange = ShowSuggestions,
+        onChange = function(text)
+            if #text < AUTOCOMPLETE_MIN then ShowSuggestions(text); return end
+            Sh.results:ClearCursor()
+            Sh.flyout:Hide()
+            return text
+        end,
+        onPause = ShowSuggestions,
         onEnter = function()
             local flyout = Sh.flyout
             local lit = flyout:IsShown() and flyout.at and flyout.rows[flyout.at]
@@ -2022,10 +2033,12 @@ function Sh.Build(frame)
             SearchBox()
         end,
         onFocus = function(on)
+            if hideTimer then hideTimer:Cancel(); hideTimer = nil end
             if on then
                 if Sh.box:GetText() == "" then ShowSuggestions("") end
-            else
-                C_Timer.After(0.15, function() if Sh.flyout then Sh.flyout:Hide() end end)
+            elseif Sh.flyout:IsShown() then
+                -- Leave time for a click on a suggestion to land after focus moves.
+                hideTimer = C_Timer.NewTimer(0.15, HideSuggestions)
             end
         end,
         -- Up and down walk the suggestions while they show, and the results otherwise.
