@@ -1,9 +1,8 @@
 -- What your characters have: each one's bags, bank and mailbox counted by item and saved for the realm, so a tooltip,
 -- a shopping list and the crafting queue can count what your other characters hold.
 --   alts[realm][character] = { bags = { [itemID] = count }, bank = { ... }, mail = { ... } }
--- Nothing here hears a bag event. Bags are counted as you log out and as a bank, a mailbox or the auction house
--- closes; the bank while it's open; the mailbox while it's open. A character's own numbers are only ever read by the
--- others, so they needn't be current until it's left.
+-- Bags are counted as you log out and as a bank, a mailbox or the auction house closes. Only while at the bank do
+-- we hear bag changes, to snapshot each changed bank container before it becomes unreadable.
 -- The settings library clears empty tables out of the saved data as you log out, and may do so before the bags are
 -- counted: this character's record is made as the tweak turns on, so there's always something for it to keep.
 -- What the others have is added up once a session, the first time something asks (their numbers can't change while
@@ -15,7 +14,7 @@ local A = {}
 S.Alts = A
 
 local IsSecret = ns.IsSecret
-local SETTLE = 0.5 -- seconds after the last change at a bank or mailbox before it's counted again
+local BANK = BANK_CONTAINER or -1
 local BAG_LAST = NUM_BAG_SLOTS or 4
 local ATTACHMENTS = ATTACHMENTS_MAX_RECEIVE or 16
 
@@ -35,8 +34,12 @@ local function Mine() return S.CharStore("alts", true) end
 ---------------------------------------------------------------------------
 -- Counting
 ---------------------------------------------------------------------------
-local function CountBag(into, bag)
-    for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
+local function CountBag(into, bag, replace)
+    local slots = C_Container.GetContainerNumSlots(bag) or 0
+    -- An inaccessible bank tab reports no slots, unlike an empty one.
+    if slots == 0 then return end
+    if replace then wipe(into) end
+    for slot = 1, slots do
         local info = C_Container.GetContainerItemInfo(bag, slot)
         if info then
             local id, count = info.itemID, info.stackCount
@@ -45,63 +48,94 @@ local function CountBag(into, bag)
     end
 end
 
+local function AddUp(into, counts)
+    if not counts then return end
+    for id, count in pairs(counts) do into[id] = (into[id] or 0) + count end
+end
+
+local bankBags -- per-container counts while at the bank; only their sum is saved
+
 local function CountBags()
     local record = Mine()
     if not record then return end
     local bags = {}
     for bag = 0, BAG_LAST + ((Enum.BagIndex and Enum.BagIndex.ReagentBag) and 1 or 0) do CountBag(bags, bag) end
+    if bankBags then
+        local bank = record.bank or {}
+        wipe(bank)
+        for _, counts in pairs(bankBags) do AddUp(bank, counts) end
+        record.bank = bank
+    end
     -- When this character was last counted: two copies of one character can then be told apart (Prices.Adopt).
     record.bags, record.t = bags, GetServerTime()
 end
 
 -- The bank: WoW Forever's character tabs, or Classic Era's bank and its bag slots. The account's bank is every
 -- character's, and the game's own count of an item already has it. Only while you're at the bank.
+local function BankBag(bag)
+    local counts = {}
+    bankBags[bag] = counts
+    CountBag(counts, bag)
+end
+
 local function CountBank()
-    local record = Mine()
-    if not record then return end
-    local bank = {}
     local kind = Enum.BankType and Enum.BankType.Character
+    if kind and C_Bank and C_Bank.CanViewBank and not C_Bank.CanViewBank(kind) then return end
+    bankBags = {}
     local tabs = kind and C_Bank and C_Bank.FetchPurchasedBankTabIDs and C_Bank.FetchPurchasedBankTabIDs(kind)
     if tabs then
-        for i = 1, #tabs do CountBag(bank, tabs[i]) end
+        for i = 1, #tabs do BankBag(tabs[i]) end
     else
-        CountBag(bank, BANK_CONTAINER or -1)
-        for i = 1, NUM_BANKBAGSLOTS or 6 do CountBag(bank, BAG_LAST + i) end
+        BankBag(BANK)
+        for i = 1, NUM_BANKBAGSLOTS or 6 do BankBag(BAG_LAST + i) end
     end
-    record.bank, record.t = bank, GetServerTime()
 end
 
 -- What's attached to the letters the mailbox shows. A letter you'd have to pay for isn't yours yet.
 local function CountMail()
     local record = Mine()
     if not (record and GetInboxNumItems) then return end
-    local mail = {}
+    local mail = record.mail or {}
+    wipe(mail)
     for index = 1, GetInboxNumItems() or 0 do
         local _, _, _, _, _, cod, _, items = GetInboxHeaderInfo(index)
         if items and items > 0 and (cod or 0) == 0 then
             for slot = 1, ATTACHMENTS do
                 local _, id, _, count = GetInboxItem(index, slot)
-                if id then mail[id] = (mail[id] or 0) + (count or 1) end
+                if id then
+                    mail[id] = (mail[id] or 0) + (count or 1)
+                    items = items - 1
+                    if items == 0 then break end
+                end
             end
         end
     end
     record.mail, record.t = mail, GetServerTime()
 end
 
--- While a bank or a mailbox is open, its changes are counted once they've settled. The frame hears nothing otherwise.
-local watcher, bankOpen, mailOpen, queued = nil, false, false, false
-
-local function Settle()
-    queued = false
-    if not S:IsEnabled() then return end
-    if bankOpen then CountBank() end
-    if mailOpen then CountMail() end
+-- A delayed recount can miss the last withdrawal. Read just the changed container while it's still accessible.
+local watcher, mailOpen, mailPending
+local function FlushMail()
+    if not mailPending then return end
+    mailPending = false
+    CountMail()
 end
 
-local function Changed()
-    if queued then return end
-    queued = true
-    C_Timer.After(SETTLE, Settle)
+local function Changed(_, event, bag)
+    if event == "MAIL_INBOX_UPDATE" then
+        if not mailPending then
+            mailPending = true
+            C_Timer.After(0.5, FlushMail)
+        end
+        return
+    end
+    if event == "BANK_TABS_CHANGED" then
+        if bag == Enum.BankType.Character then CountBank() end
+        return
+    end
+    if event == "PLAYERBANKSLOTS_CHANGED" then bag = BANK end
+    local counts = bankBags[bag]
+    if counts then CountBag(counts, bag, true) end
 end
 
 local function Watcher()
@@ -113,28 +147,30 @@ local function Watcher()
 end
 
 S.On("BANKFRAME_OPENED", function()
-    bankOpen = true
     CountBank()
+    if not bankBags then return end
     local w = Watcher()
-    w:RegisterEvent("PLAYERBANKSLOTS_CHANGED")
-    w:RegisterEvent("BAG_UPDATE_DELAYED")
+    w:RegisterEvent("BAG_UPDATE")
+    w:RegisterEvent(bankBags[BANK] and "PLAYERBANKSLOTS_CHANGED" or "BANK_TABS_CHANGED")
 end)
 S.On("BANKFRAME_CLOSED", function()
-    if not bankOpen then return end
-    bankOpen = false
-    watcher:UnregisterEvent("PLAYERBANKSLOTS_CHANGED")
-    watcher:UnregisterEvent("BAG_UPDATE_DELAYED")
+    if not bankBags then return end
+    watcher:UnregisterEvent("BAG_UPDATE")
+    watcher:UnregisterEvent(bankBags[BANK] and "PLAYERBANKSLOTS_CHANGED" or "BANK_TABS_CHANGED")
     CountBags()
+    bankBags = nil
 end)
 S.On("MAIL_SHOW", function()
     mailOpen = true
     Watcher():RegisterEvent("MAIL_INBOX_UPDATE")
-    Changed()
+    -- A first look can be empty until the server sends the inbox.
+    if GetInboxNumItems and (GetInboxNumItems() or 0) > 0 then CountMail() end
 end)
 S.On("MAIL_CLOSED", function()
     if not mailOpen then return end
     mailOpen = false
     watcher:UnregisterEvent("MAIL_INBOX_UPDATE")
+    FlushMail()
     CountBags()
 end)
 S.On("AUCTION_HOUSE_CLOSED", CountBags)
@@ -142,7 +178,9 @@ S.On("PLAYER_LOGOUT", CountBags)
 
 S.WhenOn(Mine)
 S.WhenOff(function()
-    bankOpen, mailOpen = false, false
+    FlushMail()
+    if bankBags then CountBags() end
+    bankBags, mailOpen = nil, false
     if watcher then watcher:UnregisterAllEvents() end
 end)
 
@@ -150,11 +188,6 @@ end)
 -- Reading
 ---------------------------------------------------------------------------
 local others, names -- what your other characters have by item, and their names in order; both made at the first ask
-
-local function AddUp(into, counts)
-    if not counts then return end
-    for id, count in pairs(counts) do into[id] = (into[id] or 0) + count end
-end
 
 local function Others()
     if others then return others end
