@@ -593,6 +593,7 @@ end
 -- outleveled. Enchanters keep green gear to disenchant.
 function S:GearVerdict(item, info, ctx, bag, slot)
     local p, quality = self.db.profile, item.quality
+    if quality == 0 and p.keepGreyGear then return nil end
     if not self:Usable(ctx.class, item) then
         if not p.gear then return nil end
         if quality <= 1 then return "gear" end
@@ -887,7 +888,8 @@ ns.Configure(S, S.DEFAULTS, function(m)
                 sellJunk = toggle("sellJunk", "Sell Grey Junk", 1,
                     "Sells grey items whenever you visit a vendor. Quest items and equipment sets stay. Hold Shift to skip."),
                 keepGreyGear = toggle("keepGreyGear", "Keep Grey Gear", 2,
-                    "Keeps grey weapons and armor instead of selling them.", { disabled = junkOff }),
+                    "Keeps grey weapons and armor from being sold as junk or leveling clutter. Doesn't change your Always Sell list.",
+                    { disabled = function() return junkOff() and clutterOff() end }),
                 skipJunkConfirm = toggle("skipJunkConfirm", "Skip Confirm Prompt", 3,
                     "The vendor's own Sell All Junk button sells right away without asking, unless it would sell a grey item you keep.",
                     { disabled = junkOff }),
