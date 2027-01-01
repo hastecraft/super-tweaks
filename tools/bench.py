@@ -2320,6 +2320,28 @@ if S.Alts then
         C_Container.GetContainerItemInfo = C_Container.GetContainerItemInfo
             or function(_, slot) return { itemID = 2400 + slot, stackCount = 5 } end
         Measure("Logout: this character's bags counted", 50, function() Send('SuperAuctionHouse', 'PLAYER_LOGOUT') end)
+        -- A stack moves between a backpack and one of six character bank tabs. Include the delayed bag event
+        -- and the time for any scheduled recount so the two versions measure the same transfer.
+        local bank, kind, slots, info = C_Bank, Enum.BankType, C_Container.GetContainerNumSlots, C_Container.GetContainerItemInfo
+        local tabs = { 6, 7, 8, 9, 10, 11 }
+        Enum.BankType = { Character = 0 }
+        C_Bank = { FetchPurchasedBankTabIDs = function() return tabs end }
+        local deposited, stack = false, { itemID = 2447, stackCount = 20 }
+        C_Container.GetContainerNumSlots = function(bag) return bag >= 6 and 24 or slots(bag) end
+        C_Container.GetContainerItemInfo = function(bag, slot)
+            if slot == 1 and (bag == 0 or bag == 6) then return (bag == 6) == deposited and stack or nil end
+            return info(bag, slot)
+        end
+        Send('SuperAuctionHouse', 'BANKFRAME_OPENED')
+        Measure('Bank: one stack moved, six character tabs', 100, function()
+            deposited = not deposited
+            Dispatch('BAG_UPDATE', 6)
+            Dispatch('BAG_UPDATE', 0)
+            Dispatch('BAG_UPDATE_DELAYED')
+            AdvanceTime(0.6)
+        end)
+        Send('SuperAuctionHouse', 'BANKFRAME_CLOSED')
+        C_Bank, Enum.BankType, C_Container.GetContainerNumSlots, C_Container.GetContainerItemInfo = bank, kind, slots, info
         S.db.profile.tipAlts = false
         S:Apply()
     end)

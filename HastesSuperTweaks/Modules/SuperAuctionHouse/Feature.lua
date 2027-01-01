@@ -302,6 +302,7 @@ function S:AuctionHouseOpened(tries)
     self.Window.Open()
     self.Prices.FillNames()
     self.Scan.OnOpen()
+    self.Upgrades.OnOpen()
 end
 
 -- Opens the window anywhere, on saved prices. At an auction house it's the live window; pressed again it closes.

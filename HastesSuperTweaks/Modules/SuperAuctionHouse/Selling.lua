@@ -2097,7 +2097,7 @@ function auction.Buy(e)
     end
     if not e.price or e.price <= 0 then return end
     K.Dialog({ title = "Buy " .. (e.link or cur and cur.name or "") .. "?", text = K.Money(e.price), confirm = "Buy",
-        confirmDisabled = e.price > GetMoney(), onConfirm = function() N.PlaceBid(e.auctionID, e.price) end })
+        confirmDisabled = e.price > GetMoney(), onConfirm = function() N.Buyout(e, e.price) end })
 end
 
 function auction.Cancel(e)

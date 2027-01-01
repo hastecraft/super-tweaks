@@ -451,6 +451,17 @@ local function HoldLine()
     return "\nThe price holds for " .. left .. K.Plural(left, " second.", " seconds.")
 end
 
+local function MaterialBought(job)
+    K.Toast("Bought " .. FormatLargeNumber(job.quantity) .. " " .. job.name)
+    if B.job ~= job then return end
+    boughtSome = true
+    Status("Bought.")
+    if not B.frame:IsVisible() then return end
+    TakeBought(job.quantity)
+    if byKey then return B.Close() end
+    Load()
+end
+
 local function FinishPurchase(job, unit, total)
     if job.total == total then return end
     -- A price that moves while the question is up changes the question: confirming buys at the newest price.
@@ -466,10 +477,7 @@ local function FinishPurchase(job, unit, total)
         kind = "buy", byHand = raised or nil, job = job,
         onInput = must and function(value, d) d.ok:SetDisabled(tonumber(value) ~= job.quantity) end or nil,
         onConfirm = function()
-            if N.ConfirmPurchase(job) then
-                B.last = job
-                Status("Buying " .. job.quantity .. ".")
-            end
+            if N.ConfirmPurchase(job) then Status("Buying " .. job.quantity .. ".") end
         end,
         onCancel = function() N.CancelPurchase(job) end,
     })
@@ -504,7 +512,7 @@ local function StartPurchase()
     -- One at a time: the game's answer doesn't say which quantity it prices.
     local job = N.StartPurchase(entry.itemKey.itemID, quantity, FinishPurchase, PurchaseGone)
     if not job then return end
-    job.expected, job.name, B.job = Quote(quantity), entry.name or "", job
+    job.expected, job.name, job.onBought, B.job = Quote(quantity), entry.name or "", MaterialBought, job
     Status("Checking the price.")
 end
 
@@ -614,7 +622,7 @@ local function AskBuyItem(e)
     -- An auction with neither a buyout nor a bid the game names can't be bought here.
     local buying = buyout and buyout > 0
     local amount = buying and buyout or bid or 0
-    local plain = entry and entry.name or ""
+    local result = entry
     K.Dialog({
         title = e.quantity > 1 and (name .. " x" .. e.quantity) or name,
         text = buying and ("Buy it for " .. K.Money(buyout) .. "?") or ("Bid " .. K.Money(bid or 0) .. "?"),
@@ -628,12 +636,15 @@ local function AskBuyItem(e)
         end,
         onConfirm = function()
             if amount <= 0 then return end
-            -- A buyout is yours once the game says so, by the auction's id (as the game's own window waits for it).
-            if buying then
-                B.lastItem = { auctionID = e.auctionID, itemID = e.itemID or (entry and entry.itemKey.itemID),
-                    quantity = e.quantity or 1, name = plain }
-            end
-            N.PlaceBid(e.auctionID, amount)
+            if not buying then return N.PlaceBid(e.auctionID, amount) end
+            N.Buyout(e, amount, function()
+                K.Toast("Bought " .. result.name)
+                if entry ~= result then return end
+                boughtSome = true
+                if not B.frame:IsVisible() then return end
+                if byKey then return B.Close() end
+                Load()
+            end)
         end,
     })
 end
@@ -1138,36 +1149,10 @@ function B.Build(frame)
     B.loader:SetPoint("CENTER")
 
     N.On("COMMODITY_PURCHASE_FAILED", function()
-        B.last = nil
         Status("The purchase failed.")
         if frame:IsVisible() then Load() end
     end)
-    N.On("COMMODITY_PURCHASE_SUCCEEDED", function()
-        Status("Bought.")
-        local job = B.last
-        B.last = nil
-        if job then
-            boughtSome = true
-            S.Shopping.NoteBought(job.itemID, job.quantity)
-            K.Toast("Bought " .. FormatLargeNumber(job.quantity) .. " " .. job.name)
-        end
-        if not frame:IsVisible() then return end
-        if job and entry and entry.itemKey.itemID == job.itemID then TakeBought(job.quantity) end
-        -- Opened by Buy Next: back to the list for the next one.
-        if job and byKey then return B.Close() end
-        Load()
-    end)
     local function reload() if frame:IsVisible() and entry then Load() end end
-    N.On("AUCTION_HOUSE_PURCHASE_COMPLETED", function(_, auctionID)
-        local last = B.lastItem
-        if not (last and last.auctionID == auctionID) then return end
-        B.lastItem = nil
-        boughtSome = true
-        if last.itemID then S.Shopping.NoteBought(last.itemID, last.quantity) end
-        K.Toast("Bought " .. last.name)
-        if byKey and frame:IsVisible() then return B.Close() end
-        reload()
-    end)
     N.On("ITEM_PURCHASED", reload)
     N.On("BID_ADDED", function()
         K.Toast("Bid placed")
@@ -1245,7 +1230,6 @@ function B.OnClosed()
     request = nil
     entry, listing, onBack = nil, {}, nil
     hoverRow, hoverIndex, selectedItem, lowestItemPrice = nil, nil, nil, nil
-    B.last, B.lastItem = nil, nil
     B.loader:Hide()
     B.progress:SetProgress(nil)
     B.frame:Hide()

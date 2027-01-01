@@ -176,6 +176,7 @@ end
 -- State
 ---------------------------------------------------------------------------
 local ahOpen = false    -- at an auction house with the tab on
+local scannedVisit = false -- saved results outlive a visit; the automatic scan doesn't
 local scan = nil        -- active scan state while querying AH
 local rawItems = {}     -- [keyStr] = { itemKey, minPrice, totalQuantity, link, name, quality, icon, ilvl }
 local rawCount = 0
@@ -188,7 +189,6 @@ local buyState = nil    -- active prefetch / purchase state
 local spentGold = 0
 local lastStatus        -- what the scan or the last purchase is doing, for the bar along the bottom
 local ui                -- the tab's parts, once built
-local Sync              -- at an open auction house the tab hasn't heard of yet: arrives (defined with Arrive)
 
 local BROWSE_SORTS = { { sortOrder = Enum.AuctionHouseSortOrder and Enum.AuctionHouseSortOrder.Price or 0, reverseSort = false } }
 local ITEM_SORTS = { { sortOrder = Enum.AuctionHouseSortOrder and Enum.AuctionHouseSortOrder.Buyout or 4, reverseSort = false } }
@@ -889,7 +889,6 @@ local function IngestBrowse(results, isInitial)
 end
 
 function U.StartScan()
-    Sync()
     if not ahOpen then
         StatusText("Open the auction house to scan.")
         return
@@ -906,6 +905,8 @@ function U.StartScan()
     wipe(upgrades)
     -- A scan reading pages holds the browse list, and this needs it.
     if S.Scan.HoldsBrowse() then S.Scan.Yield() end
+    -- Even if another search takes over, returning to this tab shouldn't interrupt it.
+    scannedVisit = true
     scan = {
         lost = Lost,
         catIndex = 0,
@@ -965,36 +966,19 @@ local function SendItemSearch(state)
 end
 
 function U.PrefetchRow(row)
-    if not (ahOpen and row) then
+    -- A selection change can discard a quote, never a purchase awaiting its charge, even with no rows left.
+    if buyState and buyState.state == "buying" then return U.UpdateBuyButton() end
+    if not (ahOpen and row) or scan then
         buyState = nil
-        U.UpdateBuyButton()
-        return
+    elseif not buyState or buyState.row ~= row then
+        buyState = { row = row, itemKey = row.itemKey, state = "loading" }
+        SendItemSearch(buyState)
     end
-    -- A purchase already sent is never set aside: its answer names the auction, and losing it would leave the row
-    -- unbought in the list and buy the item a second time on the next press.
-    if buyState and (buyState.state == "buying"
-        or (buyState.row == row and (buyState.state == "ready" or buyState.state == "loading"))) then
-        U.UpdateBuyButton()
-        return
-    end
-    buyState = { row = row, itemKey = row.itemKey, state = "loading", auctionID = nil, buyoutAmount = nil }
     U.UpdateBuyButton()
-    SendItemSearch(buyState)
 end
 
 function U.PrefetchNext()
-    if not ahOpen or scan then
-        buyState = nil
-        U.UpdateBuyButton()
-        return
-    end
-    local nextRow = NextCheckedRow()
-    if not nextRow then
-        buyState = nil
-        U.UpdateBuyButton()
-        return
-    end
-    U.PrefetchRow(nextRow)
+    U.PrefetchRow(ahOpen and not scan and NextCheckedRow() or nil)
 end
 
 local function OnSearchResultsReady(itemKey)
@@ -1015,6 +999,7 @@ local function OnSearchResultsReady(itemKey)
         return
     end
     buyState.auctionID = best.auctionID
+    buyState.quantity = best.quantity
     buyState.buyoutAmount = best.buyoutAmount
     row.price = best.buyoutAmount
     buyState.state = "ready"
@@ -1024,6 +1009,7 @@ end
 -- Buys the row that's ready with one click (or loads `targetRow` when it's another one).
 function U.BuyRow(targetRow)
     if not ahOpen then return StatusText("Open the auction house first.") end
+    if buyState and buyState.state == "buying" then return end
     local row = targetRow or (buyState and buyState.row) or NextCheckedRow()
     if not row then return StatusText("Nothing left to buy.") end
     if not (buyState and buyState.row == row and buyState.state == "ready" and buyState.auctionID) then
@@ -1050,12 +1036,12 @@ function U.BuyRow(targetRow)
     buyState.state = "buying"
     StatusText(format("Buying %s for %s...", row.name or "the item", ns.Money(cost)))
     U.UpdateBuyButton()
-    AH.PlaceBid(buyState.auctionID, cost)
+    N.Buyout(buyState, cost)
 end
 
 local function OnPurchaseCompleted(auctionID)
     if not (buyState and buyState.state == "buying") then return end
-    if auctionID and buyState.auctionID and auctionID ~= buyState.auctionID then return end
+    if auctionID ~= buyState.auctionID then return end
     local row = buyState.row
     MarkRow(row, "bought")
     local cost = buyState.buyoutAmount or row.price
@@ -1105,23 +1091,17 @@ N.On("AUCTION_HOUSE_BROWSE_FAILURE", function(event)
 end)
 N.On("ITEM_SEARCH_RESULTS_UPDATED", function(_, itemKey) OnSearchResultsReady(itemKey) end)
 N.On("AUCTION_HOUSE_PURCHASE_COMPLETED", function(_, auctionID) OnPurchaseCompleted(auctionID) end)
-N.On("AUCTION_HOUSE_SHOW_ERROR", OnPurchaseError)
+N.On("AUCTION_HOUSE_SHOW_ERROR", function()
+    -- A post or a different buy can raise this too. As in Selling, let a confirmation already on its way arrive.
+    local pending = buyState
+    if pending and pending.state == "buying" then
+        C_Timer.After(1.5, function() if buyState == pending then OnPurchaseError() end end)
+    end
+end)
 
--- At the auction house with the tab on: a new visit, so the budget starts again.
-local function Arrive()
-    ahOpen = true
-    spentGold = 0
-end
-
--- The tab can show before AUCTION_HOUSE_SHOW reaches this file (the window opens on it), or after an open the game
--- held back a frame: it arrives then.
-Sync = function()
-    if not ahOpen and On() and S.Window.IsLive() then Arrive() end
-end
-
--- Away from the auction house, or the tab or the tweak went off.
+-- Only leaving the auction house ends the visit, not hiding or disabling the tab.
 local function Leave()
-    ahOpen = false
+    ahOpen, scannedVisit = false, false
     scan = nil
     buyState = nil
     spentGold = 0
@@ -1256,6 +1236,11 @@ function U.UpdateBuyButton()
         b:SetDisabled(true)
         return
     end
+    if buying then
+        b:SetText("Buying...")
+        b:SetDisabled(true)
+        return
+    end
     if remaining == 0 then
         local msg
         if #upgrades == 0 then
@@ -1266,11 +1251,6 @@ function U.UpdateBuyButton()
             msg = "All upgrades bought"
         end
         b:SetText(msg)
-        b:SetDisabled(true)
-        return
-    end
-    if buying then
-        b:SetText("Buying...")
         b:SetDisabled(true)
         return
     end
@@ -1569,12 +1549,12 @@ function U.Build(frame)
 end
 
 function U.OnShow()
-    Sync()
+    ahOpen = S.Window.IsLive()
     U.RefreshUI()
     if lastStatus and ahOpen then S.Window.Status(lastStatus) end
     -- TSM mode leaves auction house scans to the player: Quick scan still runs one.
     local p = S.db.profile
-    if ahOpen and p.upgradesAutoScan and rawCount == 0 and not scan and not ns.AuctionTSMMode() then
+    if ahOpen and p.upgradesAutoScan and not scannedVisit and not scan and not ns.AuctionTSMMode() then
         U.StartScan()
     elseif ahOpen then
         U.PrefetchNext()
@@ -1601,36 +1581,30 @@ end
 -- Settings changed, or the profile did.
 function U.Apply()
     local on = On()
-    if on and not ahOpen and S.Window.IsLive() then
-        Arrive()
-    elseif not on and ahOpen then
-        Leave()
+    ahOpen = on and S.Window.IsLive()
+    if not on then
+        scan = nil
+        if buyState and buyState.state ~= "buying" then buyState = nil end
+    elseif ui then
+        U.Recalculate()
     end
-    if on and ui then U.Recalculate() end
 end
 
-S.On("AUCTION_HOUSE_SHOW", function()
-    if not On() or not S.Window.IsLive() then return end
-    Arrive()
-    if S.db.profile.upgradesAutoOpen then
-        S.Window.Select("upgrades")
-    elseif Visible() then
-        U.RefreshUI()
-        U.PrefetchNext()
-    end
-end)
-S.On("AUCTION_HOUSE_CLOSED", function() if ahOpen then Leave() end end)
+-- The window may open a frame after the game's event. Selecting an already visible saved tab skips OnShow.
+function U.OnOpen()
+    if not On() then return end
+    if S.db.profile.upgradesAutoOpen then S.Window.Select("upgrades") end
+    if not ahOpen and Visible() then U.OnShow() end
+    ahOpen = true
+end
+S.On("AUCTION_HOUSE_CLOSED", Leave)
 -- Reaching the cap with "Hide at max level" on takes the tab away now, not at the next reload.
 S.On("PLAYER_LEVEL_UP", function(_, level)
     if reachedCap or IsSecret(level) or not level or level < CAP then return end
     reachedCap = true
     if S.db.profile.upgrades and S.db.profile.upgradesHideAtCap then S:Apply() end
 end)
--- Turned on at an open auction house: the window opens there after this.
-S.WhenOn(function()
-    if On() and AuctionHouseFrame and AuctionHouseFrame:IsShown() then Arrive() end
-end)
-S.WhenOff(function() if ahOpen then Leave() end end)
+S.WhenOff(Leave)
 
 ---------------------------------------------------------------------------
 -- /hst upgrades [scan | max <gold> | budget <gold>]
@@ -1643,7 +1617,7 @@ HST.commands.upgrades = function(rest)
     end
     if cmd == "scan" then
         U.Open()
-        U.StartScan()
+        if not scan then U.StartScan() end
     elseif cmd:match("^max ") then
         local c = ParseMoney(cmd:sub(5))
         if c ~= nil then
@@ -1706,7 +1680,7 @@ S.Extend(function(args, option, profile)
             upgradesAutoOpen = option("toggle", "upgradesAutoOpen", "Open at auction house", 10,
                 { disabled = off }),
             upgradesAutoScan = option("toggle", "upgradesAutoScan", "Scan on open", 11,
-                { desc = "Starts a quick scan when the Upgrades tab opens at the auction house. Not in TSM mode.",
+                { desc = "Starts a quick scan the first time you open Upgrades each auction house visit. Not in TSM mode.",
                   disabled = function() return off() or S.Compat.TSMFirst() end }),
             upgradesHideAtCap = option("toggle", "upgradesHideAtCap", "Hide at max level", 12,
                 { desc = "Characters below level " .. CAP .. " keep the tab.", disabled = off }),

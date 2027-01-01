@@ -1,5 +1,5 @@
 -- Smart lists: lists made from saved prices, for the Shopping tab's side list. S.Smart.LISTS names them, and
--- S.Smart.Run(key, onRows) works one out over as many frames as it takes: onRows(rows, done) runs once with done
+-- S.Smart.Run(key, onRows, owner) works one out over as many frames as it takes: onRows(rows, done) runs once with done
 -- set and the rows best first, and before that, for a list that has to ask the game about items, with the rows so
 -- far (the same list each time, longer; a row once given stays). A row:
 --   { key = its price key, name, quality, icon, price, usual, change, available, age (days), note = why it's listed,
@@ -49,6 +49,7 @@ end
 local function Finish(r)
     if run ~= r then return end
     run = nil
+    S.Market.Unwait(r.waiter)
     S.Market.Stop(r.job)
     Settle(r)
     r.onRows(r.rows, true)
@@ -137,7 +138,8 @@ local RUNNERS = {}
 
 -- Under what a vendor pays for it, or under what a vendor sells it for.
 function RUNNERS.vendor(r)
-    S.Market.Ensure(function()
+    r.waiter = S.Market.Ensure(function()
+        r.waiter = nil
         if run ~= r then return end
         local keys, _, _, _, count = S.Market.Index()
         local realm = S.Prices.Realm()
@@ -173,7 +175,8 @@ end
 
 -- Gear under what its disenchanting is worth at saved prices.
 function RUNNERS.disenchant(r)
-    S.Market.Ensure(function()
+    r.waiter = S.Market.Ensure(function()
+        r.waiter = nil
         if run ~= r then return end
         local keys, _, _, _, count = S.Market.Index()
         local realm = S.Prices.Realm()
@@ -206,7 +209,8 @@ end
 
 -- 30% or more under the usual price.
 function RUNNERS.down(r)
-    S.Market.Ensure(function()
+    r.waiter = S.Market.Ensure(function()
+        r.waiter = nil
         if run ~= r then return end
         local keys, usual, _, _, count = S.Market.Index()
         local realm = S.Prices.Realm()
@@ -317,17 +321,19 @@ end
 ---------------------------------------------------------------------------
 -- Running one
 ---------------------------------------------------------------------------
-function Sm.Stop()
+-- A view leaving can stop just its own work, not a list another view has since started.
+function Sm.Stop(owner)
     local r = run
-    if not r then return end
+    if not r or (owner and owner ~= r.owner) then return end
     run = nil
+    S.Market.Unwait(r.waiter)
     S.Market.Stop(r.job)
 end
 
 -- Works out the list with this key (see Sm.LISTS). onRows(rows, done): see the top of the file.
-function Sm.Run(key, onRows)
+function Sm.Run(key, onRows, owner)
     Sm.Stop()
-    local r = { onRows = onRows, rows = {}, cap = GATHER, today = S.Prices.Today() }
+    local r = { owner = owner, onRows = onRows, rows = {}, cap = GATHER, today = S.Prices.Today() }
     run = r
     -- With the window closed nobody is looking: the run ends with what it has.
     local window = S.Window.frame

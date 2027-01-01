@@ -597,6 +597,36 @@ local function NewEdit(parent, numeric)
     return e
 end
 
+-- For saved-name searches, onChange returns the query still to look up. Navigation needs the
+-- answer before moving the cursor, and the palette needs it before Enter chooses the first match.
+local function PausedInput(e, spec)
+    local timer, pending
+    local function Pause()
+        if timer then timer:Cancel(); timer = nil end
+    end
+    local function Complete()
+        local query = pending
+        timer, pending = nil, nil
+        if e:IsVisible() then spec.onPause(query) end
+    end
+    local function Resume()
+        if pending and not timer and e:HasFocus() and e:IsVisible() then timer = C_Timer.NewTimer(0.15, Complete) end
+    end
+    local function Flush()
+        if pending then Pause(); Complete() end
+    end
+    local function Changed(user)
+        Pause()
+        pending = user and spec.onChange(e:GetText())
+        Resume()
+    end
+    e:SetScript("OnHide", Pause)
+    e:SetScript("OnShow", Resume)
+    e:HookScript("OnEditFocusGained", Resume)
+    e:HookScript("OnEditFocusLost", Pause)
+    return Changed, Flush
+end
+
 -- A flat text box. spec: placeholder, numeric, onChange(text), onEnter(text), width, clear (a button at its right end
 -- that empties it, then runs onChange("") and onClear()), onArrow(key) for the arrow keys ("UP", "DOWN").
 function K.Input(parent, spec)
@@ -611,6 +641,7 @@ function K.Input(parent, spec)
     shadow:SetPoint("TOPRIGHT", -5, -1)
     shadow:SetHeight(1)
     local e = NewEdit(f, spec.numeric)
+    local paused, flush
     if e.SetFontObject then K.UseFont(e, "body") end
     e:SetPoint("LEFT", 10, 0)
     e:SetPoint("RIGHT", spec.clear and -26 or -10, 0)
@@ -638,16 +669,21 @@ function K.Input(parent, spec)
     end
     if spec.onArrow then
         e:SetAltArrowKeyMode(false)
-        e:SetScript("OnArrowPressed", function(_, key) spec.onArrow(key) end)
+        e:SetScript("OnArrowPressed", function(_, key)
+            if flush and (key == "UP" or key == "DOWN") then flush() end
+            spec.onArrow(key)
+        end)
     end
     local function changed(self, user)
         local empty = self:GetText() == ""
         hint:SetShown(empty)
         if clear then clear:SetShown(not empty) end
-        if user and spec.onChange then spec.onChange(self:GetText()) end
+        if paused then paused(user)
+        elseif user and spec.onChange then spec.onChange(self:GetText()) end
     end
     e:SetScript("OnTextChanged", changed)
     e:SetScript("OnEnterPressed", function(self)
+        if flush and spec.completeOnEnter then flush() end
         self:ClearFocus()
         if spec.onEnter then spec.onEnter(self:GetText()) end
     end)
@@ -669,6 +705,7 @@ function K.Input(parent, spec)
         PaintRim()
         if spec.onFocus then spec.onFocus(false) end
     end)
+    if spec.onPause then paused, flush = PausedInput(e, spec) end
     function f:GetText() return e:GetText() end
     function f:GetNumber() return tonumber(e:GetText()) or 0 end
     function f:SetText(value)

@@ -148,7 +148,9 @@ local function AskBid(e)
             N.PlaceBid(e.auctionID, bid)
             dialog:Close()
         end,
-        onConfirm = function() N.PlaceBid(e.auctionID, amount) end,
+        onConfirm = function()
+            if hasBuyout then N.Buyout(e, amount) else N.PlaceBid(e.auctionID, amount) end
+        end,
     })
 end
 

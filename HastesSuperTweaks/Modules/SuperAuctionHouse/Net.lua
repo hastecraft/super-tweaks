@@ -44,6 +44,7 @@ local waitingSince, waitingShown -- when what you asked for began to wait, and w
 local keyWaiters = {}
 local requests, current = {}, nil -- listings not yet over, oldest first, and the one whose search is out
 local purchase -- the material purchase that's out, whoever started it
+local buyouts = {} -- the game confirms each item by auction ID, not necessarily in click order
 local browseOwner, browseAnswered, sendingFor, browseHooked
 local BrowseSent
 
@@ -91,6 +92,7 @@ function N.Stop()
     wipe(requests)
     current = nil
     if purchase then purchase.state = nil; purchase = nil end
+    wipe(buyouts)
     browseOwner, browseAnswered, sendingFor = nil, false, nil
     waitingSince, waitingShown = nil, false
 end
@@ -312,11 +314,12 @@ local function ReadItems(request, itemKey, fresh)
             count = i - 1
             break
         end
+        local key = r.itemKey or itemKey
         entries[#entries + 1] = {
             auctionID = r.auctionID, price = r.buyoutAmount, bid = r.bidAmount, minBid = r.minBid, quantity = r.quantity,
             owners = r.owners, totalOwners = r.totalNumberOfOwners, seconds = r.timeLeftSeconds, band = r.timeLeft,
             owned = r.containsOwnerItem, account = AllYours(r), bidder = r.bidder, link = r.itemLink,
-            itemKey = r.itemKey, level = r.itemKey and r.itemKey.itemLevel, itemID = r.itemKey and r.itemKey.itemID,
+            itemKey = key, level = key.itemLevel, itemID = key.itemID,
             socketed = r.containsSocketedItem,
         }
     end
@@ -663,8 +666,14 @@ N.On("COMMODITY_PRICE_UNAVAILABLE", function()
     EndPurchase(job)
     job.onGone(job)
 end)
-local function PurchaseAnswered()
-    if purchase and purchase.state == "confirming" then EndPurchase(purchase) end
+local function PurchaseAnswered(event)
+    local job = purchase
+    if not job or job.state ~= "confirming" then return end
+    EndPurchase(job)
+    if event == "COMMODITY_PURCHASE_SUCCEEDED" then
+        S.Shopping.NoteBought(job.itemID, job.quantity)
+        if job.onBought then job.onBought(job) end
+    end
 end
 N.On("COMMODITY_PURCHASE_SUCCEEDED", PurchaseAnswered)
 N.On("COMMODITY_PURCHASE_FAILED", PurchaseAnswered)
@@ -681,3 +690,28 @@ function N.Cancel(auctionID)
 end
 
 function N.PlaceBid(auctionID, amount) AH.PlaceBid(auctionID, amount) end
+
+-- Only a buyout is on its way to the mailbox. A bid can still be outbid.
+function N.Buyout(listing, amount, onBought)
+    local id = listing.auctionID
+    buyouts[id] = { itemID = listing.itemKey.itemID, quantity = listing.quantity or 1, onBought = onBought,
+        expires = GetTime() + QUOTE_WAIT }
+    AH.PlaceBid(id, amount)
+end
+
+-- Errors don't identify the auction. Give other pending buyouts time to complete before dropping unanswered ones.
+local function ExpireBuyouts()
+    local now = GetTime()
+    for id, job in pairs(buyouts) do if job.expires <= now then buyouts[id] = nil end end
+end
+N.On("AUCTION_HOUSE_SHOW_ERROR", function()
+    if next(buyouts) then C_Timer.After(QUOTE_WAIT, ExpireBuyouts) end
+end)
+
+N.On("AUCTION_HOUSE_PURCHASE_COMPLETED", function(_, auctionID)
+    local bought = buyouts[auctionID]
+    if not bought then return end
+    buyouts[auctionID] = nil
+    S.Shopping.NoteBought(bought.itemID, bought.quantity)
+    if bought.onBought then bought.onBought() end
+end)
