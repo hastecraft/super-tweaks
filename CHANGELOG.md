@@ -2,6 +2,27 @@
 
 Generated from `HastesSuperTweaks/PatchNotes.lua` by `tools/changelog.py`; don't edit it by hand. The same notes show in game: click the version beside the settings window's title.
 
+## 7.2.5 (2026-12-31)
+
+This update also includes the 7.2.4 fixes for Upgrade Spell Ranks and Better Ready Check.
+
+### Changes
+
+- Super Auction House: the Buy tab and command palette wait for a short pause in typing before looking up item suggestions.
+- Super Auction House: leaving Below vendor or Disenchant stops loading items for that view.
+
+### Bug Fixes
+
+- Auto-Sell: Keep Grey Gear now protects grey weapons and armor from Sell Leveling Clutter too.
+- Gear Upgrades: the quest reward arrow picks the bigger upgrade when several choices fill empty slots or replace gear with no useful stats.
+- Consumable Macros: Feed Pet waits while quests are loading or hidden under collapsed headers so it won't use quest food.
+- Aura Alerts: a buff from another player no longer shows as missing just because combat hides it.
+- Super Auction House: shopping lists count purchases from every tab while the items are still in your mail.
+- Super Auction House: Scan on open runs the first time you open Upgrades on each visit.
+- Super Auction House: changing your selection while a purchase goes through no longer lets you spend past your Upgrades budget.
+- Super Auction House: closing the bank or mailbox right after taking an item no longer counts it twice on an alt.
+- Super Auction House: when the cheapest version of an item goes up in price, the item still shows the lowest price across all versions.
+
 ## 7.2.4 (2026-12-27)
 
 ### Bug Fixes
